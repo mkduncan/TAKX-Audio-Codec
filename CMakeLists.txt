@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.16)
+
+project(takx_audio_codec
+        VERSION 2.0.0
+        DESCRIPTION "Next-generation TAK-X v2 lossless/hybrid audio codec with TAK 2.3.3 compatibility and multi-format transcoder"
+        LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(TAKX_BUILD_TESTS "Register CTest verification suites" ON)
+
+find_package(Threads REQUIRED)
+
+if(MSVC)
+    add_compile_options(/W4 /Zc:__cplusplus /EHsc)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+    if(ENABLE_SANITIZERS)
+        add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
+        add_link_options(-fsanitize=address,undefined)
+    endif()
+endif()
+
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+# --- TAK 2.3.3 Compatibility Core (Decoder — LGPL-2.1-or-later) ---
+add_library(takdec_core STATIC
+    src/tak_compat/tak_decoder.cpp
+    src/tak_compat/tak_decoder_entropy.cpp
+    src/tak_compat/tak_decoder_subframe.cpp
+    src/tak_compat/tak_decoder_decorrelate.cpp
+    src/tak_compat/tak_crc.cpp)
+
+target_include_directories(takdec_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(takdec_core PRIVATE Threads::Threads)
+
+# --- TAK 2.3.3 Compatibility Core (Encoder + Psychoacoustics — LGPL-2.1-or-later) ---
+add_library(takenc_core STATIC
+    src/tak_compat/tak_encoder.cpp
+    src/tak_compat/tak_encoder_wav.cpp
+    src/tak_compat/tak_encoder_filter.cpp
+    src/tak_compat/tak_encoder_subframe.cpp
+    src/tak_compat/tak_encoder_bitstream.cpp
+    src/tak_compat/tak_encoder_entropy.cpp
+    src/tak_compat/tak_encoder_decorrelate.cpp
+    src/tak_compat/tak_encoder_psycho.cpp
+    src/tak_compat/tak_encoder_md5.cpp
+    src/tak_compat/ape_tag.cpp
+    src/tak_compat/tak_crc.cpp)
+
+target_include_directories(takenc_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(takenc_core PRIVATE Threads::Threads)
+
+# --- TAK-X v2 Next-Generation Core Codec (MIT) ---
+add_library(takx_core STATIC
+    src/takx/takx_predictor.cpp
+    src/takx/takx_codec.cpp)
+
+target_include_directories(takx_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(takx_core PRIVATE takenc_core Threads::Threads)
+
+# --- Multi-Format Audio Transcoder Core (Native C++20 + Safe FFmpeg Bridge — MIT) ---
+add_library(tak_io STATIC
+    src/io/audio_transcoder.cpp)
+
+target_include_directories(tak_io PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(tak_io PRIVATE takenc_core)
+
+# --- Unified CLI Executable ---
+add_executable(takc src/cli/takc.cpp)
+target_link_libraries(takc PRIVATE takdec_core takenc_core takx_core tak_io)
+target_include_directories(takc PRIVATE src/cli)
+
+# --- Install Rules ---
+include(GNUInstallDirs)
+install(TARGETS takc takx_core tak_io takdec_core takenc_core
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# --- CTest Integration ---
+if(TAKX_BUILD_TESTS)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_test(NAME cli_version COMMAND takc -version)
+        add_test(NAME cli_formats COMMAND takc --formats)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_FOUND)
+            add_test(NAME decorrelation_fixtures
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
+            set_tests_properties(decorrelation_fixtures PROPERTIES
+                ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+            add_test(NAME takx_codec_suite
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_takx.py)
+            set_tests_properties(takx_codec_suite PROPERTIES
+                ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+            add_test(NAME multiformat_cli_suite
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_multiformat.py)
+            set_tests_properties(multiformat_cli_suite PROPERTIES
+                ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+        endif()
+    endif()
+endif()

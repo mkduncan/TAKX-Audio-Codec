@@ -1,0 +1,40 @@
+# Build outputs & binaries
+build/
+build_*/
+out/
+cmake-build-*/
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+takc
+
+# Proprietary reference TAK binaries (never commit)
+Reference/
+Reference.7z
+TAK_*.zip
+tak_dist/
+
+# Test scratch & Python caches
+test_matrix/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.verify.wav
+*.tmp
+
+# Editor & OS artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.freebuff/
+*.swp
+*.swo

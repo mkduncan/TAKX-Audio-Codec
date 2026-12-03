@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Comprehensive correctness & edge-case verification suite for TAK-X (.takx).
+Uses Python standard library only (zero external Python package dependencies)."""
+import array
+import hashlib
+import math
+import os
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def resolve_takc():
+    env_bin = os.environ.get("TAKC_BIN")
+    if env_bin and os.path.exists(env_bin):
+        return env_bin
+    for rel in ("build/bin/takc.exe", "build/bin/Release/takc.exe", "build/bin/takc", "takc.exe", "takc"):
+        p = os.path.join(ROOT, rel)
+        if os.path.exists(p):
+            return p
+    return os.path.join(ROOT, "build", "bin", "takc")
+
+
+TAKC = sys.argv[1] if len(sys.argv) > 1 else resolve_takc()
+
+passed = 0
+failed = 0
+
+
+def check(cond, label, detail=""):
+    global passed, failed
+    if cond:
+        passed += 1
+        print(f"  [PASS] {label}" + (f" ({detail})" if detail else ""))
+    else:
+        failed += 1
+        print(f"  [FAIL] {label}" + (f" ({detail})" if detail else ""))
+
+
+def run(args, stdin_bytes=None):
+    return subprocess.run(args, input=stdin_bytes, capture_output=True)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_wav(path, pcm_bytes, sr, ch, bps, is_float=False, tail=b"", rf64=False, channel_mask=0):
+    ba = ch * (bps // 8)
+    br = sr * ba
+    extensible = (ch > 2 or channel_mask != 0)
+    fmt_sz = 40 if extensible else 16
+    if extensible:
+        guid = (b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xAA\x00\x38\x9B\x71"
+                if is_float else
+                b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xAA\x00\x38\x9B\x71")
+        fmt_body = struct.pack("<HHIIHHHHI", 0xFFFE, ch, sr, br, ba, bps, 22, bps, channel_mask) + guid
+    else:
+        fmt_body = struct.pack("<HHIIHH", 3 if is_float else 1, ch, sr, br, ba, bps)
+
+    data_len = len(pcm_bytes)
+    pad = b"\x00" if (data_len & 1) else b""
+    ds64_chunk = b""
+    if rf64:
+        riff_sz = 4 + 36 + (8 + fmt_sz) + (8 + data_len + len(pad)) + len(tail)
+        sample_cnt = data_len // ba if ba else 0
+        ds64_chunk = b"ds64" + struct.pack("<IQQQI", 28, riff_sz, data_len, sample_cnt, 0)
+        hdr = struct.pack("<4sI4s", b"RF64", 0xFFFFFFFF, b"WAVE") + ds64_chunk
+        hdr += struct.pack("<4sI", b"fmt ", fmt_sz) + fmt_body
+        hdr += struct.pack("<4sI", b"data", 0xFFFFFFFF)
+    else:
+        riff_sz = 4 + (8 + fmt_sz) + (8 + data_len + len(pad)) + len(tail)
+        hdr = struct.pack("<4sI4s", b"RIFF", riff_sz, b"WAVE")
+        hdr += struct.pack("<4sI", b"fmt ", fmt_sz) + fmt_body
+        hdr += struct.pack("<4sI", b"data", data_len)
+
+    with open(path, "wb") as f:
+        f.write(hdr)
+        f.write(pcm_bytes)
+        f.write(pad)
+        f.write(tail)
+
+
+def read_wav_pcm(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    pos = 12
+    ds64_data_sz = None
+    while pos + 8 <= len(data):
+        cid = data[pos:pos + 4]
+        csz = struct.unpack_from("<I", data, pos + 4)[0]
+        pos += 8
+        if cid == b"ds64" and csz >= 16:
+            ds64_data_sz = struct.unpack_from("<Q", data, pos + 8)[0]
+        if cid == b"data":
+            if csz == 0xFFFFFFFF and ds64_data_sz is not None:
+                csz = ds64_data_sz
+            return data[pos:pos + csz]
+        pos += csz + (csz & 1)
+    return b""
+
+
+def clamp_int(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def pack_i16_interleaved(ch_lists):
+    n = len(ch_lists[0])
+    ch = len(ch_lists)
+    arr = array.array("h", [0]) * (n * ch)
+    for c, vals in enumerate(ch_lists):
+        for i in range(n):
+            v = int(round(vals[i]))
+            arr[i * ch + c] = -32768 if v < -32768 else (32767 if v > 32767 else v)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def pack_i32_interleaved(ch_lists):
+    n = len(ch_lists[0])
+    ch = len(ch_lists)
+    arr = array.array("i", [0]) * (n * ch)
+    for c, vals in enumerate(ch_lists):
+        for i in range(n):
+            arr[i * ch + c] = vals[i]
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def pack_u32_interleaved(ch_lists):
+    n = len(ch_lists[0])
+    ch = len(ch_lists)
+    arr = array.array("I", [0]) * (n * ch)
+    for c, vals in enumerate(ch_lists):
+        for i in range(n):
+            arr[i * ch + c] = vals[i]
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def pack_u64_interleaved(ch_lists):
+    n = len(ch_lists[0])
+    ch = len(ch_lists)
+    arr = array.array("Q", [0]) * (n * ch)
+    for c, vals in enumerate(ch_lists):
+        for i in range(n):
+            arr[i * ch + c] = vals[i]
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def pack_f32_interleaved(ch_lists):
+    n = len(ch_lists[0])
+    ch = len(ch_lists)
+    arr = array.array("f", [0.0]) * (n * ch)
+    for c, vals in enumerate(ch_lists):
+        for i in range(n):
+            arr[i * ch + c] = vals[i]
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def pack_f64_interleaved(ch_lists):
+    n = len(ch_lists[0])
+    ch = len(ch_lists)
+    arr = array.array("d", [0.0]) * (n * ch)
+    for c, vals in enumerate(ch_lists):
+        for i in range(n):
+            arr[i * ch + c] = vals[i]
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def make_music_stereo(sr=44100, dur=3.0):
+    n = int(sr * dur)
+    f0 = 130.81  # C3 (~337-sample pitch period -> exercises LTP!)
+    two_pi_sr = 2.0 * math.pi / sr
+    s = [0.0] * n
+    harm_f = [(0.5 / h, two_pi_sr * f0 * h, 0.3 * h) for h in range(1, 10)]
+    for i in range(n):
+        acc = 0.0
+        for amp, w, ph in harm_f:
+            acc += amp * math.sin(w * i + ph)
+        s[i] = acc
+    for t0 in (1.2, 2.1):
+        idx = int(t0 * sr)
+        rng_b = random.Random(int(t0 * 100))
+        dlen = min(4000, n - idx)
+        for d in range(dlen):
+            s[idx + d] += 0.6 * math.exp(-d / 500.0) * rng_b.gauss(0.0, 1.0)
+    rng = random.Random(42)
+    w220 = two_pi_sr * 220.0
+    L = [0.0] * n
+    R = [0.0] * n
+    for i in range(n):
+        lv = 0.65 * s[i] + 0.002 * rng.gauss(0.0, 1.0)
+        rv = (0.62 * s[i - 3] + 0.12 * math.sin(w220 * i) if i >= 3 else 0.0) + 0.002 * rng.gauss(0.0, 1.0)
+        L[i] = -0.99 if lv < -0.99 else (0.99 if lv > 0.99 else lv)
+        R[i] = -0.99 if rv < -0.99 else (0.99 if rv > 0.99 else rv)
+    return L, R
+
+
+def roundtrip_exact(tmp, name, wav_path, extra_enc_args=None):
+    takx_path = os.path.join(tmp, f"{name}.takx")
+    dec_path = os.path.join(tmp, f"{name}_dec.wav")
+    enc_cmd = [TAKC, "-e", "-overwrite", "-q"] + (extra_enc_args or []) + [wav_path, takx_path]
+    r1 = run(enc_cmd)
+    if r1.returncode != 0:
+        check(False, f"{name} encode", r1.stderr.decode(errors="replace").strip())
+        return None
+    r2 = run([TAKC, "-t", "-q", takx_path])
+    if r2.returncode != 0:
+        check(False, f"{name} -t verify", r2.stderr.decode(errors="replace").strip())
+        return None
+    r3 = run([TAKC, "-d", "-overwrite", "-q", takx_path, dec_path])
+    if r3.returncode != 0:
+        check(False, f"{name} decode", r3.stderr.decode(errors="replace").strip())
+        return None
+    same = (sha256_file(wav_path) == sha256_file(dec_path))
+    orig_sz = os.path.getsize(wav_path)
+    comp_sz = os.path.getsize(takx_path)
+    pct = 100.0 * comp_sz / max(1, orig_sz)
+    check(same, f"{name} whole-file SHA-256 exact roundtrip", f"{comp_sz}/{orig_sz} B = {pct:.2f}%")
+    return takx_path
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        print("=== 1. Format Matrix (Int8/16/24/32, Float32/64, Multichannel, RF64, Edge Cases) ===")
+
+        p_8_1 = os.path.join(tmp, "int8_1samp.wav")
+        write_wav(p_8_1, bytes([200]), 8000, 1, 8)
+        roundtrip_exact(tmp, "int8_1sample", p_8_1)
+
+        p_8_0 = os.path.join(tmp, "int8_0samp.wav")
+        write_wav(p_8_0, b"", 44100, 2, 16)
+        roundtrip_exact(tmp, "int16_0sample_empty", p_8_0)
+
+        w8 = 2.0 * math.pi * 300.0 / 8000.0
+        pcm8 = bytes(clamp_int(int(round(128.0 + 100.0 * math.sin(w8 * i))), 0, 255) for i in range(24000))
+        p_8 = os.path.join(tmp, "int8_8khz.wav")
+        write_wav(p_8, pcm8, 8000, 1, 8)
+        roundtrip_exact(tmp, "int8_8kHz_mono", p_8)
+
+        L, R = make_music_stereo(44100, 3.0)
+        pcm16 = pack_i16_interleaved([[v * 32767.0 for v in L], [v * 32767.0 for v in R]])
+        p_16 = os.path.join(tmp, "music16.wav")
+        list_tail = b"LIST" + struct.pack("<I", 12) + b"INFOINAM\x04\x00\x00\x00Test"
+        write_wav(p_16, pcm16, 44100, 2, 16, tail=list_tail)
+        sizes_p = {}
+        for p in range(5):
+            tp = roundtrip_exact(tmp, f"int16_stereo_p{p}", p_16, [f"-p{p}"])
+            if tp:
+                sizes_p[p] = os.path.getsize(tp)
+        print(f"    Preset curve (-p0..-p4): {sizes_p}")
+
+        # 24-bit 6-channel surround (5.1)
+        n6 = 48000 * 2
+        w180 = 2.0 * math.pi * 180.0 / 48000.0
+        w540 = 2.0 * math.pi * 540.0 / 48000.0
+        w55 = 2.0 * math.pi * 55.0 / 48000.0
+        base = [0.5 * math.sin(w180 * i) + 0.2 * math.sin(w540 * i) for i in range(n6)]
+        rng6 = random.Random(7)
+        raw24 = bytearray(n6 * 6 * 3)
+        off = 0
+        for i in range(n6):
+            vals = (
+                base[i] + 0.05 * rng6.gauss(0.0, 1.0),
+                base[i - 2] * 0.92 + 0.05 * rng6.gauss(0.0, 1.0),
+                0.8 * base[i] + 0.02 * rng6.gauss(0.0, 1.0),
+                0.4 * math.sin(w55 * i),
+                0.3 * base[i - 5] + 0.04 * rng6.gauss(0.0, 1.0),
+                0.3 * base[i - 7] + 0.04 * rng6.gauss(0.0, 1.0),
+            )
+            for fv in vals:
+                iv = clamp_int(int(round(fv * 8388607.0)), -8388608, 8388607)
+                u = iv & 0xFFFFFF
+                raw24[off] = u & 0xFF
+                raw24[off + 1] = (u >> 8) & 0xFF
+                raw24[off + 2] = (u >> 16) & 0xFF
+                off += 3
+        p_24_6 = os.path.join(tmp, "sur24_6ch.wav")
+        write_wav(p_24_6, bytes(raw24), 48000, 6, 24, tail=list_tail, channel_mask=0x3F)
+        roundtrip_exact(tmp, "int24_6ch_48kHz", p_24_6, ["-p2"])
+
+        # 32-bit integer PCM with INT32_MIN / INT32_MAX extremes
+        n32 = 44100
+        i32_L = [int(round(L[i] * 2147483000.0)) for i in range(n32)]
+        i32_R = [int(round(R[i] * 2147483000.0)) for i in range(n32)]
+        i32_L[0], i32_L[1] = -2147483648, 2147483647
+        i32_R[100], i32_R[101] = -2147483648, 2147483647
+        p_32i = os.path.join(tmp, "int32_extremes.wav")
+        write_wav(p_32i, pack_i32_interleaved([i32_L, i32_R]), 44100, 2, 32)
+        roundtrip_exact(tmp, "int32_with_INT32_MIN_MAX", p_32i, ["-p2"])
+
+        # 32-bit IEEE float PCM: (a) 24-bit integer origin & (b) NaN/Inf/-0.0/subnormal torture
+        f32_24 = pack_f32_interleaved([
+            [round(v * 8388607.0) / 8388608.0 for v in L],
+            [round(v * 8388607.0) / 8388608.0 for v in R],
+        ])
+        p_f32_24 = os.path.join(tmp, "f32_from24.wav")
+        write_wav(p_f32_24, f32_24, 44100, 2, 32, is_float=True)
+        roundtrip_exact(tmp, "float32_24bit_origin", p_f32_24, ["-p2"])
+
+        raw_f32 = bytearray(pack_f32_interleaved([[v * 1.8 for v in L], [v * 1.8 for v in R]]))
+        specials = [
+            0x00000000, 0x80000000, 0x00000001, 0x80000001,
+            0x7F800000, 0xFF800000, 0x7FC00000, 0x7F800001,
+            0xFFDEAD42, 0x4F000000,
+        ]
+        for idx, val in enumerate(specials):
+            struct.pack_into("<I", raw_f32, (idx * 17) * 8, val)
+            struct.pack_into("<I", raw_f32, (idx * 17 + 3) * 8 + 4, val ^ 0x80000000)
+        p_f32_edge = os.path.join(tmp, "f32_ieee_torture.wav")
+        write_wav(p_f32_edge, bytes(raw_f32), 44100, 2, 32, is_float=True, tail=list_tail)
+        tp_f32 = roundtrip_exact(tmp, "float32_IEEE754_torture_NaN_Inf_neg0_subnorm", p_f32_edge, ["-p2"])
+
+        # 64-bit IEEE double PCM: (a) 24-bit origin & (b) 52-bit payload NaN/Inf/-0.0 torture
+        f64_24 = pack_f64_interleaved([
+            [round(v * 8388607.0) / 8388608.0 for v in L[:44100]],
+            [round(v * 8388607.0) / 8388608.0 for v in R[:44100]],
+        ])
+        p_f64_24 = os.path.join(tmp, "f64_from24.wav")
+        write_wav(p_f64_24, f64_24, 44100, 2, 64, is_float=True)
+        roundtrip_exact(tmp, "float64_24bit_origin", p_f64_24, ["-p2"])
+
+        raw_f64 = bytearray(pack_f64_interleaved([
+            [v * 1.654321098765432 for v in L[:44100]],
+            [v * 1.654321098765432 for v in R[:44100]],
+        ]))
+        specials64 = [
+            0x0000000000000000, 0x8000000000000000, 0x0000000000000001, 0x8000000000000001,
+            0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000000, 0x7FF8DEAD12345678,
+            0xFFF8CAFEBEEF0042, 0x41DFFFFFFFC00000,
+        ]
+        for idx, val in enumerate(specials64):
+            struct.pack_into("<Q", raw_f64, (idx * 19) * 16, val)
+            struct.pack_into("<Q", raw_f64, (idx * 19 + 5) * 16 + 8, val ^ 0x8000000000000000)
+        p_f64_edge = os.path.join(tmp, "f64_ieee_torture.wav")
+        write_wav(p_f64_edge, bytes(raw_f64), 44100, 2, 64, is_float=True, tail=list_tail)
+        tp_f64 = roundtrip_exact(tmp, "float64_IEEE754_torture_52bitPayload", p_f64_edge, ["-p2"])
+
+        # 16-channel correlated multitrack audio
+        n16 = 24000
+        stems = [[0.4 * math.sin(2.0 * math.pi * (110.0 * (k + 1)) * i / 48000.0) for i in range(n16)] for k in range(4)]
+        rng16 = random.Random(16)
+        chs16 = []
+        for c in range(16):
+            s0 = stems[c % 4]
+            s1 = stems[(c + 1) % 4]
+            sh = c % 5
+            chs16.append([(0.7 * s0[i] + 0.25 * s1[i - sh] + 0.01 * rng16.gauss(0.0, 1.0)) * 32767.0 for i in range(n16)])
+        p_16ch = os.path.join(tmp, "multi16ch.wav")
+        write_wav(p_16ch, pack_i16_interleaved(chs16), 48000, 16, 16)
+        roundtrip_exact(tmp, "int16_16channel_spanning_forest", p_16ch, ["-p2"])
+
+        # 384 kHz ultra-high sample rate
+        n384 = 96000
+        w384 = 2.0 * math.pi * 1000.0 / 384000.0
+        p_384 = os.path.join(tmp, "hi384k.wav")
+        write_wav(p_384, pack_i16_interleaved([
+            [28000.0 * math.sin(w384 * i) for i in range(n384)],
+            [26000.0 * math.sin(w384 * i + 0.2) for i in range(n384)],
+        ]), 384000, 2, 16)
+        roundtrip_exact(tmp, "int16_384kHz_stereo", p_384, ["-p2"])
+
+        p_rf64 = os.path.join(tmp, "test_rf64.wav")
+        write_wav(p_rf64, pcm16[:44100 * 4], 44100, 2, 16, tail=list_tail, rf64=True)
+        roundtrip_exact(tmp, "RF64_whole_file_archival", p_rf64, ["-p2"])
+
+        p_sil = os.path.join(tmp, "silence.wav")
+        write_wav(p_sil, bytes(44100 * 4), 44100, 2, 16)
+        roundtrip_exact(tmp, "pure_silence", p_sil, ["-p2"])
+
+        print("\n=== 2. Determinism (-tn1/-tn0/-tn4/-tn8) & -v & -fi ===")
+        hashes = []
+        for tn in (1, 0, 4, 8):
+            out_t = os.path.join(tmp, f"det_tn{tn}.takx")
+            r = run([TAKC, "-e", "-p2", f"-tn{tn}", "-overwrite", "-q", p_16, out_t])
+            check(r.returncode == 0, f"encode -tn{tn}")
+            hashes.append(sha256_file(out_t))
+        check(len(set(hashes)) == 1, "byte-identical determinism across -tn1/-tn0/-tn4/-tn8")
+
+        out_v = os.path.join(tmp, "ver.takx")
+        rv = run([TAKC, "-e", "-p2", "-v", "-overwrite", "-q", p_16, out_v])
+        check(rv.returncode == 0, "encode with -v built-in CRC-32 + MD5 verification")
+
+        rfi = run([TAKC, "-fi", out_v])
+        fi_txt = rfi.stdout.decode(errors="replace")
+        check(rfi.returncode == 0 and "TAK-X" in fi_txt and "64-bit O(1)" in fi_txt,
+              "-fi reports TAK-X metadata & 64-bit O(1) SeekTable")
+
+        print("\n=== 3. O(1) 64-bit SeekTable Sample-Accurate --seek ===")
+        sk1 = os.path.join(tmp, "seek1.wav")
+        r_sk1 = run([TAKC, "-d", "--seek=51234:123456", "-overwrite", "-q", out_v, sk1])
+        got_sk1 = read_wav_pcm(sk1)
+        exp_sk1 = pcm16[51234 * 4:123456 * 4]
+        check(r_sk1.returncode == 0 and got_sk1 == exp_sk1, "16-bit --seek=51234:123456 bit-exact PCM", f"{len(got_sk1)} B")
+
+        sk2 = os.path.join(tmp, "seek2.wav")
+        r_sk2 = run([TAKC, "-d", "--seek=1.0s:2.5s", "-overwrite", "-q", out_v, sk2])
+        check(r_sk2.returncode == 0 and read_wav_pcm(sk2) == pcm16[44100 * 4:110250 * 4],
+              "16-bit --seek=1.0s:2.5s bit-exact PCM")
+
+        if tp_f32:
+            sk_f = os.path.join(tmp, "seek_f32.wav")
+            r_skf = run([TAKC, "-d", "--seek=0:1024", "-overwrite", "-q", tp_f32, sk_f])
+            check(r_skf.returncode == 0 and read_wav_pcm(sk_f) == read_wav_pcm(p_f32_edge)[:1024 * 8],
+                  "float32 IEEE-754 --seek=0:1024 bit-exact PCM (NaN/Inf/-0.0 preserved)")
+        if tp_f64:
+            sk_f64 = os.path.join(tmp, "seek_f64.wav")
+            r_skf64 = run([TAKC, "-d", "--seek=0:1024", "-overwrite", "-q", tp_f64, sk_f64])
+            check(r_skf64.returncode == 0 and read_wav_pcm(sk_f64) == read_wav_pcm(p_f64_edge)[:1024 * 16],
+                  "float64 IEEE-754 --seek=0:1024 bit-exact PCM (52-bit NaN/Inf/-0.0 preserved)")
+
+        dec_hashes = []
+        for tn in (1, 0, 8):
+            dt_out = os.path.join(tmp, f"pdec_tn{tn}.wav")
+            r_pd = run([TAKC, "-d", f"-tn{tn}", "-md5", "-overwrite", "-q", out_v, dt_out])
+            check(r_pd.returncode == 0, f"parallel decode -tn{tn}")
+            dec_hashes.append(sha256_file(dt_out))
+        check(len(set(dec_hashes)) == 1 and dec_hashes[0] == sha256_file(p_16),
+              "parallel WorkerPool decode determinism (-tn1 == -tn0 == -tn8 == original WAV)")
+
+        print("\n=== 4. Complexity-Constrained RD (-dcl / --max-decode-taps) & --strict-archival ===")
+        rd_sizes = []
+        for tag, extra in [("dcl0", ["-p4"]), ("dcl4", ["-p4", "-dcl=4.0"]), ("taps8", ["-p4", "--max-decode-taps=8"])]:
+            tp = roundtrip_exact(tmp, f"rd_{tag}", p_16, extra)
+            if tp:
+                rd_sizes.append((tag, os.path.getsize(tp)))
+        check(len(rd_sizes) == 3 and rd_sizes[0][1] <= rd_sizes[2][1],
+              "complexity constraints actively steer size/tap Pareto tradeoff", str(rd_sizes))
+
+        r_sa_ok = run([TAKC, "-e", "-x", "-p1", "--strict-archival", "-overwrite", "-q", p_16, os.path.join(tmp, "sa.takx")])
+        check(r_sa_ok.returncode == 0, "--strict-archival succeeds on seekable WAV with -wm1")
+        r_sa_wm0 = run([TAKC, "-e", "-x", "-wm0", "--strict-archival", "-overwrite", "-q", p_16, os.path.join(tmp, "sa0.takx")])
+        check(r_sa_wm0.returncode != 0, "--strict-archival rejects -wm0")
+        r_sa_pipe = run([TAKC, "-e", "-x", "--strict-archival", "-overwrite", "-q", "-", os.path.join(tmp, "sap.takx")],
+                        stdin_bytes=open(p_16, "rb").read())
+        check(r_sa_pipe.returncode != 0, "--strict-archival rejects stdin pipe")
+
+        print("\n=== 5. Binary Stdin/Stdout Pipes ('-') & Magic-Byte Auto-Detection ===")
+        raw_wav_bytes = open(p_16, "rb").read()
+        rp1 = run([TAKC, "-e", "-x", "-p2", "-", "-"], stdin_bytes=raw_wav_bytes)
+        check(rp1.returncode == 0 and rp1.stdout[:4] == b"TKX2", "stdin->stdout TAK-X v2 encode pipe (TKX2)")
+        rp2 = run([TAKC, "-d", "-", "-"], stdin_bytes=rp1.stdout)
+        piped_wav = os.path.join(tmp, "piped_dec.wav")
+        open(piped_wav, "wb").write(rp2.stdout)
+        check(rp2.returncode == 0 and read_wav_pcm(piped_wav) == pcm16,
+              "stdin->stdout auto-detected TAKX decode pipe bit-exact PCM")
+
+        rp_tak = run([TAKC, "-e", "--compat", "-p2", "-", "-"], stdin_bytes=raw_wav_bytes)
+        check(rp_tak.returncode == 0 and rp_tak.stdout[:4] == b"tBaK", "explicit --compat encodes TAK 2.3.3 (tBaK)")
+        rp_tak_d = run([TAKC, "-d", "-", "-"], stdin_bytes=rp_tak.stdout)
+        piped_tak_wav = os.path.join(tmp, "piped_tak_dec.wav")
+        open(piped_tak_wav, "wb").write(rp_tak_d.stdout)
+        check(rp_tak_d.returncode == 0 and read_wav_pcm(piped_tak_wav) == pcm16,
+              "stdin->stdout auto-detected TAK 2.3.3 decode pipe bit-exact PCM")
+
+        r_mutex = run([TAKC, "-e", "-tak", "-takx", "-overwrite", "-q", p_16, os.path.join(tmp, "mut.takx")])
+        check(r_mutex.returncode != 0, "mutually exclusive -tak and -takx flags rejected cleanly")
+
+        ref_takc = os.environ.get("TAKC_EXE", os.path.join(ROOT, "Reference", "Applications", "Takc.exe"))
+        compat_out = os.path.join(tmp, "compat_ref.tak")
+        rc_c1 = run([TAKC, "-e", "--format=tak", "-p2", "-md5", "-overwrite", "-q", p_16, compat_out])
+        if os.path.exists(ref_takc):
+            rc_c2 = run([ref_takc, "-t", "-silent", compat_out])
+            check(rc_c1.returncode == 0 and rc_c2.returncode == 0,
+                  "explicit --format=tak stream validated by official Reference Takc.exe")
+        else:
+            rc_c2 = run([TAKC, "-t", "-md5", "-silent", compat_out])
+            check(rc_c1.returncode == 0 and rc_c2.returncode == 0,
+                  "explicit --format=tak stream verified (reference Takc.exe not installed)")
+
+        stream_hdr = bytearray(open(p_16, "rb").read()[:44])
+        struct.pack_into("<I", stream_hdr, 4, 0xFFFFFFFF)
+        struct.pack_into("<I", stream_hdr, 40, 0xFFFFFFFF)
+        rp3 = run([TAKC, "-e", "-x", "-p1", "-", os.path.join(tmp, "streamed.takx"), "-overwrite", "-q"],
+                  stdin_bytes=bytes(stream_hdr) + pcm16)
+        rp4 = run([TAKC, "-d", "-overwrite", "-q", os.path.join(tmp, "streamed.takx"), os.path.join(tmp, "streamed_dec.wav")])
+        check(rp3.returncode == 0 and rp4.returncode == 0 and
+              read_wav_pcm(os.path.join(tmp, "streamed_dec.wav")) == pcm16,
+              "FFmpeg-style 0xFFFFFFFF streaming WAV pipe -> TAK-X -> valid WAV")
+
+        print("\n=== 6. Native CRC-32 TagMeta (-tt) & Psychoacoustic Hybrid (.takx + .takxc) ===")
+        tagged_p = os.path.join(tmp, "tagged.takx")
+        rt1 = run([TAKC, "-e", "-x", "-p2", "-tt", "Artist=Test Artist", "-tt", "Title=Test Track",
+                   "-overwrite", "-q", p_16, tagged_p])
+        rt_fi = run([TAKC, "-fi", tagged_p])
+        fi_out = rt_fi.stdout.decode(errors="replace")
+        check(rt1.returncode == 0 and rt_fi.returncode == 0 and
+              "Test Artist" in fi_out and "Test Track" in fi_out,
+              "native CRC-32 TagMeta (-tt) stored and displayed by -fi")
+
+        hyb_p = os.path.join(tmp, "hyb16.takx")
+        hyb_c = hyb_p + "c"
+        rh_enc = run([TAKC, "-e", "-x", "-p2", "-lossy3", "-c", "-overwrite", "-q", p_16, hyb_p])
+        check(rh_enc.returncode == 0 and os.path.exists(hyb_p) and os.path.exists(hyb_c) and
+              open(hyb_c, "rb").read(4) == b"TKXC",
+              "hybrid -x -lossy3 -c creates .takx + TKXC .takxc sidecar",
+              f"core={os.path.getsize(hyb_p)} B, corr={os.path.getsize(hyb_c)} B")
+
+        hyb_lossy_wav = os.path.join(tmp, "hyb16_lossy.wav")
+        rh_noc = run([TAKC, "-d", "-noc", "-overwrite", "-q", hyb_p, hyb_lossy_wav])
+        orig_arr = array.array("h")
+        orig_arr.frombytes(pcm16)
+        lossy_arr = array.array("h")
+        lossy_arr.frombytes(read_wav_pcm(hyb_lossy_wav))
+        if sys.byteorder != "little":
+            orig_arr.byteswap()
+            lossy_arr.byteswap()
+        sig_e = sum(float(x) * float(x) for x in orig_arr)
+        err_e = sum(float(a - b) * float(a - b) for a, b in zip(orig_arr, lossy_arr))
+        snr_db = 10.0 * math.log10(sig_e / max(1.0, err_e))
+        check(rh_noc.returncode == 0 and snr_db > 25.0 and sha256_file(hyb_lossy_wav) != sha256_file(p_16),
+              "standalone -noc decodes perceptual lossy core cleanly", f"SNR={snr_db:.1f} dB")
+
+        hyb_exact_wav = os.path.join(tmp, "hyb16_exact.wav")
+        rh_ex = run([TAKC, "-d", "-overwrite", "-q", hyb_p, hyb_exact_wav])
+        check(rh_ex.returncode == 0 and sha256_file(hyb_exact_wav) == sha256_file(p_16),
+              "hybrid .takx + .takxc restores 100% SHA-256 exact whole-file Int16 WAV")
+
+        hyb_seek_wav = os.path.join(tmp, "hyb16_seek.wav")
+        rh_sk = run([TAKC, "-d", "--seek=15000:60000", "-overwrite", "-q", hyb_p, hyb_seek_wav])
+        check(rh_sk.returncode == 0 and read_wav_pcm(hyb_seek_wav) == pcm16[15000 * 4:60000 * 4],
+              "hybrid .takx + .takxc O(1) --seek=15000:60000 bit-exact PCM")
+
+        for htag, hsrc in [("Float32_IEEE", p_f32_edge), ("Float64_IEEE", p_f64_edge)]:
+            hp = os.path.join(tmp, f"hyb_{htag}.takx")
+            hd = os.path.join(tmp, f"hyb_{htag}_dec.wav")
+            re_h = run([TAKC, "-e", "-x", "-p2", "-lossy2", "-c", "-overwrite", "-q", hsrc, hp])
+            rd_h = run([TAKC, "-d", "-overwrite", "-q", hp, hd])
+            check(re_h.returncode == 0 and rd_h.returncode == 0 and sha256_file(hd) == sha256_file(hsrc),
+                  f"hybrid -lossy2 -c restores 100% SHA-256 exact {htag} WAV (incl. NaN/Inf/-0.0)")
+
+        bad_c = bytearray(open(hyb_c, "rb").read())
+        bad_c[len(bad_c) // 2] ^= 0xAA
+        open(hyb_c, "wb").write(bad_c)
+        rh_bad = run([TAKC, "-d", "-overwrite", "-q", hyb_p, os.path.join(tmp, "hyb_bad.wav")])
+        check(rh_bad.returncode != 0, "rejects corrupted .takxc correction sidecar")
+
+        print("\n=== 7. Hostile Corruption & Truncation Rejection ===")
+        good = bytearray(open(out_v, "rb").read())
+        corrupt_cases = [
+            ("truncated_header", good[:16]),
+            ("bad_magic", b"NOPE" + good[4:]),
+            ("flipped_header_byte", good[:10] + bytes([good[10] ^ 1]) + good[11:]),
+            ("flipped_frame_byte", good[:len(good) // 2] + bytes([good[len(good) // 2] ^ 0x55]) + good[len(good) // 2 + 1:]),
+            ("truncated_mid_file", good[:len(good) // 2]),
+            ("flipped_footer_crc", good[:-6] + bytes([good[-6] ^ 0xFF]) + good[-5:]),
+        ]
+        for cname, cbytes in corrupt_cases:
+            cp = os.path.join(tmp, f"bad_{cname}.takx")
+            open(cp, "wb").write(cbytes)
+            rc = run([TAKC, "-t", "-q", cp])
+            check(rc.returncode != 0, f"rejects corrupted stream ({cname})")
+
+    print(f"\nTAK-X VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
+    sys.exit(0 if failed == 0 else 1)
+
+
+if __name__ == "__main__":
+    main()

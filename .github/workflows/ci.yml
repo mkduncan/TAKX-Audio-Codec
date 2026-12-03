@@ -1,0 +1,140 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64 (GCC)
+            os: ubuntu-24.04
+            cc: gcc
+            cxx: g++
+            takc_bin: build/bin/takc
+            run_tests: true
+            asset: takx-linux-x64-gcc
+
+          - name: Linux x64 (Clang)
+            os: ubuntu-24.04
+            cc: clang
+            cxx: clang++
+            takc_bin: build/bin/takc
+            run_tests: true
+            asset: takx-linux-x64-clang
+
+          - name: Linux ARM64 (GCC)
+            os: ubuntu-24.04-arm
+            cc: gcc
+            cxx: g++
+            takc_bin: build/bin/takc
+            run_tests: true
+            asset: takx-linux-arm64
+
+          - name: Linux x86 32-bit (GCC)
+            os: ubuntu-24.04
+            cc: gcc
+            cxx: g++
+            cmake_args: -DCMAKE_CXX_FLAGS=-m32 -DCMAKE_C_FLAGS=-m32
+            install_extra: g++-multilib
+            takc_bin: build/bin/takc
+            run_tests: false
+            asset: takx-linux-x86
+
+          - name: macOS ARM64
+            os: macos-15
+            takc_bin: build/bin/takc
+            run_tests: true
+            asset: takx-macos-arm64
+
+          - name: Windows x64 (MSVC)
+            os: windows-2022
+            cmake_args: -A x64
+            takc_bin: build/bin/Release/takc.exe
+            run_tests: true
+            asset: takx-windows-x64
+
+          - name: Windows x86 (MSVC)
+            os: windows-2022
+            cmake_args: -A Win32
+            takc_bin: build/bin/Release/takc.exe
+            run_tests: false
+            asset: takx-windows-x86
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build ffmpeg ${{ matrix.install_extra }}
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
+
+      - name: Configure CMake
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run CTest (TAK-X v2, Multi-Format CLI, & Decorrelation Suites)
+        if: matrix.run_tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Run TAK 2.3.3 Round-Trip & Loud-Stereo Suites
+        if: matrix.run_tests
+        run: |
+          python3 tests/generate_test_wavs.py
+          python3 tests/test_loud_stereo.py
+          python3 tests/test_roundtrip.py
+        env:
+          TAKC_BIN: ${{ matrix.takc_bin }}
+
+      - name: Upload Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            build/bin/takc
+            build/bin/takc.exe
+            build/bin/Release/takc.exe
+
+  sanitizers:
+    name: Linux ASan + UBSan Fuzzing (Clang)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang
+
+      - name: Build with ASan + UBSan
+        run: |
+          cmake -B build_san -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON -DTAKX_BUILD_TESTS=OFF
+          cmake --build build_san --parallel
+        env:
+          CC: clang
+          CXX: clang++
+
+      - name: Run Sanitizer & Hostile Fuzzing Suite
+        run: python3 tests/test_sanitizers.py build_san/bin/takc

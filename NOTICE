@@ -1,0 +1,44 @@
+TAKX Audio Codec — Licensing & Third-Party Notices
+==================================================
+
+This repository contains both original MIT-licensed components created for the
+TAKX Audio Codec project and LGPL-2.1-or-later compatibility components used to
+provide full TAK 2.3.3 bitstream interoperability.
+
+1. MIT-Licensed Components (see LICENSE)
+----------------------------------------
+Copyright (c) 2026 mkduncan
+
+The following components are original work licensed under the MIT License:
+- TAK-X v2 next-generation audio codec (`include/takx/`, `src/takx/`)
+- Multi-format native C++20 & FFmpeg bridge transcoder (`include/tak_io/`, `src/io/`)
+- TAK-X v2, multi-format, and sanitizer verification suites (`tests/test_takx.py`,
+  `tests/test_multiformat.py`, `tests/test_sanitizers.py`)
+- Project documentation (`README.md`, `docs/TAKX_FORMAT.md`), root `CMakeLists.txt`,
+  and GitHub Actions CI workflows (`.github/workflows/`)
+
+2. LGPL-2.1-or-Later Components (see LICENSE-LGPL-2.1)
+------------------------------------------------------
+To maintain 100% bitstream compatibility with original TAK 2.3.3 (`.tak`), the
+compatibility core and CLI entry point incorporate and extend code derived from:
+
+- Snesnopic/takdecomp (https://github.com/Snesnopic/takdecomp)
+  Copyright (c) 2026 Snesnopic
+  Licensed under the GNU Lesser General Public License, version 2.1 or later.
+- FFmpeg TAK decoder (`libavcodec/takdec.c`, `tak.c`, `tak.h`, `takdsp.c`)
+  Copyright (c) 2012, 2015 Paul B Mahol
+  Licensed under the GNU Lesser General Public License, version 2.1 or later.
+
+Files retaining `SPDX-License-Identifier: LGPL-2.1-or-later` (`src/tak_compat/`,
+`include/tak_decoder/`, `include/tak_encoder/`, `src/cli/takc.cpp`) remain
+governed by the GNU LGPL-2.1-or-later (full text in `LICENSE-LGPL-2.1`). When
+building or distributing the combined `takc` executable linked with `takdec_core`
+and `takenc_core`, the terms of LGPL-2.1-or-later apply to the combined binary.
+The standalone `takx_core` and `tak_io` sources carry MIT licensing.
+
+3. Trademarks & Non-Affiliation
+-------------------------------
+TAK (Tom's lossless Audio Kompressor) and the proprietary `Takc.exe` reference
+executable are created by Thomas Becker. This project is an independent open-source
+implementation, is not affiliated with Thomas Becker, and distributes none of his
+proprietary binaries or SDK files.
