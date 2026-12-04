@@ -1,6 +1,6 @@
-# TAK-X v2 Bitstream & Architecture Specification
+# TAK-X v2 / v2.1 Bitstream & Architecture Specification
 
-**TAK-X v2** (`.takx`, magic `"TKX2"`, optional hybrid lossless correction sidecar `.takxc`, magic `"TKXC"`) is an unconstrained next-generation lossless and psychoacoustic hybrid audio codec designed for maximum compression efficiency alongside high-throughput parallel decoding.
+**TAK-X** (`.takx`, magic `"TKX2"`, optional hybrid lossless correction sidecar `.takxc`, magic `"TKXC"`) is an unconstrained next-generation lossless and psychoacoustic hybrid audio codec designed for state-of-the-art compression efficiency alongside FLAC-class parallel decoding throughput. The **v2.1** extensions use reserved header bits inside the `TKX2` container, maintaining 100% backwards-compatible decoding of existing `TKX2` streams.
 
 ## 1. Stream Capabilities
 
@@ -66,17 +66,19 @@ Each `AudioFrame` is self-contained (enabling deterministic multi-threaded `Work
 1. **Bit-Exact Float32 & Float64 Representation**:
    - Floating-point frames determine an optimal binary exponent scale to extract a smooth integer core channel while isolating non-integer mantissa tails, subnormals, `-0.0`, `±Inf`, and NaN bit payloads into compact rANS-coded exact residual streams.
 2. **Pre-Decorrelation Frame Differencing (`0..2`) & Multichannel Decorrelation**:
-   - **Stereo (`2 ch`)**: RD-selected across 8 modes — Independent, Mid-Side, Left-Side, Right-Side, Q13 Cross-Channel FIR (`L -> R` and `R -> L`), 3-step integer Givens/FIR lifting, and piecewise time-varying sub-block M-S + FIR.
+   - **Stereo (`2 ch`)**: RD-selected across 8 modes — Independent, Mid-Side, Left-Side, Right-Side, pre-whitened IRLS-L1 Q13 Cross-Channel FIR (`L -> R` and `R -> L`, up to **31 taps** in `{0, 1, 3, 5, 9, 15, 23, 31}`), 3-step integer Givens/FIR lifting, and piecewise time-varying sub-block M-S + FIR, accelerated by bit-exact AVX2 `i16`/`i32` FIR kernels.
    - **Multichannel (`3..32 ch`)**: Maximum-correlation spanning forest with quantized integer cross-channel prediction weights.
-3. **Multi-Scale DP Variable-Boundary Subframes**:
-   - Subframes use dynamic-programming split optimization with zero-warmup causal lookback across subframe boundaries.
+3. **Multi-Scale DP Variable-Boundary Subframes (up to 16 Subframes)**:
+   - Subframes (`1..16` per channel) use dynamic-programming split optimization with zero-warmup causal lookback across subframe boundaries.
 4. **Cascaded Residual Predictor Stack**:
-   - **Stage 1 — Companded PARCOR Dense LPC**: Up to 252 taps encoded via 4-tier non-uniform companded PARCOR codes with 3-bit 4-tap group headers, RD group-width squeezing, coordinate-descent polish, 1-LSB-interpolated `dshift` de-dithering, and AVX2 16-bit/32-bit IIR reconstruction.
+   - **Stage 1 — Q12/Q15 Companded PARCOR & Direct Q15 Dense LPC (`sf_flags` bits 5 & 6)**: Up to 252 taps fitted via Levinson, Burg, Closed-Loop Quantized Burg, and exact causal Covariance Cholesky IRLS-L1. Encoded either via 4-tier non-uniform companded PARCOR (`qbits=12` or `15`) or direct Q15 taps (`sf_flags` bit 6), with RD group-width squeezing, coordinate-descent polish, 1-LSB-interpolated `dshift` de-dithering, optional hard-clipping `RangeClamp` (`nlms_hdr` bit 3), and bit-exact AVX2 Block-8 Triangular Lookahead `i16` overflow-split IIR reconstruction.
    - **Stage 2 — Fractional-Delay Long-Range Pitch Predictor (LTP)**: 3-tap fractional-delay comb filter targeting harmonic/vocal periodicity.
    - **Stage 3 — Greedy OMP Sparse LPC**: Orthogonal Matching Pursuit selecting long-lag taps beyond the dense LPC horizon.
-   - **Stage 4 — Backward-Adaptive Integer NLMS**: Monotonic exact-byte-gated 64-tap AVX2 `VPMULHRSW` integer Normalized Least Mean Squares filter requiring zero side-information weights.
-5. **Entropy Coding (`ParametricGgdRans`)**:
-   - 4-way interleaved 32-bit rANS coder backed by compile-time 2D Quarter-Octave Generalized Gaussian Distribution (GGD) probability tables, power-of-two (`32..256`) Viterbi-DP partition segmentation, and causal/cross-channel scale modulation.
+   - **Stage 4 — Cascaded Block-Tiled Division-Free Q15 Huber-NLMS (`nlms_hdr` bit 7 -> 0..4 stages)**:
+     - Supports `16, 32, 64, 128, 256, 512` temporal taps plus `32, 64` non-causal cross-channel taps, block sizes `B = 1` (single-YMM-register zero-lag 16-tap), `B = 4`, and `B = 8`, bidirectional scaling `shift_s in [-8..+24]`, adaptive Huber outlier clipping, optional leakage (`w -= w >> 10`), O(1) sliding energy, and chunked 64-tap `int64_t` widening so in-place AVX2 and scalar C++ produce 100% bit-identical output on every platform. Legacy `nlms_hdr` bit 7 = `0` retains 100% compatibility with v2 64-tap NLMS streams.
+5. **Entropy Coding (`Mode 5 FastRans16` & `Mode 4 ParametricGgdRans`)**:
+   - **Mode 5 (`FastRans16`)**: 4-way interleaved 32-bit rANS with single-instruction 16-bit renormalization, branchless Mag+Sign decoding, 8 KiB L1-resident slot tables spanning 8 GGD shapes ($\beta \in [0.65, 2.35]$) $\times$ 24 1/8-octave scales (`M = 2048`), Viterbi-DP partition lengths `{16, 32, 64, 128}`, and segment-hoisted causal/cross-channel volatility modulation.
+   - **Mode 4 (`ParametricGgdRans`)** and empirical 1-context rANS / Golomb-Rice remain fully supported for backwards compatibility and sparse/exception streams.
 
 ## 4. Hybrid Lossless Correction Sidecar (`TKXC`)
 

@@ -109,13 +109,36 @@ def main() -> int:
         write_wav(w16, pcm16, 44100, 2, 16)
         write_wav(wf64, bytes(raw_f64), 44100, 2, 64, is_float=True)
 
-        print("=== 1. ASan+UBSan TAK-X v2 & Hybrid Edge Cases ===")
+        print("=== 1. ASan+UBSan TAK-X v2.1, TAK 2.3.3 Compat & Hybrid Edge Cases ===")
         tkx_p = os.path.join(tmp, "s16.takx")
+        tkx_p3 = os.path.join(tmp, "s16_p3.takx")
         tkx_hyb = os.path.join(tmp, "hyb.takx")
         tkx_f64 = os.path.join(tmp, "f64.takx")
+        tak_compat = os.path.join(tmp, "compat_p2.tak")
+        # Also build a hard-clipped stereo track to exercise v2.1 RangeClamp + Huber-NLMS + Direct Q15 under ASan+UBSan
+        a_clip = array.array("h", [0]) * (10000 * 2)
+        for i in range(10000):
+            ti = 2.0 * math.pi * i / 44100.0
+            ls = 1.4 * (0.7 * math.sin(330.0 * ti) + 0.4 * math.sin(770.0 * ti))
+            rs = 0.85 * ls + 0.3 * math.cos(550.0 * ti)
+            a_clip[i * 2] = max(-32768, min(32767, int(round(ls * 32767.0))))
+            a_clip[i * 2 + 1] = max(-32768, min(32767, int(round(rs * 32767.0))))
+        if sys.byteorder != "little":
+            a_clip.byteswap()
+        w_clip = os.path.join(tmp, "clip16.wav")
+        write_wav(w_clip, a_clip.tobytes(), 44100, 2, 16)
+        tkx_clip = os.path.join(tmp, "clip16.takx")
+
         for lbl, args in [
-            ("TAK-X Int16 -p2 encode", ["-e", "-x", "-p2", "-tt", "ARTIST=San", "-overwrite", "-q", w16, tkx_p]),
-            ("TAK-X Int16 -t -md5 verify", ["-t", "-md5", "-q", tkx_p]),
+            ("TAK-X v2.1 Int16 -p2 encode", ["-e", "-x", "-p2", "-tt", "ARTIST=San", "-overwrite", "-q", w16, tkx_p]),
+            ("TAK-X v2.1 Int16 -t -md5 verify (auto)", ["-t", "-md5", "-q", tkx_p]),
+            ("TAK-X v2.1 Int16 -t -tn1 verify (1-thr)", ["-t", "-md5", "-tn1", "-q", tkx_p]),
+            ("TAK-X v2.1 Int16 -p3 encode (Huber+Q15)", ["-e", "-x", "-p3", "-overwrite", "-q", w16, tkx_p3]),
+            ("TAK-X v2.1 Int16 -p3 -t verify", ["-t", "-md5", "-q", tkx_p3]),
+            ("TAK-X v2.1 Clipped RangeClamp -p2 encode", ["-e", "-x", "-p2", "-overwrite", "-q", w_clip, tkx_clip]),
+            ("TAK-X v2.1 Clipped RangeClamp decode", ["-d", "-md5", "-overwrite", "-q", tkx_clip, os.path.join(tmp, "clip_d.wav")]),
+            ("TAK 2.3.3 Compat -p2 encode (prewhiten+CovIRLS)", ["-e", "-tak", "-p2", "-md5", "-overwrite", "-q", w16, tak_compat]),
+            ("TAK 2.3.3 Compat -p2 parallel decode", ["-d", "-md5", "-overwrite", "-q", tak_compat, os.path.join(tmp, "compat_d.wav")]),
             ("TAK-X O(1) --seek", ["-d", "--seek=1000:5000", "-overwrite", "-q", tkx_p, os.path.join(tmp, "sk.wav")]),
             ("TAK-X Float64 IEEE torture encode", ["-e", "-x", "-p2", "-overwrite", "-q", wf64, tkx_f64]),
             ("TAK-X Float64 verify", ["-t", "-md5", "-q", tkx_f64]),
@@ -151,18 +174,21 @@ def main() -> int:
         trials = 0
 
         base_tkx = bytearray(seed_files["takx"])
-        for m in range(40):
-            mut = bytearray(base_tkx)
-            for _ in range(py_rng.randint(1, 6)):
-                idx = py_rng.randrange(34, max(35, len(mut) - 49))
-                mut[idx] ^= (1 << py_rng.randrange(8))
-            p_bad = os.path.join(tmp, f"fuzz_tkx_{m}.takx")
-            open(p_bad, "wb").write(fix_takx_crc(mut))
-            _, sh, err = run_san(["-t", "-q", p_bad])
-            trials += 1
-            if sh:
-                san_hits += 1
-                print("  [SAN HIT] takx mut", m, err[:240])
+        base_tkx_p3 = bytearray(open(tkx_p3, "rb").read())
+        base_tkx_clip = bytearray(open(tkx_clip, "rb").read())
+        for seed_name, seed_blob, n_mut in [("v21_p2", base_tkx, 40), ("v21_p3", base_tkx_p3, 25), ("v21_clip", base_tkx_clip, 25)]:
+            for m in range(n_mut):
+                mut = bytearray(seed_blob)
+                for _ in range(py_rng.randint(1, 6)):
+                    idx = py_rng.randrange(34, max(35, len(mut) - 49))
+                    mut[idx] ^= (1 << py_rng.randrange(8))
+                p_bad = os.path.join(tmp, f"fuzz_{seed_name}_{m}.takx")
+                open(p_bad, "wb").write(fix_takx_crc(mut))
+                _, sh, err = run_san(["-t", "-q", p_bad])
+                trials += 1
+                if sh:
+                    san_hits += 1
+                    print("  [SAN HIT]", seed_name, "mut", m, err[:240])
 
         for key, blob in seed_files.items():
             if key == "takx":

@@ -3,7 +3,9 @@
 #include "tak_encoder/decorrelate.hpp"
 #include "tak_encoder/encoder.hpp"
 #include "tak_encoder/filter.hpp"
+#include "tak_decoder/simd_dot.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -83,6 +85,87 @@ namespace takenc {
             }
             int const fac = static_cast<int>(std::llround(a * 256.0));
             return std::clamp(fac, -512, 511);
+        }
+
+        // Fit a lightweight order-8 Levinson AR analysis filter A(z) = 1 + sum a[k] z^{-(k+1)}
+        // on `src` so cross-channel decorrelators optimize post-LPC (whitened) residual entropy.
+        int fit_prewhitening_lpc8(const double *src, int n, double a_out[8]) {
+            if (n < 64) return 0;
+            constexpr int P = 8;
+            double r[P + 1]{};
+            takdecomp::simd::autocorr_range_d_simd(src, n, r, 0, P);
+            if (r[0] <= 1e-6 || !std::isfinite(r[0])) return 0;
+            r[0] *= 1.0001; // mild ridge for clean stability
+            double a[P]{};
+            double a_prev[P]{};
+            double E = r[0];
+            int ord = 0;
+            for (int i = 0; i < P; ++i) {
+                double sum = r[i + 1];
+                for (int j = 0; j < i; ++j) sum += a_prev[j] * r[i - j];
+                double k = -sum / E;
+                if (!std::isfinite(k) || std::abs(k) >= 0.995) break;
+                for (int j = 0; j < i; ++j) a[j] = a_prev[j] + k * a_prev[i - 1 - j];
+                a[i] = k;
+                E *= (1.0 - k * k);
+                if (E <= 1e-12) break;
+                for (int j = 0; j <= i; ++j) a_prev[j] = a[j];
+                ord = i + 1;
+            }
+            for (int j = 0; j < ord; ++j) a_out[j] = a_prev[j];
+            return ord;
+        }
+
+        // Prewhitened L2/IRLS optimal factor for TAK modes 4 & 5: aligns the inter-channel
+        // scale with the high-frequency spectrum left after channel LPC instead of bass energy.
+        int compute_prewhitened_factor(const int32_t *pred_source, const int32_t *target, int len, int shift) {
+            int const n = len - 1;
+            if (n < 64) return 0;
+            double const inv_scale = 1.0 / static_cast<double>(1u << shift);
+            std::vector<double> p_buf(static_cast<size_t>(n));
+            std::vector<double> t_buf(static_cast<size_t>(n));
+            for (int i = 0; i < n; ++i) {
+                p_buf[static_cast<size_t>(i)] = static_cast<double>(static_cast<int16_t>(pred_source[i + 1] >> shift));
+                t_buf[static_cast<size_t>(i)] = static_cast<double>(target[i + 1]) * inv_scale;
+            }
+            double a[8]{};
+            int const ord = fit_prewhitening_lpc8(p_buf.data(), n, a);
+            if (ord <= 0) return 0;
+
+            std::vector<double> pw(static_cast<size_t>(n - ord));
+            std::vector<double> tw(static_cast<size_t>(n - ord));
+            double sum_p2 = 0.0, sum_pt = 0.0;
+            for (int i = ord; i < n; ++i) {
+                double wp = p_buf[static_cast<size_t>(i)];
+                double wt = t_buf[static_cast<size_t>(i)];
+                for (int k = 0; k < ord; ++k) {
+                    wp += a[k] * p_buf[static_cast<size_t>(i - 1 - k)];
+                    wt += a[k] * t_buf[static_cast<size_t>(i - 1 - k)];
+                }
+                pw[static_cast<size_t>(i - ord)] = wp;
+                tw[static_cast<size_t>(i - ord)] = wt;
+                sum_p2 += wp * wp;
+                sum_pt += wp * wt;
+            }
+            if (sum_p2 < 1.0) return 0;
+            double fac = std::clamp(sum_pt / sum_p2, -2.0, 511.0 / 256.0);
+            int const m = n - ord;
+            for (int it = 0; it < 2; ++it) {
+                double sa = 0.0;
+                for (int i = 0; i < m; ++i) sa += std::abs(fac * pw[static_cast<size_t>(i)] - tw[static_cast<size_t>(i)]);
+                double const eps = std::max(1.0, 0.25 * (sa / static_cast<double>(std::max(1, m))));
+                double num = 0.0, den = 0.0;
+                for (int i = 0; i < m; ++i) {
+                    double const wp = pw[static_cast<size_t>(i)];
+                    double const wt = tw[static_cast<size_t>(i)];
+                    double const w = 1.0 / (eps + std::abs(fac * wp - wt));
+                    num += w * wp * wt;
+                    den += w * wp * wp;
+                }
+                if (den < 1e-6) break;
+                fac = std::clamp(num / den, -2.0, 511.0 / 256.0);
+            }
+            return std::clamp(static_cast<int>(std::llround(fac * 256.0)), -512, 511);
         }
 
         bool solve_linear_system(int n, std::vector<double> &A, std::vector<double> &b, std::vector<double> &x) {
@@ -205,9 +288,9 @@ namespace takenc {
                 filters_out.push_back(std::move(q));
             };
 
-            // Solve standard L2 plus Ridge-regularized variants (reduces tap variance
+            // Solve standard L2 plus Ridge-regularized variant (reduces tap variance
             // and 4-tap descriptor code_size while preventing overfitting).
-            for (double rel_ridge: {0.0, 1e-3, 1e-2}) {
+            for (double rel_ridge: {0.0, 1e-3}) {
                 std::vector<double> R = R_base;
                 std::vector<double> C = C_base;
                 double const reg = std::max(1e-6, diag_scale * rel_ridge);
@@ -261,6 +344,121 @@ namespace takenc {
                 std::vector<double> xw(static_cast<size_t>(K), 0.0);
                 if (solve_linear_system(K, Rw, Cw, xw)) {
                     push_quant(xw);
+                }
+            }
+
+            // LPC-prewhitened Cross-FIR (L2 + Ridge + 1-step IRLS-L1):
+            // Fits the 8/16-tap cross-channel FIR on the whitened spectrum A(z)*source -> A(z)*target
+            // so taps target post-LPC residual entropy instead of being dominated by 1/f bass energy!
+            if (count >= 128) {
+                double a_pw[8]{};
+                int const pw_ord = fit_prewhitening_lpc8(s_buf.data(), n, a_pw);
+                if (pw_ord > 0 && count > pw_ord + 32) {
+                    std::vector<double> sw(static_cast<size_t>(n), 0.0);
+                    for (int i = pw_ord; i < n; ++i) {
+                        double v = s_buf[static_cast<size_t>(i)];
+                        for (int k = 0; k < pw_ord; ++k) v += a_pw[k] * s_buf[static_cast<size_t>(i - 1 - k)];
+                        sw[static_cast<size_t>(i)] = v;
+                    }
+                    int const p_cnt = count - pw_ord;
+                    std::vector<double> tw(static_cast<size_t>(p_cnt), 0.0);
+                    for (int i = 0; i < p_cnt; ++i) {
+                        int const ti = i + pw_ord;
+                        double v = t_buf[static_cast<size_t>(ti)];
+                        for (int k = 0; k < pw_ord; ++k) v += a_pw[k] * t_buf[static_cast<size_t>(ti - 1 - k)];
+                        tw[static_cast<size_t>(i)] = v;
+                    }
+                    const double *sw_base = sw.data() + pw_ord;
+                    std::vector<double> Rp(static_cast<size_t>(K * K), 0.0);
+                    std::vector<double> Cp(static_cast<size_t>(K), 0.0);
+                    for (int m = 0; m < K; ++m) {
+                        const double *sm = sw_base + m;
+                        double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+                        int i = 0;
+                        for (; i + 3 < p_cnt; i += 4) {
+                            s0 += tw[static_cast<size_t>(i)] * sm[i];
+                            s1 += tw[static_cast<size_t>(i + 1)] * sm[i + 1];
+                            s2 += tw[static_cast<size_t>(i + 2)] * sm[i + 2];
+                            s3 += tw[static_cast<size_t>(i + 3)] * sm[i + 3];
+                        }
+                        double sc = (s0 + s1) + (s2 + s3);
+                        for (; i < p_cnt; ++i) sc += tw[static_cast<size_t>(i)] * sm[i];
+                        Cp[static_cast<size_t>(m)] = sc;
+                    }
+                    for (int d = 0; d < K; ++d) {
+                        const double *sd = sw_base + d;
+                        double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+                        int i = 0;
+                        for (; i + 3 < p_cnt; i += 4) {
+                            s0 += sw_base[i] * sd[i];
+                            s1 += sw_base[i + 1] * sd[i + 1];
+                            s2 += sw_base[i + 2] * sd[i + 2];
+                            s3 += sw_base[i + 3] * sd[i + 3];
+                        }
+                        double val = (s0 + s1) + (s2 + s3);
+                        for (; i < p_cnt; ++i) val += sw_base[i] * sd[i];
+                        Rp[static_cast<size_t>(d)] = val;
+                        Rp[static_cast<size_t>(d * K)] = val;
+                        for (int m = 0; m + 1 + d < K; ++m) {
+                            val += sw_base[m + p_cnt] * sw_base[m + d + p_cnt] - sw_base[m] * sw_base[m + d];
+                            int const r1 = m + 1, c1 = m + 1 + d;
+                            Rp[static_cast<size_t>(r1 * K + c1)] = val;
+                            Rp[static_cast<size_t>(c1 * K + r1)] = val;
+                        }
+                    }
+
+                    double const pd = std::max(1.0, Rp[0]);
+                    std::vector<double> x_pw_l2(static_cast<size_t>(K), 0.0);
+                    bool have_pw_l2 = false;
+                    {
+                        std::vector<double> R = Rp, C = Cp;
+                        double const reg = std::max(1e-6, pd * 1e-4);
+                        for (int m = 0; m < K; ++m) R[static_cast<size_t>(m * K + m)] += reg;
+                        std::vector<double> x(static_cast<size_t>(K), 0.0);
+                        if (solve_linear_system(K, R, C, x)) {
+                            x_pw_l2 = x;
+                            have_pw_l2 = true;
+                            push_quant(x);
+                        }
+                    }
+
+                    // 1-step IRLS-L1 on the prewhitened pair
+                    if (have_pw_l2) {
+                        std::vector<double> err(static_cast<size_t>(p_cnt));
+                        double sa = 0.0;
+                        int const stride = (p_cnt > 2048) ? 2 : 1;
+                        int cnt_e = 0;
+                        for (int i = 0; i < p_cnt; i += stride) {
+                            double pred = 0.0;
+                            const double *si = sw_base + i;
+                            for (int m = 0; m < K; ++m) pred += x_pw_l2[static_cast<size_t>(m)] * si[m];
+                            double const e = std::abs(pred - tw[static_cast<size_t>(i)]);
+                            err[static_cast<size_t>(i)] = e;
+                            sa += e;
+                            cnt_e++;
+                        }
+                        double const eps = std::max(1.0, 0.25 * (sa / static_cast<double>(std::max(1, cnt_e))));
+                        std::vector<double> Rw(static_cast<size_t>(K * K), 0.0);
+                        std::vector<double> Cw(static_cast<size_t>(K), 0.0);
+                        for (int i = 0; i < p_cnt; i += stride) {
+                            double const w = 1.0 / (eps + err[static_cast<size_t>(i)]);
+                            const double *si = sw_base + i;
+                            double const wt = w * tw[static_cast<size_t>(i)];
+                            for (int m = 0; m < K; ++m) {
+                                double const wsm = w * si[m];
+                                Cw[static_cast<size_t>(m)] += wt * si[m];
+                                for (int j = m; j < K; ++j) Rw[static_cast<size_t>(m * K + j)] += wsm * si[j];
+                            }
+                        }
+                        for (int m = 0; m < K; ++m) {
+                            for (int j = 0; j < m; ++j) Rw[static_cast<size_t>(m * K + j)] = Rw[static_cast<size_t>(j * K + m)];
+                            Rw[static_cast<size_t>(m * K + m)] += std::max(1e-6, Rw[0] * 2e-4);
+                        }
+                        std::vector<double> xw(static_cast<size_t>(K), 0.0);
+                        if (solve_linear_system(K, Rw, Cw, xw)) {
+                            push_quant(xw);
+                        }
+                    }
                 }
             }
 
@@ -499,6 +697,12 @@ namespace takenc {
                     if (fac_l1 != 0 && fac_l1 != fac_l2) {
                         evaluate(4, shift, fac_l1, true, true, dummy_filter);
                     }
+                    if (shift == min_shift1) {
+                        int const fac_pw = compute_prewhitened_factor(data_c1, data_c2, len, shift);
+                        if (fac_pw != 0 && fac_pw != fac_l2 && fac_pw != fac_l1) {
+                            evaluate(4, shift, fac_pw, true, true, dummy_filter);
+                        }
+                    }
                     if (per_mode[4].est_cost < best_c4) {
                         best_c4 = per_mode[4].est_cost;
                         best_sh4 = shift;
@@ -529,6 +733,12 @@ namespace takenc {
                     int const fac_l1 = compute_irls_factor(data_c2, data_c1, len, shift, fac_l2);
                     if (fac_l1 != 0 && fac_l1 != fac_l2) {
                         evaluate(5, shift, fac_l1, true, true, dummy_filter);
+                    }
+                    if (shift == min_shift2) {
+                        int const fac_pw = compute_prewhitened_factor(data_c2, data_c1, len, shift);
+                        if (fac_pw != 0 && fac_pw != fac_l2 && fac_pw != fac_l1) {
+                            evaluate(5, shift, fac_pw, true, true, dummy_filter);
+                        }
                     }
                     if (per_mode[5].est_cost < best_c5) {
                         best_c5 = per_mode[5].est_cost;
@@ -716,6 +926,8 @@ namespace takenc {
                     try_one(sh, fac, true, true, dummy);
                     int const fac_l1 = compute_irls_factor(src_c2, tgt_c1, len, sh, fac);
                     if (fac_l1 != 0 && fac_l1 != fac) try_one(sh, fac_l1, true, true, dummy);
+                    int const fac_pw = compute_prewhitened_factor(src_c2, tgt_c1, len, sh);
+                    if (fac_pw != 0 && fac_pw != fac && fac_pw != fac_l1) try_one(sh, fac_pw, true, true, dummy);
                 }
             }
             if (std::isfinite(best_cost)) {

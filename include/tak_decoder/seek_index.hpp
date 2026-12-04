@@ -111,6 +111,10 @@ namespace takdecomp {
             return (buf_.size() == pos_) && (eof_ || remaining_limit_ == 0);
         }
 
+        [[nodiscard]] bool eof_reached() const noexcept {
+            return eof_ || remaining_limit_ == 0;
+        }
+
         [[nodiscard]] uint64_t total_consumed() const noexcept {
             return total_consumed_;
         }

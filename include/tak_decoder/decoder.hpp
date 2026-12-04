@@ -100,7 +100,7 @@ namespace takdecomp {
         int8_t dmode_ = 0;
         std::array<int8_t, 128> coding_mode_{};
         alignas(32) std::array<int16_t, 256> filter_{};
-        alignas(32) std::array<int16_t, 544> residues_{};
+        alignas(32) std::array<int16_t, 4096> residues_{};
     };
 } // namespace takdecomp
 #endif // TAK_DECODER_DECODER_HPP

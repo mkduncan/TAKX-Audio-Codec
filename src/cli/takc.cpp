@@ -12,9 +12,13 @@
 #include <span>
 #include <array>
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include <cmath>
@@ -27,6 +31,7 @@
 #include "tak_decoder/constants.hpp"
 #include "tak_decoder/bitstream.hpp"
 #include "tak_decoder/seek_index.hpp"
+#include "tak_decoder/simd_dot.hpp"
 #include "tak_decoder/tak_crc.hpp"
 #include "tak_decoder/trace.hpp"
 #include "takx/takx_codec.hpp"
@@ -626,23 +631,10 @@ static void pack_channels_to_pcm(const std::vector<std::vector<int32_t>> &decode
     if (bps == 16 && channels == 2) {
         const int32_t *c0 = decoded_channels[0].data() + start_sample;
         const int32_t *c1 = decoded_channels[1].data() + start_sample;
-        for (int s = 0; s < nb_samples; ++s) {
-            uint32_t const v0 = static_cast<uint32_t>(c0[s]);
-            uint32_t const v1 = static_cast<uint32_t>(c1[s]);
-            dst[0] = static_cast<uint8_t>(v0 & 0xFFu);
-            dst[1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
-            dst[2] = static_cast<uint8_t>(v1 & 0xFFu);
-            dst[3] = static_cast<uint8_t>((v1 >> 8) & 0xFFu);
-            dst += 4;
-        }
+        simd::pack_stereo_i16_fast(c0, c1, nb_samples, dst);
     } else if (bps == 16 && channels == 1) {
         const int32_t *c0 = decoded_channels[0].data() + start_sample;
-        for (int s = 0; s < nb_samples; ++s) {
-            uint32_t const v0 = static_cast<uint32_t>(c0[s]);
-            dst[0] = static_cast<uint8_t>(v0 & 0xFFu);
-            dst[1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
-            dst += 2;
-        }
+        simd::pack_mono_i16_fast(c0, nb_samples, dst);
     } else if (bps == 24 && channels == 2) {
         const int32_t *c0 = decoded_channels[0].data() + start_sample;
         const int32_t *c1 = decoded_channels[1].data() + start_sample;
@@ -725,7 +717,8 @@ static bool parse_seek_range(const std::string &spec, int sample_rate, uint64_t 
 static int do_decode(const std::string &input_file, const std::string &output_file,
                      bool test_only, bool check_md5, bool quiet = false,
                      bool no_correction = false, const std::string &explicit_corr_file = {},
-                     bool require_correction = false, const std::string &seek_spec = {}) {
+                     bool require_correction = false, const std::string &seek_spec = {},
+                     int threads = 0) {
     bool const from_stdin = (input_file == "-");
     bool const to_stdout = (!test_only && output_file == "-");
     bool const has_seek = !seek_spec.empty();
@@ -889,7 +882,15 @@ static int do_decode(const std::string &input_file, const std::string &output_fi
                              : cavail;
     }
 
-    BufferedTakReader main_reader(*in_stream, audio_len);
+    unsigned const hc = std::thread::hardware_concurrency();
+    int const auto_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
+    int const num_threads = (threads > 0) ? std::min(threads, 32) : auto_threads;
+    bool const use_parallel = (num_threads > 1) && !use_corr && !has_seek && !trace::on();
+
+    BufferedTakReader main_reader(
+        *in_stream, audio_len,
+        use_parallel ? (4u * 1024u * 1024u) : BufferedTakReader::kDefaultMinUnread,
+        use_parallel ? (512u * 1024u) : BufferedTakReader::kDefaultReadChunk);
     std::unique_ptr<BufferedTakReader> corr_reader;
     if (use_corr) {
         corr_reader = std::make_unique<BufferedTakReader>(corr_file, corr_audio_len);
@@ -962,7 +963,7 @@ static int do_decode(const std::string &input_file, const std::string &output_fi
             out_os = &std::cout;
         } else {
             temp_path = output_file + ".tmp";
-            out_io_buf.resize(256u * 1024u);
+            out_io_buf.resize(512u * 1024u);
             file_os.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
             file_os.open(temp_path, std::ios::binary);
             if (!file_os) {
@@ -1007,6 +1008,131 @@ static int do_decode(const std::string &input_file, const std::string &output_fi
     std::vector<std::vector<int32_t>> restored_channels;
     bool const need_pcm_bytes = (!test_only) || check_md5 || (use_corr && !has_seek);
 
+    struct ParallelTakPool {
+        struct Slot {
+            bool ok = false;
+            size_t consumed = 0;
+            int nb_samples = 0;
+            StreamInfo info{};
+            std::vector<uint8_t> pcm_buf;
+        };
+        std::vector<std::thread> workers;
+        std::vector<Slot> slots;
+        std::vector<size_t> cand_offsets;
+        std::span<const uint8_t> cur_audio{};
+        StreamInfo base_si{};
+        int orig_sr = 0;
+        int orig_ch = 0;
+        int orig_bps = 0;
+        bool need_pcm = false;
+        size_t n_dispatch = 0;
+
+        std::atomic<size_t> next_idx{0};
+        std::mutex mtx;
+        std::condition_variable cv_start;
+        std::condition_variable cv_done;
+        uint64_t generation = 0;
+        size_t active_workers = 0;
+        bool stop = false;
+        bool started = false;
+
+        void start(int total_threads) {
+            if (started || total_threads <= 1) return;
+            started = true;
+            int const n_helpers = total_threads - 1;
+            workers.reserve(static_cast<size_t>(n_helpers));
+            for (int t = 0; t < n_helpers; ++t) {
+                workers.emplace_back([this]() {
+                    Decoder dec;
+                    uint64_t seen_gen = 0;
+                    for (;;) {
+                        {
+                            std::unique_lock<std::mutex> lk(mtx);
+                            cv_start.wait(lk, [&]() { return stop || generation != seen_gen; });
+                            if (stop) return;
+                            seen_gen = generation;
+                        }
+                        work(dec);
+                        {
+                            std::lock_guard<std::mutex> lk(mtx);
+                            if (--active_workers == 0) {
+                                cv_done.notify_one();
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        void work(Decoder &dec) {
+            for (;;) {
+                size_t const k = next_idx.fetch_add(1u, std::memory_order_relaxed);
+                if (k >= n_dispatch) break;
+                auto &slot = slots[k];
+                slot.ok = false;
+                slot.consumed = 0;
+                slot.nb_samples = 0;
+                try {
+                    StreamInfo si = base_si;
+                    size_t const off = cand_offsets[k];
+                    size_t const c = dec.decode_frame_in_place(cur_audio.subspan(off), si);
+                    if (c == 0 || off + c > cur_audio.size()) continue;
+                    if (si.sample_rate != orig_sr || si.channels != orig_ch || si.bps != orig_bps) continue;
+                    const auto &ch = dec.decoded_channels();
+                    int const ns = ch.empty() ? 0 : static_cast<int>(ch[0].size());
+                    slot.consumed = c;
+                    slot.nb_samples = ns;
+                    slot.info = si;
+                    if (need_pcm && ns > 0) {
+                        pack_channels_to_pcm(ch, ns, si.channels, orig_bps, slot.pcm_buf, 0);
+                    }
+                    slot.ok = true;
+                } catch (...) {
+                    slot.ok = false;
+                }
+            }
+        }
+
+        void run_batch(Decoder &main_dec, std::span<const uint8_t> audio, const StreamInfo &si_base,
+                       size_t count, int total_threads) {
+            start(total_threads);
+            if (slots.size() < count) slots.resize(count);
+            cur_audio = audio;
+            base_si = si_base;
+            n_dispatch = count;
+            next_idx.store(0u, std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                active_workers = workers.size();
+                ++generation;
+            }
+            cv_start.notify_all();
+            work(main_dec);
+            {
+                std::unique_lock<std::mutex> lk(mtx);
+                cv_done.wait(lk, [&]() { return active_workers == 0; });
+            }
+        }
+
+        ~ParallelTakPool() {
+            if (!started) return;
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                stop = true;
+            }
+            cv_start.notify_all();
+            for (auto &w : workers) {
+                if (w.joinable()) w.join();
+            }
+        }
+    };
+
+    ParallelTakPool par_pool;
+    par_pool.orig_sr = orig_sr;
+    par_pool.orig_ch = orig_ch;
+    par_pool.orig_bps = orig_bps;
+    par_pool.need_pcm = need_pcm_bytes;
+
     for (;;) {
         main_reader.ensure();
         std::span<const uint8_t> const audio = main_reader.available();
@@ -1015,6 +1141,101 @@ static int do_decode(const std::string &input_file, const std::string &output_fi
         if (audio.size() < 2 || audio[0] != 0xFF || audio[1] != 0xA0) {
             std::cerr << "Decode error: missing frame sync at offset " << main_reader.total_consumed() << ".\n";
             return 1;
+        }
+
+        if (use_parallel && audio.size() >= 16) {
+            // Scan CRC-24-validated monotonic frame headers inside the read-ahead window
+            // and decode the batch in parallel, verifying exact byte chaining on commit.
+            StreamInfo h0 = stream_info;
+            bool h0_ok = false;
+            try {
+                BitStreamReader gb0(audio.subspan(0, std::min<size_t>(128u, audio.size())));
+                Decoder::decode_frame_header(gb0, h0);
+                h0_ok = (h0.sample_rate == orig_sr && h0.channels == orig_ch && h0.bps == orig_bps);
+            } catch (...) {
+                h0_ok = false;
+            }
+            if (h0_ok && (h0.flags & constants::FRAME_FLAG_IS_LAST) == 0) {
+                size_t const max_batch = static_cast<size_t>(num_threads) * 8u;
+                par_pool.cand_offsets.clear();
+                par_pool.cand_offsets.push_back(0u);
+                uint32_t next_fno = (static_cast<uint32_t>(h0.frame_num) + 1u) & 0x1FFFFFu;
+                bool const at_eof = main_reader.eof_reached();
+
+                size_t pos = 8u;
+                while (pos + 8u <= audio.size() && par_pool.cand_offsets.size() < max_batch) {
+                    const void *hit = std::memchr(audio.data() + pos, 0xFF, audio.size() - pos - 7u);
+                    if (hit == nullptr) break;
+                    pos = static_cast<size_t>(static_cast<const uint8_t *>(hit) - audio.data());
+                    if (audio[pos + 1u] != 0xA0u) {
+                        ++pos;
+                        continue;
+                    }
+                    StreamInfo ht = stream_info;
+                    bool h_ok = false;
+                    try {
+                        BitStreamReader gbt(audio.subspan(pos, std::min<size_t>(128u, audio.size() - pos)));
+                        Decoder::decode_frame_header(gbt, ht);
+                        h_ok = (ht.frame_num == static_cast<int>(next_fno) &&
+                                ht.sample_rate == orig_sr && ht.channels == orig_ch && ht.bps == orig_bps);
+                    } catch (...) {
+                        h_ok = false;
+                    }
+                    if (h_ok) {
+                        par_pool.cand_offsets.push_back(pos);
+                        next_fno = (next_fno + 1u) & 0x1FFFFFu;
+                        if ((ht.flags & constants::FRAME_FLAG_IS_LAST) != 0) {
+                            break;
+                        }
+                        pos += 8u;
+                    } else {
+                        ++pos;
+                    }
+                }
+
+                size_t const n_cand = par_pool.cand_offsets.size();
+                size_t const n_dispatch = at_eof ? n_cand : (n_cand > 1u ? n_cand - 1u : 0u);
+                if (n_dispatch >= 2u) {
+                    par_pool.run_batch(decoder, audio, stream_info, n_dispatch, num_threads);
+                    size_t batch_consumed = 0;
+                    bool all_chained = true;
+                    for (size_t k = 0; k < n_dispatch; ++k) {
+                        const auto &slot = par_pool.slots[k];
+                        bool const is_last = slot.ok && ((slot.info.flags & constants::FRAME_FLAG_IS_LAST) != 0);
+                        bool const chains = slot.ok &&
+                                            (is_last || k + 1u >= n_cand ||
+                                             par_pool.cand_offsets[k] + slot.consumed == par_pool.cand_offsets[k + 1u]);
+                        if (!chains) {
+                            all_chained = false;
+                            break;
+                        }
+                        batch_consumed = par_pool.cand_offsets[k] + slot.consumed;
+                        stream_info = slot.info;
+                        if (need_pcm_bytes && slot.nb_samples > 0) {
+                            if (!test_only) {
+                                out_os->write(reinterpret_cast<const char *>(slot.pcm_buf.data()),
+                                              static_cast<std::streamsize>(slot.pcm_buf.size()));
+                            }
+                            if (check_md5) {
+                                decoded_md5.update(slot.pcm_buf.data(), slot.pcm_buf.size());
+                            }
+                        }
+                        total_samples_written += slot.nb_samples;
+                        ++frames_decoded;
+                        if (is_last) {
+                            saw_last_frame = true;
+                            break;
+                        }
+                    }
+                    if (batch_consumed > 0) {
+                        main_reader.consume(batch_consumed);
+                        if (saw_last_frame) break;
+                        if (all_chained) continue;
+                        // Fall through on the next iteration to decode the unchained frame sequentially.
+                        continue;
+                    }
+                }
+            }
         }
         try {
             size_t const consumed = decoder.decode_frame_in_place(audio, stream_info);
@@ -2666,7 +2887,7 @@ int main(int argc, char **argv) {
                     }
                 }
                 int const drc = do_decode(input_file, mid_wav.path, false, true, true,
-                                          no_correction, dec_corr_file, dec_req_corr, seek_spec);
+                                          no_correction, dec_corr_file, dec_req_corr, seek_spec, cfg.threads);
                 if (drc != 0) return drc;
                 if (!had_wave_meta && !eff_cfg.require_exact_file) {
                     eff_cfg.wave_metadata_mode = 0;
@@ -2774,7 +2995,7 @@ int main(int argc, char **argv) {
                                          cfg.threads, seek_spec);
                 } else {
                     ret = do_decode(input_file, output_file, test_only, check_md5, quiet,
-                                    no_correction, explicit_corr_file, require_correction, seek_spec);
+                                    no_correction, explicit_corr_file, require_correction, seek_spec, cfg.threads);
                 }
             } else {
                 takio::TempWavGuard dec_wav;
@@ -2795,7 +3016,8 @@ int main(int argc, char **argv) {
                                                      no_correction, explicit_corr_file, require_correction,
                                                      cfg.threads, seek_spec)
                                     : do_decode(input_file, dec_wav.path, false, check_md5, quiet,
-                                                no_correction, explicit_corr_file, require_correction, seek_spec);
+                                                no_correction, explicit_corr_file, require_correction, seek_spec,
+                                                cfg.threads);
                 if (drc != 0) return drc;
 
                 takio::encode_wav_to_foreign(dec_wav.path, output_file, out_fmt, topts, out_tags);

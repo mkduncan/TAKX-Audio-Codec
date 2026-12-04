@@ -26,13 +26,19 @@ namespace takenc {
             a = rotl32(a + md5_i(b, c, d) + x + ac, s) + b;
         }
 
-        void decode(uint32_t output[], const uint8_t input[], uint32_t len) {
-            for (uint32_t i = 0, j = 0; j < len; i++, j += 4) {
+        inline void decode(uint32_t output[16], const uint8_t input[64]) {
+#if (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) || defined(_WIN32) || \
+    defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || defined(__aarch64__) || \
+    defined(_M_ARM64)
+            std::memcpy(output, input, 64);
+#else
+            for (uint32_t i = 0, j = 0; j < 64; i++, j += 4) {
                 output[i] = static_cast<uint32_t>(input[j]) |
                             (static_cast<uint32_t>(input[j + 1]) << 8) |
                             (static_cast<uint32_t>(input[j + 2]) << 16) |
                             (static_cast<uint32_t>(input[j + 3]) << 24);
             }
+#endif
         }
 
         void encode(uint8_t output[], const uint32_t input[], uint32_t len) {
@@ -58,7 +64,7 @@ namespace takenc {
 
     void MD5::transform(const uint8_t block[64]) {
         uint32_t a = state[0], b = state[1], c = state[2], d = state[3], x[16];
-        decode(x, block, 64);
+        decode(x, block);
 
         step_ff(a, b, c, d, x[0], 7, 0xd76aa478u);
         step_ff(d, a, b, c, x[1], 12, 0xe8c7b756u);
@@ -132,7 +138,6 @@ namespace takenc {
         state[1] += b;
         state[2] += c;
         state[3] += d;
-        std::memset(x, 0, sizeof(x));
     }
 
     void MD5::update(const uint8_t *input, size_t length) {

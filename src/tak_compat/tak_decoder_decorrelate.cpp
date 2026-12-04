@@ -16,8 +16,8 @@ namespace takdecomp {
     }
 
     void Decoder::decorrelate(const int c1, const int c2, const int offset, const int length, BitStreamReader &gb) {
-        int32_t *p1 = decoded_[static_cast<size_t>(c1)].data() + offset;
-        int32_t *p2 = decoded_[static_cast<size_t>(c2)].data() + offset;
+        int32_t *__restrict p1 = decoded_[static_cast<size_t>(c1)].data() + offset;
+        int32_t *__restrict p2 = decoded_[static_cast<size_t>(c2)].data() + offset;
 
         int dshift = 0;
         int dfactor = 0;
@@ -107,26 +107,34 @@ namespace takdecomp {
                 }
 
                 p1 += order_half;
-                int const x = static_cast<int>(residues_.size()) - filter_order;
-                int tmp = 0;
-                for (; length2 > 0; length2 -= tmp) {
-                    tmp = std::min(length2, x);
+#if TAK_X86_SIMD
+                if ((filter_order == 8 || filter_order == 16) && simd::cpu_supports_avx2()) {
+                    simd::decorrelate_fir_avx2(p1, p2, residues_.data(), static_cast<int>(residues_.size()),
+                                               filter_.data(), filter_order, dshift, length2);
+                } else
+#endif
+                {
+                    int const x = static_cast<int>(residues_.size()) - filter_order;
+                    int tmp = 0;
+                    for (; length2 > 0; length2 -= tmp) {
+                        tmp = std::min(length2, x);
 
-                    for (int i = 0; i < tmp - (tmp == length2 ? 1 : 0); i++) {
-                        residues_[static_cast<size_t>(filter_order + i)] = saturate_int16(*p2++ >> dshift);
-                    }
+                        for (int i = 0; i < tmp - (tmp == length2 ? 1 : 0); i++) {
+                            residues_[static_cast<size_t>(filter_order + i)] = saturate_int16(*p2++ >> dshift);
+                        }
 
-                    for (int i = 0; i < tmp; i++) {
-                        uint32_t v = (1u << 9) + simd::dot_i16_fast(residues_.data() + i, filter_.data(), filter_order);
-                        int32_t const hist = static_cast<int32_t>(v) >> 10;
-                        v = (static_cast<uint32_t>(simd::clip_intp2_13(hist)) << dshift) -
-                            static_cast<uint32_t>(*p1);
-                        *p1++ = static_cast<int32_t>(v);
-                    }
+                        for (int i = 0; i < tmp; i++) {
+                            uint32_t v = (1u << 9) + simd::dot_i16_fast(residues_.data() + i, filter_.data(), filter_order);
+                            int32_t const hist = static_cast<int32_t>(v) >> 10;
+                            v = (static_cast<uint32_t>(simd::clip_intp2_13(hist)) << dshift) -
+                                static_cast<uint32_t>(*p1);
+                            *p1++ = static_cast<int32_t>(v);
+                        }
 
-                    if (length2 > tmp) {
-                        std::memmove(residues_.data(), &residues_[static_cast<size_t>(tmp)],
-                                     static_cast<size_t>(2 * filter_order));
+                        if (length2 > tmp) {
+                            std::memmove(residues_.data(), &residues_[static_cast<size_t>(tmp)],
+                                         static_cast<size_t>(2 * filter_order));
+                        }
                     }
                 }
 

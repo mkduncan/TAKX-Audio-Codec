@@ -557,3 +557,55 @@ next lever is the filter ladder, not the shift.
    expectations both suffer.
 4. **Corpus.** All current numbers come from seven short synthetic fixtures.
    No claim about real music, speech or multichannel material is supported yet.
+
+---
+
+## E009 — FLAC-Class Decoder Performance (TAK 2.3.3 & TAK-X v2.1)
+
+**Hypothesis.** Both the TAK 2.3.3 compatibility decoder and TAK-X v2 decoder trailed FLAC `-8` decoding throughput due to scalar/1-sample-at-a-time IIR LPC loops, single-threaded TAK 2.3.3 frame decoding, 8-bit rANS renormalization in Mode 4, scalar cross-channel FIR decorrelation, and runtime-dispatched Huber-NLMS loops.
+
+**Changes.**
+- **TAK 2.3.3 Decoder (`include/tak_decoder/simd_dot.hpp`, `include/tak_decoder/decoder.hpp`, `src/tak_compat/tak_decoder_decorrelate.cpp`, `src/cli/takc.cpp`)**: Block-8 Triangular Lookahead AVX2 LPC, 4-sample AVX2 decorrelation FIR, 3-instruction AVX2 stereo/mono PCM packing, 512 KiB I/O buffering, and persistent-pool multi-threaded parallel frame decoding.
+- **TAK-X v2.1 Decoder (`include/takx/takx_rans.hpp`, `include/takx/takx_rans_tables.hpp`, `src/takx/takx_predictor.cpp`, `src/takx/takx_codec.cpp`)**:
+  - Added **Mode 5 `FastRans16`** (16-bit single-instruction renorm, Mag+Sign branchless sign decode, 8 KiB L1-resident LUTs over 8 GGD shapes $\times$ 24 1/8-octave scales, segment-hoisted `mod_mode=1/2` modulation).
+  - Block-8 Triangular Lookahead AVX2 LPC with Q15 `i16` overflow-split (`n_ovf <= 16`) so Q15 lag-1 taps $> 32767$ stay on the fast `i16` AVX2 path; compile-time templated in-place AVX2 Cascaded Huber-NLMS (`T in {16..512}`, `B in {1, 4, 8}`, block-shared normalization, register-only `hsum4_madd_i64_regs_avx2`); AVX2 `i16`/`i32` cross-channel decorrelation FIR; vectorized PCM packing and 512 KiB I/O buffers.
+
+**Result (180.0s 16-bit/44.1 kHz stereo WAV decode, same-session median of 3 runs, 8-thread AVX2 host).**
+
+| Codec | 1-Thread Decode | Auto Parallel Decode |
+| --- | ---: | ---: |
+| FLAC `-8` (FFmpeg) | `305.0 ms` (`590.2x` RT) | `125.7 ms` (`1,431.6x` RT) |
+| Our TAK 2.3.3 `-p2` | `382.8 ms` (`470.2x` RT) | **`137.1 ms` (`1,313.1x` RT)** |
+| Our TAK 2.3.3 `-p4m` | `389.6 ms` (`462.0x` RT) | **`150.1 ms` (`1,198.9x` RT)** |
+| Our TAK-X v2.1 `-p0` | `473.9 ms` (`379.8x` RT) | **`144.6 ms` (`1,244.5x` RT)** |
+| Our TAK-X v2.1 `-p1` | `959.5 ms` (`187.6x` RT) | **`257.8 ms` (`698.2x` RT)** |
+| Our TAK-X v2.1 `-p2` | `1,472.1 ms` (`122.3x` RT) | **`336.2 ms` (`535.3x` RT)** |
+| Reference TAK 2.3.3 `-p4m` (`Takc.exe`) | `518.0 ms` (`347.5x` RT) | N/A |
+| WavPack `-hh` (FFmpeg) | `1,668.8 ms` (`107.9x` RT) | `693.7 ms` (`259.5x` RT) |
+
+**Conclusion.** TAK 2.3.3 (`1,199x–1,313x` RT) and TAK-X v2.1 `-p0` (`1,245x` RT) now match FLAC `-8` (`1,432x` RT) decode speeds while TAK-X v2.1 `-p1`/`-p2` (`535x–698x` RT) run `2.1x–2.7x` faster than WavPack `-hh` and `1.5x–2.0x` faster than Reference `Takc.exe`. All AVX2 kernels were verified 100% bit-exact against scalar C++ (`1,272` targeted parity cases).
+
+---
+
+## E010 — TAK-X v2.1 & TAK 2.3.3 Substantial Compression Gains
+
+**Changes.**
+- **TAK-X v2.1 (`src/takx/takx_predictor.cpp`, `src/takx/takx_codec.cpp`, `include/takx/takx_rans.hpp`)**: Exact causal Covariance Cholesky IRLS-L1 estimator with Q15 PARCOR & Direct Q15 LPC (`sf_flags` bits 5–6), hard-clipping `RangeClamp` (`nlms_hdr` bit 3), Cascaded Block-Tiled Division-Free Q15 Huber-NLMS (`0..4` stages, `16..512` temporal + `32/64` cross-channel taps), up to 31-tap pre-whitened stereo FIR, up to 16 DP subframes, Mode 5 `FastRans16` with `{16, 32, 64, 128}` partitions, and extended adaptive frame sizes (`8192..49152`). Backwards-compatible with all `TKX2` v2 streams.
+- **TAK 2.3.3 Compatibility (`src/tak_compat/tak_encoder_decorrelate.cpp`, `src/tak_compat/tak_encoder_filter.cpp`)**: Added order-8 LPC-prewhitened cross-channel FIR & scale factor candidates (modes 4–7) and exact causal Covariance Cholesky IRLS-L1 -> Levinson step-down PARCOR. 100% bitstream-compatible with Reference `Takc.exe` and `FFmpeg`.
+
+**Result (8-track real-music studio corpus, 16-bit/44.1 kHz & 24-bit/48 kHz, `22,842,000` B PCM).**
+
+| Codec | Total Bytes | Ratio | vs Ref TAK `-p4m` | vs FLAC `-8` |
+| --- | ---: | ---: | ---: | ---: |
+| **TAK-X v2.1 `-p4m`** | **`13,571,690`** | **`59.416%`** | **`-1.139 pp`** | **`-3.151 pp`** |
+| **TAK-X v2.1 `-p3`** | `13,612,622` | `59.595%` | `-0.960 pp` | `-2.972 pp` |
+| **TAK-X v2.1 `-p2`** | `13,659,889` | `59.802%` | `-0.753 pp` | `-2.765 pp` |
+| **Our TAK 2.3.3 `-p4m`** | `13,695,803` | `59.959%` | `-0.596 pp` | `-2.608 pp` |
+| **Our TAK 2.3.3 `-p2`** | `13,783,297` | `60.342%` | `-0.213 pp` | `-2.225 pp` |
+| **TAK-X v2.1 `-p1`** | `13,794,896` | `60.393%` | `-0.162 pp` | `-2.174 pp` |
+| Reference TAK 2.3.3 `-p4m` | `13,831,908` | `60.555%` | `0.000 pp` | `-2.012 pp` |
+| Reference TAK 2.3.3 `-p2` | `13,976,432` | `61.187%` | `+0.632 pp` | `-1.380 pp` |
+| WavPack `-hh` | `14,019,608` | `61.376%` | `+0.821 pp` | `-1.191 pp` |
+| FLAC `-8` | `14,291,607` | `62.567%` | `+2.012 pp` | `0.000 pp` |
+
+**Verification.** `sh tests/run_all.sh` (9/9 suites, including Reference `Takc.exe` encoder/decoder cross-check matrices), `ctest` (5/5), and `tests/test_sanitizers.py` under ASan+UBSan (`26/26` pass, `0` sanitizer hits across `189` hostile mutated/truncated streams) all passed with zero compiler warnings.

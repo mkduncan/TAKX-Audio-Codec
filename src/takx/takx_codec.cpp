@@ -668,24 +668,89 @@ namespace takx {
                     }
                 }
             } else if (fmt == SampleFormat::Int16) {
-                for (int i = start; i < start + count; ++i) {
-                    for (int ch = 0; ch < channels; ++ch) {
-                        int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
-                        if (v < -32768LL || v > 32767LL) throw std::runtime_error("TAK-X: decoded 16-bit sample out of range");
-                        write_u16(p, static_cast<uint16_t>(static_cast<int16_t>(v)));
+                if (channels == 2) {
+                    const int64_t *__restrict c0 = planar[0].data() + start;
+                    const int64_t *__restrict c1 = planar[1].data() + start;
+                    uint64_t oob = 0ULL;
+                    int i = 0;
+                    for (; i + 3 < count; i += 4) {
+                        int64_t const a0 = c0[i + 0], b0 = c1[i + 0];
+                        int64_t const a1 = c0[i + 1], b1 = c1[i + 1];
+                        int64_t const a2 = c0[i + 2], b2 = c1[i + 2];
+                        int64_t const a3 = c0[i + 3], b3 = c1[i + 3];
+                        oob |= static_cast<uint64_t>(a0 + 32768LL) | static_cast<uint64_t>(b0 + 32768LL) |
+                               static_cast<uint64_t>(a1 + 32768LL) | static_cast<uint64_t>(b1 + 32768LL) |
+                               static_cast<uint64_t>(a2 + 32768LL) | static_cast<uint64_t>(b2 + 32768LL) |
+                               static_cast<uint64_t>(a3 + 32768LL) | static_cast<uint64_t>(b3 + 32768LL);
+                        write_u32(p + 0, (static_cast<uint32_t>(a0) & 0xFFFFu) | (static_cast<uint32_t>(b0) << 16));
+                        write_u32(p + 4, (static_cast<uint32_t>(a1) & 0xFFFFu) | (static_cast<uint32_t>(b1) << 16));
+                        write_u32(p + 8, (static_cast<uint32_t>(a2) & 0xFFFFu) | (static_cast<uint32_t>(b2) << 16));
+                        write_u32(p + 12, (static_cast<uint32_t>(a3) & 0xFFFFu) | (static_cast<uint32_t>(b3) << 16));
+                        p += 16;
+                    }
+                    for (; i < count; ++i) {
+                        int64_t const a = c0[i], b = c1[i];
+                        oob |= static_cast<uint64_t>(a + 32768LL) | static_cast<uint64_t>(b + 32768LL);
+                        write_u32(p, (static_cast<uint32_t>(a) & 0xFFFFu) | (static_cast<uint32_t>(b) << 16));
+                        p += 4;
+                    }
+                    if ((oob & ~0xFFFFULL) != 0ULL) {
+                        throw std::runtime_error("TAK-X: decoded 16-bit sample out of range");
+                    }
+                } else if (channels == 1) {
+                    const int64_t *__restrict c0 = planar[0].data() + start;
+                    uint64_t oob = 0ULL;
+                    for (int i = 0; i < count; ++i) {
+                        int64_t const a = c0[i];
+                        oob |= static_cast<uint64_t>(a + 32768LL);
+                        write_u16(p, static_cast<uint16_t>(a));
                         p += 2;
+                    }
+                    if ((oob & ~0xFFFFULL) != 0ULL) {
+                        throw std::runtime_error("TAK-X: decoded 16-bit sample out of range");
+                    }
+                } else {
+                    for (int i = start; i < start + count; ++i) {
+                        for (int ch = 0; ch < channels; ++ch) {
+                            int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
+                            if (v < -32768LL || v > 32767LL) throw std::runtime_error("TAK-X: decoded 16-bit sample out of range");
+                            write_u16(p, static_cast<uint16_t>(static_cast<int16_t>(v)));
+                            p += 2;
+                        }
                     }
                 }
             } else if (fmt == SampleFormat::Int24) {
-                for (int i = start; i < start + count; ++i) {
-                    for (int ch = 0; ch < channels; ++ch) {
-                        int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
-                        if (v < -8388608LL || v > 8388607LL) throw std::runtime_error("TAK-X: decoded 24-bit sample out of range");
-                        uint32_t const u = static_cast<uint32_t>(static_cast<int32_t>(v));
-                        p[0] = static_cast<uint8_t>(u & 0xFFu);
-                        p[1] = static_cast<uint8_t>((u >> 8) & 0xFFu);
-                        p[2] = static_cast<uint8_t>((u >> 16) & 0xFFu);
-                        p += 3;
+                if (channels == 2) {
+                    const int64_t *__restrict c0 = planar[0].data() + start;
+                    const int64_t *__restrict c1 = planar[1].data() + start;
+                    uint64_t oob = 0ULL;
+                    for (int i = 0; i < count; ++i) {
+                        int64_t const a = c0[i], b = c1[i];
+                        oob |= static_cast<uint64_t>(a + 8388608LL) | static_cast<uint64_t>(b + 8388608LL);
+                        uint32_t const ua = static_cast<uint32_t>(a);
+                        uint32_t const ub = static_cast<uint32_t>(b);
+                        p[0] = static_cast<uint8_t>(ua & 0xFFu);
+                        p[1] = static_cast<uint8_t>((ua >> 8) & 0xFFu);
+                        p[2] = static_cast<uint8_t>((ua >> 16) & 0xFFu);
+                        p[3] = static_cast<uint8_t>(ub & 0xFFu);
+                        p[4] = static_cast<uint8_t>((ub >> 8) & 0xFFu);
+                        p[5] = static_cast<uint8_t>((ub >> 16) & 0xFFu);
+                        p += 6;
+                    }
+                    if ((oob & ~0xFFFFFFULL) != 0ULL) {
+                        throw std::runtime_error("TAK-X: decoded 24-bit sample out of range");
+                    }
+                } else {
+                    for (int i = start; i < start + count; ++i) {
+                        for (int ch = 0; ch < channels; ++ch) {
+                            int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
+                            if (v < -8388608LL || v > 8388607LL) throw std::runtime_error("TAK-X: decoded 24-bit sample out of range");
+                            uint32_t const u = static_cast<uint32_t>(static_cast<int32_t>(v));
+                            p[0] = static_cast<uint8_t>(u & 0xFFu);
+                            p[1] = static_cast<uint8_t>((u >> 8) & 0xFFu);
+                            p[2] = static_cast<uint8_t>((u >> 16) & 0xFFu);
+                            p += 3;
+                        }
                     }
                 }
             } else if (fmt == SampleFormat::Int32) {
@@ -995,13 +1060,19 @@ namespace takx {
 
     TakxEncodeResult TakxCodec::encode_file(const std::string &wav_path, const std::string &takx_path,
                                             const TakxConfig &cfg) {
-        std::ifstream ifs(wav_path, std::ios::binary);
+        std::vector<char> in_io_buf(512u * 1024u);
+        std::ifstream ifs;
+        ifs.rdbuf()->pubsetbuf(in_io_buf.data(), static_cast<std::streamsize>(in_io_buf.size()));
+        ifs.open(wav_path, std::ios::binary);
         if (!ifs) throw std::runtime_error("TAK-X: cannot open input WAV file: " + wav_path);
         ifs.seekg(0, std::ios::end);
         uint64_t const fsize = static_cast<uint64_t>(ifs.tellg());
         ifs.seekg(0, std::ios::beg);
 
-        std::ofstream ofs(takx_path, std::ios::binary | std::ios::trunc);
+        std::vector<char> out_io_buf(512u * 1024u);
+        std::ofstream ofs;
+        ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+        ofs.open(takx_path, std::ios::binary | std::ios::trunc);
         if (!ofs) throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + takx_path);
 
         std::ofstream corr_ofs;
@@ -1138,10 +1209,13 @@ namespace takx {
         }
 
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int base_frame_samples = (preset == 0) ? 4096
-                                               : ((preset == 1) ? 8192 : ((preset == 2) ? 12288 : 16384));
-        if (wav.sample_rate > 96000u) base_frame_samples = std::min(32768, base_frame_samples * 2);
-        else if (wav.sample_rate > 48000u) base_frame_samples = std::min(24576, (base_frame_samples * 3) / 2);
+        int base_frame_samples = (preset == 0) ? 8192
+                                               : ((preset == 1) ? 12288
+                                                                : ((preset == 2) ? 16384
+                                                                                 : ((preset == 3) ? 24576
+                                                                                                  : (cfg.max_compression ? 49152 : 32768))));
+        if (wav.sample_rate > 96000u) base_frame_samples = std::min(65536, (base_frame_samples * 3) / 2);
+        else if (wav.sample_rate > 48000u) base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
 
         int num_threads = cfg.threads;
         if (num_threads <= 0) {
@@ -1501,7 +1575,10 @@ namespace takx {
 
     TakxDecodeResult TakxCodec::decode_file(const std::string &takx_path, const std::string &wav_out_path,
                                             const TakxDecodeOptions &opts) {
-        std::ifstream ifs(takx_path, std::ios::binary);
+        std::vector<char> in_io_buf(512u * 1024u);
+        std::ifstream ifs;
+        ifs.rdbuf()->pubsetbuf(in_io_buf.data(), static_cast<std::streamsize>(in_io_buf.size()));
+        ifs.open(takx_path, std::ios::binary);
         if (!ifs) throw std::runtime_error("TAK-X: cannot open input file: " + takx_path);
 
         // Peek header flags so lossless .takx files skip filesystem probes for .takxc unless explicitly requested.
@@ -1536,7 +1613,10 @@ namespace takx {
         bool const dest_exists = std::filesystem::exists(wav_out_path, ex_ec);
         std::string const write_path = dest_exists ? (wav_out_path + ".takx_tmp") : wav_out_path;
 
-        std::ofstream ofs(write_path, std::ios::binary | std::ios::trunc);
+        std::vector<char> out_io_buf(512u * 1024u);
+        std::ofstream ofs;
+        ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+        ofs.open(write_path, std::ios::binary | std::ios::trunc);
         if (!ofs) throw std::runtime_error("TAK-X: cannot create output WAV file: " + wav_out_path);
 
         struct DecodeCleanupGuard {
@@ -1864,7 +1944,7 @@ namespace takx {
                 num_threads = 1;
             } else {
                 unsigned int const hc = std::thread::hardware_concurrency();
-                num_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 6u));
+                num_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
             }
         }
         std::unique_ptr<takenc::WorkerPool> pool;
@@ -2093,14 +2173,14 @@ namespace takx {
                     }
                     pack_pcm_float64(f64_bits, ch, 0, static_cast<int>(f_n), dj.final_pcm);
                 } else {
-                    std::vector<std::vector<int64_t>> int_planar;
-                    detail::decode_int_frame(fspan, ch, static_cast<int>(f_n), int_planar);
+                    static thread_local std::vector<std::vector<int64_t>> tl_int_planar;
+                    detail::decode_int_frame(fspan, ch, static_cast<int>(f_n), tl_int_planar);
                     if (use_corr) {
-                        pack_pcm_int(int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.lossy_pcm);
+                        pack_pcm_int(tl_int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.lossy_pcm);
                         apply_correction_int(std::span<const uint8_t>(cpay).subspan(12u),
-                                             ch, static_cast<int>(f_n), int_planar);
+                                             ch, static_cast<int>(f_n), tl_int_planar);
                     }
-                    pack_pcm_int(int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.final_pcm);
+                    pack_pcm_int(tl_int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.final_pcm);
                 }
                 return dj;
             };

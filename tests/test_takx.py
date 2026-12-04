@@ -570,6 +570,59 @@ def main():
             rc = run([TAKC, "-t", "-q", cp])
             check(rc.returncode != 0, f"rejects corrupted stream ({cname})")
 
+        print("\n=== 8. TAK-X v2.1 Features (FastRans16, Cascaded Huber-NLMS, Q15/Direct LPC, RangeClamp) ===")
+        # Hard-clipped dynamic stereo signal to exercise RangeClamp, Q15/Direct LPC,
+        # Mode 5 FastRans16, multi-stage Huber-NLMS (temporal + cross-channel), and wide stereo FIR.
+        n_v21 = 20000
+        a_clip = array.array("h", [0]) * (n_v21 * 2)
+        for i in range(n_v21):
+            t = 2.0 * math.pi * i / 44100.0
+            env = 1.45 if ((i // 2500) % 2 == 0) else 0.35
+            lv = env * (0.75 * math.sin(220.0 * t) + 0.45 * math.sin(554.37 * t + 0.3) + 0.2 * math.sin(1318.5 * t))
+            rv = 0.85 * lv + 0.25 * env * math.cos(330.0 * t)
+            a_clip[i * 2] = max(-32768, min(32767, int(round(lv * 32767.0))))
+            a_clip[i * 2 + 1] = max(-32768, min(32767, int(round(rv * 32767.0))))
+        if sys.byteorder != "little":
+            a_clip.byteswap()
+        p_clip = os.path.join(tmp, "v21_clipped.wav")
+        write_wav(p_clip, a_clip.tobytes(), 44100, 2, 16)
+        clip_sha = sha256_file(p_clip)
+
+        v21_sizes = {}
+        for vp in ("-p0", "-p1", "-p2", "-p3"):
+            out_tx = os.path.join(tmp, f"v21_{vp[1:]}.takx")
+            out_dw = os.path.join(tmp, f"v21_{vp[1:]}.wav")
+            re_v = run([TAKC, "-e", "-x", vp, "-overwrite", "-q", p_clip, out_tx])
+            rt_v = run([TAKC, "-t", "-md5", "-tn1", "-q", out_tx])
+            rd_v = run([TAKC, "-d", "-md5", "-overwrite", "-q", out_tx, out_dw])
+            check(re_v.returncode == 0 and rt_v.returncode == 0 and rd_v.returncode == 0 and
+                  sha256_file(out_dw) == clip_sha,
+                  f"TAK-X v2.1 {vp} clipped stereo roundtrip (1-thr -t + auto -d SHA-256 exact)",
+                  f"{os.path.getsize(out_tx)} B")
+            v21_sizes[vp] = os.path.getsize(out_tx)
+        check(v21_sizes["-p2"] < v21_sizes["-p0"],
+              "TAK-X v2.1 -p2 compresses tighter than -p0",
+              f"p0={v21_sizes['-p0']} B -> p2={v21_sizes['-p2']} B")
+
+        # Verify odd-length 24-bit stereo with -p3 (exercises 32-bit AVX2 Decorr FIR + wide Q15 LPC + Huber cascade)
+        n_odd = 4111
+        pcm24_odd = bytearray(n_odd * 6)
+        for i in range(n_odd):
+            t = 2.0 * math.pi * i / 48000.0
+            l24 = max(-8388608, min(8388607, int(round((0.7 * math.sin(440.0 * t) + 0.25 * math.sin(1100.0 * t)) * 8388607.0))))
+            r24 = max(-8388608, min(8388607, int(round((0.6 * math.sin(440.0 * t + 0.05) - 0.2 * math.cos(880.0 * t)) * 8388607.0))))
+            pcm24_odd[i * 6 + 0:i * 6 + 3] = (l24 & 0xFFFFFF).to_bytes(3, "little")
+            pcm24_odd[i * 6 + 3:i * 6 + 6] = (r24 & 0xFFFFFF).to_bytes(3, "little")
+        p_24odd = os.path.join(tmp, "v21_24odd.wav")
+        write_wav(p_24odd, bytes(pcm24_odd), 48000, 2, 24)
+        out_24tx = os.path.join(tmp, "v21_24odd.takx")
+        out_24dw = os.path.join(tmp, "v21_24odd_dec.wav")
+        r24e = run([TAKC, "-e", "-x", "-p3", "-overwrite", "-q", p_24odd, out_24tx])
+        r24d = run([TAKC, "-d", "-md5", "-overwrite", "-q", out_24tx, out_24dw])
+        check(r24e.returncode == 0 and r24d.returncode == 0 and sha256_file(out_24dw) == sha256_file(p_24odd),
+              "TAK-X v2.1 -p3 odd-length 24-bit/48kHz stereo SHA-256 exact",
+              f"{os.path.getsize(out_24tx)} B")
+
     print(f"\nTAK-X VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
     sys.exit(0 if failed == 0 else 1)
 

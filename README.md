@@ -6,46 +6,50 @@
 
 **TAKX Audio Codec** is a high-compression, high-speed open-source C++20 audio codec suite combining:
 
-1. **TAK-X v2 (`.takx` / `.takxc`)** — an unconstrained next-generation lossless and psychoacoustic hybrid audio codec supporting bit-exact `8`/`16`/`24`/`32`-bit integer PCM and bit-exact `32`/`64`-bit IEEE-754 floating-point audio (`1..32` channels, `1..768` kHz), outperforming TAK 2.3.3, WavPack, FLAC, and ALAC in compression ratio while decoding at **639x real-time** via AVX2/NEON SIMD and parallel frame decoding.
-2. **Enhanced TAK 2.3.3 Compatibility (`.tak` / `.takc`)** — a 100% bitstream-interoperable open-source TAK 2.3.3 encoder and decoder verified against official `Takc.exe` and `FFmpeg`, with improved closed-loop quantized Burg LPC, DP entropy-mode optimization, adaptive subframe segmentation, psychoacoustic lossy/hybrid `.takc` support, and O(1) seek indexing.
+1. **TAK-X v2.1 (`.takx` / `.takxc`)** — an unconstrained next-generation lossless and psychoacoustic hybrid audio codec (`TKX2`, 100% backwards-compatible with v2 streams) supporting bit-exact `8`/`16`/`24`/`32`-bit integer PCM and bit-exact `32`/`64`-bit IEEE-754 floating-point audio (`1..32` channels, `1..768` kHz). Achieves **`59.42%`** (`-1.14 pp` below Reference TAK 2.3.3 `-p4m`, `-1.96 pp` below WavPack `-hh`, and **`-3.15 pp` below FLAC `-8`**) on studio music while decoding up to **`1,245x` real-time** (`-p0`, on par with FLAC `-8`), **`698x` real-time** (`-p1`), and **`535x` real-time** (`-p2`) via bit-exact AVX2/NEON SIMD and parallel frame decoding.
+2. **Enhanced TAK 2.3.3 Compatibility (`.tak` / `.takc`)** — a 100% bitstream-interoperable open-source TAK 2.3.3 encoder and decoder verified against official `Takc.exe` and `FFmpeg`. Features Block-8 Triangular Lookahead AVX2 LPC, SIMD decorrelation & PCM packing, persistent-pool multi-threaded frame decoding (**`1,313x` RT** at `-p2` and **`1,199x` RT** at `-p4m` — **on par with FLAC `-8` and `3.5x–3.9x` faster than Reference `Takc.exe`**), plus LPC-prewhitened cross-channel FIR and exact causal Covariance Cholesky IRLS-L1 encoding (**`59.96%`** at `-p4m`, `-0.60 pp` below Reference `Takc.exe -p4m`).
 3. **Multi-Format Lossless & Lossy CLI Transcoder (`takc`)** — zero-compile-dependency built-in C++20 codecs (**RFC 9639 FLAC**, **QOA**, **G.711**, **IMA/MS-ADPCM**, **WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw**), direct **`.tak` <-> `.takx`** cross-transcoding with tag preservation, and a safe subprocess FFmpeg bridge for **WavPack**, **ALAC**, **TTA**, **APE**, **MP3**, **Opus**, **Ogg Vorbis**, **AAC**, **AC-3**, **E-AC-3**, **MP2**, and **WMA**.
 
 ---
 
 ## Key Features
 
-- **TAK-X v2 Next-Generation Compression (`TKX2`)**
+- **TAK-X v2.1 Next-Generation Compression (`TKX2`)**
   - Bit-exact `Int8`, `Int16`, `Int24`, `Int32`, `Float32`, and `Float64` PCM (preserving `-0.0`, subnormals, `±Inf`, arbitrary NaN payloads, and `>0 dBFS` DAW peaks).
   - Up to `32` channels and `768 kHz` sample rates, RIFF WAV & EBU RF64 (`>4 GiB`) whole-file archival, CRC-32 per chunk, canonical PCM MD5, native UTF-8 `TagMeta`, and delta-packed 6-byte O(1) 64-bit `SeekTable`.
-  - 4-tier companded PARCOR LPC (`<= 252` taps) with 1-LSB-interpolated `dshift` de-dithering, fractional-delay Long-Range Pitch (LTP), greedy OMP Sparse LPC, monotonic exact-byte-gated 64-tap AVX2 integer NLMS, 8-mode stereo lifting/FIR/sub-block decorrelation + multichannel spanning forest, and 4-way interleaved 2D Quarter-Octave Generalized Gaussian (`ParametricGgdRans`) entropy coding.
+  - **Extended v2.1 Predictor Stack**: Q12/Q15 companded PARCOR & Direct Q15 dense LPC (`<= 252` taps) fitted via Levinson, Closed-Loop Quantized Burg, and exact causal Covariance Cholesky IRLS-L1; hard-clipping `RangeClamp`; up to 16 DP variable-boundary subframes; fractional-delay LTP & greedy OMP Sparse LPC; **Cascaded Block-Tiled Division-Free Q15 Huber-NLMS** (`0..4` stages, `16..512` temporal + `32/64` non-causal cross-channel taps, `B in {1, 4, 8}`, in-place AVX2 == scalar bit-exact); pre-whitened IRLS-L1 stereo FIR up to **31 taps** (AVX2 `i16`/`i32`) + multichannel spanning forest.
+  - **Mode 5 `FastRans16` Entropy Coding**: 4-way interleaved 32-bit rANS with single-instruction 16-bit renormalization, branchless Mag+Sign decoding, 8 KiB L1-resident lookup tables (`8` GGD shapes $\beta \in [0.65, 2.35]$ $\times$ `24` 1/8-octave scales, `M = 2048`), Viterbi-DP partition lengths `{16, 32, 64, 128}`, and segment-hoisted causal/cross-channel volatility modulation.
   - Optional psychoacoustic lossy (`-lossy0..5`) and hybrid lossless restoration sidecar (`.takxc` / `"TKXC"`) with synchronized O(1) `--seek`.
 - **Full TAK 2.3.3 Compatibility (`tBaK`)**
   - Selectable via `.tak` extension or `-tak` / `--compat` / `--format=tak`; auto-detected on files and binary `stdin` (`-`) pipes by stream magic.
-  - Enhanced encoder outperforming the original reference TAK 2.3.3 encoder while remaining 100% decodable by reference `Takc.exe` and `FFmpeg`.
+  - **FLAC-class decoding speed**: Block-8 Triangular Lookahead AVX2 LPC, 4-sample AVX2 decorrelation FIR, vectorized PCM packing, 512 KiB buffered I/O, and persistent-pool multi-threaded parallel frame decoding.
+  - **Superior compression**: LPC-prewhitened cross-channel FIR/factor decorrelation, exact causal Covariance Cholesky IRLS-L1 -> PARCOR, closed-loop quantized Burg, and DP entropy partitioning — outperforming Reference `Takc.exe` while remaining 100% decodable by `Takc.exe` and `FFmpeg`.
 - **Zero-Dependency Native + FFmpeg Multi-Format CLI**
   - Direct encoding from and decoding to 20+ lossless and lossy audio formats, with automatic `APEv2` <-> `TagMeta` <-> `VORBIS_COMMENT` / `ID3` tag propagation and sample-accurate `--seek=S[:E]` slicing directly into foreign formats.
 - **Zero External Compile-Time Dependencies**
-  - Builds cleanly with CMake or a single `clang++` / `g++ -std=c++20` command across Windows, Linux, and macOS (x86-64, x86, and ARM64).
+  - Builds cleanly with CMake or a single `clang++` / `g++ -std=c++20` command across Windows, Linux, and macOS (x86-64, x86, and ARM64), compiling with `-Wall -Wextra -Wpedantic` and zero warnings.
 
 ---
 
 ## Benchmarks
 
-### Commercial Studio Corpus (9 Tracks, 16-bit/44.1 kHz & 24-bit/96 kHz, `22.69 MB` PCM)
+### Studio Music Corpus (8 Tracks, 16-bit/44.1 kHz & 24-bit/48 kHz, `22.84 MB` PCM) & 180s WAV Decode
 
-All lossless outputs verified 100% SHA-256 bit-exact; decode throughput measured on a 120-second file-to-WAV decode benchmark:
+All lossless outputs verified 100% bit-exact (MD5 / SHA-256; all `.tak` streams additionally verified by official `Takc.exe -t` and `FFmpeg`). Decode throughput measured head-to-head in the same session on a 180.0-second 16-bit/44.1 kHz stereo file-to-WAV decode (`31.75 MB` PCM, median of 3 runs after warmup, 8-thread AVX2 host):
 
-| Codec | Total Size (Bytes) | Ratio (% PCM) | vs Ref TAK `-p4m` | 120s WAV Decode |
-| :--- | ---: | ---: | ---: | ---: |
-| **TAK-X v2 `-p4m`** | **`14,490,962`** | **`63.85%`** | **`-0.21 pp`** | **`639.0x` RT** |
-| **TAKX (TAK 2.3.3 mode) `-p4m`** | `14,495,033` | `63.87%` | `-0.19 pp` | `516.6x` RT |
-| **TAK-X v2 `-p2`** | `14,513,937` | `63.95%` | `-0.11 pp` | `639.0x` RT |
-| **TAKX (TAK 2.3.3 mode) `-p2`** | `14,534,182` | `64.04%` | `-0.02 pp` | `516.6x` RT |
-| Reference TAK 2.3.3 `-p4m` | `14,538,185` | `64.06%` | `0.00 pp` | `491.0x` RT |
-| Reference TAK 2.3.3 `-p2` | `14,622,225` | `64.43%` | `+0.37 pp` | `491.0x` RT |
-| WavPack `-hh` | `14,721,988` | `64.87%` | `+0.81 pp` | `512.4x` RT |
-| FLAC `-8` | `14,920,201` | `65.74%` | `+1.68 pp` | `1860.4x` RT |
-| ALAC | `15,070,390` | `66.41%` | `+2.35 pp` | — |
+| Codec | Corpus Size (Bytes) | Ratio (% PCM) | vs Ref TAK `-p4m` | vs FLAC `-8` | 180s WAV Decode (1-thr) | 180s WAV Decode (auto) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **TAK-X v2.1 `-p4m`** | **`13,571,690`** | **`59.42%`** | **`-1.14 pp`** | **`-3.15 pp`** | — | — |
+| **TAK-X v2.1 `-p3`** | `13,612,622` | `59.60%` | `-0.96 pp` | `-2.97 pp` | — | — |
+| **TAK-X v2.1 `-p2`** | `13,659,889` | `59.80%` | `-0.75 pp` | `-2.77 pp` | `122.3x` RT (`1,472 ms`) | **`535.3x` RT** (`336 ms`) |
+| **TAKX (TAK 2.3.3 mode) `-p4m`** | `13,695,803` | `59.96%` | `-0.60 pp` | `-2.61 pp` | **`462.0x` RT** (`390 ms`) | **`1,198.9x` RT** (`150 ms`) |
+| **TAKX (TAK 2.3.3 mode) `-p2`** | `13,783,297` | `60.34%` | `-0.21 pp` | `-2.23 pp` | **`470.2x` RT** (`383 ms`) | **`1,313.1x` RT** (`137 ms`) |
+| **TAK-X v2.1 `-p1`** | `13,794,896` | `60.39%` | `-0.16 pp` | `-2.17 pp` | `187.6x` RT (`960 ms`) | **`698.2x` RT** (`258 ms`) |
+| Reference TAK 2.3.3 `-p4m` | `13,831,908` | `60.56%` | `0.00 pp` | `-2.01 pp` | `347.5x` RT (`518 ms`) | N/A (1-thr) |
+| Reference TAK 2.3.3 `-p2` | `13,976,432` | `61.19%` | `+0.63 pp` | `-1.38 pp` | `338.4x` RT (`532 ms`) | N/A (1-thr) |
+| WavPack `-hh` (FFmpeg) | `14,019,608` | `61.38%` | `+0.82 pp` | `-1.19 pp` | `107.9x` RT (`1,669 ms`) | `259.5x` RT (`694 ms`) |
+| FLAC `-8` (FFmpeg) | `14,291,607` | `62.57%` | `+2.01 pp` | `0.00 pp` | `590.2x` RT (`305 ms`) | `1,431.6x` RT (`126 ms`) |
+| **TAK-X v2.1 `-p0`** (`165x` RT enc) | `14,389,572` | `63.00%` | `+2.44 pp` | `+0.43 pp` | `379.8x` RT (`474 ms`) | **`1,244.5x` RT** (`145 ms`) |
 
 ### Extended Mastering & High-Resolution Formats (100% Bit-Exact Lossless)
 
@@ -170,7 +174,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 | `-dcl=W`, `--max-decode-taps=N` | Explicit decoder-complexity RD constraint (`J = B + W * C_d`) / hard tap cap |
 | `--strict-archival` | Require guaranteed whole-file byte-identical WAV/RF64 recovery |
 | `-tt k=v` / `--no-tags` | Add UTF-8 metadata tag / suppress automatic cross-format tag propagation |
-| `-tn#` | Thread count (`0`/`Auto`/`Max` = automatic, `1..256`; parallelizes encode & TAK-X decode) |
+| `-tn#` | Thread count (`0`/`Auto`/`Max` = automatic, `1..256`; parallelizes encode & both TAK 2.3.3 and TAK-X decode) |
 | `-md5`, `-v`, `-fi`, `-wm#`, `-fsl#`, `-ihs`, `-overwrite`, `-q` | Checksum, post-encode verify, file info, wave metadata limit, frame limit, streaming length, overwrite, quiet |
 
 ---
@@ -224,9 +228,9 @@ auto dec = takx::TakxCodec::decode_file("output.takx", "restored.wav", dec_opts)
 │   ├── tak_compat/             # TAK 2.3.3 encoder & decoder compatibility core (LGPL-2.1+)
 │   └── cli/                    # Unified `takc` CLI front-end
 ├── tests/
-│   ├── test_takx.py            # 61-check TAK-X v2 format, seek, hybrid, pipe, & corruption suite
+│   ├── test_takx.py            # 67-check TAK-X v2/v2.1 format, seek, hybrid, pipe, & corruption suite
 │   ├── test_multiformat.py     # Multi-format native & FFmpeg lossless/lossy CLI test suite
-│   ├── test_sanitizers.py      # ASan + UBSan edge-case & hostile mutation fuzzing suite
+│   ├── test_sanitizers.py      # 26-check ASan + UBSan edge-case & 189-stream hostile fuzzing suite
 │   ├── test_roundtrip.py       # TAK 2.3.3 multi-rate/channel/preset roundtrip matrix
 │   ├── test_loud_stereo.py     # High-amplitude stereo decorrelation regression suite
 │   ├── test_decorrelation_fixtures.py

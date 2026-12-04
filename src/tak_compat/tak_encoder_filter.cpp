@@ -185,6 +185,196 @@ namespace takenc {
             return computed;
         }
 
+        // Exact Cholesky SPD linear solver A * x = b (for Covariance IRLS-L1 LPC).
+        bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b,
+                                int n, std::vector<double> &x) {
+            std::vector<double> L(static_cast<size_t>(n * n), 0.0);
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j <= i; ++j) {
+                    double sum = A[static_cast<size_t>(i * n + j)];
+                    const double *Li = L.data() + static_cast<size_t>(i * n);
+                    const double *Lj = L.data() + static_cast<size_t>(j * n);
+                    for (int k = 0; k < j; ++k) sum -= Li[k] * Lj[k];
+                    if (i == j) {
+                        if (sum <= 1e-12 || !std::isfinite(sum)) return false;
+                        L[static_cast<size_t>(i * n + j)] = std::sqrt(sum);
+                    } else {
+                        L[static_cast<size_t>(i * n + j)] = sum / Lj[j];
+                    }
+                }
+            }
+            std::vector<double> y(static_cast<size_t>(n), 0.0);
+            for (int i = 0; i < n; ++i) {
+                double sum = b[static_cast<size_t>(i)];
+                const double *Li = L.data() + static_cast<size_t>(i * n);
+                for (int k = 0; k < i; ++k) sum -= Li[k] * y[static_cast<size_t>(k)];
+                y[static_cast<size_t>(i)] = sum / Li[i];
+            }
+            x.assign(static_cast<size_t>(n), 0.0);
+            for (int i = n - 1; i >= 0; --i) {
+                double sum = y[static_cast<size_t>(i)];
+                for (int k = i + 1; k < n; ++k) sum -= L[static_cast<size_t>(k * n + i)] * x[static_cast<size_t>(k)];
+                x[static_cast<size_t>(i)] = sum / L[static_cast<size_t>(i * n + i)];
+                if (!std::isfinite(x[static_cast<size_t>(i)])) return false;
+            }
+            return true;
+        }
+
+        // Levinson step-down: converts causal predictor taps a_pred (x[n] ~= sum_{m=0}^{P-1} a_pred[m] x[n-1-m])
+        // into exact TAK minimum-phase PARCOR reflection coefficients k[0..P-1].
+        bool direct_to_parcor(const std::vector<double> &a_pred, int P, double *parcor_out) {
+            if (P <= 0 || P > 256) return false;
+            std::array<double, 256> a{};
+            std::array<double, 256> a_prev{};
+            for (int j = 0; j < P; ++j) a[static_cast<size_t>(j)] = -a_pred[static_cast<size_t>(j)];
+            for (int m = P - 1; m >= 0; --m) {
+                double const k = a[static_cast<size_t>(m)];
+                if (!std::isfinite(k) || std::abs(k) >= 0.9995) return false;
+                parcor_out[m] = k;
+                if (m > 0) {
+                    double const inv_den = 1.0 / (1.0 - k * k);
+                    for (int j = 0; j < m; ++j) {
+                        a_prev[static_cast<size_t>(j)] =
+                            (a[static_cast<size_t>(j)] - k * a[static_cast<size_t>(m - 1 - j)]) * inv_den;
+                    }
+                    for (int j = 0; j < m; ++j) a[static_cast<size_t>(j)] = a_prev[static_cast<size_t>(j)];
+                }
+            }
+            return true;
+        }
+
+        // Exact causal Covariance Cholesky + IRLS-L1 estimator -> TAK PARCOR.
+        // Solves the exact unwindowed causal normal equations on [P .. len-1] in O(len*P + P^2),
+        // applies IRLS-L1 weighting to minimize Laplacian residual entropy, and steps down to PARCOR.
+        bool cov_irls_parcor(const double *x, int len, int P, int irls_iters, double *parcor_out) {
+            if (P < 4 || P > 128 || len < P + 32) return false;
+            int const count = len - P;
+
+            std::vector<double> G(static_cast<size_t>(P * P), 0.0);
+            std::vector<double> rhs(static_cast<size_t>(P), 0.0);
+
+            // RHS[r] = sum_{i=P}^{len-1} x[i] * x[i - 1 - r]
+            for (int r = 0; r < P; ++r) {
+                const double *xr = x + (P - 1 - r);
+                const double *x0 = x + P;
+                double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+                int i = 0;
+                for (; i + 3 < count; i += 4) {
+                    s0 += x0[i] * xr[i];
+                    s1 += x0[i + 1] * xr[i + 1];
+                    s2 += x0[i + 2] * xr[i + 2];
+                    s3 += x0[i + 3] * xr[i + 3];
+                }
+                double acc = (s0 + s1) + (s2 + s3);
+                for (; i < count; ++i) acc += x0[i] * xr[i];
+                rhs[static_cast<size_t>(r)] = acc;
+            }
+
+            // G[r, c] = sum_{i=P}^{len-1} x[i - 1 - r] * x[i - 1 - c] in exact O(len * P + P^2) via shift recurrence.
+            for (int d = 0; d < P; ++d) {
+                const double *xa = x + (P - 1);
+                const double *xb = x + (P - 1 - d);
+                double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+                int i = 0;
+                for (; i + 3 < count; i += 4) {
+                    s0 += xa[i] * xb[i];
+                    s1 += xa[i + 1] * xb[i + 1];
+                    s2 += xa[i + 2] * xb[i + 2];
+                    s3 += xa[i + 3] * xb[i + 3];
+                }
+                double val = (s0 + s1) + (s2 + s3);
+                for (; i < count; ++i) val += xa[i] * xb[i];
+
+                G[static_cast<size_t>(d)] = val;
+                G[static_cast<size_t>(d * P)] = val;
+                for (int r = 0; r + 1 + d < P; ++r) {
+                    // Advance (r, r+d) -> (r+1, r+1+d): drop i=len-1 term, add i=P-1 term
+                    int const drop_a = len - 2 - r;
+                    int const drop_b = len - 2 - r - d;
+                    int const add_a = P - 2 - r;
+                    int const add_b = P - 2 - r - d;
+                    val += x[add_a] * x[add_b] - x[drop_a] * x[drop_b];
+                    int const r1 = r + 1, c1 = r + 1 + d;
+                    G[static_cast<size_t>(r1 * P + c1)] = val;
+                    G[static_cast<size_t>(c1 * P + r1)] = val;
+                }
+            }
+
+            double trace = 0.0;
+            for (int r = 0; r < P; ++r) trace += G[static_cast<size_t>(r * P + r)];
+            if (trace <= 1e-6 || !std::isfinite(trace)) return false;
+            double const mean_diag = trace / static_cast<double>(P);
+
+            std::vector<double> a_pred;
+            bool solved = false;
+            for (double rel_r : {1e-6, 1e-4, 1e-2}) {
+                std::vector<double> Gr = G;
+                double const reg = std::max(1e-6, mean_diag * rel_r);
+                for (int r = 0; r < P; ++r) Gr[static_cast<size_t>(r * P + r)] += reg;
+                if (cholesky_solve_spd(Gr, rhs, P, a_pred)) {
+                    solved = true;
+                    break;
+                }
+            }
+            if (!solved) return false;
+
+            // IRLS-L1 refinement (adaptive stride keeps O(N*P^2) fast on large frames/orders).
+            int const stride = std::max(1, static_cast<int>((static_cast<int64_t>(count) * P) / 140000LL));
+            std::vector<double> a_best = a_pred;
+            for (int it = 0; it < irls_iters; ++it) {
+                double sa = 0.0;
+                int cnt_e = 0;
+                std::vector<double> err(static_cast<size_t>((count + stride - 1) / stride), 0.0);
+                for (int i = 0, ei = 0; i < count; i += stride, ++ei) {
+                    double pred = 0.0;
+                    const double *xp = x + (P + i);
+                    for (int r = 0; r < P; ++r) pred += a_pred[static_cast<size_t>(r)] * xp[-1 - r];
+                    double const e = std::abs(xp[0] - pred);
+                    err[static_cast<size_t>(ei)] = e;
+                    sa += e;
+                    cnt_e++;
+                }
+                double const mean_e = sa / static_cast<double>(std::max(1, cnt_e));
+                if (mean_e <= 1e-6) break;
+                double const eps = 0.25 * mean_e;
+
+                std::vector<double> Gw(static_cast<size_t>(P * P), 0.0);
+                std::vector<double> rw(static_cast<size_t>(P), 0.0);
+                for (int i = 0, ei = 0; i < count; i += stride, ++ei) {
+                    double const w = 1.0 / (eps + err[static_cast<size_t>(ei)]);
+                    const double *xp = x + (P + i);
+                    double const wy = w * xp[0];
+                    for (int r = 0; r < P; ++r) {
+                        double const xr = xp[-1 - r];
+                        double const wxr = w * xr;
+                        rw[static_cast<size_t>(r)] += wy * xr;
+                        double *Gr = Gw.data() + static_cast<size_t>(r * P);
+                        for (int c = r; c < P; ++c) Gr[c] += wxr * xp[-1 - c];
+                    }
+                }
+                double tr_w = 0.0;
+                for (int r = 0; r < P; ++r) {
+                    for (int c = 0; c < r; ++c) Gw[static_cast<size_t>(r * P + c)] = Gw[static_cast<size_t>(c * P + r)];
+                    tr_w += Gw[static_cast<size_t>(r * P + r)];
+                }
+                if (tr_w <= 1e-9) break;
+                double const reg_w = std::max(1e-6, (tr_w / static_cast<double>(P)) * 1e-5);
+                for (int r = 0; r < P; ++r) Gw[static_cast<size_t>(r * P + r)] += reg_w;
+                std::vector<double> a_next;
+                if (!cholesky_solve_spd(Gw, rw, P, a_next)) break;
+                a_pred = std::move(a_next);
+                a_best = a_pred;
+            }
+
+            if (direct_to_parcor(a_best, P, parcor_out)) return true;
+            // Fallback with stronger ridge if borderline pole near unit circle
+            std::vector<double> Gr = G;
+            double const reg = std::max(1e-4, mean_diag * 2e-3);
+            for (int r = 0; r < P; ++r) Gr[static_cast<size_t>(r * P + r)] += reg;
+            if (cholesky_solve_spd(Gr, rhs, P, a_best) && direct_to_parcor(a_best, P, parcor_out)) return true;
+            return false;
+        }
+
         // Build tfilter from quantized PARCOR predictors (exact match to decoder),
         // then quantize to int16 filter taps using filter_quant.
         // Returns true if no int16 tap wrapped around, false if any tap wrapped.
@@ -1010,6 +1200,61 @@ namespace takenc {
                                  + warm_bits + res_bits;
                 if (alt.total_bits < seed.total_bits) {
                     top_cands.push_back({std::move(alt), top_cands[0].est_idx, top_cands[0].min_dshift});
+                }
+            }
+        }
+
+        // Exact causal Covariance Cholesky + IRLS-L1 -> TAK PARCOR on the winning order(s)
+        // during deep polish: directly minimizes causal L1 residual entropy on the exact
+        // shifted history + residual span [ord .. eff_size-1] without window/symmetry bias!
+        if (deep_estimators && !cfg.fast_split_screen && cfg.preset >= 2 && !top_cands.empty()) {
+            int const max_cov_ord = cfg.max_compression ? 128 : ((cfg.preset >= 3) ? 96 : 64);
+            int const irls_iters = (cfg.preset >= 3) ? 2 : 1;
+            int const n_cov_try = cfg.max_compression ? 2 : 1;
+            int tried_ord = -1;
+            int cov_done = 0;
+            size_t const init_cnt = top_cands.size();
+            for (size_t ci = 0; ci < init_cnt && cov_done < n_cov_try; ++ci) {
+                FilterConfig const seed = top_cands[ci].fc;
+                int const ord = seed.filter_order;
+                if (ord < 4 || ord > max_cov_ord || ord == tried_ord) continue;
+                const int32_t *eff_data = seed.reuse_warmup ? (subframe_data - ord) : subframe_data;
+                int const eff_size = seed.reuse_warmup ? (subframe_size + ord) : subframe_size;
+                int const n_res = eff_size - ord;
+                if (n_res < 32) continue;
+
+                tried_ord = ord;
+                cov_done++;
+                std::vector<double> x_cov(static_cast<size_t>(eff_size));
+                for (int i = 0; i < eff_size; ++i) {
+                    x_cov[static_cast<size_t>(i)] = static_cast<double>(eff_data[i] >> seed.dshift);
+                }
+                std::array<double, 128> p_cov{};
+                if (!cov_irls_parcor(x_cov.data(), eff_size, ord, irls_iters, p_cov.data())) continue;
+
+                auto try_cov_sz = [&](int sz) {
+                    FilterConfig alt = seed;
+                    alt.size = sz;
+                    quantize_parcor(p_cov.data(), ord, sz, alt.predictors);
+                    int fq = 10;
+                    if (!build_tfilter_and_taps(alt.predictors.data(), ord, 10, tfilter, filter)) {
+                        fq = choose_safe_filter_quant(tfilter, ord, filter);
+                    }
+                    alt.filter_quant = fq;
+                    uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq,
+                                                                     alt.dshift, resid_buf.data());
+                    int const res_bits = fast_single_mode_bits(resid_buf.data(), n_res, sum_zz);
+                    PredictorPacking const pack = compute_predictor_packing(alt.predictors.data(), ord, sz);
+                    int const warm_bits = alt.reuse_warmup ? 0 : cached_warm_bits[static_cast<size_t>(alt.order_index)];
+                    alt.total_bits = filter_header_and_desc_bits(alt.dshift, fq, has_prev, alt.reuse_warmup, pack)
+                                     + warm_bits + res_bits;
+                    if (alt.total_bits < seed.total_bits + 32) {
+                        top_cands.push_back({std::move(alt), top_cands[ci].est_idx, top_cands[ci].min_dshift});
+                    }
+                };
+                try_cov_sz(seed.size);
+                if (cfg.preset >= 3 && seed.size == 7) {
+                    try_cov_sz(6);
                 }
             }
         }

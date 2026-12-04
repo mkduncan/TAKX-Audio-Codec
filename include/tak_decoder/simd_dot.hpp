@@ -29,10 +29,7 @@
 namespace takdecomp::simd {
 
     inline int32_t clip_intp2_13(int32_t a) {
-        if (((static_cast<unsigned>(a) + (1u << 13)) & ~((2u << 13) - 1u)) != 0u) {
-            return (a < 0 ? -1 : 0) ^ ((1 << 13) - 1);
-        }
-        return a;
+        return std::clamp(a, -8192, 8191);
     }
 
     inline bool cpu_supports_avx2() {
@@ -151,86 +148,217 @@ namespace takdecomp::simd {
     }
 
     template <bool ZeroShift>
+    inline void reconstruct_subframe_ord4(int32_t *__restrict dec_ptr, int16_t *__restrict residues,
+                                          const int16_t *__restrict filter,
+                                          int filter_quant, int dshift, int rem) {
+        uint32_t const round_bias = 1u << (filter_quant - 1);
+        uint32_t const f0 = static_cast<uint32_t>(static_cast<int32_t>(filter[0]));
+        uint32_t const f1 = static_cast<uint32_t>(static_cast<int32_t>(filter[1]));
+        uint32_t const f2 = static_cast<uint32_t>(static_cast<int32_t>(filter[2]));
+        uint32_t const f3 = static_cast<uint32_t>(static_cast<int32_t>(filter[3]));
+        uint32_t h0 = static_cast<uint32_t>(static_cast<int32_t>(residues[0]));
+        uint32_t h1 = static_cast<uint32_t>(static_cast<int32_t>(residues[1]));
+        uint32_t h2 = static_cast<uint32_t>(static_cast<int32_t>(residues[2]));
+        uint32_t h3 = static_cast<uint32_t>(static_cast<int32_t>(residues[3]));
+        for (int i = 0; i < rem; ++i) {
+            uint32_t const v = (round_bias + h0 * f0 + h1 * f1 + h2 * f2) + h3 * f3;
+            int32_t const clipped = clip_intp2_13(static_cast<int32_t>(v) >> filter_quant);
+            int32_t sample = 0;
+            int16_t nr = 0;
+            if constexpr (ZeroShift) {
+                sample = static_cast<int32_t>(static_cast<uint32_t>(clipped) - static_cast<uint32_t>(dec_ptr[i]));
+                nr = static_cast<int16_t>(sample);
+            } else {
+                uint32_t const pred = static_cast<uint32_t>(clipped) << dshift;
+                sample = static_cast<int32_t>(pred - static_cast<uint32_t>(dec_ptr[i]));
+                nr = static_cast<int16_t>(sample >> dshift);
+            }
+            dec_ptr[i] = sample;
+            h0 = h1;
+            h1 = h2;
+            h2 = h3;
+            h3 = static_cast<uint32_t>(static_cast<int32_t>(nr));
+        }
+    }
+
+    template <bool ZeroShift>
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
     inline void reconstruct_subframe_avx2_impl(int32_t *__restrict dec_ptr, int16_t *__restrict residues,
                                                int residues_cap, const int16_t *__restrict filter,
                                                int filter_order, int filter_quant, int dshift, int rem) {
-        int const y = residues_cap - filter_order;
+        // Block-Tiled 8-Sample Lookahead AVX2 + Lower-Triangular GPR IIR:
+        // Zeroes residues[i+P .. i+P+7] before each 8-sample block so 8 parallel
+        // AVX2 rows compute ALL known history taps with 8x fewer filter loads and
+        // zero masking, followed by a minimal register-only 8x8 triangular tail.
+        int const p_pad = (filter_order == 12) ? 16 : ((filter_order + 7) & ~7);
+        int const y = residues_cap - p_pad - 16;
         uint32_t const round_bias = 1u << (filter_quant - 1);
-        int const prefix_len = filter_order - 16; // >= 0 since filter_order >= 16
-        __m128i const f_tail0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(filter + prefix_len));
-        __m128i const f_tail1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(filter + prefix_len + 8));
+        if (y < 8 || filter_order < 8 || filter_order > 256) {
+            int const y_fb = residues_cap - filter_order;
+            while (rem > 0) {
+                int const tmp = std::min(y_fb, rem);
+                for (int i = 0; i < tmp; ++i) {
+                    uint32_t const v = round_bias + dot_i16_sse2(residues + i, filter, filter_order);
+                    int32_t const clipped = clip_intp2_13(static_cast<int32_t>(v) >> filter_quant);
+                    int32_t const sample = ZeroShift
+                                               ? static_cast<int32_t>(static_cast<uint32_t>(clipped) -
+                                                                      static_cast<uint32_t>(*dec_ptr))
+                                               : static_cast<int32_t>((static_cast<uint32_t>(clipped) << dshift) -
+                                                                      static_cast<uint32_t>(*dec_ptr));
+                    *dec_ptr++ = sample;
+                    residues[filter_order + i] = ZeroShift ? static_cast<int16_t>(sample)
+                                                           : static_cast<int16_t>(sample >> dshift);
+                }
+                rem -= tmp;
+                if (rem > 0) {
+                    std::memmove(residues, residues + tmp, static_cast<size_t>(2 * filter_order));
+                }
+            }
+            return;
+        }
 
-        // Keep the newest 16 history samples in two XMM registers (t0, t1) so the
-        // FIR dot product NEVER performs a wide vector load over recently written
-        // 2-byte scalar stores (eliminates 12-15 cycle store-forwarding stalls!).
-        __m128i t0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(residues + prefix_len));
-        __m128i t1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(residues + prefix_len + 8));
+        alignas(32) int16_t fpad[256];
+        std::memcpy(fpad, filter, static_cast<size_t>(filter_order) * sizeof(int16_t));
+        for (int j = filter_order; j < p_pad; ++j) fpad[j] = 0;
+
+        uint32_t const f1 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 1]));
+        uint32_t const f2 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 2]));
+        uint32_t const f3 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 3]));
+        uint32_t const f4 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 4]));
+        uint32_t const f5 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 5]));
+        uint32_t const f6 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 6]));
+        uint32_t const f7 = static_cast<uint32_t>(static_cast<int32_t>(filter[filter_order - 7]));
+        __m128i const v_bias = _mm_set1_epi32(static_cast<int>(round_bias));
+        __m128i const v_zero128 = _mm_setzero_si128();
+        bool const has_pad_extra = (p_pad > filter_order);
 
         while (rem > 0) {
             int const tmp = std::min(y, rem);
-            for (int i = 0; i < tmp; i++) {
-                __m128i s128 = _mm_add_epi32(_mm_madd_epi16(t0, f_tail0), _mm_madd_epi16(t1, f_tail1));
+            int i = 0;
+            for (; i + 7 < tmp; i += 8) {
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(residues + i + filter_order), v_zero128);
+                if (has_pad_extra) {
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(residues + i + filter_order + 8), v_zero128);
+                }
+
+                const int16_t *r0 = residues + i;
+                __m128i s0, s1, s2, s3, s4, s5, s6, s7;
                 int j = 0;
-                if (prefix_len >= 16) {
-                    const int16_t *rptr = residues + i;
-                    __m256i acc0 = _mm256_setzero_si256();
-                    __m256i acc1 = _mm256_setzero_si256();
-                    for (; j + 31 < prefix_len; j += 32) {
-                        __m256i const va0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rptr + j));
-                        __m256i const vb0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(filter + j));
-                        __m256i const va1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rptr + j + 16));
-                        __m256i const vb1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(filter + j + 16));
-                        acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(va0, vb0));
-                        acc1 = _mm256_add_epi32(acc1, _mm256_madd_epi16(va1, vb1));
+                if (p_pad >= 16) {
+                    __m256i a0 = _mm256_setzero_si256();
+                    __m256i a1 = _mm256_setzero_si256();
+                    __m256i a2 = _mm256_setzero_si256();
+                    __m256i a3 = _mm256_setzero_si256();
+                    __m256i a4 = _mm256_setzero_si256();
+                    __m256i a5 = _mm256_setzero_si256();
+                    __m256i a6 = _mm256_setzero_si256();
+                    __m256i a7 = _mm256_setzero_si256();
+                    for (; j + 15 < p_pad; j += 16) {
+                        __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + j));
+                        a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)), vf));
+                        a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)), vf));
+                        a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)), vf));
+                        a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)), vf));
+                        a4 = _mm256_add_epi32(a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)), vf));
+                        a5 = _mm256_add_epi32(a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)), vf));
+                        a6 = _mm256_add_epi32(a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)), vf));
+                        a7 = _mm256_add_epi32(a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)), vf));
                     }
-                    acc0 = _mm256_add_epi32(acc0, acc1);
-                    for (; j + 15 < prefix_len; j += 16) {
-                        __m256i const va = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rptr + j));
-                        __m256i const vb = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(filter + j));
-                        acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(va, vb));
-                    }
-                    s128 = _mm_add_epi32(s128, _mm_add_epi32(_mm256_castsi256_si128(acc0),
-                                                             _mm256_extracti128_si256(acc0, 1)));
+                    s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
+                    s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
+                    s2 = _mm_add_epi32(_mm256_castsi256_si128(a2), _mm256_extracti128_si256(a2, 1));
+                    s3 = _mm_add_epi32(_mm256_castsi256_si128(a3), _mm256_extracti128_si256(a3, 1));
+                    s4 = _mm_add_epi32(_mm256_castsi256_si128(a4), _mm256_extracti128_si256(a4, 1));
+                    s5 = _mm_add_epi32(_mm256_castsi256_si128(a5), _mm256_extracti128_si256(a5, 1));
+                    s6 = _mm_add_epi32(_mm256_castsi256_si128(a6), _mm256_extracti128_si256(a6, 1));
+                    s7 = _mm_add_epi32(_mm256_castsi256_si128(a7), _mm256_extracti128_si256(a7, 1));
+                } else {
+                    s0 = s1 = s2 = s3 = s4 = s5 = s6 = s7 = v_zero128;
                 }
-                if (j + 7 < prefix_len) {
-                    const int16_t *rptr = residues + i;
-                    for (; j + 7 < prefix_len; j += 8) {
-                        __m128i const va = _mm_loadu_si128(reinterpret_cast<const __m128i *>(rptr + j));
-                        __m128i const vb = _mm_loadu_si128(reinterpret_cast<const __m128i *>(filter + j));
-                        s128 = _mm_add_epi32(s128, _mm_madd_epi16(va, vb));
-                    }
+                if (j < p_pad) {
+                    __m128i const vf128 = _mm_load_si128(reinterpret_cast<const __m128i *>(fpad + j));
+                    s0 = _mm_add_epi32(s0, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 0)), vf128));
+                    s1 = _mm_add_epi32(s1, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 1)), vf128));
+                    s2 = _mm_add_epi32(s2, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 2)), vf128));
+                    s3 = _mm_add_epi32(s3, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 3)), vf128));
+                    s4 = _mm_add_epi32(s4, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 4)), vf128));
+                    s5 = _mm_add_epi32(s5, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 5)), vf128));
+                    s6 = _mm_add_epi32(s6, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 6)), vf128));
+                    s7 = _mm_add_epi32(s7, _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + j + 7)), vf128));
                 }
-                uint32_t v = round_bias + hsum_epi32_128(s128);
-                if (j < prefix_len) {
-                    const int16_t *rptr = residues + i;
-                    for (; j < prefix_len; j++) {
-                        v += static_cast<uint32_t>(static_cast<int32_t>(rptr[j]) * static_cast<int32_t>(filter[j]));
+
+                __m128i const p03 = _mm_add_epi32(_mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3)), v_bias);
+                __m128i const p47 = _mm_add_epi32(_mm_hadd_epi32(_mm_hadd_epi32(s4, s5), _mm_hadd_epi32(s6, s7)), v_bias);
+                alignas(16) uint32_t p[8];
+                _mm_store_si128(reinterpret_cast<__m128i *>(p), p03);
+                _mm_store_si128(reinterpret_cast<__m128i *>(p + 4), p47);
+
+                auto step = [&](uint32_t v, int k) -> uint32_t {
+                    int32_t const clipped = clip_intp2_13(static_cast<int32_t>(v) >> filter_quant);
+                    int32_t sample = 0;
+                    int16_t nr = 0;
+                    if constexpr (ZeroShift) {
+                        sample = static_cast<int32_t>(static_cast<uint32_t>(clipped) -
+                                                      static_cast<uint32_t>(dec_ptr[k]));
+                        nr = static_cast<int16_t>(sample);
+                    } else {
+                        uint32_t const pred = static_cast<uint32_t>(clipped) << dshift;
+                        sample = static_cast<int32_t>(pred - static_cast<uint32_t>(dec_ptr[k]));
+                        nr = static_cast<int16_t>(sample >> dshift);
                     }
-                }
+                    dec_ptr[k] = sample;
+                    residues[i + filter_order + k] = nr;
+                    return static_cast<uint32_t>(static_cast<int32_t>(nr));
+                };
+
+                uint32_t const nr0 = step(p[0], 0);
+                p[1] += nr0 * f1; p[2] += nr0 * f2; p[3] += nr0 * f3;
+                p[4] += nr0 * f4; p[5] += nr0 * f5; p[6] += nr0 * f6; p[7] += nr0 * f7;
+
+                uint32_t const nr1 = step(p[1], 1);
+                p[2] += nr1 * f1; p[3] += nr1 * f2; p[4] += nr1 * f3;
+                p[5] += nr1 * f4; p[6] += nr1 * f5; p[7] += nr1 * f6;
+
+                uint32_t const nr2 = step(p[2], 2);
+                p[3] += nr2 * f1; p[4] += nr2 * f2; p[5] += nr2 * f3;
+                p[6] += nr2 * f4; p[7] += nr2 * f5;
+
+                uint32_t const nr3 = step(p[3], 3);
+                p[4] += nr3 * f1; p[5] += nr3 * f2; p[6] += nr3 * f3; p[7] += nr3 * f4;
+
+                uint32_t const nr4 = step(p[4], 4);
+                p[5] += nr4 * f1; p[6] += nr4 * f2; p[7] += nr4 * f3;
+
+                uint32_t const nr5 = step(p[5], 5);
+                p[6] += nr5 * f1; p[7] += nr5 * f2;
+
+                uint32_t const nr6 = step(p[6], 6);
+                p[7] += nr6 * f1;
+
+                (void)step(p[7], 7);
+                dec_ptr += 8;
+            }
+            for (; i < tmp; ++i) {
+                uint32_t const v = round_bias + dot_i16_sse2(residues + i, filter, filter_order);
                 int32_t const clipped = clip_intp2_13(static_cast<int32_t>(v) >> filter_quant);
                 int32_t sample = 0;
-                int16_t new_r = 0;
+                int16_t nr = 0;
                 if constexpr (ZeroShift) {
                     sample = static_cast<int32_t>(static_cast<uint32_t>(clipped) - static_cast<uint32_t>(*dec_ptr));
-                    new_r = static_cast<int16_t>(sample);
+                    nr = static_cast<int16_t>(sample);
                 } else {
                     uint32_t const pred = static_cast<uint32_t>(clipped) << dshift;
                     sample = static_cast<int32_t>(pred - static_cast<uint32_t>(*dec_ptr));
-                    new_r = static_cast<int16_t>(sample >> dshift);
+                    nr = static_cast<int16_t>(sample >> dshift);
                 }
                 *dec_ptr++ = sample;
-                if (prefix_len > 0) {
-                    residues[filter_order + i] = new_r;
-                }
-                t0 = _mm_alignr_epi8(t1, t0, 2);
-                t1 = _mm_insert_epi16(_mm_srli_si128(t1, 2), new_r, 7);
+                residues[filter_order + i] = nr;
             }
             rem -= tmp;
-            if (rem > 0 && prefix_len > 0) {
-                std::memmove(residues, residues + y, static_cast<size_t>(2 * filter_order));
+            if (rem > 0) {
+                std::memmove(residues, residues + tmp, static_cast<size_t>(2 * filter_order));
             }
         }
     }
@@ -244,6 +372,127 @@ namespace takdecomp::simd {
         } else {
             reconstruct_subframe_avx2_impl<false>(dec_ptr, residues, residues_cap, filter,
                                                   filter_order, filter_quant, dshift, x);
+        }
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline void decorrelate_fir_avx2(int32_t *__restrict p1, const int32_t *__restrict p2,
+                                     int16_t *__restrict residues, int residues_cap,
+                                     const int16_t *__restrict filter, int filter_order,
+                                     int dshift, int length2) {
+        int const x = residues_cap - filter_order;
+        __m128i const v_round = _mm_set1_epi32(1 << 9);
+        __m128i const v_min13 = _mm_set1_epi32(-8192);
+        __m128i const v_max13 = _mm_set1_epi32(8191);
+        __m128i const v_dshift = _mm_cvtsi32_si128(dshift);
+        __m256i const vf256 = (filter_order == 16)
+                                  ? _mm256_loadu_si256(reinterpret_cast<const __m256i *>(filter))
+                                  : _mm256_setzero_si256();
+        __m128i const vf128 = (filter_order == 8)
+                                  ? _mm_loadu_si128(reinterpret_cast<const __m128i *>(filter))
+                                  : _mm_setzero_si128();
+
+        while (length2 > 0) {
+            int const tmp = std::min(length2, x);
+            int const load_cnt = tmp - (tmp == length2 ? 1 : 0);
+            int li = 0;
+            for (; li + 7 < load_cnt; li += 8) {
+                __m128i const lo = _mm_sra_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p2 + li)), v_dshift);
+                __m128i const hi = _mm_sra_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p2 + li + 4)), v_dshift);
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(residues + filter_order + li), _mm_packs_epi32(lo, hi));
+            }
+            for (; li < load_cnt; ++li) {
+                residues[filter_order + li] = static_cast<int16_t>(std::clamp(p2[li] >> dshift, -32768, 32767));
+            }
+            p2 += load_cnt;
+
+            int i = 0;
+            if (filter_order == 16) {
+                for (; i + 3 < tmp; i += 4) {
+                    const int16_t *r = residues + i;
+                    __m256i const a0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r + 0)), vf256);
+                    __m256i const a1 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r + 1)), vf256);
+                    __m256i const a2 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r + 2)), vf256);
+                    __m256i const a3 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r + 3)), vf256);
+                    __m128i const s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
+                    __m128i const s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
+                    __m128i const s2 = _mm_add_epi32(_mm256_castsi256_si128(a2), _mm256_extracti128_si256(a2, 1));
+                    __m128i const s3 = _mm_add_epi32(_mm256_castsi256_si128(a3), _mm256_extracti128_si256(a3, 1));
+                    __m128i const sums = _mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3));
+                    __m128i hist = _mm_srai_epi32(_mm_add_epi32(sums, v_round), 10);
+                    hist = _mm_max_epi32(v_min13, _mm_min_epi32(v_max13, hist));
+                    __m128i const pred = _mm_sll_epi32(hist, v_dshift);
+                    __m128i const cur = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p1 + i));
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(p1 + i), _mm_sub_epi32(pred, cur));
+                }
+            } else if (filter_order == 8) {
+                for (; i + 3 < tmp; i += 4) {
+                    const int16_t *r = residues + i;
+                    __m128i const s0 = _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r + 0)), vf128);
+                    __m128i const s1 = _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r + 1)), vf128);
+                    __m128i const s2 = _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r + 2)), vf128);
+                    __m128i const s3 = _mm_madd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r + 3)), vf128);
+                    __m128i const sums = _mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3));
+                    __m128i hist = _mm_srai_epi32(_mm_add_epi32(sums, v_round), 10);
+                    hist = _mm_max_epi32(v_min13, _mm_min_epi32(v_max13, hist));
+                    __m128i const pred = _mm_sll_epi32(hist, v_dshift);
+                    __m128i const cur = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p1 + i));
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(p1 + i), _mm_sub_epi32(pred, cur));
+                }
+            }
+            for (; i < tmp; ++i) {
+                uint32_t v = (1u << 9) + dot_i16_sse2(residues + i, filter, filter_order);
+                int32_t const hist = static_cast<int32_t>(v) >> 10;
+                v = (static_cast<uint32_t>(clip_intp2_13(hist)) << dshift) - static_cast<uint32_t>(p1[i]);
+                p1[i] = static_cast<int32_t>(v);
+            }
+            p1 += tmp;
+            length2 -= tmp;
+            if (length2 > 0) {
+                std::memmove(residues, residues + tmp, static_cast<size_t>(2 * filter_order));
+            }
+        }
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline void pack_stereo_i16_avx2(const int32_t *__restrict c0, const int32_t *__restrict c1,
+                                     int n, uint8_t *__restrict dst) {
+        __m256i const mask = _mm256_set1_epi32(0x0000FFFF);
+        int i = 0;
+        for (; i + 7 < n; i += 8) {
+            __m256i const a = _mm256_and_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c0 + i)), mask);
+            __m256i const b = _mm256_slli_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c1 + i)), 16);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + i * 4), _mm256_or_si256(a, b));
+        }
+        for (; i < n; ++i) {
+            uint32_t const v0 = static_cast<uint32_t>(c0[i]);
+            uint32_t const v1 = static_cast<uint32_t>(c1[i]);
+            dst[i * 4 + 0] = static_cast<uint8_t>(v0 & 0xFFu);
+            dst[i * 4 + 1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
+            dst[i * 4 + 2] = static_cast<uint8_t>(v1 & 0xFFu);
+            dst[i * 4 + 3] = static_cast<uint8_t>((v1 >> 8) & 0xFFu);
+        }
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline void pack_mono_i16_avx2(const int32_t *__restrict c0, int n, uint8_t *__restrict dst) {
+        int i = 0;
+        for (; i + 15 < n; i += 16) {
+            __m256i const v0 = _mm256_srai_epi32(_mm256_slli_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c0 + i)), 16), 16);
+            __m256i const v1 = _mm256_srai_epi32(_mm256_slli_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c0 + i + 8)), 16), 16);
+            __m256i const p = _mm256_permute4x64_epi64(_mm256_packs_epi32(v0, v1), _MM_SHUFFLE(3, 1, 2, 0));
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + i * 2), p);
+        }
+        for (; i < n; ++i) {
+            uint32_t const v0 = static_cast<uint32_t>(c0[i]);
+            dst[i * 2 + 0] = static_cast<uint8_t>(v0 & 0xFFu);
+            dst[i * 2 + 1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
         }
     }
 
@@ -819,12 +1068,40 @@ namespace takdecomp::simd {
                                      int residues_cap, const int16_t *__restrict filter,
                                      int filter_order, int filter_quant, int dshift, int x) {
 #if TAK_X86_SIMD
-        if (filter_order >= 16 && cpu_supports_avx2()) {
+        if (filter_order == 4) {
+            if (dshift == 0) {
+                reconstruct_subframe_ord4<true>(dec_ptr, residues, filter, filter_quant, 0, x);
+            } else {
+                reconstruct_subframe_ord4<false>(dec_ptr, residues, filter, filter_quant, dshift, x);
+            }
+            return;
+        }
+        if (filter_order >= 8 && cpu_supports_avx2()) {
             reconstruct_subframe_avx2(dec_ptr, residues, residues_cap, filter, filter_order, filter_quant, dshift, x);
             return;
         }
         reconstruct_subframe_sse2(dec_ptr, residues, residues_cap, filter, filter_order, filter_quant, dshift, x);
 #else
+        if (filter_order == 4) {
+            uint32_t const round_bias = 1u << (filter_quant - 1);
+            uint32_t const f0 = static_cast<uint32_t>(static_cast<int32_t>(filter[0]));
+            uint32_t const f1 = static_cast<uint32_t>(static_cast<int32_t>(filter[1]));
+            uint32_t const f2 = static_cast<uint32_t>(static_cast<int32_t>(filter[2]));
+            uint32_t const f3 = static_cast<uint32_t>(static_cast<int32_t>(filter[3]));
+            uint32_t h0 = static_cast<uint32_t>(static_cast<int32_t>(residues[0]));
+            uint32_t h1 = static_cast<uint32_t>(static_cast<int32_t>(residues[1]));
+            uint32_t h2 = static_cast<uint32_t>(static_cast<int32_t>(residues[2]));
+            uint32_t h3 = static_cast<uint32_t>(static_cast<int32_t>(residues[3]));
+            for (int i = 0; i < x; ++i) {
+                uint32_t const v = (round_bias + h0 * f0 + h1 * f1 + h2 * f2) + h3 * f3;
+                uint32_t const pred = static_cast<uint32_t>(clip_intp2_13(static_cast<int32_t>(v) >> filter_quant)) << dshift;
+                int32_t const sample = static_cast<int32_t>(pred - static_cast<uint32_t>(dec_ptr[i]));
+                dec_ptr[i] = sample;
+                h0 = h1; h1 = h2; h2 = h3;
+                h3 = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(sample >> dshift)));
+            }
+            return;
+        }
         int const y = residues_cap - filter_order;
         uint32_t const round_bias = 1u << (filter_quant - 1);
         while (x > 0) {
@@ -842,6 +1119,40 @@ namespace takdecomp::simd {
             }
         }
 #endif
+    }
+
+    inline void pack_stereo_i16_fast(const int32_t *__restrict c0, const int32_t *__restrict c1,
+                                     int n, uint8_t *__restrict dst) {
+#if TAK_X86_SIMD
+        if (n >= 8 && cpu_supports_avx2()) {
+            pack_stereo_i16_avx2(c0, c1, n, dst);
+            return;
+        }
+#endif
+        for (int s = 0; s < n; ++s) {
+            uint32_t const v0 = static_cast<uint32_t>(c0[s]);
+            uint32_t const v1 = static_cast<uint32_t>(c1[s]);
+            dst[0] = static_cast<uint8_t>(v0 & 0xFFu);
+            dst[1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
+            dst[2] = static_cast<uint8_t>(v1 & 0xFFu);
+            dst[3] = static_cast<uint8_t>((v1 >> 8) & 0xFFu);
+            dst += 4;
+        }
+    }
+
+    inline void pack_mono_i16_fast(const int32_t *__restrict c0, int n, uint8_t *__restrict dst) {
+#if TAK_X86_SIMD
+        if (n >= 16 && cpu_supports_avx2()) {
+            pack_mono_i16_avx2(c0, n, dst);
+            return;
+        }
+#endif
+        for (int s = 0; s < n; ++s) {
+            uint32_t const v0 = static_cast<uint32_t>(c0[s]);
+            dst[0] = static_cast<uint8_t>(v0 & 0xFFu);
+            dst[1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
+            dst += 2;
+        }
     }
 
     inline uint64_t compute_filter_residuals_simd(const int32_t *__restrict decoded, int eff_size,
