@@ -20,6 +20,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(TAKX_BUILD_TESTS "Register CTest verification suites" ON)
+option(TAKX_BUILD_EXAMPLES "Build C++20 library consumer example" ON)
 
 find_package(Threads REQUIRED)
 
@@ -93,6 +94,12 @@ add_executable(takc src/cli/takc.cpp)
 target_link_libraries(takc PRIVATE takdec_core takx_core tak_io takenc_core)
 target_include_directories(takc PRIVATE src/cli)
 
+# --- C++20 Library Consumer Example ---
+if(TAKX_BUILD_EXAMPLES)
+    add_executable(takx_library_example examples/library_example.cpp)
+    target_link_libraries(takx_library_example PRIVATE takx_core tak_io)
+endif()
+
 # --- Install Rules ---
 include(GNUInstallDirs)
 install(TARGETS takc takx_core tak_io takdec_core takenc_core
@@ -107,6 +114,9 @@ if(TAKX_BUILD_TESTS)
     if(BUILD_TESTING)
         add_test(NAME cli_version COMMAND takc -version)
         add_test(NAME cli_formats COMMAND takc --formats)
+        if(TAKX_BUILD_EXAMPLES)
+            add_test(NAME library_example COMMAND takx_library_example)
+        endif()
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_FOUND)
             set(TAKX_CTEST_WORKDIR "${CMAKE_CURRENT_BINARY_DIR}/ctest_work")
