@@ -25,24 +25,27 @@ Every `.takx` stream consists of a fixed 34-byte header, a sequence of CRC-32-pr
 | StreamHeader (34 bytes):                                          |
 |   [0..3]   Magic: "TKX2"                                          |
 |   [4]      Version = 2                                            |
-|   [5]      SampleFormat (0=Int8, 1=Int16, 2=Int24, 3=Int32,       |
+|   [5]      Flags (0x01=HasWaveMeta, 0x02=HasSeekTable,            |
+|                   0x04=HasMd5, 0x08=ExactFile,                    |
+|                   0x10=HasTags, 0x20=Lossy, 0xC0=reserved 0)      |
+|   [6]      SampleFormat (0=Int8, 1=Int16, 2=Int24, 3=Int32,       |
 |                          4=Float32, 5=Float64)                    |
-|   [6]      BitsPerSample (8, 16, 24, 32, 64)                      |
-|   [7]      Flags (bit0=MD5, bit1=SeekTable, bit2=WaveMeta,        |
-|                   bit3=Lossy, bit4=Tags, bits5..7=LossyQuality)   |
+|   [7]      BitsPerSample (8, 16, 24, 32, 64)                      |
 |   [8..11]  SampleRate (uint32 LE)                                 |
 |   [12..13] Channels (uint16 LE)                                   |
-|   [14..21] TotalSamples (uint64 LE; patched at end if seekable)   |
-|   [22..25] ChannelMask (uint32 LE)                                |
-|   [26..29] MaxFrameSamples (uint32 LE)                            |
+|   [14..17] ChannelMask (uint32 LE)                                |
+|   [18..25] TotalSamples (uint64 LE; patched at end if seekable)   |
+|   [26]     LossyQuality (0..5 when Lossy flag set, else 0)        |
+|   [27..29] Reserved (0)                                           |
 |   [30..33] HeaderCRC32 (IEEE 802.3 CRC-32 over bytes 0..29)       |
 +-------------------------------------------------------------------+
 | Chunks (repeated):                                                |
 |   [0]      ChunkType:                                             |
-|              0x01 = WaveMeta  (RIFF/RF64 head & tail preservation)|
-|              0x02 = AudioFrame (independently decodable frame)    |
-|              0x03 = SeekTable (6-byte delta-packed 64-bit index)  |
-|              0x04 = TagMeta   (UTF-8 key=value metadata map)      |
+|              0x01 = WaveMeta   (RIFF/RF64 head & tail archival)   |
+|              0x02 = SeekTable  (6-byte delta-packed 64-bit index) |
+|              0x03 = TagMeta    (UTF-8 key=value metadata map)     |
+|              0x10 = AudioFrame (independently decodable frame)    |
+|              0x11 = CorrFrame  (hybrid .takxc residual frame)     |
 |              0xFF = StreamFooter (49 bytes, terminates stream)    |
 |   [1..8]   PayloadLength (uint64 LE)                              |
 |   [9..]    Payload bytes                                          |
