@@ -942,8 +942,15 @@ namespace takenc {
                     mc_energy_m[static_cast<size_t>(m)] = sum_en;
                     mc_lpc_rank[static_cast<size_t>(mc_lpc_cnt++)] = {sum_est, m};
                 }
-                std::sort(mc_lpc_rank.begin(), mc_lpc_rank.begin() + mc_lpc_cnt,
-                          [](const auto &a, const auto &b) { return a.first < b.first; });
+                for (int i = 1; i < mc_lpc_cnt; i++) {
+                    auto const key = mc_lpc_rank[static_cast<size_t>(i)];
+                    int j = i - 1;
+                    while (j >= 0 && key.first < mc_lpc_rank[static_cast<size_t>(j)].first) {
+                        mc_lpc_rank[static_cast<size_t>(j + 1)] = mc_lpc_rank[static_cast<size_t>(j)];
+                        --j;
+                    }
+                    mc_lpc_rank[static_cast<size_t>(j + 1)] = key;
+                }
 
                 auto is_mc_over_diff = [&](int m) {
                     return m >= 1 &&

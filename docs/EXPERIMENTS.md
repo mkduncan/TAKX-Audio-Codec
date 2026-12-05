@@ -535,31 +535,6 @@ next lever is the filter ladder, not the shift.
 
 ---
 
-## Open questions
-
-1. **Where does the remaining ~20% go?** Candidates, in order of expected
-   value: (b) per-subframe `lpc_mode` for warmup samples (always written as 0
-   here); (c) the preset ladder itself - the reference uses frame `lpc_mode` 1,
-   predictor `size` 7 and filter orders up to 32 where this encoder uses 0, 6
-   and 8 (E005); (d) stereo decorrelation being chosen once per frame from a
-   coarse entropy proxy rather than from exact coded size.
-   (a) subframe segmentation is **answered and small**: E006 measures it at
-   3.1% (`-p2`) / 1.6% (`-p4`) in total, of which the old fixed 2/4 points
-   already captured 81%, and the bounded grid search shipped in E006 takes the
-   rest. Do not spend more on it before (b)-(d).
-   The 24-bit-specific part of this gap is explained by E005 and fixed in
-   E007 (the residue-mode ceiling was 34, not 50).
-2. **Encoder throughput.** 1.39 s for 2 s of stereo audio at `-p2` is far from
-   usable for corpus-scale work; the candidate search is the cost, and any
-   segmentation work must not multiply it further without a fast preset.
-3. **Preset semantics.** `-p4`/`-p5`/`-pMax` and the reference's `-p4m` ladder
-   are not aligned, and `-p#m`/`-p#e` are rejected. Comparisons and user
-   expectations both suffer.
-4. **Corpus.** All current numbers come from seven short synthetic fixtures.
-   No claim about real music, speech or multichannel material is supported yet.
-
----
-
 ## E009 — FLAC-Class Decoder Performance (TAK 2.3.3 & TAK-X v2.1)
 
 **Hypothesis.** Both the TAK 2.3.3 compatibility decoder and TAK-X v2 decoder trailed FLAC `-8` decoding throughput due to scalar/1-sample-at-a-time IIR LPC loops, single-threaded TAK 2.3.3 frame decoding, 8-bit rANS renormalization in Mode 4, scalar cross-channel FIR decorrelation, and runtime-dispatched Huber-NLMS loops.
@@ -608,4 +583,19 @@ next lever is the filter ladder, not the shift.
 | WavPack `-hh` | `14,019,608` | `61.376%` | `+0.821 pp` | `-1.191 pp` |
 | FLAC `-8` | `14,291,607` | `62.567%` | `+2.012 pp` | `0.000 pp` |
 
-**Verification.** `sh tests/run_all.sh` (9/9 suites, including Reference `Takc.exe` encoder/decoder cross-check matrices), `ctest` (5/5), and `tests/test_sanitizers.py` under ASan+UBSan (`26/26` pass, `0` sanitizer hits across `189` hostile mutated/truncated streams) all passed with zero compiler warnings.
+**Verification.** `sh tests/run_all.sh` (9/9 suites, including Reference `Takc.exe` encoder/decoder cross-check matrices), `ctest` (all registered local suites), and `tests/test_sanitizers.py` under ASan+UBSan (`26/26` pass, `0` sanitizer hits across `189` hostile mutated/truncated streams) all passed with zero compiler warnings.
+
+---
+
+## Current Status & Open Questions (Post-E010)
+
+Items raised in earlier experiments (E001–E008) that have since been resolved:
+- **Compression gap vs Reference `Takc.exe` (resolved in E010):** TAK 2.3.3 compatibility mode now beats Reference `Takc.exe` on the 8-track studio corpus at both `-p2` (`60.34%` vs `61.19%`) and `-p4m` (`59.96%` vs `60.56%`), and TAK-X v2.1 `-p4m` reaches `59.42%` (`-1.14 pp` below Reference TAK `-p4m`, `-3.15 pp` below `FLAC -8 (FFmpeg)`).
+- **Preset evaluation suffixes (resolved):** `-p#e` and `-p#m` (as well as `-pMax` and `-p5`) are now parsed and implemented in both TAK 2.3.3 and TAK-X modes.
+- **Studio-music corpus & reproducibility (resolved):** E009/E010 evaluated an 8-track 16-bit/44.1 kHz & 24-bit/48 kHz studio corpus plus a 180 s decode track; `tools/benchmark.py` reproduces the studio tables on any local WAV directory and provides deterministic synthetic and `--extended` benchmarks for any reader.
+
+Remaining open questions:
+1. **High-preset encode throughput.** While `-p0` encodes at `115.9x` RT (TAK-X v2.1) and `-p1` at `9.5x` RT, maximum-compression presets (`-p3` at `0.8x` RT, `-p4m` at `0.2x` RT on the 8-track studio corpus) remain far slower than Reference `Takc.exe` (`60.9x` RT at `-p4m`) because of exhaustive IRLS-L1, multi-stage Huber-NLMS, and DP candidate search. Pruning low-value search candidates without sacrificing compression ratio is still open.
+2. **ARM64 NEON coverage.** NEON currently accelerates only 4 kernels in `include/tak_decoder/simd_dot.hpp` (`dot_i16_neon`, `autocorr_range_d_neon`, `burg_dot_d_neon`, `burg_update_d_neon`). `src/takx/takx_predictor.cpp` has no dedicated NEON kernels, and ARM64 LPC reconstruction, decorrelation FIR, Huber-NLMS, and PCM packing run scalar C++20.
+3. **Standalone MIT library packaging.** `takx_core` and `tak_io` sources are MIT-licensed, but their current CMake targets link `takenc_core` and include LGPL-2.1-or-later helpers (`simd_dot.hpp`, `md5.hpp`, `psycho.hpp`, `worker_pool.hpp`). Decoupling those helpers if standalone MIT static libraries are desired remains open.
+4. **Public-domain music benchmark corpus.** The studio corpus tracks are commercial recordings and cannot be redistributed in the repository; adding an optional public-domain / Creative Commons music benchmark manifest alongside the synthetic `tests/generate_test_wavs.py` and `--extended` tables would expand independent real-music reproducibility.

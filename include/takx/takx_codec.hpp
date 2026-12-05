@@ -2,6 +2,7 @@
 #ifndef TAKX_CODEC_HPP
 #define TAKX_CODEC_HPP
 
+#include "takx/version.hpp"
 #include <array>
 #include <cstdint>
 #include <iosfwd>

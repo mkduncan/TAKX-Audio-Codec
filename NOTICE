@@ -1,26 +1,33 @@
 TAKX Audio Codec — Licensing & Third-Party Notices
 ==================================================
 
-This repository contains both original MIT-licensed components created for the
-TAKX Audio Codec project and LGPL-2.1-or-later compatibility components used to
-provide full TAK 2.3.3 bitstream interoperability.
+This repository contains both original MIT-licensed source files created for
+the TAKX Audio Codec project and LGPL-2.1-or-later components used for
+TAK 2.3.3 bitstream interoperability and shared codec infrastructure.
 
-1. MIT-Licensed Components (see LICENSE)
-----------------------------------------
+Because GitHub's repository sidebar detects only the root `LICENSE` file
+(MIT), visitors and downstream integrators should read this notice and
+`LICENSE-LGPL-2.1` carefully.
+
+1. MIT-Licensed Source Files (see LICENSE)
+------------------------------------------
 Copyright (c) 2026 mkduncan
 
-The following components are original work licensed under the MIT License:
-- TAK-X v2 next-generation audio codec (`include/takx/`, `src/takx/`)
+The following source files carry `SPDX-License-Identifier: MIT`:
+- TAK-X audio codec (`include/takx/`, `src/takx/`)
 - Multi-format native C++20 & FFmpeg bridge transcoder (`include/tak_io/`, `src/io/`)
-- TAK-X v2, multi-format, and sanitizer verification suites (`tests/test_takx.py`,
-  `tests/test_multiformat.py`, `tests/test_sanitizers.py`)
-- Project documentation (`README.md`, `docs/TAKX_FORMAT.md`), root `CMakeLists.txt`,
-  and GitHub Actions CI workflows (`.github/workflows/`)
+- Original verification suites and tools (`tests/test_takx.py`,
+  `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`,
+  `tools/benchmark.py`)
+- Library consumer example (`examples/`)
+- Project documentation (`README.md`, `docs/TAKX_FORMAT.md`, `CHANGELOG.md`,
+  `CONTRIBUTING.md`, `SECURITY.md`), root `CMakeLists.txt`, and GitHub Actions
+  workflows (`.github/workflows/`)
 
 2. LGPL-2.1-or-Later Components (see LICENSE-LGPL-2.1)
 ------------------------------------------------------
-To maintain 100% bitstream compatibility with original TAK 2.3.3 (`.tak`), the
-compatibility core and CLI entry point incorporate and extend code derived from:
+To provide bitstream compatibility with TAK 2.3.3 (`.tak`), the compatibility
+libraries and CLI front-end incorporate and extend code derived from:
 
 - Snesnopic/takdecomp (https://github.com/Snesnopic/takdecomp)
   Copyright (c) 2026 Snesnopic
@@ -31,14 +38,27 @@ compatibility core and CLI entry point incorporate and extend code derived from:
 
 Files retaining `SPDX-License-Identifier: LGPL-2.1-or-later` (`src/tak_compat/`,
 `include/tak_decoder/`, `include/tak_encoder/`, `src/cli/takc.cpp`) remain
-governed by the GNU LGPL-2.1-or-later (full text in `LICENSE-LGPL-2.1`). When
-building or distributing the combined `takc` executable linked with `takdec_core`
-and `takenc_core`, the terms of LGPL-2.1-or-later apply to the combined binary.
-The standalone `takx_core` and `tak_io` sources carry MIT licensing.
+governed by GNU LGPL-2.1-or-later (full text in `LICENSE-LGPL-2.1`).
 
-3. Trademarks & Non-Affiliation
--------------------------------
-TAK (Tom's lossless Audio Kompressor) and the proprietary `Takc.exe` reference
-executable are created by Thomas Becker. This project is an independent open-source
-implementation, is not affiliated with Thomas Becker, and distributes none of his
-proprietary binaries or SDK files.
+3. Effective License of Built Libraries & Binaries
+--------------------------------------------------
+- The `takc` executable links `takdec_core`, `takenc_core`, `takx_core`, and
+  `tak_io`, and compiles `src/cli/takc.cpp` (LGPL-2.1-or-later). The built
+  `takc` binary is therefore governed by GNU LGPL-2.1-or-later.
+- In the current CMake build, `takx_core` and `tak_io` are NOT standalone
+  MIT binaries: `src/takx/` and `src/io/` include LGPL-2.1-or-later headers
+  (`tak_decoder/simd_dot.hpp`, `tak_encoder/md5.hpp`, `tak_encoder/psycho.hpp`,
+  `tak_encoder/worker_pool.hpp`) and both CMake targets link `takenc_core`.
+  Consequently, any binary linking the current CMake `takx_core` or `tak_io`
+  targets is also subject to GNU LGPL-2.1-or-later.
+- Reusing MIT-licensed source files independently under the MIT License
+  requires replacing or omitting those LGPL-2.1-or-later dependencies.
+
+4. Relationship to TAK
+----------------------
+TAK (Tom's lossless Audio Kompressor) is a closed-source format created by
+Thomas Becker with no public specification. This project is an independent,
+unaffiliated open-source implementation. This repository distributes none of
+Thomas Becker's binaries or SDK files; CI downloads `Takc.exe` at test time
+for interoperability verification, and the test fixtures under
+`tests/fixtures/ref/*.tak` are reference streams produced by `Takc.exe`.

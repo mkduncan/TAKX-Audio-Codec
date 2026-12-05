@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/include/takx/version.hpp" TAKX_VERSION_HPP_CONTENT)
+string(REGEX MATCH "#define[ \t]+TAKX_VERSION_MAJOR[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
+set(TAKX_VER_MAJOR "${CMAKE_MATCH_1}")
+string(REGEX MATCH "#define[ \t]+TAKX_VERSION_MINOR[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
+set(TAKX_VER_MINOR "${CMAKE_MATCH_1}")
+string(REGEX MATCH "#define[ \t]+TAKX_VERSION_PATCH[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
+set(TAKX_VER_PATCH "${CMAKE_MATCH_1}")
+
 project(takx_audio_codec
-        VERSION 2.0.0
-        DESCRIPTION "Next-generation TAK-X v2 lossless/hybrid audio codec with TAK 2.3.3 compatibility and multi-format transcoder"
+        VERSION "${TAKX_VER_MAJOR}.${TAKX_VER_MINOR}.${TAKX_VER_PATCH}"
+        DESCRIPTION "TAK-X lossless/hybrid audio codec with TAK 2.3.3 compatibility and multi-format transcoder"
         LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -12,6 +20,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(TAKX_BUILD_TESTS "Register CTest verification suites" ON)
+option(TAKX_BUILD_EXAMPLES "Build C++20 library consumer example" ON)
 
 find_package(Threads REQUIRED)
 
@@ -82,8 +91,14 @@ target_link_libraries(tak_io PRIVATE takenc_core)
 
 # --- Unified CLI Executable ---
 add_executable(takc src/cli/takc.cpp)
-target_link_libraries(takc PRIVATE takdec_core takenc_core takx_core tak_io)
+target_link_libraries(takc PRIVATE takdec_core takx_core tak_io takenc_core)
 target_include_directories(takc PRIVATE src/cli)
+
+# --- C++20 Library Consumer Example ---
+if(TAKX_BUILD_EXAMPLES)
+    add_executable(takx_library_example examples/library_example.cpp)
+    target_link_libraries(takx_library_example PRIVATE takx_core tak_io)
+endif()
 
 # --- Install Rules ---
 include(GNUInstallDirs)
@@ -99,8 +114,14 @@ if(TAKX_BUILD_TESTS)
     if(BUILD_TESTING)
         add_test(NAME cli_version COMMAND takc -version)
         add_test(NAME cli_formats COMMAND takc --formats)
+        if(TAKX_BUILD_EXAMPLES)
+            add_test(NAME library_example COMMAND takx_library_example)
+        endif()
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_FOUND)
+            set(TAKX_CTEST_WORKDIR "${CMAKE_CURRENT_BINARY_DIR}/ctest_work")
+            file(MAKE_DIRECTORY "${TAKX_CTEST_WORKDIR}")
+
             add_test(NAME decorrelation_fixtures
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
             set_tests_properties(decorrelation_fixtures PROPERTIES
@@ -115,6 +136,28 @@ if(TAKX_BUILD_TESTS)
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_multiformat.py)
             set_tests_properties(multiformat_cli_suite PROPERTIES
                 ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+            add_test(NAME loud_stereo_suite
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loud_stereo.py)
+            set_tests_properties(loud_stereo_suite PROPERTIES
+                WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+            find_program(FFMPEG_EXECUTABLE ffmpeg)
+            if(FFMPEG_EXECUTABLE)
+                add_test(NAME generate_test_wavs
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/generate_test_wavs.py)
+                set_tests_properties(generate_test_wavs PROPERTIES
+                    WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                    FIXTURES_SETUP tak_test_wavs)
+
+                add_test(NAME roundtrip_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_roundtrip.py)
+                set_tests_properties(roundtrip_suite PROPERTIES
+                    WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                    FIXTURES_REQUIRED tak_test_wavs
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+            endif()
         endif()
     endif()
 endif()

@@ -21,7 +21,7 @@ T="${TAKC_BIN:-build/bin/takc.exe}"
 REF="${TAKC_EXE:-Reference/Applications/Takc.exe}"
 FIX=tests/fixtures
 PY="${PYTHON:-python3}"
-command -v "$PY" >/dev/null 2>&1 || PY=python
+"$PY" -c "import sys" >/dev/null 2>&1 || PY=python
 CMP="tests/wav_compare.py"
 W="$FIX/wavs"
 
@@ -363,4 +363,5 @@ if need "$GEN/empty16.wav"; then
 fi
 
 echo "failures: $fail"
+echo "SUMMARY [takdecomp_matrix]: FAIL=$fail"
 [ "$fail" -eq 0 ]

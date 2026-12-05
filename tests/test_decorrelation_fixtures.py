@@ -42,7 +42,9 @@ def run() -> int:
                 print(f"    expected {params} {md5}, got {got_params} {got_md5}")
 
     print()
-    print(f"Results: {len(FIXTURES) - failures}/{len(FIXTURES)} passed.")
+    total = len(FIXTURES)
+    print(f"Results: {total - failures}/{total} passed.")
+    print(f"SUMMARY [test_decorrelation_fixtures]: PASS={total - failures}, FAIL={failures}, TOTAL={total}")
     return 1 if failures else 0
 
 
