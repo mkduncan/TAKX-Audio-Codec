@@ -624,6 +624,7 @@ def main():
               f"{os.path.getsize(out_24tx)} B")
 
     print(f"\nTAK-X VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
+    print(f"SUMMARY [test_takx]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
     sys.exit(0 if failed == 0 else 1)
 
 

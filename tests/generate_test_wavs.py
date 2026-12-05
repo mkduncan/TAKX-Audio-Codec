@@ -78,6 +78,7 @@ def main() -> int:
             failed.append(wav_path)
 
     print(f"Generated {done}/{total} WAV files in '{OUTPUT_DIR}/'")
+    print(f"SUMMARY [generate_test_wavs]: PASS={done}, FAIL={len(failed)}, TOTAL={total}")
     if failed:
         print(f"Failed ({len(failed)}):", file=sys.stderr)
         for f in failed:

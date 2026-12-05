@@ -33,7 +33,7 @@ if [ -z "$REFERENCE" ] && [ -f "$ROOT/Reference/Applications/Takc.exe" ]; then
 fi
 
 PY="${PYTHON:-python3}"
-command -v "$PY" >/dev/null 2>&1 || PY=python
+"$PY" -c "import sys" >/dev/null 2>&1 || PY=python
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/taktests.XXXXXX") || exit 1
 cleanup() {
@@ -52,7 +52,12 @@ run_suite() { # name command...
     name=$1
     shift
     if "$@" >"$WORK/$name.log" 2>&1; then
-        echo "PASS  $name"
+        summary=$(grep '^SUMMARY \[' "$WORK/$name.log" | tail -1 || true)
+        if [ -n "$summary" ]; then
+            echo "PASS  $name  ($summary)"
+        else
+            echo "PASS  $name"
+        fi
     else
         echo "FAIL  $name"
         tail -20 "$WORK/$name.log" | sed 's/^/      /'

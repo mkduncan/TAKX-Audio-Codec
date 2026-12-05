@@ -220,6 +220,7 @@ def main() -> int:
         check(san_hits == 0, f"Hostile fuzzing across TAK-X & native parsers ({trials} streams)", f"san_hits={san_hits}")
 
     print(f"\nSANITIZER SUMMARY: PASS={passed}, FAIL={failed}")
+    print(f"SUMMARY [test_sanitizers]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed} (fuzz_streams={trials})")
     return 0 if failed == 0 else 1
 
 

@@ -95,18 +95,9 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Run CTest (TAK-X v2, Multi-Format CLI, & Decorrelation Suites)
+      - name: Run CTest (All Local Suites)
         if: matrix.run_tests
         run: ctest --test-dir build -C Release --output-on-failure
-
-      - name: Run TAK 2.3.3 Round-Trip & Loud-Stereo Suites
-        if: matrix.run_tests
-        run: |
-          python3 tests/generate_test_wavs.py
-          python3 tests/test_loud_stereo.py
-          python3 tests/test_roundtrip.py
-        env:
-          TAKC_BIN: ${{ matrix.takc_bin }}
 
       - name: Upload Binary Artifact
         uses: actions/upload-artifact@v4

@@ -109,6 +109,9 @@ if(TAKX_BUILD_TESTS)
         add_test(NAME cli_formats COMMAND takc --formats)
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_FOUND)
+            set(TAKX_CTEST_WORKDIR "${CMAKE_CURRENT_BINARY_DIR}/ctest_work")
+            file(MAKE_DIRECTORY "${TAKX_CTEST_WORKDIR}")
+
             add_test(NAME decorrelation_fixtures
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
             set_tests_properties(decorrelation_fixtures PROPERTIES
@@ -123,6 +126,28 @@ if(TAKX_BUILD_TESTS)
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_multiformat.py)
             set_tests_properties(multiformat_cli_suite PROPERTIES
                 ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+            add_test(NAME loud_stereo_suite
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loud_stereo.py)
+            set_tests_properties(loud_stereo_suite PROPERTIES
+                WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+            find_program(FFMPEG_EXECUTABLE ffmpeg)
+            if(FFMPEG_EXECUTABLE)
+                add_test(NAME generate_test_wavs
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/generate_test_wavs.py)
+                set_tests_properties(generate_test_wavs PROPERTIES
+                    WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                    FIXTURES_SETUP tak_test_wavs)
+
+                add_test(NAME roundtrip_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_roundtrip.py)
+                set_tests_properties(roundtrip_suite PROPERTIES
+                    WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                    FIXTURES_REQUIRED tak_test_wavs
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+            endif()
         endif()
     endif()
 endif()

@@ -457,6 +457,8 @@ def main() -> int:
               "Foreign FLAC stdin -> TAK-X stdout -> Native FLAC stdout pipe 100% bit-exact")
 
     print(f"\nMULTI-FORMAT VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
+    print(f"SUMMARY [test_multiformat]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}"
+          f" (ffmpeg={'yes' if HAS_FFMPEG else 'no'})")
     return 0 if failed == 0 else 1
 
 
