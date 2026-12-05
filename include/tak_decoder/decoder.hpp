@@ -16,6 +16,10 @@ namespace takdecomp {
      * @brief main decoder class for TAK audio files.
      * parses and decodes TAK bitstreams into raw PCM audio samples.
      */
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // structure was padded due to alignas(32) member
+#endif
     class Decoder {
     public:
         Decoder() = default;
@@ -102,5 +106,8 @@ namespace takdecomp {
         alignas(32) std::array<int16_t, 256> filter_{};
         alignas(32) std::array<int16_t, 4096> residues_{};
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 } // namespace takdecomp
 #endif // TAK_DECODER_DECODER_HPP

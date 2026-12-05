@@ -3,6 +3,7 @@
 #define TAK_DECODER_SIMD_DOT_HPP
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -30,6 +31,31 @@ namespace takdecomp::simd {
 
     inline int32_t clip_intp2_13(int32_t a) {
         return std::clamp(a, -8192, 8191);
+    }
+
+    inline bool cpu_supports_sse2() {
+#if TAK_X86_SIMD
+#if defined(__x86_64__) || defined(_M_X64)
+        return true;
+#else
+        static const bool supported = []() -> bool {
+#if defined(_MSC_VER) || defined(_WIN32)
+            int regs[4]{};
+            __cpuid(regs, 0);
+            if (regs[0] < 1) return false;
+            __cpuid(regs, 1);
+            return (regs[3] & (1 << 26)) != 0; // SSE2 is EDX bit 26
+#else
+            unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+            if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx)) return false;
+            return (edx & (1u << 26)) != 0u;
+#endif
+        }();
+        return supported;
+#endif
+#else
+        return false;
+#endif
     }
 
     inline bool cpu_supports_avx2() {
@@ -113,40 +139,6 @@ namespace takdecomp::simd {
         return v;
     }
 
-#if TAK_X86_SIMD
-    inline uint32_t hsum_epi32_128(__m128i s) {
-        __m128i const hi64 = _mm_unpackhi_epi64(s, s);
-        __m128i const sum64 = _mm_add_epi32(s, hi64);
-        __m128i const hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(1, 1, 1, 1));
-        __m128i const sum32 = _mm_add_epi32(sum64, hi32);
-        return static_cast<uint32_t>(_mm_cvtsi128_si32(sum32));
-    }
-
-    inline uint32_t dot_i16_sse2(const int16_t *a, const int16_t *b, int n) {
-        __m128i acc0 = _mm_setzero_si128();
-        __m128i acc1 = _mm_setzero_si128();
-        int j = 0;
-        for (; j + 15 < n; j += 16) {
-            __m128i const va0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + j));
-            __m128i const vb0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + j));
-            __m128i const va1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + j + 8));
-            __m128i const vb1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + j + 8));
-            acc0 = _mm_add_epi32(acc0, _mm_madd_epi16(va0, vb0));
-            acc1 = _mm_add_epi32(acc1, _mm_madd_epi16(va1, vb1));
-        }
-        acc0 = _mm_add_epi32(acc0, acc1);
-        for (; j + 7 < n; j += 8) {
-            __m128i const va = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + j));
-            __m128i const vb = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + j));
-            acc0 = _mm_add_epi32(acc0, _mm_madd_epi16(va, vb));
-        }
-        uint32_t v = hsum_epi32_128(acc0);
-        for (; j < n; j++) {
-            v += static_cast<uint32_t>(static_cast<int32_t>(a[j]) * static_cast<int32_t>(b[j]));
-        }
-        return v;
-    }
-
     template <bool ZeroShift>
     inline void reconstruct_subframe_ord4(int32_t *__restrict dec_ptr, int16_t *__restrict residues,
                                           const int16_t *__restrict filter,
@@ -179,6 +171,46 @@ namespace takdecomp::simd {
             h2 = h3;
             h3 = static_cast<uint32_t>(static_cast<int32_t>(nr));
         }
+    }
+
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("sse2")))
+#endif
+    inline uint32_t hsum_epi32_128(__m128i s) {
+        __m128i const hi64 = _mm_unpackhi_epi64(s, s);
+        __m128i const sum64 = _mm_add_epi32(s, hi64);
+        __m128i const hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(1, 1, 1, 1));
+        __m128i const sum32 = _mm_add_epi32(sum64, hi32);
+        return static_cast<uint32_t>(_mm_cvtsi128_si32(sum32));
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("sse2")))
+#endif
+    inline uint32_t dot_i16_sse2(const int16_t *a, const int16_t *b, int n) {
+        __m128i acc0 = _mm_setzero_si128();
+        __m128i acc1 = _mm_setzero_si128();
+        int j = 0;
+        for (; j + 15 < n; j += 16) {
+            __m128i const va0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + j));
+            __m128i const vb0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + j));
+            __m128i const va1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + j + 8));
+            __m128i const vb1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + j + 8));
+            acc0 = _mm_add_epi32(acc0, _mm_madd_epi16(va0, vb0));
+            acc1 = _mm_add_epi32(acc1, _mm_madd_epi16(va1, vb1));
+        }
+        acc0 = _mm_add_epi32(acc0, acc1);
+        for (; j + 7 < n; j += 8) {
+            __m128i const va = _mm_loadu_si128(reinterpret_cast<const __m128i *>(a + j));
+            __m128i const vb = _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + j));
+            acc0 = _mm_add_epi32(acc0, _mm_madd_epi16(va, vb));
+        }
+        uint32_t v = hsum_epi32_128(acc0);
+        for (; j < n; j++) {
+            v += static_cast<uint32_t>(static_cast<int32_t>(a[j]) * static_cast<int32_t>(b[j]));
+        }
+        return v;
     }
 
     template <bool ZeroShift>
@@ -829,14 +861,14 @@ namespace takdecomp::simd {
                 alignas(32) uint32_t lanes[8];
                 _mm256_store_si256(reinterpret_cast<__m256i *>(lanes), x);
                 while (mask != 0u) {
-                    int const lane = __builtin_ctz(mask);
+                    int const lane = std::countr_zero(mask);
                     mask &= mask - 1u;
                     uint32_t const xv = lanes[lane];
                     if (xv >= bias_thresh) {
                         uint32_t const scale = div_scale(xv - bias_thresh);
                         if (scale > 0u) {
                             uint32_t const s = scale - 1u;
-                            int const scale_bits = (s == 0u) ? 1 : (32 - __builtin_clz(s));
+                            int const scale_bits = (s == 0u) ? 1 : (32 - std::countl_zero(s));
                             if (scale_bits > 29) return k_inf;
                             extra_bits += 9 + (scale_bits >= 7 ? 8 : 3) + scale_bits;
                         } else {
@@ -865,7 +897,7 @@ namespace takdecomp::simd {
                 uint32_t const scale = div_scale(xv - bias_thresh);
                 if (scale > 0u) {
                     uint32_t const s = scale - 1u;
-                    int const scale_bits = (s == 0u) ? 1 : (32 - __builtin_clz(s));
+                    int const scale_bits = (s == 0u) ? 1 : (32 - std::countl_zero(s));
                     if (scale_bits > 29) return k_inf;
                     extra_bits += 10 + (scale_bits >= 7 ? 8 : 3) + scale_bits;
                 } else {
@@ -879,6 +911,9 @@ namespace takdecomp::simd {
         return (extra_bits >= static_cast<int64_t>(k_inf)) ? k_inf : static_cast<int>(extra_bits);
     }
 
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("sse2")))
+#endif
     inline void reconstruct_subframe_sse2(int32_t *__restrict dec_ptr, int16_t *__restrict residues,
                                           int residues_cap, const int16_t *__restrict filter,
                                           int filter_order, int filter_quant, int dshift, int x) {
@@ -901,6 +936,9 @@ namespace takdecomp::simd {
         }
     }
 
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("sse2")))
+#endif
     inline uint64_t compute_residuals_sse2(const int32_t *__restrict decoded, int eff_size,
                                            const int16_t *__restrict filter, int filter_order,
                                            int filter_quant, int dshift,
@@ -1056,7 +1094,10 @@ namespace takdecomp::simd {
 
     inline uint32_t dot_i16_fast(const int16_t *a, const int16_t *b, int n) {
 #if TAK_X86_SIMD
-        return dot_i16_sse2(a, b, n);
+        if (cpu_supports_sse2()) {
+            return dot_i16_sse2(a, b, n);
+        }
+        return dot_i16_scalar(a, b, n);
 #elif TAK_ARM_NEON
         return dot_i16_neon(a, b, n);
 #else
@@ -1067,7 +1108,6 @@ namespace takdecomp::simd {
     inline void reconstruct_subframe(int32_t *__restrict dec_ptr, int16_t *__restrict residues,
                                      int residues_cap, const int16_t *__restrict filter,
                                      int filter_order, int filter_quant, int dshift, int x) {
-#if TAK_X86_SIMD
         if (filter_order == 4) {
             if (dshift == 0) {
                 reconstruct_subframe_ord4<true>(dec_ptr, residues, filter, filter_quant, 0, x);
@@ -1076,32 +1116,16 @@ namespace takdecomp::simd {
             }
             return;
         }
+#if TAK_X86_SIMD
         if (filter_order >= 8 && cpu_supports_avx2()) {
             reconstruct_subframe_avx2(dec_ptr, residues, residues_cap, filter, filter_order, filter_quant, dshift, x);
             return;
         }
-        reconstruct_subframe_sse2(dec_ptr, residues, residues_cap, filter, filter_order, filter_quant, dshift, x);
-#else
-        if (filter_order == 4) {
-            uint32_t const round_bias = 1u << (filter_quant - 1);
-            uint32_t const f0 = static_cast<uint32_t>(static_cast<int32_t>(filter[0]));
-            uint32_t const f1 = static_cast<uint32_t>(static_cast<int32_t>(filter[1]));
-            uint32_t const f2 = static_cast<uint32_t>(static_cast<int32_t>(filter[2]));
-            uint32_t const f3 = static_cast<uint32_t>(static_cast<int32_t>(filter[3]));
-            uint32_t h0 = static_cast<uint32_t>(static_cast<int32_t>(residues[0]));
-            uint32_t h1 = static_cast<uint32_t>(static_cast<int32_t>(residues[1]));
-            uint32_t h2 = static_cast<uint32_t>(static_cast<int32_t>(residues[2]));
-            uint32_t h3 = static_cast<uint32_t>(static_cast<int32_t>(residues[3]));
-            for (int i = 0; i < x; ++i) {
-                uint32_t const v = (round_bias + h0 * f0 + h1 * f1 + h2 * f2) + h3 * f3;
-                uint32_t const pred = static_cast<uint32_t>(clip_intp2_13(static_cast<int32_t>(v) >> filter_quant)) << dshift;
-                int32_t const sample = static_cast<int32_t>(pred - static_cast<uint32_t>(dec_ptr[i]));
-                dec_ptr[i] = sample;
-                h0 = h1; h1 = h2; h2 = h3;
-                h3 = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(sample >> dshift)));
-            }
+        if (cpu_supports_sse2()) {
+            reconstruct_subframe_sse2(dec_ptr, residues, residues_cap, filter, filter_order, filter_quant, dshift, x);
             return;
         }
+#endif
         int const y = residues_cap - filter_order;
         uint32_t const round_bias = 1u << (filter_quant - 1);
         while (x > 0) {
@@ -1118,7 +1142,6 @@ namespace takdecomp::simd {
                 std::memmove(residues, residues + y, static_cast<size_t>(2 * filter_order));
             }
         }
-#endif
     }
 
     inline void pack_stereo_i16_fast(const int32_t *__restrict c0, const int32_t *__restrict c1,
@@ -1163,8 +1186,10 @@ namespace takdecomp::simd {
         if (filter_order >= 4 && cpu_supports_avx2()) {
             return compute_residuals_avx2(decoded, eff_size, filter, filter_order, filter_quant, dshift, residuals_out);
         }
-        return compute_residuals_sse2(decoded, eff_size, filter, filter_order, filter_quant, dshift, residuals_out);
-#else
+        if (cpu_supports_sse2()) {
+            return compute_residuals_sse2(decoded, eff_size, filter, filter_order, filter_quant, dshift, residuals_out);
+        }
+#endif
         int16_t residues[544];
         for (int i = 0; i < filter_order; i++) {
             residues[i] = static_cast<int16_t>(decoded[i] >> dshift);
@@ -1193,7 +1218,6 @@ namespace takdecomp::simd {
             }
         }
         return sum_zz;
-#endif
     }
 
     inline void autocorr_range_d_simd(const double *__restrict data, int len,

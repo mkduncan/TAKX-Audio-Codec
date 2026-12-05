@@ -333,6 +333,10 @@ namespace takx::detail {
             return (1 + (nbytes >= 128 ? 2 : 1) + nbytes) * 8;
         }
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // structure was padded due to alignas(32) member
+#endif
         struct ExpandedLpc {
             int order = 0;
             int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
@@ -348,6 +352,9 @@ namespace takx::detail {
             // Stored only when need_progressive == true.
             std::vector<std::array<int32_t, kMaxLpcOrder>> prog_rev;
         };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
         inline void build_lpc_i16_split(ExpandedLpc &out) noexcept {
             int const P = out.order;
@@ -546,6 +553,7 @@ namespace takx::detail {
         // Chunked widening splits P taps into groups of 16-tap AVX2 blocks whose
         // cumulative |c| <= 65500 so 32768 * chunk_sum_abs < INT32_MAX ALWAYS.
         // Thus AVX2 NEVER overflows and NEVER bails out to scalar on loud music!
+#if TAK_X86_SIMD
         struct LpcChunk {
             int j0 = 0;
             int j1 = 0;
@@ -577,6 +585,7 @@ namespace takx::detail {
             }
             return nc;
         }
+#endif
 
         inline int64_t lpc_round_bias(int qbits, int dshift) noexcept {
             // Preserve exact 4096LL for legacy Q13 TAK-X v2 streams; unbiased rounding for Q15 v2.1.
@@ -665,7 +674,13 @@ namespace takx::detail {
             __m256i const s256 = _mm256_add_epi64(lo, hi);
             __m128i const s128 = _mm_add_epi64(_mm256_castsi256_si128(s256), _mm256_extracti128_si256(s256, 1));
             __m128i const s64 = _mm_add_epi64(s128, _mm_unpackhi_epi64(s128, s128));
+#if defined(__x86_64__) || defined(_M_X64)
             return _mm_cvtsi128_si64(s64);
+#else
+            alignas(16) int64_t a[2];
+            _mm_store_si128(reinterpret_cast<__m128i *>(a), s64);
+            return a[0];
+#endif
         }
 
 #if defined(__clang__) || defined(__GNUC__)
@@ -685,10 +700,21 @@ namespace takx::detail {
             __m256i const u23 = _mm256_add_epi64(_mm256_unpacklo_epi64(s2, s3), _mm256_unpackhi_epi64(s2, s3));
             __m128i const r01 = _mm_add_epi64(_mm256_castsi256_si128(u01), _mm256_extracti128_si256(u01, 1));
             __m128i const r23 = _mm_add_epi64(_mm256_castsi256_si128(u23), _mm256_extracti128_si256(u23, 1));
+#if defined(__x86_64__) || defined(_M_X64)
             p0 += _mm_cvtsi128_si64(r01);
             p1 += _mm_extract_epi64(r01, 1);
             p2 += _mm_cvtsi128_si64(r23);
             p3 += _mm_extract_epi64(r23, 1);
+#else
+            alignas(16) int64_t a[2];
+            alignas(16) int64_t b[2];
+            _mm_store_si128(reinterpret_cast<__m128i *>(a), r01);
+            _mm_store_si128(reinterpret_cast<__m128i *>(b), r23);
+            p0 += a[0];
+            p1 += a[1];
+            p2 += b[0];
+            p3 += b[1];
+#endif
         }
 
 #if defined(__clang__) || defined(__GNUC__)
@@ -1242,9 +1268,9 @@ namespace takx::detail {
 
             int const steady_cnt = sf_len - k;
             if (steady_cnt <= 0) return true;
-            int const steady_gi = pos + k;
 
 #if TAK_X86_SIMD
+            int const steady_gi = pos + k;
             if (lpc.fits_i16 && lpc.sum_abs > 0 && takdecomp::simd::cpu_supports_avx2()) {
                 int64_t max_ab = 0;
                 for (int idx = steady_gi - P; idx < pos + sf_len; ++idx) {
