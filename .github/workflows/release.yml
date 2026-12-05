@@ -71,11 +71,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build ${{ matrix.install_extra }}
 
-      - name: Configure
+      - name: Configure (POSIX)
+        if: runner.os != 'Windows'
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build --config Release --parallel

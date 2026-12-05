@@ -251,6 +251,18 @@ namespace takenc {
             return e;
         }
 
+        void sort_ranked_pairs(std::array<std::pair<double, int>, 4> &arr, int count) noexcept {
+            for (int i = 1; i < count; i++) {
+                auto const key = arr[static_cast<size_t>(i)];
+                int j = i - 1;
+                while (j >= 0 && key.first < arr[static_cast<size_t>(j)].first) {
+                    arr[static_cast<size_t>(j + 1)] = arr[static_cast<size_t>(j)];
+                    --j;
+                }
+                arr[static_cast<size_t>(j + 1)] = key;
+            }
+        }
+
         // Encode a single channel trying the top promising lpc_mode values and
         // returning the smallest exact encoded BitStreamWriter.
         BitStreamWriter encode_single_channel_best(const std::vector<int32_t> &raw, int bps,
@@ -274,8 +286,7 @@ namespace takenc {
                 energy_by_m[static_cast<size_t>(m)] = channel_energy(diffed[static_cast<size_t>(m)].data(), n);
                 ranked[static_cast<size_t>(count++)] = {est, m};
             }
-            std::sort(ranked.begin(), ranked.begin() + count,
-                      [](const auto &a, const auto &b) { return a.first < b.first; });
+            sort_ranked_pairs(ranked, count);
 
             auto is_over_diff = [&](int m) {
                 return m >= 1 &&
@@ -424,8 +435,7 @@ namespace takenc {
                                                    channel_energy(d1[static_cast<size_t>(m)].data(), n);
                 lpc_rank[static_cast<size_t>(lpc_cnt++)] = {e, m};
             }
-            std::sort(lpc_rank.begin(), lpc_rank.begin() + lpc_cnt,
-                      [](const auto &a, const auto &b) { return a.first < b.first; });
+            sort_ranked_pairs(lpc_rank, lpc_cnt);
 
             auto is_stereo_over_diff = [&](int m) {
                 return m >= 1 &&
@@ -942,15 +952,7 @@ namespace takenc {
                     mc_energy_m[static_cast<size_t>(m)] = sum_en;
                     mc_lpc_rank[static_cast<size_t>(mc_lpc_cnt++)] = {sum_est, m};
                 }
-                for (int i = 1; i < mc_lpc_cnt; i++) {
-                    auto const key = mc_lpc_rank[static_cast<size_t>(i)];
-                    int j = i - 1;
-                    while (j >= 0 && key.first < mc_lpc_rank[static_cast<size_t>(j)].first) {
-                        mc_lpc_rank[static_cast<size_t>(j + 1)] = mc_lpc_rank[static_cast<size_t>(j)];
-                        --j;
-                    }
-                    mc_lpc_rank[static_cast<size_t>(j + 1)] = key;
-                }
+                sort_ranked_pairs(mc_lpc_rank, mc_lpc_cnt);
 
                 auto is_mc_over_diff = [&](int m) {
                     return m >= 1 &&
