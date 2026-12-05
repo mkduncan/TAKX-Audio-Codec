@@ -454,8 +454,9 @@ private:
 };
 
 static void print_version() {
-    std::cout << "TAKC 2.3.3 / TAK-X v2\n"
-              << "TAKX Audio Codec, " << (sizeof(void *) * 8) << " bit\n";
+    std::cout << "TAKC 2.3.3 / TAK-X " << takx::kFormatVersionString
+              << " (TAKX Audio Codec " << takx::kVersionString << ")\n"
+              << "TAKX Audio Codec " << takx::kVersionString << ", " << (sizeof(void *) * 8) << " bit\n";
 }
 
 // Reports what a stream contains without reading or decoding the audio frames:
@@ -1987,7 +1988,8 @@ static int do_takx_file_info(const std::string &input_file, bool no_correction, 
         double const pct = (pcm_bytes > 0 && fsize > 0)
                                ? (100.0 * static_cast<double>(fsize) / static_cast<double>(pcm_bytes))
                                : 0.0;
-        std::cout << "Format:               TAK-X v" << static_cast<int>(info.version) << " (TKX2 next-gen container)\n"
+        std::cout << "Format:               TAK-X " << takx::kFormatVersionString
+                  << " (TKX2 container v" << static_cast<int>(info.version) << ")\n"
                   << "Mode:                 "
                   << (info.is_lossy
                           ? (has_corr ? ("Hybrid Lossless (-lossy" + std::to_string(info.lossy_quality) + " + .takxc)")
@@ -2300,7 +2302,8 @@ static void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tag
 }
 
 static void print_help(const char *prog_name) {
-    std::cout << "TAK Audio Compressor & Decompressor 2.3.3 (+ Next-Generation TAK-X v2 & Multi-Format Transcoder)\n"
+    std::cout << "TAKX Audio Codec " << takx::kVersionString
+              << " (TAKC 2.3.3 Compat + TAK-X " << takx::kFormatVersionString << " & Multi-Format Transcoder)\n"
             << "\n"
             << "Usage: " << prog_name << " [options] <input|-> [output|-]\n"
             << "\n"
@@ -2310,7 +2313,8 @@ static void print_help(const char *prog_name) {
             << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
             << "  -t                Test mode: decode and verify, write no audio\n"
             << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
-            << "  -x, -takx, --takx, --format=takx      Use next-gen TAK-X v2 (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
+            << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
+            << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
             << "                    & 32/64-bit IEEE float, 1..32 ch, 1..768 kHz, companded PARCOR + AVX2 NLMS + LTP + OMP,\n"
             << "                    3-step stereo lifting, causal/cross-channel 8-ctx rANS, parallel decode, 64-bit seek\n"
             << "  --no-pitch / --no-sparse / --no-nlms / --no-adaptive-frames   Disable individual TAK-X stages\n"

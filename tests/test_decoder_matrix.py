@@ -155,6 +155,7 @@ def run() -> int:
 
     print()
     print(f"Results: {total - failures}/{total} passed.")
+    print(f"SUMMARY [test_decoder_matrix]: PASS={total - failures}, FAIL={failures}, TOTAL={total}")
     if failures:
         print(f"FAILED: {failures} test(s) failed.")
     else:
