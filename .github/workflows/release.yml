@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cc: gcc
+            cxx: g++
+            cmake_args: ""
+            install_extra: ""
+            takc_bin: build/bin/takc
+            asset: takx-linux-x64
+            archive: tar.gz
+
+          - os: ubuntu-24.04-arm
+            cc: gcc
+            cxx: g++
+            cmake_args: ""
+            install_extra: ""
+            takc_bin: build/bin/takc
+            asset: takx-linux-arm64
+            archive: tar.gz
+
+          - os: ubuntu-24.04
+            cc: gcc
+            cxx: g++
+            cmake_args: -DCMAKE_CXX_FLAGS=-m32
+            install_extra: g++-multilib
+            takc_bin: build/bin/takc
+            asset: takx-linux-x86
+            archive: tar.gz
+
+          - os: macos-15
+            cmake_args: ""
+            takc_bin: build/bin/takc
+            asset: takx-macos-arm64
+            archive: tar.gz
+
+          - os: windows-2022
+            cmake_args: -A x64
+            takc_bin: build/bin/Release/takc.exe
+            asset: takx-windows-x64
+            archive: zip
+
+          - os: windows-2022
+            cmake_args: -A Win32
+            takc_bin: build/bin/Release/takc.exe
+            asset: takx-windows-x86
+            archive: zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build ${{ matrix.install_extra }}
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Smoke Test
+        run: ctest --test-dir build -C Release --output-on-failure -R "^(cli_version|cli_formats|library_example|decorrelation_fixtures)$"
+
+      - name: Package (POSIX)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          mkdir -p "dist/${{ matrix.asset }}"
+          cp "${{ matrix.takc_bin }}" LICENSE LICENSE-LGPL-2.1 NOTICE README.md "dist/${{ matrix.asset }}/"
+          tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
+
+      - name: Package (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $stage = "dist/${{ matrix.asset }}"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "${{ matrix.takc_bin }}", "LICENSE", "LICENSE-LGPL-2.1", "NOTICE", "README.md" $stage
+          Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.asset }}.zip" -Force
+
+      - name: Upload Release Archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}.tar.gz
+            dist/${{ matrix.asset }}.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Release Archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Generate SHA-256 Checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
+            --title "TAKX Audio Codec $TAG" \
+            --generate-notes
