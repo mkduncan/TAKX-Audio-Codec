@@ -61,7 +61,7 @@ namespace takx::detail {
         uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) noexcept {
             size_t i = 0;
             for (; i + 8u <= len; i += 8u) {
-                uint64_t const w = takdecomp::load_le64(data + i) ^ static_cast<uint64_t>(crc);
+                uint64_t const w = rans::read_u64_le(data + i) ^ static_cast<uint64_t>(crc);
                 crc = kCrc32Slice[7][(w >> 0) & 0xFFu] ^
                       kCrc32Slice[6][(w >> 8) & 0xFFu] ^
                       kCrc32Slice[5][(w >> 16) & 0xFFu] ^

@@ -2,7 +2,6 @@
 #ifndef TAKX_RANS_HPP
 #define TAKX_RANS_HPP
 
-#include "tak_decoder/bitstream.hpp"
 #include "takx/takx_rans_tables.hpp"
 #include <algorithm>
 #include <array>
@@ -224,7 +223,19 @@ namespace takx {
         }
 
         inline uint64_t read_u64_le(const uint8_t *p) noexcept {
-            return takdecomp::load_le64(p);
+            uint64_t raw = 0;
+            std::memcpy(&raw, p, sizeof(raw));
+            if constexpr (std::endian::native == std::endian::big) {
+                raw = ((raw & 0x00000000000000FFULL) << 56) |
+                      ((raw & 0x000000000000FF00ULL) << 40) |
+                      ((raw & 0x0000000000FF0000ULL) << 24) |
+                      ((raw & 0x00000000FF000000ULL) << 8) |
+                      ((raw & 0x000000FF00000000ULL) >> 8) |
+                      ((raw & 0x0000FF0000000000ULL) >> 24) |
+                      ((raw & 0x00FF000000000000ULL) >> 40) |
+                      ((raw & 0xFF00000000000000ULL) >> 56);
+            }
+            return raw;
         }
 
         class FastBitWriter {
@@ -323,7 +334,7 @@ namespace takx {
         private:
             void refill() noexcept {
                 if (pos_ + 8u <= size_) {
-                    uint64_t const next = takdecomp::load_le64(ptr_ + pos_);
+                    uint64_t const next = read_u64_le(ptr_ + pos_);
                     int const bytes = (63 - avail_) >> 3;
                     int const bbits = bytes << 3;
                     buf_ |= (next & ((1ULL << bbits) - 1ULL)) << avail_;
@@ -1846,7 +1857,7 @@ namespace takx {
                     if (nbits <= 0) return 0ULL;
                     if (eb_avail < nbits) {
                         if (eptr + 8 <= eend) {
-                            uint64_t const next = takdecomp::load_le64(eptr);
+                            uint64_t const next = read_u64_le(eptr);
                             int const bytes = (63 - eb_avail) >> 3;
                             int const bbits = bytes << 3;
                             eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
@@ -2068,7 +2079,7 @@ namespace takx {
                     if (nbits <= 0) return 0ULL;
                     if (eb_avail < nbits) {
                         if (eptr + 8 <= eend) {
-                            uint64_t const next = takdecomp::load_le64(eptr);
+                            uint64_t const next = read_u64_le(eptr);
                             int const bytes = (63 - eb_avail) >> 3;
                             int const bbits = bytes << 3;
                             eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
@@ -2166,7 +2177,7 @@ namespace takx {
                                 auto fast_finish_noesc = [&](uint32_t sym) noexcept -> OutT {
                                     if (eb_avail < 37) {
                                         int const bytes = (63 - eb_avail) >> 3;
-                                        uint64_t const next = takdecomp::load_le64(eptr);
+                                        uint64_t const next = read_u64_le(eptr);
                                         int const bbits = bytes << 3;
                                         eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
                                         eptr += bytes;
@@ -2215,7 +2226,7 @@ namespace takx {
                     auto finish_noesc_kb = [&](uint32_t sym, int kb, uint64_t &q_out) noexcept -> OutT {
                         if (eb_avail < 37) {
                             int const bytes = (63 - eb_avail) >> 3;
-                            uint64_t const next = takdecomp::load_le64(eptr);
+                            uint64_t const next = read_u64_le(eptr);
                             int const bbits = bytes << 3;
                             eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
                             eptr += bytes;
@@ -2328,7 +2339,7 @@ namespace takx {
                     auto finish_noesc_kb = [&](uint32_t sym, int kb) noexcept -> OutT {
                         if (eb_avail < 37) {
                             int const bytes = (63 - eb_avail) >> 3;
-                            uint64_t const next = takdecomp::load_le64(eptr);
+                            uint64_t const next = read_u64_le(eptr);
                             int const bbits = bytes << 3;
                             eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
                             eptr += bytes;

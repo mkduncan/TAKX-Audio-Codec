@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "tak_io/audio_transcoder.hpp"
+#include "takx/version.hpp"
 #include "tak_encoder/md5.hpp"
 
 #include <algorithm>
@@ -3363,7 +3364,7 @@ namespace takio {
             case AudioFormat::Ulaw: return "ITU-T G.711 mu-law";
             case AudioFormat::Alaw: return "ITU-T G.711 A-law";
             case AudioFormat::Tak: return "TAK 2.3.3";
-            case AudioFormat::Takx: return "TAK-X v2";
+            case AudioFormat::Takx: return "TAK-X " TAKX_FORMAT_VERSION_STRING;
             case AudioFormat::OtherFFmpeg: return "FFmpeg Audio";
             case AudioFormat::Unknown: return "Unknown";
         }
@@ -3455,7 +3456,7 @@ namespace takio {
         os << "Supported Multi-Format Audio Codecs & Containers in takc:\n\n"
            << "  Native TAK Formats (Built-in, Lossless + Psychoacoustic Lossy/Hybrid):\n"
            << "    tak              Original TAK 2.3.3 (.tak / .takc)        [Read / Write / Cross-Transcode]\n"
-           << "    takx             Next-Gen TAK-X v2 (.takx / .takxc)       [Read / Write / Cross-Transcode]\n\n"
+           << "    takx             TAK-X " << takx::kFormatVersionString << " (.takx / .takxc)            [Read / Write / Cross-Transcode]\n\n"
            << "  Uncompressed & Broadcast PCM/Float Containers (100% Built-in C++20, Zero Dependencies):\n"
            << "    wav, rf64        RIFF WAVE & EBU RF64 (>4 GiB)            [Read / Write: Int8..32, Float32/64]\n"
            << "    w64              Sony Wave64 (>4 GiB)                     [Read / Write: Int8..32, Float32/64]\n"

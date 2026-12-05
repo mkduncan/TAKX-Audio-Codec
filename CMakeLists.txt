@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/include/takx/version.hpp" TAKX_VERSION_HPP_CONTENT)
+string(REGEX MATCH "#define[ \t]+TAKX_VERSION_MAJOR[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
+set(TAKX_VER_MAJOR "${CMAKE_MATCH_1}")
+string(REGEX MATCH "#define[ \t]+TAKX_VERSION_MINOR[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
+set(TAKX_VER_MINOR "${CMAKE_MATCH_1}")
+string(REGEX MATCH "#define[ \t]+TAKX_VERSION_PATCH[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
+set(TAKX_VER_PATCH "${CMAKE_MATCH_1}")
+
 project(takx_audio_codec
-        VERSION 2.0.0
-        DESCRIPTION "Next-generation TAK-X v2 lossless/hybrid audio codec with TAK 2.3.3 compatibility and multi-format transcoder"
+        VERSION "${TAKX_VER_MAJOR}.${TAKX_VER_MINOR}.${TAKX_VER_PATCH}"
+        DESCRIPTION "TAK-X lossless/hybrid audio codec with TAK 2.3.3 compatibility and multi-format transcoder"
         LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
