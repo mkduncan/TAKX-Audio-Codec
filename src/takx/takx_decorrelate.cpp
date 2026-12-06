@@ -446,7 +446,7 @@ namespace takx::detail {
             parent_of[1] = 0;
             ch_order = {0, 1};
         } else if (decorr_type == 2u) {
-            // [0]=L-R, [1]=R -> 1 is root, 0 depends on 1!
+            // [0]=L-R, [1]=R -> 1 is root, 0 depends on 1.
             parent_of[0] = 1;
             ch_order = {1, 0};
         } else if (decorr_type == 3u || decorr_type == 6u || decorr_type == 7u) {
@@ -682,13 +682,13 @@ namespace takx::detail {
                 }
             }
 
-            // If channel is strictly hard-clipped, test RangeClamp on the winning non-diff subframe plan!
+            // If channel is strictly hard-clipped, test RangeClamp on the winning non-diff subframe plan.
             if (!fast_screen && cand_clamp.active && !pl.pre_diff) {
                 std::vector<int> const win_sf = pl.sf_lens;
                 eval_channel_variant(vec, false, cand_clamp, win_sf, false);
             }
 
-            // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames!
+            // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames.
             if (!fast_screen && cfg.enable_nlms && preset >= 2 && n_samples >= 2048 &&
                 pl.macs > (preset >= 3 ? 36.0 : 48.0)) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
@@ -767,7 +767,7 @@ namespace takx::detail {
             }
         }
 
-        // 3. Stage 4 (v2.1): Per-Channel Monotonic Exact-Byte Gated Cascaded Block-Tiled Huber-NLMS!
+        // 3. Stage 4 (v2.1): Per-Channel Monotonic Exact-Byte Gated Cascaded Block-Tiled Huber-NLMS.
         auto fit_huber_cascade = [&](const std::vector<int64_t> &base_res,
                                      const int64_t *par_ptr,
                                      double base_macs,
@@ -839,7 +839,7 @@ namespace takx::detail {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
                     std::vector<HuberNlmsStage> c1;
                     for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}}) {
-                        c1.push_back({0u, mc, 0u, false, sh, 4u, 2u}); // 16t B=1!
+                        c1.push_back({0u, mc, 0u, false, sh, 4u, 2u}); // 16t B=1.
                         c1.push_back({0u, mc, 1u, false, sh, 4u, 2u});
                         c1.push_back({1u, mc, 1u, false, sh, 4u, 3u});
                         c1.push_back({2u, mc, 1u, false, sh, 4u, 3u});
@@ -857,7 +857,7 @@ namespace takx::detail {
                     }
                     (void)run_stage_search(c2);
                 }
-                // Stage 3 (child channel only, zero triangular dep -> ultra-fast!): 32c cross-channel!
+                // Stage 3 (child channel only, zero triangular dep -> ultra-fast!): 32c cross-channel.
                 if (par_ptr != nullptr) {
                     int8_t const sh_c = choose_huber_shift_s(final_out.data(), n_samples, par_ptr);
                     std::vector<HuberNlmsStage> cc;
@@ -916,7 +916,7 @@ namespace takx::detail {
                     (void)run_stage_search(c3);
                 }
             } else {
-                // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning!
+                // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning.
                 // Stage 1: Fast short transient tracker (16t/32t B=4/8)
                 {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
@@ -958,7 +958,7 @@ namespace takx::detail {
                     }
                     (void)run_stage_search(c3);
                 }
-                // Stage 4: Cross-channel (32c/64c) on child, or fine residual polish (16t/64t) on root!
+                // Stage 4: Cross-channel (32c/64c) on child, or fine residual polish (16t/64t) on root.
                 {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
                     int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
@@ -1002,7 +1002,7 @@ namespace takx::detail {
                               pl.huber_stages, pl.final_residuals, added_macs, primary_ggd);
             pl.macs += added_macs;
 
-            // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir)!
+            // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir).
             if (!has_post_fir && has_short_plan[static_cast<size_t>(ch)]) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
                 double sp_added = 0.0;
@@ -1026,7 +1026,7 @@ namespace takx::detail {
             }
         }
 
-        // 4. Serialize frame header, decorrelation, post-LPC FIR, and channels in topological order!
+        // 4. Serialize frame header, decorrelation, post-LPC FIR, and channels in topological order.
         std::vector<uint8_t> out;
         out.reserve(static_cast<size_t>(channels * n_samples));
         uint8_t const hdr0 = static_cast<uint8_t>((common_wb & 0x1Fu) | ((frame_diff & 0x03u) << 5));
@@ -1073,7 +1073,7 @@ namespace takx::detail {
             out.push_back(ch_hdr);
 
             if (pl.huber_stages.empty() && !pl.range_clamp.active) {
-                out.push_back(0x00u); // compact 1-byte v2-compatible header when neither is active!
+                out.push_back(0x00u); // compact 1-byte v2-compatible header when neither is active.
             } else {
                 uint8_t const ext_hdr = static_cast<uint8_t>(
                     0x80u |

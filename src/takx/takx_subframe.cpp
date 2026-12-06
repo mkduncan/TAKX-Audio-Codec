@@ -64,7 +64,7 @@ namespace takx::detail {
 
         int const top_order = *std::max_element(orders.begin(), orders.end());
 
-        // Use up to min(pos, top_order) causal lookback samples for zero-edge-bias Burg estimation!
+        // Use up to min(pos, top_order) causal lookback samples for zero-edge-bias Burg estimation.
         int const lookback = std::min(pos, top_order);
         const int64_t *est_x = full_x + (pos - lookback);
         int const est_len = len + lookback;
@@ -153,7 +153,7 @@ namespace takx::detail {
                         families.push_back(std::move(tuk0));
                     }
 
-                    // IRLS L1-weighted closed-loop Burg!
+                    // IRLS L1-weighted closed-loop Burg.
                     if (static_cast<int>(guide_err.size()) == est_len && est_len >= 48) {
                         double sum_abs = 0.0;
                         for (int i = 16; i < est_len; ++i) sum_abs += std::abs(guide_err[static_cast<size_t>(i)]);
@@ -312,7 +312,7 @@ namespace takx::detail {
             }
         }
 
-        // Exact Covariance Cholesky IRLS-L1 Estimator (direct Q15 + Levinson step-down PARCOR Q15)!
+        // Exact Covariance Cholesky IRLS-L1 Estimator (direct Q15 + Levinson step-down PARCOR Q15).
         if (!fast_screen && preset >= 2 && est_len >= 64 && max_order >= 4) {
             int const win_o = best_is_direct ? static_cast<int>(best_c_direct.size()) : static_cast<int>(best_q.size());
             int const max_cov = (preset >= 3) ? 32 : 24;
@@ -359,7 +359,7 @@ namespace takx::detail {
         }
 
         // Regressor de-dithering & 24-bit AVX2 scaling search (dshift in 1..12):
-        // Strips uncorrelated TPDF dither / ADC thermal LSBs while preserving 1-LSB interpolation!
+        // Strips uncorrelated TPDF dither / ADC thermal LSBs while preserving 1-LSB interpolation.
         if (preset >= 2 && !best_is_direct && static_cast<int>(best_q.size()) >= 12) {
             int64_t peak = 0;
             for (int i = 0; i < est_len; ++i) peak = std::max(peak, std::abs(est_x[i]));
@@ -400,7 +400,7 @@ namespace takx::detail {
             }
         }
 
-        // Coordinate-descent PARCOR polish + RD 4-tap group-width squeezing on winning PARCOR filter!
+        // Coordinate-descent PARCOR polish + RD 4-tap group-width squeezing on winning PARCOR filter.
         if (!fast_screen && preset >= 1 && !best_is_direct && !best_q.empty()) {
             int const pol_taps = (preset == 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 20 : (cfg.max_compression ? 48 : 32)));
             int const pol_passes = (preset >= 4) ? 2 : (preset >= 2 ? 1 : 0);
@@ -678,7 +678,7 @@ namespace takx::detail {
 
     // Prefix-autocorrelation O(M^2) Dynamic Programming Variable-Boundary Subframe Splitter.
     // Returns up to 3 distinct candidate segmentations ({n_samples}, coarse 2..3-split, fine split)
-    // from a single unpenalized DP table!
+    // from a single unpenalized DP table.
     std::vector<std::vector<int>> dp_choose_subframe_candidates(const int64_t *x, int n_samples,
                                                                 int max_sf, bool fast_mode) {
         if (max_sf <= 1 || n_samples < 512) return {{n_samples}};
@@ -786,7 +786,7 @@ namespace takx::detail {
             return lens;
         };
 
-        // Realistic high-order PARCOR header + length overhead is ~320 bits (~40 bytes) per split!
+        // Realistic high-order PARCOR header + length overhead is ~320 bits (~40 bytes) per split.
         constexpr double kRealisticPenalty = 320.0;
         int best_k = 1;
         double best_total = dp[1][static_cast<size_t>(M)];
@@ -807,7 +807,7 @@ namespace takx::detail {
         add_unique(extract_k(best_k));
         add_unique({n_samples});
 
-        // Also offer best coarse 2..3 split when either 1-subframe or >=4-subframe won!
+        // Also offer best coarse 2..3 split when either 1-subframe or >=4-subframe won.
         int best_coarse_k = 1;
         double best_coarse_v = dp[1][static_cast<size_t>(M)];
         for (int k = 2; k <= std::min(3, Kmax); ++k) {

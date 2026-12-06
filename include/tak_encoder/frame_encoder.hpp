@@ -33,7 +33,7 @@ namespace takenc {
 
         // Encodes one planar frame: planar[ch] must contain at least n_samples values
         // in signed bps-bit range ([-128..127] for 8-bit, [-32768..32767] for 16-bit,
-        // [-8388608..8388607] for 24-bit). Thread-safe across independent calls!
+        // [-8388608..8388607] for 24-bit). Thread-safe across independent calls.
         [[nodiscard]] std::vector<uint8_t> encode_planar_frame(
             const std::vector<std::vector<int32_t>> &planar,
             int n_samples, uint32_t frame_num, bool is_last,

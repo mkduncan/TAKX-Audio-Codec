@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+"""Automated documentation, benchmark arithmetic, version, and fixture drift checker.
+
+Run locally or in CI to ensure README tables, docs/EXPERIMENTS.md E010 arithmetic,
+generated SVG charts, version numbers, SPDX headers, and synthetic WAV fixtures
+never drift from the codebase.
+
+Usage:
+    python tools/check_docs.py
+    python tools/check_docs.py --tag v2.1.1
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def strip_md(cell: str) -> str:
+    s = cell.strip()
+    s = s.replace("**", "").replace("`", "")
+    return s.strip()
+
+
+def parse_int_cell(cell: str) -> int:
+    return int(strip_md(cell).replace(",", ""))
+
+
+def parse_table_after(text: str, heading_substr: str) -> list[list[str]]:
+    idx = text.find(heading_substr)
+    if idx < 0:
+        raise ValueError(f"Heading not found: {heading_substr}")
+    lines = text[idx:].splitlines()
+    rows: list[list[str]] = []
+    in_table = False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("|") and s.endswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if not in_table:
+                in_table = True
+                continue  # header row
+            if all(set(c) <= set("-: ") for c in cells):
+                continue  # separator row
+            rows.append(cells)
+        elif in_table:
+            break
+    return rows
+
+
+def check_versions(tag: str | None, errors: list[str]) -> str:
+    vhpp = (ROOT / "include" / "takx" / "version.hpp").read_text(encoding="utf-8")
+    maj = re.search(r"#define\s+TAKX_VERSION_MAJOR\s+(\d+)", vhpp)
+    mino = re.search(r"#define\s+TAKX_VERSION_MINOR\s+(\d+)", vhpp)
+    pat = re.search(r"#define\s+TAKX_VERSION_PATCH\s+(\d+)", vhpp)
+    vstr = re.search(r'#define\s+TAKX_VERSION_STRING\s+"([^"]+)"', vhpp)
+    if not (maj and mino and pat and vstr):
+        errors.append("include/takx/version.hpp missing version macros")
+        return ""
+    ver = f"{maj.group(1)}.{mino.group(1)}.{pat.group(1)}"
+    if vstr.group(1) != ver:
+        errors.append(f"version.hpp TAKX_VERSION_STRING ({vstr.group(1)}) != {ver}")
+
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    if 'include/takx/version.hpp' not in cmake:
+        errors.append("CMakeLists.txt does not read version from include/takx/version.hpp")
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    badge_m = re.search(r"Version:\s*([0-9]+\.[0-9]+\.[0-9]+)", readme)
+    if not badge_m or badge_m.group(1) != ver:
+        errors.append(f"README.md version badge ({badge_m.group(1) if badge_m else 'missing'}) != {ver}")
+    badge_url = f"Version-{ver}-"
+    if badge_url not in readme:
+        errors.append(f"README.md shields.io badge URL missing '{badge_url}'")
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    if not re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}", changelog, re.MULTILINE):
+        errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD'")
+    if not re.search(rf"^\[{re.escape(ver)}\]:\s*https://", changelog, re.MULTILINE):
+        errors.append(f"CHANGELOG.md missing bottom compare link '[{ver}]: ...'")
+
+    if tag is not None:
+        expected_tag = f"v{ver}"
+        if tag != expected_tag:
+            errors.append(f"Release tag '{tag}' does not match version.hpp '{expected_tag}'")
+    return ver
+
+
+def check_table_math(
+    label: str,
+    rows: list[list[str]],
+    pcm_bytes: int,
+    decimals: int,
+    ref_name_match: str,
+    flac_name_match: str,
+    errors: list[str],
+) -> dict[str, int]:
+    parsed: list[tuple[str, int, str, str, str]] = []
+    ref_pct = None
+    flac_pct = None
+    for cells in rows:
+        codec = strip_md(cells[0])
+        b = parse_int_cell(cells[1])
+        ratio_s = strip_md(cells[2])
+        vs_ref_s = strip_md(cells[3])
+        vs_flac_s = strip_md(cells[4])
+        pct = 100.0 * b / pcm_bytes
+        if codec == ref_name_match:
+            ref_pct = pct
+        if codec == flac_name_match:
+            flac_pct = pct
+        parsed.append((codec, b, ratio_s, vs_ref_s, vs_flac_s))
+
+    if ref_pct is None:
+        errors.append(f"{label}: reference row '{ref_name_match}' not found")
+        return {}
+    if flac_pct is None:
+        errors.append(f"{label}: FLAC row '{flac_name_match}' not found")
+        return {}
+
+    byte_map: dict[str, int] = {}
+    for codec, b, ratio_s, vs_ref_s, vs_flac_s in parsed:
+        byte_map[codec] = b
+        pct = 100.0 * b / pcm_bytes
+        exp_ratio = f"{pct:.{decimals}f}%"
+        dr = pct - ref_pct
+        df = pct - flac_pct
+        exp_ref = f"{0.0:.{decimals}f} pp" if abs(dr) < 1e-12 else f"{dr:+.{decimals}f} pp"
+        exp_flac = f"{0.0:.{decimals}f} pp" if abs(df) < 1e-12 else f"{df:+.{decimals}f} pp"
+        if ratio_s != exp_ratio:
+            errors.append(f"{label} [{codec}]: ratio '{ratio_s}' != expected '{exp_ratio}'")
+        if vs_ref_s != exp_ref:
+            errors.append(f"{label} [{codec}]: vsRef '{vs_ref_s}' != expected '{exp_ref}'")
+        if vs_flac_s != exp_flac:
+            errors.append(f"{label} [{codec}]: vsFLAC '{vs_flac_s}' != expected '{exp_flac}'")
+    return byte_map
+
+
+def check_benchmarks(errors: list[str]) -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    exp = (ROOT / "docs" / "EXPERIMENTS.md").read_text(encoding="utf-8")
+    studio_json = json.loads((ROOT / "docs" / "assets" / "benchmark_studio.json").read_text(encoding="utf-8"))
+
+    t1 = parse_table_after(readme, "### 1. Studio Music Corpus")
+    t1_bytes = check_table_math(
+        "README Table 1",
+        t1,
+        pcm_bytes=22_842_000,
+        decimals=2,
+        ref_name_match="Reference TAK 2.3.3 -p4m",
+        flac_name_match="FLAC -8 (FFmpeg)",
+        errors=errors,
+    )
+
+    json_bytes = {r["codec"]: int(r["bytes"]) for r in studio_json["rows"]}
+    if int(studio_json["pcm_bytes"]) != 22_842_000:
+        errors.append("benchmark_studio.json pcm_bytes != 22842000")
+    if t1_bytes != json_bytes:
+        errors.append(f"README Table 1 rows/bytes differ from docs/assets/benchmark_studio.json")
+
+    t2 = parse_table_after(readme, "### 2. Reproducible Synthetic Corpus")
+    check_table_math(
+        "README Table 2",
+        t2,
+        pcm_bytes=3_730_860,
+        decimals=2,
+        ref_name_match="Reference TAK 2.3.3 -p4m",
+        flac_name_match="FLAC -8 (FFmpeg)",
+        errors=errors,
+    )
+
+    e10 = parse_table_after(exp, "## E010")
+    check_table_math(
+        "EXPERIMENTS.md E010",
+        e10,
+        pcm_bytes=22_842_000,
+        decimals=3,
+        ref_name_match="Reference TAK 2.3.3 -p4m",
+        flac_name_match="FLAC -8",
+        errors=errors,
+    )
+
+
+def check_spdx(errors: list[str]) -> None:
+    scan_roots = ["include", "src", "tests", "tools", "examples", "cmake"]
+    exts = {".hpp", ".cpp", ".py", ".sh", ".in"}
+    files: list[Path] = [ROOT / "CMakeLists.txt"]
+    for sub in scan_roots:
+        base = ROOT / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if p.is_file() and (p.suffix in exts or p.name == "CMakeLists.txt"):
+                files.append(p)
+
+    for p in files:
+        head = p.read_text(encoding="utf-8", errors="replace")[:400]
+        if "SPDX-License-Identifier:" not in head:
+            errors.append(f"Missing SPDX-License-Identifier header: {p.relative_to(ROOT)}")
+
+
+def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
+    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+    if proc.returncode != 0:
+        errors.append(f"{label} failed (exit {proc.returncode}): {(proc.stdout + proc.stderr).strip()}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify docs, version, benchmark math, charts, fixtures, and SPDX headers.")
+    parser.add_argument("--tag", help="Optional git tag (e.g. v2.1.1) to assert matches version.hpp.")
+    args = parser.parse_args()
+
+    errors: list[str] = []
+    ver = check_versions(args.tag, errors)
+    check_benchmarks(errors)
+    check_spdx(errors)
+    run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
+    run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)
+
+    if errors:
+        print(f"FAIL [check_docs]: {len(errors)} issue(s) found:")
+        for e in errors:
+            print(f"  - {e}")
+        return 1
+
+    print(f"PASS [check_docs]: version={ver}, benchmark math, charts, MIT fixtures, and SPDX headers all verified.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

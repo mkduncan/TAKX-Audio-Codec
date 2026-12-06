@@ -17,7 +17,7 @@
 namespace takx {
 
     /**
-     * @brief Next-generation Scale-Mixture-of-Gaussians Parametric & Empirical 4-Way rANS Engine.
+     * @brief Scale-Mixture-of-Gaussians Parametric & Empirical 4-Way rANS Engine.
      *
      * Modes:
      * - Mode 0 (AllZero): 1 byte for exact-zero channels/blocks.
@@ -28,7 +28,7 @@ namespace takx {
      * - Mode 4 (ParametricGgdRans): Zero-table-overhead 116-mode quarter-octave Generalized-Gaussian
      *   (beta in {1.10, 1.55, 1.95, 2.25}) 4-way rANS (M = 4096) with Viterbi-DP segment scale
      *   trajectories AND optional sample-level causal neighbor / non-causal cross-channel parent
-     *   envelope modulation. Precomputed once at startup -> zero per-frame LUT construction cost!
+     *   envelope modulation. Precomputed once at startup -> zero per-frame LUT construction cost.
      */
     namespace rans {
 
@@ -538,7 +538,7 @@ namespace takx {
 
         // Precomputed exact normalized frequencies (sum = 4096) for 4 Generalized-Gaussian shapes
         // (beta in {1.10, 1.55, 1.95, 2.25}) x 16 quarter-octave scales -> zero startup pow/exp cost
-        // and 100% IEEE/libm-independent bit-exactness across every CPU/OS!
+        // and IEEE/libm-independent bit-exactness across every CPU/OS.
         inline constexpr uint16_t kParamGgdFreqs[4][16][45] = {
             {
                 {3544, 245, 245, 11, 11, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
@@ -1378,7 +1378,7 @@ namespace takx {
                 } else if (d >= -6 && d <= 6) {
                     mbw.write_bits(0b1000, 4);
                     mbw.write_bits(d < 0 ? 1ULL : 0ULL, 1);
-                    mbw.write_bits(static_cast<uint64_t>(std::abs(d) - 3), 2); // 7 bits? Wait: keep 6 or 7 exact match!
+                    mbw.write_bits(static_cast<uint64_t>(std::abs(d) - 3), 2); // 7 bits
                 } else {
                     mbw.write_bits(0, 4);
                     mbw.write_bits(static_cast<uint64_t>(seg_m[static_cast<size_t>(b)]), 8); // 12 bits
@@ -2143,7 +2143,7 @@ namespace takx {
                 const auto &dec_bank = get_fast_ggd_dec_slots(shape);
 
                 if (mod_mode == 0u) {
-                    // Ultra-fast segment-hoisted 4-way contiguous 16-bit-renorm loop!
+                    // Ultra-fast segment-hoisted 4-way contiguous 16-bit-renorm loop.
                     // All 4 lanes share one 8 KiB L1-resident LUT across the entire segment.
                     for (int b = 0; b < num_segs; ++b) {
                         int const seg_s0 = b << seg_shift;
@@ -2380,7 +2380,7 @@ namespace takx {
                         uint64_t const t_hi2 = ref_q4 + (ref_q4 >> 1);
                         uint64_t const t_hi1 = ref_q4 + (ref_q4 >> 2);
                         uint64_t const t_lo1_rhs = ref_q4 << 1;
-                        // Precompute the 7 possible (kb, lut) outcomes once per segment!
+                        // Precompute the 7 possible (kb, lut) outcomes once per segment.
                         // Slots: 0=base, 1=+1, 2=+2, 3=+4, 4=-1, 5=-2, 6=-3
                         static constexpr int kDeltas[7] = {0, 1, 2, 4, -1, -2, -3};
                         int kb_tab[7];

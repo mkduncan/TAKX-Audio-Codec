@@ -206,7 +206,7 @@ namespace takx::detail {
         int order = 0;
         int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
         bool fits_i16 = true;
-        int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem!
+        int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
         alignas(32) std::array<int16_t, kMaxLpcOrder> c_rev16{};

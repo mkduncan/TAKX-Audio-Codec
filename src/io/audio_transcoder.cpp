@@ -286,7 +286,7 @@ namespace takio {
                     uint16_t const sub_tag = rd_le16(buf + pos + 8u + 24u);
                     return (sub_tag == 1u || sub_tag == 3u);
                 }
-                return false; // Compressed WAV (G.711 mu-law/A-law, IMA/MS-ADPCM, MP3-in-WAV, etc.)
+                return false; // Compressed WAV (G.711 mu-law/A-law, IMA/MS-ADPCM, MP3-in-WAV, etc)
             }
             pos += 8u + static_cast<size_t>(csz) + static_cast<size_t>(csz & 1u);
         }

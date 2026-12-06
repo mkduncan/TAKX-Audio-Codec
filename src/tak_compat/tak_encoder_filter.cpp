@@ -131,7 +131,7 @@ namespace takenc {
         // Closed-loop quantized Burg's algorithm (optionally IRLS L1-weighted).
         // Quantizes each reflection coefficient k_m to TAK's exact bitstream grid
         // BEFORE updating the lattice residuals f/b, so higher stages directly
-        // compensate for the coarse 6-bit/7-bit quantization error of earlier stages!
+        // compensate for the coarse 6-bit/7-bit quantization error of earlier stages.
         int quantized_burg_parcor(const double *x, int len, int order, int size_val,
                                   const double *weights, double *parcor, double *E_out) {
             if (len <= 2 || order <= 0) return 0;
@@ -836,7 +836,7 @@ namespace takenc {
         int const burg_ord = std::min(burg_cap, ac_n - 2);
 
         // Estimator 1: Closed-loop quantized Burg (size=7 grid) — compensates for TAK's
-        // coarse PARCOR quantization inside the lattice recursion itself!
+        // coarse PARCOR quantization inside the lattice recursion itself.
         if (worthwhile_filter && !cfg.fast_split_screen && cfg.try_burg && cfg.preset >= 1 && ac_n >= 32 && burg_ord >= 4) {
             Estimator est;
             est.max_valid = quantized_burg_parcor(x_ac.data(), ac_n, burg_ord,
@@ -845,7 +845,7 @@ namespace takenc {
         }
 
         // Deep-polish estimators run ONLY on the final winning subframes (deep_estimators == true),
-        // keeping partition search fast while giving every emitted subframe all 7 estimators!
+        // keeping partition search fast while giving every emitted subframe all 7 estimators.
         if (worthwhile_filter && deep_estimators && !cfg.fast_split_screen && burg_ord >= 4) {
             // Estimator 2: Standard Burg's method (captures guide residuals for IRLS L1 Burg).
             std::vector<double> burg_guide_err;
@@ -859,7 +859,7 @@ namespace takenc {
             }
 
             // Estimator 3: IRLS L1-weighted closed-loop Burg — directly targets Laplacian/Rice
-            // entropy and suppresses transient spikes inside a subframe!
+            // entropy and suppresses transient spikes inside a subframe.
             if (want_irls && static_cast<int>(burg_guide_err.size()) == ac_n) {
                 double sum_abs = 0.0;
                 for (int i = 16; i < ac_n; i++) sum_abs += std::abs(burg_guide_err[static_cast<size_t>(i)]);
@@ -1209,7 +1209,7 @@ namespace takenc {
 
         // Exact causal Covariance Cholesky + IRLS-L1 -> TAK PARCOR on the winning order(s)
         // during deep polish: directly minimizes causal L1 residual entropy on the exact
-        // shifted history + residual span [ord .. eff_size-1] without window/symmetry bias!
+        // shifted history + residual span [ord .. eff_size-1] without window/symmetry bias.
         if (deep_estimators && !cfg.fast_split_screen && cfg.preset >= 2 && !top_cands.empty()) {
             int const max_cov_ord = cfg.max_compression ? 128 : ((cfg.preset >= 3) ? 96 : 64);
             int const irls_iters = (cfg.preset >= 3) ? 2 : 1;
@@ -1262,7 +1262,7 @@ namespace takenc {
             }
         }
 
-        // Exact partitioned-residue scoring on the top candidates!
+        // Exact partitioned-residue scoring on the top candidates.
         // During fast screening / non-deep finalist ranking, cap exact DP scoring to the
         // leading candidates while keeping full candidate coverage during deep polish.
         if (cfg.fast_split_screen || !cfg.deep_polish) {
@@ -1353,7 +1353,7 @@ namespace takenc {
         bool any_changed = false;
 
         // Build tap refinement schedule: leading taps 0..N_lead-1 plus top
-        // highest-magnitude remaining taps across the whole filter!
+        // highest-magnitude remaining taps across the whole filter.
         if (ref_passes > 0 && ref_taps > 0) {
             int const n_lead = std::min(ord, ref_taps);
             std::vector<int> tap_order;
@@ -1449,7 +1449,7 @@ namespace takenc {
         // In TAK, taps 4..ord-1 are packed in 4-tap groups sized by the widest tap in
         // each group, plus a global esc1 bit that shrinks the max width by 1 for all groups.
         // Clamping outlier taps down by 1 width saves 4 bits per group (or num_groups bits
-        // for esc1) whenever the descriptor savings outweigh the residual increase!
+        // for esc1) whenever the descriptor savings outweigh the residual increase.
         if (do_rd_prune) {
             int const shift = 10 - fc.size;
             int const step = 1 << shift;

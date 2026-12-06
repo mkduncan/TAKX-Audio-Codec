@@ -484,7 +484,7 @@ int main(int argc, char **argv) {
                                                 ? takio::AudioFormat::Unknown
                                                 : takio::parse_format_name(topts.out_format_hint);
 
-    // Detect direct .tak <-> .takx cross-codec transcoding!
+    // Detect direct .tak <-> .takx cross-codec transcoding.
     bool const cross_tak_to_takx =
         !test_only && (in_fmt == takio::AudioFormat::Tak) && !force_tak &&
         (force_takx || out_ext_fmt == takio::AudioFormat::Takx || out_hint_fmt == takio::AudioFormat::Takx);

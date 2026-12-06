@@ -395,7 +395,7 @@ namespace takio::detail {
         }
 
         // FFmpeg codecs like WavPack store 24-bit audio inside s32p with 8 zero LSBs and report
-        // bits_per_raw_sample=32. Detect exact 24-in-32 padding and losslessly restore Int24!
+        // bits_per_raw_sample=32. Detect exact 24-in-32 padding and losslessly restore Int24.
         if (pcm_codec == "pcm_s32le" && opts.target_pcm_bits == 0) {
             bool const check_24_in_32 =
                 (pr.codec_name == "wavpack") || (opts.target_is_tak233 && !opts.target_is_lossy_tak);

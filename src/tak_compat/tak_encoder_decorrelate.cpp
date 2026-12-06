@@ -352,7 +352,7 @@ namespace takenc {
 
             // LPC-prewhitened Cross-FIR (L2 + Ridge + 1-step IRLS-L1):
             // Fits the 8/16-tap cross-channel FIR on the whitened spectrum A(z)*source -> A(z)*target
-            // so taps target post-LPC residual entropy instead of being dominated by 1/f bass energy!
+            // so taps target post-LPC residual entropy instead of being dominated by 1/f bass energy.
             if (count >= 128) {
                 double a_pw[8]{};
                 int const pw_ord = fit_prewhitening_lpc8(s_buf.data(), n, a_pw);

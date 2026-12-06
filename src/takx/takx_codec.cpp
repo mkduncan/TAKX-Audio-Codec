@@ -941,7 +941,7 @@ namespace takx {
             double prev_e = block_energy(0);
             for (int b = 1; b < n_blocks; ++b) {
                 double const cur_e = block_energy(b);
-                if (b >= 12) { // split outer frame only on true digital-silence <-> blast transitions; internal DP subframes handle musical transients!
+                if (b >= 12) { // split outer frame only on true digital-silence <-> blast transitions; internal DP subframes handle musical transients.
                     double const hi = std::max(cur_e, prev_e);
                     double const lo = std::min(cur_e, prev_e);
                     if (hi > 1e-4 && lo < 1e-9) {
@@ -1737,7 +1737,7 @@ namespace takx {
                 takx_in.seekg(static_cast<std::streamoff>(kHeaderSize), std::ios::beg);
             }
 
-            // Also jump in .takxc if hybrid correction is active and seekable!
+            // Also jump in .takxc if hybrid correction is active and seekable.
             if (use_corr && corr_in != &std::cin) {
                 corr_in->seekg(0, std::ios::end);
                 std::streamoff const cfsize = corr_in->tellg();

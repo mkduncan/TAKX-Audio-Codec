@@ -516,7 +516,7 @@ namespace takx::detail {
 
         int const rshift = qbits - dshift;
         int64_t const bias = lpc_round_bias(qbits, dshift);
-        // Use FULL int64_t c_rev32 taps for triangular lookahead so Q15 taps > 32767 are 100% exact!
+        // Use FULL int64_t c_rev32 taps for triangular lookahead so Q15 taps > 32767 are exact.
         int64_t const f1 = (P >= 1) ? static_cast<int64_t>(c_rev32[P - 1]) : 0LL;
         int64_t const f2 = (P >= 2) ? static_cast<int64_t>(c_rev32[P - 2]) : 0LL;
         int64_t const f3 = (P >= 3) ? static_cast<int64_t>(c_rev32[P - 3]) : 0LL;
@@ -738,7 +738,7 @@ namespace takx::detail {
         const int32_t *cr = lpc.c_rev32.data();
         int const p_pad = (P + 7) & ~7;
 
-        // Stack-resident 16 KiB ring buffer + Block-4 Lookahead AVX2 for 24/32-bit PCM!
+        // Stack-resident 16 KiB ring buffer + Block-4 Lookahead AVX2 for 24/32-bit PCM.
         constexpr int kHistCap = 4096;
         alignas(32) int32_t hist[kHistCap]{};
         for (int j = 0; j < P; ++j) {
@@ -1170,7 +1170,7 @@ namespace takx::detail {
         std::vector<double> xf(static_cast<size_t>(len));
         for (int i = 0; i < len; ++i) xf[static_cast<size_t>(i)] = static_cast<double>(x[i]);
 
-        // Stage 1: Exact unweighted covariance matrix R(r, c) = sum_{i=P}^{len-1} x[i-1-r] x[i-1-c] in O(N*P + P^2)!
+        // Stage 1: Exact unweighted covariance matrix R(r, c) = sum_{i=P}^{len-1} x[i-1-r] x[i-1-c] in O(N*P + P^2).
         std::vector<double> R(static_cast<size_t>(P * P), 0.0);
         std::vector<double> rhs(static_cast<size_t>(P), 0.0);
         int const n_rows = len - P;
@@ -1206,7 +1206,7 @@ namespace takx::detail {
         std::vector<double> sol;
         if (!cholesky_solve_spd(R, rhs, P, sol)) return false;
 
-        // Stage 2: Optional Huber/L1 IRLS passes using unit-stride reversed regressor layout!
+        // Stage 2: Optional Huber/L1 IRLS passes using unit-stride reversed regressor layout.
         if (irls_iters > 0 && P <= 32) {
             std::vector<double> a_rev(static_cast<size_t>(P));
             for (int j = 0; j < P; ++j) a_rev[static_cast<size_t>(P - 1 - j)] = sol[static_cast<size_t>(j)];
@@ -1259,7 +1259,7 @@ namespace takx::detail {
         return true;
     }
 
-    // Coordinate-descent PARCOR polish (leading + dominant tail taps) + RD 4-tap group-width squeezing!
+    // Coordinate-descent PARCOR polish (leading + dominant tail taps) + RD 4-tap group-width squeezing.
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len,
                              std::vector<int32_t> &q, uint8_t grid_mode, int qbits, int dshift,
                              const RangeClamp &clamp,

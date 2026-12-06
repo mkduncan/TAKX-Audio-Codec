@@ -776,7 +776,7 @@ int do_decode(const std::string &input_file, const std::string &output_file,
         corr_reader = std::make_unique<BufferedTakReader>(corr_file, corr_audio_len);
     }
 
-    // Optional sample-accurate random-access seek before decoding!
+    // Optional sample-accurate random-access seek before decoding.
     if (has_seek) {
         SeekIndex::SeekTarget st_main{};
         if (!md.seek_index.resolve_sample(in_file, md.audio_start, audio_len, stream_info, seek_start, st_main)) {

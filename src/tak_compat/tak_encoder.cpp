@@ -597,7 +597,7 @@ namespace takenc {
             size_t best_ci = finalist_indices[0];
 
             // Rank finalists with full split discovery (deep_polish=false), then run
-            // cut-sliding + all 7 deep estimators + tap/RD polish ONLY on the winner!
+            // cut-sliding + all 7 deep estimators + tap/RD polish ONLY on the winner.
             if (finalist_indices.size() == 1) {
                 const auto &sc = chosen[finalist_indices[0]];
                 Decorrelator::apply_result(sc.dec, d0[static_cast<size_t>(sc.lpc0)].data(),
@@ -730,7 +730,7 @@ namespace takenc {
                     // 2) Structural mid/third splits when cross-FIR or scaled decorrelation won
                     //    (catches chord/delay/spectral stereo transitions where 0-lag r^2 is unchanged).
                     // Pre-screen all candidates cheaply via Decorrelator::find_best_candidates (< 1ms),
-                    // then run full encode_channel ONLY on the single best candidate if it improves est_cost!
+                    // then run full encode_channel ONLY on the single best candidate if it improves est_cost.
                     double const min_gain = (cfg.preset >= 4) ? 64.0 : ((cfg.preset == 3) ? 96.0 : 128.0);
                     std::vector<int> split_cands;
                     auto add_cand = [&](int s) {
@@ -822,7 +822,7 @@ namespace takenc {
                 size_t const est_indep = bw0.get_pos() + bw1.get_pos() + 4;
                 if (est_indep < best_bits) {
                     // Copy bit-exact via helper lambda? Instead re-run on the winning independent modes
-                    // directly into a clean BitStreamWriter if needed — even simpler: copy bits!
+                    // directly into a clean BitStreamWriter if needed — even simpler: copy bits.
                     BitStreamWriter trial;
                     auto append_bw = [&](const BitStreamWriter &src) {
                         size_t const total = src.get_pos();
@@ -914,7 +914,7 @@ namespace takenc {
             };
 
             // Step 1: Discover candidate MC decorrelation forests first (cheap LPC/correlation
-            // scan) so uncorrelated frames skip Stage-1 ranking and encode each channel once!
+            // scan) so uncorrelated frames skip Stage-1 ranking and encode each channel once.
             int common_sh = shifts[0];
             for (int ch = 1; ch < channels; ch++) common_sh = std::min(common_sh, shifts[static_cast<size_t>(ch)]);
 
@@ -1096,7 +1096,7 @@ namespace takenc {
                 }
             }
 
-            // Fast path: no profitable MC forest exists — encode unique channels once directly with cfg!
+            // Fast path: no profitable MC forest exists — encode unique channels once directly with cfg.
             if (mc_plans.empty()) {
                 std::vector<BitStreamWriter> indep_ch(static_cast<size_t>(channels));
                 BitStreamWriter out_bw;
@@ -1115,7 +1115,7 @@ namespace takenc {
             }
 
             // Step 2: Rank independent coding vs candidate MC forests with deep_polish=false,
-            // then run deep_polish=true ONLY ONCE on the single winning frame topology!
+            // then run deep_polish=true ONLY ONCE on the single winning frame topology.
             EncoderConfig rank_cfg = cfg;
             rank_cfg.deep_polish = false;
 
@@ -1198,7 +1198,7 @@ namespace takenc {
                 }
             }
 
-            // Step 3: Deep-polish ONLY the single winning multichannel topology!
+            // Step 3: Deep-polish ONLY the single winning multichannel topology.
             if (cfg.deep_polish) {
                 if (best_plan_idx < 0) {
                     std::vector<BitStreamWriter> pol_ch(static_cast<size_t>(channels));

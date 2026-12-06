@@ -324,7 +324,7 @@ namespace takio::detail {
                     return out;
                 }
                 if (eff_tag == 6u || eff_tag == 7u) {
-                    // ITU-T G.711 A-law (6) or mu-law (7) -> 16-bit PCM!
+                    // ITU-T G.711 A-law (6) or mu-law (7) -> 16-bit PCM.
                     out.kind = PcmKind::Int16;
                     out.num_frames = dlen / ch;
                     out.wav_pcm.resize(static_cast<size_t>(out.num_frames) * ch * 2u);
@@ -335,7 +335,7 @@ namespace takio::detail {
                     return out;
                 }
                 if (eff_tag == 0x0011u) {
-                    // IMA / DVI ADPCM WAV -> 16-bit PCM!
+                    // IMA / DVI ADPCM WAV -> 16-bit PCM.
                     if (ba < static_cast<uint16_t>(4u * ch) || ch == 0u) {
                         throw std::runtime_error("Invalid IMA-ADPCM WAV block_align");
                     }
@@ -375,7 +375,7 @@ namespace takio::detail {
                     return out;
                 }
                 if (eff_tag == 0x0002u) {
-                    // Microsoft ADPCM (0x0002) -> 16-bit PCM!
+                    // Microsoft ADPCM (0x0002) -> 16-bit PCM.
                     if (ba < static_cast<uint16_t>(7u * ch) || ch == 0u || ch > 2u) {
                         throw std::runtime_error("Unsupported MS-ADPCM WAV layout");
                     }
@@ -457,7 +457,7 @@ namespace takio::detail {
         throw std::runtime_error("WAV file missing data chunk");
     }
 
-    // Write G.711 (ulaw/alaw) or IMA-ADPCM WAV when --out-codec=ulaw|alaw|adpcm on .wav!
+    // Write G.711 (ulaw/alaw) or IMA-ADPCM WAV when --out-codec=ulaw|alaw|adpcm on .wav.
     void write_compressed_wav_stream(std::ostream &os, const DecodedAudio &a, const std::string &codec) {
         std::string const c = to_lower_ascii(codec);
         uint64_t const total_samples = a.num_frames * a.channels;
@@ -796,7 +796,7 @@ namespace takio::detail {
         bool const is_flt = (a.kind == PcmKind::Float32 || a.kind == PcmKind::Float64);
         bool const ext = (a.channels > 2u || a.channel_mask != 0u);
         uint64_t const fmt_body = ext ? 40ULL : 16ULL;
-        uint64_t const fmt_chunk = 24ULL + fmt_body; // 40 or 64 -> already 8-byte aligned!
+        uint64_t const fmt_chunk = 24ULL + fmt_body; // 40 or 64 -> already 8-byte aligned.
         uint64_t const data_body = a.wav_pcm.size();
         uint64_t const data_chunk = 24ULL + data_body;
         uint64_t const data_pad = ((data_chunk + 7ULL) & ~7ULL) - data_chunk;

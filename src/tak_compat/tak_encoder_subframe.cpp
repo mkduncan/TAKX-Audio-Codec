@@ -693,7 +693,7 @@ namespace takenc {
 
                     // Exact Cut-Position Local Refinement (coordinate descent on split boundaries):
                     // slides each cut +-1/2/4 units, tests merges, warmup prefix, and splitting
-                    // the costliest subframe — run ONLY during deep_polish on the winning frame mode!
+                    // the costliest subframe — run ONLY during deep_polish on the winning frame mode.
                     if (cfg.deep_polish && cfg.preset >= 2) {
                         int const max_cut_unit = std::min(63, (subframe_size - subframe_scale) / subframe_scale);
                         int const refine_rounds = (cfg.preset >= 4 && cfg.max_compression) ? 2 : 1;

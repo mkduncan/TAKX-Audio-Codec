@@ -267,7 +267,7 @@ namespace takx::detail {
         // Uses Q12 int16_t weights w[64] clamped to [-1900, +1900] and int16_t regressors
         // x_reg[64] clamped to [-16383, +16383]. 64 * 1900 * 16383 < INT32_MAX, and
         // weight updates use exact VPMULHRSW rounding ((x * g + 16384) >> 15) so AVX2
-        // and scalar C++ produce 100% bit-for-bit identical output on every CPU/OS!
+        // and scalar C++ produce bit-identical output on every CPU/OS.
         inline int16_t clamp_reg16(int64_t v, int shift) noexcept {
             int64_t const sv = v >> shift;
             return static_cast<int16_t>(std::clamp<int64_t>(sv, -16383LL, 16383LL));
@@ -844,7 +844,7 @@ namespace takx::detail {
                     }
                 }
 
-                // Parallel-tree block weight update: depth-3 binary tree (zero serial dependency!) + single clamp!
+                // Parallel-tree block weight update: depth-3 binary tree (zero serial dependency!) + single clamp.
                 if (leak || any_nz != 0) {
                     if constexpr (B == 8) {
                         __m256i const vg0 = _mm256_set1_epi16(g_blk[0]);
@@ -896,7 +896,7 @@ namespace takx::detail {
                 }
             }
 
-            // Scalar tail (< B samples) — exact match!
+            // Scalar tail (< B samples) — exact match.
             if (i < len) {
                 int const cnt = len - i;
                 for (int k = 0; k < cnt; ++k) {

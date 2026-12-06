@@ -800,7 +800,7 @@ namespace takio::detail {
         uint16_t const bps = pcm_kind_bits(a.kind);
         uint16_t const sb = bps / 8u;
 
-        // Precompute STREAMINFO 128-bit MD5 over signed LE PCM bytes so even piped stdout gets valid MD5!
+        // Precompute STREAMINFO 128-bit MD5 over signed LE PCM bytes so even piped stdout gets valid MD5.
         takenc::MD5 md5;
         if (bps == 8u) {
             std::vector<uint8_t> s8(a.wav_pcm.size());

@@ -578,22 +578,22 @@ The table below records the initial ad-hoc timing session on the 180.0 s 16-bit/
 
 **Changes.**
 - **TAK-X v2.1 (`src/takx/takx_predictor.cpp`, `src/takx/takx_codec.cpp`, `include/takx/takx_rans.hpp`)**: Exact causal Covariance Cholesky IRLS-L1 estimator with Q15 PARCOR & Direct Q15 LPC (`sf_flags` bits 5–6), hard-clipping `RangeClamp` (`nlms_hdr` bit 3), Cascaded Block-Tiled Division-Free Q15 Huber-NLMS (`0..4` stages, `16..512` temporal + `32/64` cross-channel taps), up to 31-tap pre-whitened stereo FIR, up to 16 DP subframes, Mode 5 `FastRans16` with `{16, 32, 64, 128}` partitions, and extended adaptive frame sizes (`8192..49152`). Backwards-compatible with all `TKX2` v2 streams.
-- **TAK 2.3.3 Compatibility (`src/tak_compat/tak_encoder_decorrelate.cpp`, `src/tak_compat/tak_encoder_filter.cpp`)**: Added order-8 LPC-prewhitened cross-channel FIR & scale factor candidates (modes 4–7) and exact causal Covariance Cholesky IRLS-L1 -> Levinson step-down PARCOR. 100% bitstream-compatible with Reference `Takc.exe` and `FFmpeg`.
+- **TAK 2.3.3 Compatibility (`src/tak_compat/tak_encoder_decorrelate.cpp`, `src/tak_compat/tak_encoder_filter.cpp`)**: Added order-8 LPC-prewhitened cross-channel FIR & scale factor candidates (modes 4–7) and exact causal Covariance Cholesky IRLS-L1 -> Levinson step-down PARCOR. Verified bit-identical against Reference `Takc.exe` 2.3.3 across the CI cross-check suites (810 encoder-matrix, 270 decoder-matrix, 48 loud-stereo, and 65 `takdecomp_matrix.sh` checks) plus FFmpeg decode verification; exhaustive conformance with undocumented edge cases of the proprietary binary is not claimed.
 
 **Result (8-track real-music studio corpus, 16-bit/44.1 kHz & 24-bit/48 kHz, `22,842,000` B PCM).**
 
 | Codec | Total Bytes | Ratio | vs Ref TAK `-p4m` | vs FLAC `-8` |
 | --- | ---: | ---: | ---: | ---: |
-| **TAK-X v2.1 `-p4m`** | **`13,571,690`** | **`59.416%`** | **`-1.139 pp`** | **`-3.151 pp`** |
-| **TAK-X v2.1 `-p3`** | `13,612,622` | `59.595%` | `-0.960 pp` | `-2.972 pp` |
-| **TAK-X v2.1 `-p2`** | `13,659,889` | `59.802%` | `-0.753 pp` | `-2.765 pp` |
+| **TAK-X v2.1 `-p4m`** | **`13,571,690`** | **`59.416%`** | **`-1.139 pp`** | **`-3.152 pp`** |
+| **TAK-X v2.1 `-p3`** | `13,612,622` | `59.595%` | `-0.960 pp` | `-2.973 pp` |
+| **TAK-X v2.1 `-p2`** | `13,659,889` | `59.802%` | `-0.753 pp` | `-2.766 pp` |
 | **Our TAK 2.3.3 `-p4m`** | `13,695,803` | `59.959%` | `-0.596 pp` | `-2.608 pp` |
 | **Our TAK 2.3.3 `-p2`** | `13,783,297` | `60.342%` | `-0.213 pp` | `-2.225 pp` |
-| **TAK-X v2.1 `-p1`** | `13,794,896` | `60.393%` | `-0.162 pp` | `-2.174 pp` |
-| Reference TAK 2.3.3 `-p4m` | `13,831,908` | `60.555%` | `0.000 pp` | `-2.012 pp` |
-| Reference TAK 2.3.3 `-p2` | `13,976,432` | `61.187%` | `+0.632 pp` | `-1.380 pp` |
-| WavPack `-hh` | `14,019,608` | `61.376%` | `+0.821 pp` | `-1.191 pp` |
-| FLAC `-8` | `14,291,607` | `62.567%` | `+2.012 pp` | `0.000 pp` |
+| **TAK-X v2.1 `-p1`** | `13,794,896` | `60.393%` | `-0.162 pp` | `-2.175 pp` |
+| Reference TAK 2.3.3 `-p4m` | `13,831,908` | `60.555%` | `0.000 pp` | `-2.013 pp` |
+| Reference TAK 2.3.3 `-p2` | `13,976,432` | `61.187%` | `+0.633 pp` | `-1.380 pp` |
+| WavPack `-hh` | `14,019,608` | `61.376%` | `+0.822 pp` | `-1.191 pp` |
+| FLAC `-8` | `14,291,607` | `62.567%` | `+2.013 pp` | `0.000 pp` |
 
 **Verification.** `sh tests/run_all.sh` (9/9 suites, including Reference `Takc.exe` encoder/decoder cross-check matrices), `ctest` (all registered local suites), and `tests/test_sanitizers.py` under ASan+UBSan (`26/26` pass, `0` sanitizer hits across `189` hostile mutated/truncated streams) all passed with zero compiler warnings.
 
@@ -602,7 +602,7 @@ The table below records the initial ad-hoc timing session on the 180.0 s 16-bit/
 ## Current Status & Open Questions (Post-E010)
 
 Items raised in earlier experiments (E001–E008) that have since been resolved:
-- **Compression gap vs Reference `Takc.exe` (resolved in E010):** TAK 2.3.3 compatibility mode now beats Reference `Takc.exe` on the 8-track studio corpus at both `-p2` (`60.34%` vs `61.19%`) and `-p4m` (`59.96%` vs `60.56%`), and TAK-X v2.1 `-p4m` reaches `59.42%` (`-1.14 pp` below Reference TAK `-p4m`, `-3.15 pp` below `FLAC -8 (FFmpeg)`).
+- **Compression gap vs Reference `Takc.exe` (resolved in E010):** TAK 2.3.3 compatibility mode now beats Reference `Takc.exe` on the 8-track studio corpus at both `-p2` (`60.34%` vs `61.19%`) and `-p4m` (`59.96%` vs `60.55%`), and TAK-X v2.1 `-p4m` reaches `59.42%` (`-1.14 pp` below Reference TAK `-p4m`, `-3.15 pp` below `FLAC -8 (FFmpeg)`).
 - **Preset evaluation suffixes (resolved):** `-p#e` and `-p#m` (as well as `-pMax` and `-p5`) are now parsed and implemented in both TAK 2.3.3 and TAK-X modes.
 - **Studio-music corpus & reproducibility (resolved):** E009/E010 evaluated an 8-track 16-bit/44.1 kHz & 24-bit/48 kHz studio corpus plus a 180 s decode track; `tools/benchmark.py` reproduces the studio tables on any local WAV directory and provides deterministic synthetic and `--extended` benchmarks for any reader.
 

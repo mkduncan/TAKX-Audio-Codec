@@ -122,7 +122,7 @@ namespace takx::detail {
                     else tap_list = {1, 5, 9, 15, 23, 31};
                     std::vector<std::vector<int64_t>> ms_pair = {M, diff_lr};
 
-                    // Hoist Burg-10 whitening ONCE per direction instead of repeating for every tap count!
+                    // Hoist Burg-10 whitening ONCE per direction instead of repeating for every tap count.
                     WhitenedPair wp_dir[2], wp_ms[2];
                     if (n_samples >= 64) {
                         prewhiten_stereo_pair(fd_work[0], fd_work[1], wp_dir[0]);
@@ -292,7 +292,7 @@ namespace takx::detail {
                           [](const StereoCand &a, const StereoCand &b) { return a.est_cost < b.est_cost; });
 
                 // Guarantee stereo mode-family diversity: never let multi-tap FIR estimates
-                // crowd out the best simple 0-FIR mode (e.g. Mode 3 M-S) or 1-tap Givens/delay mode!
+                // crowd out the best simple 0-FIR mode (e.g. Mode 3 M-S) or 1-tap Givens/delay mode.
                 std::vector<bool> taken(cands.size(), false);
                 int kept = 0;
                 auto take_idx = [&](size_t idx) {
@@ -624,7 +624,7 @@ namespace takx::detail {
         std::vector<int> ch_order, parent_of;
         compute_channel_topology(channels, decorr_type, forest_edges, ch_order, parent_of);
 
-        // Verify topological order validity against crafted forest ordering!
+        // Verify topological order validity against crafted forest ordering.
         {
             std::vector<bool> seen(static_cast<size_t>(channels), false);
             for (int ch : ch_order) {
@@ -773,7 +773,7 @@ namespace takx::detail {
             }
         }
 
-        // Invert Stage 4 (NLMS / Cascaded Huber-NLMS) in topological order so parent's lpc_residuals feed child!
+        // Invert Stage 4 (NLMS / Cascaded Huber-NLMS) in topological order so parent's lpc_residuals feed child.
         thread_local std::vector<int64_t> tl_nlms_inv_buf;
         for (int ch : ch_order) {
             const auto &cm = ch_meta[static_cast<size_t>(ch)];

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Cross-check the takdecomp build against the reference Takc.exe binary.
+# Cross-check our takc build against the reference Takc.exe binary.
 # WAVs are compared by audio payload and format chunk (tests/wav_compare.py);
 # whole-file identity is reported separately because container details such as
 # LIST/INFO chunks and trailing pad bytes may legitimately differ.
@@ -113,11 +113,11 @@ reject_decode() {
     fi
 }
 
-echo "== decode reference streams: takdecomp vs reference decoder =="
+echo "== decode reference streams: takc vs reference decoder =="
 for b in p0 p1 p2 p3 p4 mono n24 s8 odd head tail2; do
     f="$FIX/ref/$b.tak"
     need "$f" || continue
-    "$T" -d -silent -overwrite "$f" "$R/$b.new.wav" >/dev/null 2>&1 || { echo "$b: takdecomp decode FAILED"; fail=$((fail+1)); continue; }
+    "$T" -d -silent -overwrite "$f" "$R/$b.new.wav" >/dev/null 2>&1 || { echo "$b: takc decode FAILED"; fail=$((fail+1)); continue; }
     run_ref -d -silent -overwrite "$(ref_path "$f")" "$(ref_path "$R/$b.ref.wav")" >/dev/null 2>&1 || { echo "$b: reference decode FAILED"; fail=$((fail+1)); continue; }
     out=$($PY "$CMP" "$R/$b.new.wav" "$R/$b.ref.wav")
     status=$?
@@ -125,7 +125,7 @@ for b in p0 p1 p2 p3 p4 mono n24 s8 odd head tail2; do
     if [ $status -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
 done
 
-echo "== encode with takdecomp, decode with reference Takc =="
+echo "== encode with takc, decode with reference Takc =="
 for w in quiet_st loud_st my_s16_44_st my_s16_44_mono my_s24_44_st my_s16_44_6ch my_s16_8k_mono; do
     for p in 0 2; do
         src="$W/$w.wav"
@@ -183,7 +183,7 @@ for w in list24 my_s16_44_6ch; do
     if ! $PY tests/strip_wave_data.py "$base.tak" "${base}_stripped.tak" >/dev/null; then
         echo "$w: strip FAILED"; fail=$((fail+1)); continue
     fi
-    "$T" -d -silent -overwrite "${base}_stripped.tak" "$base.new.wav" >/dev/null 2>&1 || { echo "$w: takdecomp decode FAILED"; fail=$((fail+1)); continue; }
+    "$T" -d -silent -overwrite "${base}_stripped.tak" "$base.new.wav" >/dev/null 2>&1 || { echo "$w: takc decode FAILED"; fail=$((fail+1)); continue; }
     run_ref -d -silent -overwrite "$(ref_path "${base}_stripped.tak")" "$(ref_path "$base.ref.wav")" >/dev/null 2>&1 || { echo "$w: reference decode FAILED"; fail=$((fail+1)); continue; }
     # The reference is the yardstick here: with the stored header gone both
     # decoders have to synthesize one, and they must agree.

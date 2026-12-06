@@ -53,7 +53,7 @@ namespace takx::detail {
         }
 
         struct Float32Layer {
-            uint8_t mant_tz = 24u; // 24u = exact zero error!
+            uint8_t mant_tz = 24u; // 24u = exact zero error.
             std::vector<uint8_t> tail_bits;
             std::vector<int64_t> hi_res;
         };
@@ -287,7 +287,7 @@ namespace takx::detail {
         std::vector<std::vector<int64_t>> q_planar(static_cast<size_t>(channels),
                                                    std::vector<int64_t>(static_cast<size_t>(n_samples), 0));
         struct Float64Layer {
-            uint8_t mant_tz = 53u; // 53u = exact zero error!
+            uint8_t mant_tz = 53u; // 53u = exact zero error.
             std::vector<uint8_t> tail_bits;
             std::vector<int64_t> hi_res;
         };

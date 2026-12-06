@@ -581,7 +581,7 @@ namespace takenc {
 
             // Stage C: Error-bounded perceptual masked-bin & ultrasonic pruning.
             // Every attenuated audible bin strictly satisfies (1 - g)^2 * P[k] <= spec_budget * M[k],
-            // and audible peaks (> 4x budget) stay at g == 1.000 via peak-preserving dilation smoothing!
+            // and audible peaks (> 4x budget) stay at g == 1.000 via peak-preserving dilation smoothing.
             for (int ch = 0; ch < ch_cnt; ch++) {
                 if (is_silent[static_cast<size_t>(ch)]) continue;
 
@@ -614,7 +614,7 @@ namespace takenc {
                     gain_raw[static_cast<size_t>(k)] = g;
                 }
 
-                // Peak-preserving frequency & temporal smoothing: never drags an audible harmonic down!
+                // Peak-preserving frequency & temporal smoothing: never drags an audible harmonic down.
                 for (int k = 0; k < n_bins_; k++) {
                     double const gl = gain_raw[static_cast<size_t>(std::max(0, k - 1))];
                     double const gc = gain_raw[static_cast<size_t>(k)];
@@ -784,7 +784,7 @@ namespace takenc {
         //   hard-clipped signals (only accepts WOLA if it saves >= 3% estimated TAK bits!).
         // - Prevents noise shaping from wasting bits injecting ultrasonic noise on band-limited
         //   hi-res audio, while enabling noise shaping whenever it cuts bitrate OR improves
-        //   in-band perceptual masking at <= 1.5% bitrate cost!
+        //   in-band perceptual masking at <= 1.5% bitrate cost.
         std::vector<std::vector<int32_t>> chosen_q(static_cast<size_t>(ch_cnt));
         std::vector<int> chosen_b(static_cast<size_t>(ch_cnt), 0);
         std::vector<const double *> chosen_src(static_cast<size_t>(ch_cnt), nullptr);
@@ -848,7 +848,7 @@ namespace takenc {
                 // - In transparent mode (q==3), activates ONLY on strong intra-frame loudness
                 //   bursts (rel_ratio >= 2.5) so quiet/stationary passages keep pristine NMR;
                 //   in compact/standard modes (q<=2), shrinks sub-threshold AR residuals across
-                //   all hops with excess masking headroom, strictly RD-gated by TAK LPC cost!
+                //   all hops with excess masking headroom, strictly RD-gated by TAK LPC cost.
                 if (params_.deadzone_scale > 0.0 && n >= 64) {
                     int const b_dz = best_b;
                     int64_t const step_i = 1LL << b_dz;
@@ -966,7 +966,7 @@ namespace takenc {
                 double wola_best_cost = 0.0;
                 eval_source(wola_src, wola_best_q, wola_best_b, wola_best_eh, wola_best_cost);
 
-                // Only accept WOLA spectral pruning on frames where it genuinely saves >= 3% TAK bits!
+                // Only accept WOLA spectral pruning on frames where it genuinely saves >= 3% TAK bits.
                 if (wola_best_cost < raw_best_cost * 0.97) {
                     st.err_hist = wola_best_eh;
                     chosen_q[static_cast<size_t>(ch)] = std::move(wola_best_q);
@@ -986,7 +986,7 @@ namespace takenc {
         // Quantizes the difference D = src_tgt - Q_ref using tgt_ch's own safe masking shift
         // and shaper/dead-zone, reconstructing Q_tgt = Q_ref + D_q. Because Q_tgt - src_tgt
         // == D_q - D, error never accumulates from Q_ref while TAK's stereo Side channel
-        // avoids independent L/R quantization noise widening (+3 dB) and compresses smaller!
+        // avoids independent L/R quantization noise widening (+3 dB) and compresses smaller.
         if (ch_cnt == 2 && !is_silent[0] && !is_silent[1] &&
             stereo_corr > 0.35 && n >= 64 &&
             chosen_src[0] != nullptr && chosen_src[1] != nullptr) {
@@ -1052,7 +1052,7 @@ namespace takenc {
                     test_diff_cand(dq_buf, b_tgt_sh);
                 }
 
-                // Candidate 1b: flat quantization of D_target strictly at its flat-safe shift b_tgt_fl!
+                // Candidate 1b: flat quantization of D_target strictly at its flat-safe shift b_tgt_fl.
                 if (b_tgt_fl >= b_ref && b_tgt_fl > 0) {
                     eh_d.fill(0.0);
                     quantize_channel(d_target.data(), b_tgt_fl, zero_a, eh_d, dq_buf, dqs_buf);
@@ -1060,7 +1060,7 @@ namespace takenc {
                 }
 
                 // Candidate 2 (compact/standard modes q<=2): causal 3-hop dead-zone on D_target
-                // at flat-safe shift b_tgt_fl collapses masked stereo Side residuals toward zero!
+                // at flat-safe shift b_tgt_fl collapses masked stereo Side residuals toward zero.
                 if (quality_ <= 2 && params_.deadzone_scale > 0.0 && b_tgt_fl >= b_ref) {
                     int64_t const step_i = 1LL << b_tgt_fl;
                     double const step_d = static_cast<double>(step_i);
