@@ -260,14 +260,19 @@ namespace takio::detail {
             if (eq == std::string::npos) continue;
             std::string const k = line.substr(0u, eq);
             std::string const v = line.substr(eq + 1u);
+            auto parse_i32 = [](const std::string &s) -> int {
+                char *end = nullptr;
+                long const val = std::strtol(s.c_str(), &end, 10);
+                return (end != s.c_str() && val >= 0 && val <= 10000000L) ? static_cast<int>(val) : 0;
+            };
             if (k == "codec_name") info.codec_name = to_lower_ascii(v);
             else if (k == "sample_fmt") info.sample_fmt = to_lower_ascii(v);
             else if (k == "bits_per_raw_sample" && v != "N/A" && !v.empty()) {
-                info.bits_per_raw_sample = std::atoi(v.c_str());
+                info.bits_per_raw_sample = parse_i32(v);
             } else if (k == "sample_rate" && v != "N/A" && !v.empty()) {
-                info.sample_rate = std::atoi(v.c_str());
+                info.sample_rate = parse_i32(v);
             } else if (k == "channels" && v != "N/A" && !v.empty()) {
-                info.channels = std::atoi(v.c_str());
+                info.channels = parse_i32(v);
             } else if (k.rfind("TAG:", 0u) == 0u && k.size() > 4u) {
                 std::string const tk = k.substr(4u);
                 // Ignore internal container bookkeeping pseudo-tags
@@ -615,7 +620,13 @@ namespace takio::detail {
         if (opts.copy_tags) {
             for (const auto &[k, v] : tags) {
                 if (!k.empty()) {
-                    args.insert(args.end(), {"-metadata", k + "=" + v});
+                    std::string kv;
+                    kv.reserve(k.size() + 1u + v.size());
+                    kv.append(k);
+                    kv.push_back('=');
+                    kv.append(v);
+                    args.emplace_back("-metadata");
+                    args.push_back(std::move(kv));
                 }
             }
         }

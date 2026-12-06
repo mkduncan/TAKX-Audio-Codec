@@ -369,8 +369,9 @@ namespace takdecomp {
                         out_fno = static_cast<uint32_t>(tmp.frame_num);
                         return true;
                     }
-                } catch (...) {
+                } catch (const std::exception &) {
                     // False sync bytes inside audio payload; continue scanning.
+                    continue;
                 }
             }
             return false;

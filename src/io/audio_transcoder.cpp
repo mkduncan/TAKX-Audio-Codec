@@ -45,10 +45,20 @@ namespace takio {
             err = "Expected --raw=<sample_rate>:<channels>:<format> (e.g. 44100:2:s16le or 48000:2:f32le)";
             return false;
         }
-        int const sr = std::atoi(spec.substr(0u, c1).c_str());
-        int const ch = std::atoi(spec.substr(c1 + 1u, c2 - c1 - 1u).c_str());
+        auto parse_pos_int = [](const std::string &s, int &val_out) -> bool {
+            if (s.empty()) return false;
+            char *end = nullptr;
+            long const v = std::strtol(s.c_str(), &end, 10);
+            if (end != s.c_str() + s.size() || v < 0 || v > 10000000L) return false;
+            val_out = static_cast<int>(v);
+            return true;
+        };
+        int sr = 0;
+        int ch = 0;
+        bool const ok_nums = parse_pos_int(spec.substr(0u, c1), sr) &&
+                             parse_pos_int(spec.substr(c1 + 1u, c2 - c1 - 1u), ch);
         std::string const fm = to_lower_ascii(spec.substr(c2 + 1u));
-        if (sr < 100 || sr > 768000 || ch < 1 || ch > 64) {
+        if (!ok_nums || sr < 100 || sr > 768000 || ch < 1 || ch > 64) {
             err = "Invalid raw sample_rate (100..768000) or channel count (1..64)";
             return false;
         }

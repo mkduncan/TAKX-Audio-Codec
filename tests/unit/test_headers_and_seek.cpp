@@ -242,6 +242,7 @@ TEST_CASE("tak233_seek_index_tkst_serialize_parse_and_corruption") {
 
     // 1. Valid multi-entry TKST table roundtrip
     std::vector<SeekIndex::Entry> entries;
+    entries.reserve(50u);
     for (uint32_t i = 0; i < 50u; ++i) {
         entries.push_back({i * 4u, static_cast<uint64_t>(i) * 16384ULL});
     }

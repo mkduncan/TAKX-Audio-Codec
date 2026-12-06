@@ -850,7 +850,11 @@ namespace takio::detail {
             push_le32(vc, valid_cnt);
             for (const auto &[k, v] : tags) {
                 if (k.empty() || k.find('=') != std::string::npos) continue;
-                std::string const entry = k + "=" + v;
+                std::string entry;
+                entry.reserve(k.size() + 1u + v.size());
+                entry.append(k);
+                entry.push_back('=');
+                entry.append(v);
                 push_le32(vc, static_cast<uint32_t>(entry.size()));
                 vc.insert(vc.end(), entry.begin(), entry.end());
             }

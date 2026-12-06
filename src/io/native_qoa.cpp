@@ -116,8 +116,7 @@ namespace takio::detail {
         if (a.channels == 0u || a.channels > 8u || a.sample_rate > 0xFFFFFFu) {
             throw std::runtime_error("QOA supports 1..8 channels and sample rates up to 16777215 Hz");
         }
-        uint8_t fh[8]{};
-        std::memcpy(fh, "qoaf", 4);
+        uint8_t fh[8]{'q', 'o', 'a', 'f', 0, 0, 0, 0};
         wr_be32(fh + 4u, static_cast<uint32_t>(std::min<uint64_t>(a.num_frames, 0xFFFFFFFFULL)));
         os.write(reinterpret_cast<const char *>(fh), 8);
 

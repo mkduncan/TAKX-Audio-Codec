@@ -1033,8 +1033,7 @@ namespace takio::detail {
                 else for (size_t b = 0; b < sb; ++b) d[b] = s[sb - 1u - b];
             }
         }
-        uint8_t h[24]{};
-        std::memcpy(h, ".snd", 4);
+        uint8_t h[24]{'.', 's', 'n', 'd'};
         wr_be32(h + 4u, 24u);
         wr_be32(h + 8u, body.size() > 0xFFFFFFFEULL ? 0xFFFFFFFFu : static_cast<uint32_t>(body.size()));
         wr_be32(h + 12u, enc);

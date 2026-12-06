@@ -72,7 +72,7 @@ jobs:
             asset: takx-windows-x86
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -111,7 +111,7 @@ jobs:
         run: python tests/run_all.py --takc ${{ matrix.takc_bin }} --quick
 
       - name: Upload Binary Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
           path: |
@@ -123,7 +123,7 @@ jobs:
     name: Linux ASan + UBSan Fuzzing (Clang)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
         run: |
@@ -140,3 +140,84 @@ jobs:
 
       - name: Run C++ Unit Tests & Sanitizer Hostile Fuzzing Suite
         run: ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --output-on-failure
+
+  consumer-find-package:
+    name: Library Consumer (find_package)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Build and install TAKX libraries
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel
+          cmake --install build --prefix /tmp/takx_install
+
+      - name: Build and run installed find_package(takx CONFIG) consumer
+        run: |
+          cmake -S examples/find_package_consumer -B build_fp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/takx_install
+          cmake --build build_fp --parallel
+          ./build_fp/consumer_example
+
+  consumer-fetchcontent:
+    name: Library Consumer (FetchContent)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Build and run FetchContent consumer (verifies top-level option gating)
+        run: |
+          cmake -S examples/fetchcontent_consumer -B build_fc -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_fc --parallel
+          ./build_fc/consumer_example
+
+  code-quality:
+    name: Code Quality (Docs, Format, Tidy, Single-Cmd Build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang clang-tidy-18 python3-venv
+
+      - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
+        run: python3 tools/check_docs.py
+
+      - name: Verify C++ formatting with pinned clang-format (23.1.5)
+        run: |
+          python3 -m venv /tmp/cf_venv
+          /tmp/cf_venv/bin/pip install --quiet clang-format==23.1.5
+          FILES=$(find include src examples tests/unit -type f \( -name '*.hpp' -o -name '*.cpp' \) | sort)
+          /tmp/cf_venv/bin/clang-format --dry-run --Werror $FILES
+
+      - name: Run clang-tidy
+        run: |
+          cmake -B build_tidy -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          FILES=$(find src examples tests/unit -type f -name '*.cpp' | sort)
+          echo "$FILES" | xargs -P "$(nproc)" -n 1 clang-tidy-18 -p build_tidy --quiet --warnings-as-errors='*'
+        env:
+          CC: clang
+          CXX: clang++
+
+      - name: Verify README single-command build and CLI smoke test
+        run: |
+          clang++ -std=c++20 -O2 -pthread -Iinclude \
+            src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp \
+            -o /tmp/takc_single
+          /tmp/takc_single -version
+          /tmp/takc_single --formats >/dev/null
+          /tmp/takc_single -e -x -p0 -overwrite tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke.takx
+          /tmp/takc_single -d -overwrite /tmp/smoke.takx /tmp/smoke.wav
+          cmp tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke.wav

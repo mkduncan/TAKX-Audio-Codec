@@ -397,6 +397,7 @@ namespace takx {
                 uint32_t const c = counts[static_cast<size_t>(s)];
                 if (c == 0) continue;
                 double const e = static_cast<double>(c) * static_cast<double>(kProbScale) / static_cast<double>(total);
+                // NOLINTNEXTLINE(bugprone-incorrect-roundings) -- frozen v2 Mode 3 rounding
                 uint32_t const f = std::max<uint32_t>(1u, static_cast<uint32_t>(e + 0.5));
                 freqs[static_cast<size_t>(s)] = static_cast<uint16_t>(f);
                 sum_f += f;

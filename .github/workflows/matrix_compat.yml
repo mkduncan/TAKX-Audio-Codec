@@ -12,7 +12,7 @@ jobs:
     name: Official TAK 2.3.3 Cross-Check (Linux + Wine)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
         run: |
@@ -20,16 +20,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
 
-      - name: Download official TAK 2.3.3 reference CLI (test only, SHA-256 pinned)
+      - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
+        id: tak-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: tak_cache/TAK_2.3.3.zip
+          key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
+
+      - name: Fetch (on cache miss) and verify official TAK 2.3.3 reference CLI (SHA-256 pinned)
         run: |
           # Note: https://thbeck.de/Download/TAK_2.3.3.zip returns HTTP 502 on this host,
-          # so the archive is fetched over HTTP and verified with pinned SHA-256 digests
-          # for both the archive and the extracted Takc.exe binary.
+          # so the archive is fetched over HTTP on cache miss and verified with pinned
+          # SHA-256 digests for both the archive and the extracted Takc.exe binary on every run.
           ZIP_SHA256="40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a"
           TAKC_SHA256="a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195"
-          curl -fL http://thbeck.de/Download/TAK_2.3.3.zip -o TAK.zip
-          echo "${ZIP_SHA256}  TAK.zip" | sha256sum -c -
-          unzip -q TAK.zip -d tak_dist
+          mkdir -p tak_cache
+          if [ ! -f tak_cache/TAK_2.3.3.zip ]; then
+            curl -fL http://thbeck.de/Download/TAK_2.3.3.zip -o tak_cache/TAK_2.3.3.zip
+          fi
+          echo "${ZIP_SHA256}  tak_cache/TAK_2.3.3.zip" | sha256sum -c -
+          unzip -q -o tak_cache/TAK_2.3.3.zip -d tak_dist
           TAKC_EXE=$(realpath "$(find tak_dist -iname "Takc.exe" | head -1)")
           test -n "$TAKC_EXE"
           echo "${TAKC_SHA256}  ${TAKC_EXE}" | sha256sum -c -

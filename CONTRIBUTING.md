@@ -56,5 +56,7 @@ If you have Thomas Becker's `Takc.exe` available locally (never commit proprieta
 
 - C++20 (`CMAKE_CXX_STANDARD 20`, no compiler extensions).
 - Compiles cleanly with zero warnings under `-Wall -Wextra -Wpedantic` (GCC/Clang) and `/W4` (MSVC).
-- Formatting rules are defined in `.clang-format` and `.editorconfig` (4-space indentation, LF line endings, 120-column soft limit).
+- Formatting rules are defined in `.clang-format` and `.editorconfig` (4-space indentation, LF line endings, 120-column soft limit), verified in CI with pinned `clang-format`. For clean `git blame` history past the repository formatting commit, configure `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+- Static analysis rules live in `.clang-tidy` (enforced in CI with `--warnings-as-errors='*'`).
+- Run `python tools/check_docs.py` after updating documentation, benchmarks, charts, or fixtures to confirm zero drift.
 - Keep pull requests focused with small, clear commits.

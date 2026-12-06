@@ -3,19 +3,21 @@
 #ifndef TAKX_UNIT_TEST_HARNESS_HPP
 #define TAKX_UNIT_TEST_HARNESS_HPP
 
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace takx_test {
 
 struct TestCase {
-    std::string name;
-    std::function<void()> fn;
+    const char *name;
+    void (*fn)();
 };
 
 inline std::vector<TestCase> &registry() {
@@ -24,10 +26,23 @@ inline std::vector<TestCase> &registry() {
 }
 
 struct Registrar {
-    Registrar(const char *name, std::function<void()> fn) {
-        registry().push_back({name, std::move(fn)});
+    Registrar(const char *name, void (*fn)()) noexcept {
+        try {
+            registry().push_back({name, fn});
+        } catch (...) {
+            std::terminate();
+        }
     }
 };
+
+template <typename T>
+inline void format_val(std::ostringstream &oss, const T &v) {
+    if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, int8_t>) {
+        oss << static_cast<int>(v);
+    } else {
+        oss << v;
+    }
+}
 
 struct AssertionFailure final : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -66,7 +81,10 @@ inline void fail_check(const char *expr, const char *file, int line, const std::
         const auto takx_rhs_ = (rhs);                                                                       \
         if (!(takx_lhs_ == takx_rhs_)) {                                                                    \
             std::ostringstream takx_oss_;                                                                   \
-            takx_oss_ << "got " << takx_lhs_ << ", expected " << takx_rhs_;                                 \
+            takx_oss_ << "got ";                                                                            \
+            takx_test::format_val(takx_oss_, takx_lhs_);                                                    \
+            takx_oss_ << ", expected ";                                                                     \
+            takx_test::format_val(takx_oss_, takx_rhs_);                                                    \
             takx_test::fail_check(#lhs " == " #rhs, __FILE__, __LINE__, takx_oss_.str());                   \
         }                                                                                                   \
     } while (false)

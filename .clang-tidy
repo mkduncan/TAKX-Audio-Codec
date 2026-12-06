@@ -1,0 +1,29 @@
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-misplaced-widening-cast,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  -bugprone-signed-char-misuse,
+  -bugprone-unchecked-optional-access,
+  performance-*,
+  -performance-enum-size,
+  modernize-redundant-void-arg,
+  modernize-use-bool-literals,
+  modernize-use-nullptr,
+  modernize-use-override,
+  readability-duplicate-include,
+  readability-misleading-indentation,
+  readability-redundant-control-flow,
+  readability-redundant-member-init,
+  readability-redundant-string-init
+HeaderFilterRegex: '(include|src)[/\\](takx|tak_io|tak_decoder|tak_encoder|tak_compat|cli)[/\\].*\.(hpp|cpp)$'
+CheckOptions:
+  - key: bugprone-argument-comment.StrictMode
+    value: '0'
+...

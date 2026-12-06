@@ -935,7 +935,7 @@ namespace takx {
                     e += v * v;
                 }
                 (void)channels;
-                return e / static_cast<double>(kSub / step);
+                return e / (static_cast<double>(kSub) / static_cast<double>(step));
             };
 
             double prev_e = block_energy(0);
@@ -1326,6 +1326,7 @@ namespace takx {
             total_pcm_bytes += orig_chunk.size();
 
             std::vector<uint8_t> main_chunk;
+            std::vector<uint8_t> corr_orig_chunk;
             if (is_lossy) {
                 if (write_corr) {
                     orig_md5_ctx.update(orig_chunk.data(), orig_chunk.size());
@@ -1333,6 +1334,9 @@ namespace takx {
                 apply_psycho_to_raw_chunk(*psycho, orig_chunk, wav.format, wav.channels, frame_n, main_chunk);
                 if (cfg.write_md5 || write_corr) {
                     main_md5_ctx.update(main_chunk.data(), main_chunk.size());
+                }
+                if (write_corr) {
+                    corr_orig_chunk = std::move(orig_chunk);
                 }
             } else {
                 if (cfg.write_md5) {
@@ -1345,7 +1349,7 @@ namespace takx {
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
             auto encode_job = [raw = std::move(main_chunk),
-                               orig = write_corr ? std::move(orig_chunk) : std::vector<uint8_t>{},
+                               orig = std::move(corr_orig_chunk),
                                write_corr, fmt = wav.format, ch = wav.channels,
                                n = frame_n, start_s, cfg]() -> EncodedFrameJobResult {
                 EncodedFrameJobResult job;

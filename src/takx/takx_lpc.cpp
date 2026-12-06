@@ -8,7 +8,7 @@ namespace takx::detail {
         // =====================================================================
         // Slice-by-8 IEEE CRC-32 Tables (~6x faster than byte-at-a-time CRC-32)
         // =====================================================================
-        const std::array<std::array<uint32_t, 256>, 8> kCrc32Slice = []() {
+        constexpr std::array<std::array<uint32_t, 256>, 8> kCrc32Slice = []() constexpr {
             std::array<std::array<uint32_t, 256>, 8> tab{};
             for (uint32_t i = 0; i < 256u; ++i) {
                 uint32_t c = i;

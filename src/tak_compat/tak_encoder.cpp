@@ -1795,7 +1795,7 @@ namespace takenc {
         };
 
         auto process_frame_raw = [channels, bps, cfg, recorded_profile, info_interval_frames, encode_frame_with_cfg](
-                                     std::vector<uint8_t> raw_bytes,
+                                     const std::vector<uint8_t> &raw_bytes,
                                      int current_frame_samples, int f_num,
                                      bool is_last) -> FramePairRes {
             bool const embed = (f_num == 0) || (info_interval_frames > 0 && (f_num % info_interval_frames) == 0);
@@ -1935,7 +1935,7 @@ namespace takenc {
                         write_frame_result(res);
                     }
                 } else {
-                    FramePairRes const res = process_frame_raw(std::move(rf.raw_bytes), rf.n_samples, frame_num, rf.is_last);
+                    FramePairRes const res = process_frame_raw(rf.raw_bytes, rf.n_samples, frame_num, rf.is_last);
                     write_frame_result(res);
                 }
 

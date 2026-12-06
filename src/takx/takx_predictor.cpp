@@ -196,7 +196,7 @@ namespace takx::detail {
                                 e3.delay = 0;
                                 e3.n_taps = 1;
                                 e3.taps.fill(0);
-                                S3 = S1;
+                                S3 = std::move(S1);
                             }
                             double const tot_taps = static_cast<double>(t1 + t2 + e3.n_taps);
                             double const pen3 = 96.0 + tot_taps * 16.0 +

@@ -10,8 +10,23 @@ permissions:
   contents: write
 
 jobs:
+  verify-release-version:
+    name: Verify Version & Changelog Consistency
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check version, changelog, benchmark math, and tag match
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            python3 tools/check_docs.py --tag "${GITHUB_REF_NAME}"
+          else
+            python3 tools/check_docs.py
+          fi
+
   build-release:
     name: Build ${{ matrix.asset }}
+    needs: verify-release-version
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -63,7 +78,7 @@ jobs:
             archive: zip
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -86,7 +101,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Smoke Test
-        run: ctest --test-dir build -C Release --output-on-failure -R "^(cli_version|cli_formats|library_example|decorrelation_fixtures)$"
+        run: ctest --test-dir build -C Release --output-on-failure -R "^(cpp_unit_tests|conformance_vectors|cli_version|cli_formats|library_example|decorrelation_fixtures)$"
 
       - name: Package (POSIX)
         if: matrix.archive == 'tar.gz'
@@ -106,7 +121,7 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.asset }}.zip" -Force
 
       - name: Upload Release Archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.asset }}
           path: |
@@ -119,10 +134,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download Release Archives
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: release-*

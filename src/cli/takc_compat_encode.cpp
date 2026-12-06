@@ -242,7 +242,7 @@ int do_encode(const std::string &input_file, const std::string &output_file,
     bool const from_stdin = (input_file == "-");
     bool const to_stdout = (output_file == "-");
 
-    takenc::EncoderConfig eff_cfg = cfg;
+    const takenc::EncoderConfig &eff_cfg = cfg;
     if (from_stdin) {
         set_binary_mode(stdin);
     }
@@ -260,8 +260,9 @@ int do_encode(const std::string &input_file, const std::string &output_file,
                     takenc::read_wav_header(probe, eff_cfg.ignore_header_size, eff_cfg.lossy_quality >= 0);
                 if (wi.sample_rate > 0) wav_sample_rate = static_cast<double>(wi.sample_rate);
             }
-        } catch (...) {
+        } catch (const std::exception &) {
             // Let encoder report any WAV header errors cleanly.
+            wav_sample_rate = 44100.0;
         }
     }
 

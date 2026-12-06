@@ -429,7 +429,7 @@ int do_file_info(const std::string &input_file, bool no_correction,
     uint64_t const audio_bytes = (md.has_audio_size && (!has_file_size || md.audio_size <= available))
                                      ? md.audio_size
                                      : available;
-    double const pcm_bytes = static_cast<double>(si.samples) * si.channels * (si.bps / 8);
+    double const pcm_bytes = static_cast<double>(si.samples) * si.channels * (static_cast<double>(si.bps) / 8.0);
     double const compression = (pcm_bytes > 0 && audio_bytes > 0) ? 100.0 * static_cast<double>(audio_bytes) / pcm_bytes : 0.0;
     int64_t const frames = si.frame_samples > 0 ? (si.samples + si.frame_samples - 1) / si.frame_samples : 0;
     double const seconds = si.sample_rate > 0 ? static_cast<double>(si.samples) / si.sample_rate : 0.0;
@@ -899,7 +899,7 @@ int do_decode(const std::string &input_file, const std::string &output_file,
         std::vector<std::thread> workers;
         std::vector<Slot> slots;
         std::vector<size_t> cand_offsets;
-        std::span<const uint8_t> cur_audio{};
+        std::span<const uint8_t> cur_audio;
         StreamInfo base_si{};
         int orig_sr = 0;
         int orig_ch = 0;
