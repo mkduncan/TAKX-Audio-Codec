@@ -5,6 +5,37 @@ All notable changes to **TAKX Audio Codec** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
+## [Unreleased]
+
+## [2.1.1] - 2026-12-06
+
+### Added
+- **Normative TAK-X specification and conformance suite**:
+  - Rewrote `docs/TAKX_FORMAT.md` into a self-contained normative bitstream specification for `TKX2` (v2 / v2.1) and `TKXC` derived directly from the decoder, covering container framing, integer predictors, PARCOR/direct Q15 LPC, LTP, sparse LPC, legacy & Huber-NLMS, Modes 0–5 rANS (including the frozen Mode 4 table note), IEEE-754 Float32/Float64 layers, hybrid restoration, decoder pseudocode, and mandatory rejection rules.
+  - Added 10 valid and 6 malformed conformance vectors under `tests/conformance/` (`tests/test_conformance.py`, 52 checks) registered in CTest and `tests/run_all.{py,sh}`.
+- **Zero-dependency C++20 unit test suite (`takx_unit_tests`)**:
+  - Added 20 C++20 unit tests under `tests/unit/` covering rANS modes/table invariants, predictor/NLMS/decorrelation invertibility, TAK `BitStreamWriter`/`BitStreamReader` boundaries & CRC-24, and malformed header / seek-table handling. Runs on every CI target and under ASan+UBSan.
+- **CMake library consumer packaging**:
+  - Added `takx::` library aliases, `install(EXPORT takxTargets NAMESPACE takx::)`, `takxConfig.cmake`, `takxConfigVersion.cmake`, and `PROJECT_IS_TOP_LEVEL` gating for `TAKX_BUILD_*` and `TAKX_INSTALL` (with CMake 3.16–3.20 fallback).
+  - Added standalone `examples/find_package_consumer/` and `examples/fetchcontent_consumer/` verification projects tested in CI.
+- **Visual benchmark chart and automated drift checks**:
+  - Added `docs/assets/benchmark_studio.json` and `tools/generate_chart.py` generating light, dark, and adaptive SVG plus PNG studio compression charts directly from measured byte totals.
+  - Added `tools/check_docs.py` verifying version consistency (including release tag matching), README and `EXPERIMENTS.md` benchmark arithmetic, chart freshness, MIT fixture integrity, and SPDX headers.
+- **Deterministic MIT fixture WAV generator (`tests/generate_fixture_wavs.py`)** replacing unattributed WAV fixtures with reproducible synthetic signals (`--check` verified in CI).
+- **Static analysis and CI security hardening**:
+  - Added `.clang-tidy` (enforced with `--warnings-as-errors='*'`), pinned `clang-format` (23.1.5) CI check with `.git-blame-ignore-revs`, CodeQL C++ workflow (`.github/workflows/codeql.yml`), Dependabot (`.github/dependabot.yml`), SHA-256-keyed `TAK_2.3.3.zip` caching in `matrix_compat.yml`, tag-vs-version pre-flight check in `release.yml`, and full commit-SHA pinning on all third-party GitHub Actions.
+
+### Changed
+- Split the three largest source files (`src/takx/takx_predictor.cpp`, `src/io/audio_transcoder.cpp`, and `src/cli/takc.cpp`) into focused DSP, per-format codec/container, and CLI handler modules while preserving byte-identical bitstreams (78/78 baseline hashes verified identical).
+- Added LGPL-2.1 §2(b) upstream copyright holders, owner copyright lines, and modification notices across all LGPL-2.1-or-later files.
+- Rewrote the `README.md` opening for clarity, neutralized promotional prose in `docs/TAK_FORMAT.md`, cleaned leftover `takdecomp` log labels in `tests/takdecomp_matrix.sh`, and calmed exclamatory comments across `include/` and `src/`.
+
+### Fixed
+- Shipped CLI version banner and help text reading from `include/takx/version.hpp` (bringing release binaries in line with `main` after `v2.1.0`).
+- Translated POSIX paths via `winepath -w` when invoking `Takc.exe` under Wine in reference compatibility tests.
+- Reconciled exact 3-decimal arithmetic (`-3.152 pp`, `60.55%`, etc.) and TAK 2.3.3 compatibility scope wording in `docs/EXPERIMENTS.md`, corrected PARCOR precision wording (`Q13/Q15`) in `README.md`, and documented the multi-config MSVC example path.
+- Resolved 19 `clang-tidy` findings across `src/`, `include/`, and `tests/unit/` (unchecked `std::atoi`, redundant copies/allocations, `constexpr` CRC-32 table, and a branch-guarded move warning in `src/takx/takx_codec.cpp`).
+
 ## [2.1.0] - 2026-12-05
 
 ### Added
@@ -33,8 +64,15 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [2.0.0] - 2026-12-03
 
+> Note: `v2.1.0` was the first annotated git tag in this repository; `2.0.0` corresponds to the initial public commit (`3a662e8`) and has no `v2.0.0` git tag.
+
 ### Added
 - Initial public release of TAK-X (`TKX2` / `TKXC`) lossless and psychoacoustic hybrid codec (`Int8/16/24/32`, `Float32/64`, `1..32` ch, `1..768` kHz, RF64 archival, 64-bit `SeekTable`, `TagMeta`).
 - Enhanced TAK 2.3.3 compatibility encoder and decoder derived from `Snesnopic/takdecomp` and FFmpeg's TAK decoder.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
+
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.0...v2.1.1
+[2.1.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/3a662e8...v2.1.0
+[2.0.0]: https://github.com/mkduncan/TAKX-Audio-Codec/commit/3a662e8
