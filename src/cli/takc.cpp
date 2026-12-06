@@ -2852,7 +2852,7 @@ int main(int argc, char **argv) {
     }
 
     if (!quiet) {
-        std::cout << (use_takx ? "TAK-X Next-Generation Audio Codec (v2)\n\n"
+        std::cout << (use_takx ? "TAK-X Audio Codec " TAKX_VERSION_STRING "\n\n"
                                : "TAK Audio Compressor/Decompressor 2.3.3\n\n");
         if (test_only) {
             std::cout << "Testing: " << input_file << "\n";
