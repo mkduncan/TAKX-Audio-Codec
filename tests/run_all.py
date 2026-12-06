@@ -61,7 +61,10 @@ def resolve_ref_takc(explicit: str | None) -> Path | None:
         str(ROOT / "Reference" / "Applications" / "Takc.exe"),
     ):
         if cand and Path(cand).is_file():
-            return Path(cand).resolve()
+            p = Path(cand).resolve()
+            if os.name != "nt" and p.suffix.lower() == ".exe" and shutil.which("wine") is None:
+                continue
+            return p
     return None
 
 

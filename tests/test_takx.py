@@ -7,6 +7,7 @@ import hashlib
 import math
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -42,8 +43,18 @@ def check(cond, label, detail=""):
         print(f"  [FAIL] {label}" + (f" ({detail})" if detail else ""))
 
 
-def run(args, stdin_bytes=None):
-    return subprocess.run(args, input=stdin_bytes, capture_output=True)
+def run(args, stdin_bytes=None, env=None):
+    return subprocess.run(args, input=stdin_bytes, capture_output=True, env=env)
+
+
+def ref_takc_cmd(path):
+    if not path or not os.path.exists(path):
+        return None
+    if os.name == "nt":
+        return [path]
+    if path.lower().endswith(".exe"):
+        return ["wine", path] if shutil.which("wine") else None
+    return [path]
 
 
 def sha256_file(path):
@@ -476,16 +487,18 @@ def main():
         check(r_mutex.returncode != 0, "mutually exclusive -tak and -takx flags rejected cleanly")
 
         ref_takc = os.environ.get("TAKC_EXE", os.path.join(ROOT, "Reference", "Applications", "Takc.exe"))
+        ref_cmd = ref_takc_cmd(ref_takc)
         compat_out = os.path.join(tmp, "compat_ref.tak")
         rc_c1 = run([TAKC, "-e", "--format=tak", "-p2", "-md5", "-overwrite", "-q", p_16, compat_out])
-        if os.path.exists(ref_takc):
-            rc_c2 = run([ref_takc, "-t", "-silent", compat_out])
+        if ref_cmd:
+            ref_env = {**os.environ, "WINEDEBUG": "-all"}
+            rc_c2 = run(ref_cmd + ["-t", "-silent", compat_out], env=ref_env)
             check(rc_c1.returncode == 0 and rc_c2.returncode == 0,
                   "explicit --format=tak stream validated by official Reference Takc.exe")
         else:
             rc_c2 = run([TAKC, "-t", "-md5", "-silent", compat_out])
             check(rc_c1.returncode == 0 and rc_c2.returncode == 0,
-                  "explicit --format=tak stream verified (reference Takc.exe not installed)")
+                  "explicit --format=tak stream verified (reference Takc.exe not available)")
 
         stream_hdr = bytearray(open(p_16, "rb").read()[:44])
         struct.pack_into("<I", stream_hdr, 4, 0xFFFFFFFF)

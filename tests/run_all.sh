@@ -32,6 +32,18 @@ REFERENCE="${TAKC_EXE:-}"
 if [ -z "$REFERENCE" ] && [ -f "$ROOT/Reference/Applications/Takc.exe" ]; then
     REFERENCE="$ROOT/Reference/Applications/Takc.exe"
 fi
+if [ -n "$REFERENCE" ]; then
+    case "$(uname -s 2>/dev/null || echo unknown)" in
+        MINGW*|MSYS*|CYGWIN*) ;;
+        *)
+            case "$REFERENCE" in
+                *.exe|*.EXE)
+                    command -v wine >/dev/null 2>&1 || REFERENCE=""
+                    ;;
+            esac
+            ;;
+    esac
+fi
 
 PY="${PYTHON:-python3}"
 "$PY" -c "import sys" >/dev/null 2>&1 || PY=python

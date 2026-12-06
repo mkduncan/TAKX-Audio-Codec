@@ -28,7 +28,20 @@ def resolve_takc() -> str:
 
 TAKC = sys.argv[1] if len(sys.argv) > 1 else resolve_takc()
 REF_TAKC = os.environ.get("TAKC_EXE", os.path.join(ROOT, "Reference", "Applications", "Takc.exe"))
-HAS_REF = os.path.exists(REF_TAKC)
+
+
+def resolve_ref_cmd(path: str):
+    if not path or not os.path.exists(path):
+        return None
+    if os.name == "nt":
+        return [path]
+    if path.lower().endswith(".exe"):
+        return ["wine", path] if shutil.which("wine") else None
+    return [path]
+
+
+REF_CMD = resolve_ref_cmd(REF_TAKC)
+HAS_REF = REF_CMD is not None
 HAS_FFMPEG = (shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None)
 
 passed = 0
@@ -45,13 +58,14 @@ def check(cond: bool, label: str, detail: str = "") -> None:
         print(f"  [FAIL] {label}" + (f" ({detail})" if detail else ""))
 
 
-def run(args, stdin_bytes=None):
-    return subprocess.run(args, input=stdin_bytes, capture_output=True)
+def run(args, stdin_bytes=None, env=None):
+    return subprocess.run(args, input=stdin_bytes, capture_output=True, env=env)
 
 
 def verify_tak_stream(tak_path: str) -> bool:
-    if HAS_REF:
-        return run([REF_TAKC, "-t", "-silent", tak_path]).returncode == 0
+    if REF_CMD:
+        ref_env = {**os.environ, "WINEDEBUG": "-all"}
+        return run(REF_CMD + ["-t", "-silent", tak_path], env=ref_env).returncode == 0
     return run([TAKC, "-t", "-md5", "-silent", tak_path]).returncode == 0
 
 
