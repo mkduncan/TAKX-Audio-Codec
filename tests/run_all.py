@@ -179,6 +179,11 @@ def main() -> int:
             grand_total += t
         results.append((name, "PASS" if ok else "FAIL", summary or ("ok" if ok else "failed")))
 
+    # 0. C++20 unit test binary (when built alongside takc)
+    unit_bin = takc.parent / ("takx_unit_tests.exe" if takc.suffix.lower() == ".exe" else "takx_unit_tests")
+    if unit_bin.is_file():
+        record("cpp_unit_tests", *run_suite("cpp_unit_tests", [str(unit_bin)], ROOT, base_env, log_dir))
+
     # 1. Core Python suites (each uses its own temporary directory)
     for name, script in (
         ("test_takx", ROOT / "tests" / "test_takx.py"),

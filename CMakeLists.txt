@@ -125,6 +125,16 @@ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 if(TAKX_BUILD_TESTS)
     include(CTest)
     if(BUILD_TESTING)
+        add_executable(takx_unit_tests
+            tests/unit/main.cpp
+            tests/unit/test_rans.cpp
+            tests/unit/test_predictors.cpp
+            tests/unit/test_bitstream.cpp
+            tests/unit/test_headers_and_seek.cpp)
+        target_include_directories(takx_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/takx)
+        target_link_libraries(takx_unit_tests PRIVATE takx_core takdec_core takenc_core tak_io)
+        add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
+
         add_test(NAME cli_version COMMAND takc -version)
         add_test(NAME cli_formats COMMAND takc --formats)
         if(TAKX_BUILD_EXAMPLES)

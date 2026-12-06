@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#ifndef TAKX_UNIT_TEST_HARNESS_HPP
+#define TAKX_UNIT_TEST_HARNESS_HPP
+
+#include <exception>
+#include <functional>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace takx_test {
+
+struct TestCase {
+    std::string name;
+    std::function<void()> fn;
+};
+
+inline std::vector<TestCase> &registry() {
+    static std::vector<TestCase> tests;
+    return tests;
+}
+
+struct Registrar {
+    Registrar(const char *name, std::function<void()> fn) {
+        registry().push_back({name, std::move(fn)});
+    }
+};
+
+struct AssertionFailure final : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+inline void fail_check(const char *expr, const char *file, int line, const std::string &detail = {}) {
+    std::ostringstream oss;
+    oss << file << ":" << line << ": assertion failed: " << expr;
+    if (!detail.empty()) {
+        oss << " (" << detail << ")";
+    }
+    throw AssertionFailure(oss.str());
+}
+
+} // namespace takx_test
+
+#define TAKX_TEST_CONCAT_IMPL(a, b) a##b
+#define TAKX_TEST_CONCAT(a, b) TAKX_TEST_CONCAT_IMPL(a, b)
+
+#define TEST_CASE(test_name)                                                                                \
+    static void TAKX_TEST_CONCAT(takx_test_fn_, __LINE__)();                                                \
+    static const takx_test::Registrar TAKX_TEST_CONCAT(takx_test_reg_, __LINE__)(                           \
+        test_name, &TAKX_TEST_CONCAT(takx_test_fn_, __LINE__));                                             \
+    static void TAKX_TEST_CONCAT(takx_test_fn_, __LINE__)()
+
+#define CHECK(cond)                                                                                         \
+    do {                                                                                                    \
+        if (!(cond)) {                                                                                      \
+            takx_test::fail_check(#cond, __FILE__, __LINE__);                                               \
+        }                                                                                                   \
+    } while (false)
+
+#define CHECK_EQ(lhs, rhs)                                                                                  \
+    do {                                                                                                    \
+        const auto takx_lhs_ = (lhs);                                                                       \
+        const auto takx_rhs_ = (rhs);                                                                       \
+        if (!(takx_lhs_ == takx_rhs_)) {                                                                    \
+            std::ostringstream takx_oss_;                                                                   \
+            takx_oss_ << "got " << takx_lhs_ << ", expected " << takx_rhs_;                                 \
+            takx_test::fail_check(#lhs " == " #rhs, __FILE__, __LINE__, takx_oss_.str());                   \
+        }                                                                                                   \
+    } while (false)
+
+#define CHECK_THROWS(stmt)                                                                                  \
+    do {                                                                                                    \
+        bool takx_threw_ = false;                                                                           \
+        try {                                                                                               \
+            stmt;                                                                                           \
+        } catch (const std::exception &) {                                                                  \
+            takx_threw_ = true;                                                                             \
+        }                                                                                                   \
+        if (!takx_threw_) {                                                                                 \
+            takx_test::fail_check("expected exception from: " #stmt, __FILE__, __LINE__);                   \
+        }                                                                                                   \
+    } while (false)
+
+#endif // TAKX_UNIT_TEST_HARNESS_HPP

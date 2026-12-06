@@ -83,6 +83,15 @@ if [ -n "$REFERENCE" ] && [ -f "$REFERENCE" ]; then
     export TAKC_EXE="$REFERENCE"
 fi
 
+UNIT_BIN="$(dirname "$TAKC")/takx_unit_tests"
+case "$TAKC" in
+    *.exe) UNIT_BIN="$(dirname "$TAKC")/takx_unit_tests.exe" ;;
+esac
+if [ -f "$UNIT_BIN" ]; then
+    echo "== cpp_unit_tests (C++20 unit tests)"
+    run_suite cpp_unit_tests "$UNIT_BIN"
+fi
+
 echo "== test_takx (TAK-X full suite)"
 run_suite test_takx "$PY" "$ROOT/tests/test_takx.py"
 

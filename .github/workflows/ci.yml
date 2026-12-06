@@ -138,5 +138,5 @@ jobs:
           CC: clang
           CXX: clang++
 
-      - name: Run Sanitizer & Hostile Fuzzing Suite
-        run: ctest --test-dir build_san -V -R "^sanitizer_fuzz_suite$" --output-on-failure
+      - name: Run C++ Unit Tests & Sanitizer Hostile Fuzzing Suite
+        run: ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --output-on-failure
