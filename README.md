@@ -174,7 +174,7 @@ The CLI binary is produced at `build/bin/takc` (or `build/bin/Release/takc.exe` 
 
 ```sh
 clang++ -std=c++20 -O2 -pthread -Iinclude \
-    src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/takc.cpp \
+    src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp \
     -o takc
 ```
 

@@ -99,7 +99,11 @@ target_include_directories(tak_io PUBLIC
 target_link_libraries(tak_io PRIVATE takenc_core)
 
 # --- Unified CLI Executable ---
-add_executable(takc src/cli/takc.cpp)
+add_executable(takc
+    src/cli/takc.cpp
+    src/cli/takc_compat_decode.cpp
+    src/cli/takc_compat_encode.cpp
+    src/cli/takc_takx.cpp)
 target_link_libraries(takc PRIVATE takdec_core takx_core tak_io takenc_core)
 target_include_directories(takc PRIVATE src/cli)
 

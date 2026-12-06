@@ -42,7 +42,7 @@ libraries and CLI front-end incorporate and extend code derived from:
   Licensed under the GNU Lesser General Public License, version 2.1 or later.
 
 Files retaining `SPDX-License-Identifier: LGPL-2.1-or-later` (`src/tak_compat/`,
-`include/tak_decoder/`, `include/tak_encoder/`, `src/cli/takc.cpp`,
+`include/tak_decoder/`, `include/tak_encoder/`, `src/cli/`,
 `docs/TAK_FORMAT.md`, `tests/generate_test_wavs.py`,
 `tests/test_decoder_matrix.py`, `tests/test_decorrelation_fixtures.py`,
 `tests/test_encoder_matrix.py`, `tests/test_loud_stereo.py`,
@@ -53,7 +53,7 @@ in `LICENSE-LGPL-2.1`).
 3. Effective License of Built Libraries & Binaries
 --------------------------------------------------
 - The `takc` executable links `takdec_core`, `takenc_core`, `takx_core`, and
-  `tak_io`, and compiles `src/cli/takc.cpp` (LGPL-2.1-or-later). The built
+  `tak_io`, and compiles `src/cli/` (LGPL-2.1-or-later). The built
   `takc` binary is therefore governed by GNU LGPL-2.1-or-later.
 - In the current CMake build, `takx_core` and `tak_io` are NOT standalone
   MIT binaries: `src/takx/` and `src/io/` include LGPL-2.1-or-later headers
