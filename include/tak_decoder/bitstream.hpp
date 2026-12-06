@@ -43,7 +43,7 @@ namespace takdecomp {
             }
 
             // Fast single-load 64-bit little-endian path when at least 8 bytes remain.
-            if (byte_idx_ + 8 <= data_.size()) {
+            if (data_.size() >= 8 && byte_idx_ <= data_.size() - 8) {
                 uint64_t const raw = load_le64(data_.data() + byte_idx_);
                 uint32_t const mask = (n == 32) ? 0xFFFFFFFFu : ((1u << n) - 1u);
                 uint32_t const result = static_cast<uint32_t>(raw >> bit_idx_) & mask;

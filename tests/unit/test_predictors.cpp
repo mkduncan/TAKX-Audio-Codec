@@ -150,8 +150,9 @@ TEST_CASE("nlms_legacy_and_v21_huber_nlms_exact_invertibility") {
     auto par = make_harmonic_signal(kLen, 440.0, 44100.0, 16000.0);
     // Add deterministic high-frequency perturbation so NLMS updates actively
     for (int i = 0; i < kLen; ++i) {
-        sig[static_cast<size_t>(i)] += ((i * 1103515245 + 12345) & 511) - 256;
-        par[static_cast<size_t>(i)] += ((i * 1664525 + 1013904223) & 511) - 256;
+        uint32_t const u = static_cast<uint32_t>(i);
+        sig[static_cast<size_t>(i)] += static_cast<int64_t>((u * 1103515245u + 12345u) & 511u) - 256;
+        par[static_cast<size_t>(i)] += static_cast<int64_t>((u * 1664525u + 1013904223u) & 511u) - 256;
     }
 
     // Legacy 64-tap NLMS (modes 1..6, with and without parent)

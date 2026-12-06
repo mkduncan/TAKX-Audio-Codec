@@ -364,8 +364,8 @@ namespace takx::detail {
             int64_t peak = 0;
             for (int i = 0; i < est_len; ++i) peak = std::max(peak, std::abs(est_x[i]));
             if (peak >= 1024LL) {
-                // NOLINTNEXTLINE(performance-unnecessary-copy-initialization) -- snapshot before try_parcor mutates
-                // best_q
+                // Snapshot before try_parcor mutates best_q.
+                // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
                 const std::vector<int32_t> seed_q = best_q;
                 uint8_t const seed_grid = best_grid;
                 int const seed_qb = best_qbits;

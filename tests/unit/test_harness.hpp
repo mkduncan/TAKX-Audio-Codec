@@ -47,7 +47,7 @@ namespace takx_test {
         using std::runtime_error::runtime_error;
     };
 
-    inline void fail_check(const char *expr, const char *file, int line, const std::string &detail = {}) {
+    [[noreturn]] inline void fail_check(const char *expr, const char *file, int line, const std::string &detail = {}) {
         std::ostringstream oss;
         oss << file << ":" << line << ": assertion failed: " << expr;
         if (!detail.empty()) {

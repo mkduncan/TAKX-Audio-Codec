@@ -577,9 +577,15 @@ namespace takx::detail {
                                 ExpandedLpc &out, int qbits = 13);
 #if TAK_X86_SIMD
     template <bool HasClamp>
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
     bool lpc_inv_i16_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
                           int dshift, const RangeClamp &clamp);
     template <bool HasClamp>
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
     bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
                           int dshift, const RangeClamp &clamp);
 #endif

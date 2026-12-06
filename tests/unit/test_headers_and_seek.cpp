@@ -247,6 +247,7 @@ TEST_CASE("tak233_seek_index_tkst_serialize_parse_and_corruption") {
         entries.push_back({i * 4u, static_cast<uint64_t>(i) * 16384ULL});
     }
     std::vector<uint8_t> blob = SeekIndex::serialize(entries, 4u);
+    CHECK(!blob.empty());
 
     SeekIndex idx;
     CHECK(idx.parse_tkst(blob.data(), blob.size()));
