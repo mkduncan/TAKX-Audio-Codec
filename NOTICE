@@ -25,7 +25,7 @@ The following source files carry `SPDX-License-Identifier: MIT`:
   `tools/benchmark.py`, `tools/trace_bits.py`)
 - Generated synthetic WAV test fixtures (`tests/fixtures/wavs/*.wav`),
   deterministically produced by `tests/generate_fixture_wavs.py` (MIT)
-- Library consumer example (`examples/`)
+- Library consumer examples and CMake package config (`examples/`, `cmake/`)
 - Project documentation (`README.md`, `docs/TAKX_FORMAT.md`,
   `docs/EXPERIMENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`),
   root `CMakeLists.txt`, and GitHub Actions workflows (`.github/workflows/`)
