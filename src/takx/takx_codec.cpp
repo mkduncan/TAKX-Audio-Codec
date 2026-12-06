@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "takx/takx_codec.hpp"
-#include "tak_encoder/md5.hpp"
 #include "tak_encoder/psycho.hpp"
 #include "tak_encoder/worker_pool.hpp"
+#include "takx/md5.hpp"
 #include "takx/takx_rans.hpp"
 
 #include <algorithm>
@@ -1257,8 +1257,8 @@ namespace takx {
                                                                        std::clamp(cfg.lossy_quality, 0, 5));
         }
 
-        takenc::MD5 main_md5_ctx;
-        takenc::MD5 orig_md5_ctx;
+        takx::Md5 main_md5_ctx;
+        takx::Md5 orig_md5_ctx;
         std::vector<SeekEntry> seek_entries;
         std::deque<std::future<EncodedFrameJobResult>> in_flight;
         size_t const max_in_flight = (pool != nullptr) ? static_cast<size_t>(num_threads * 2) : 1u;
@@ -2007,8 +2007,8 @@ namespace takx {
         };
 
         std::deque<std::future<DecodedFrameJobResult>> in_flight;
-        takenc::MD5 main_md5_ctx;
-        takenc::MD5 restored_md5_ctx;
+        takx::Md5 main_md5_ctx;
+        takx::Md5 restored_md5_ctx;
 
         TakxDecodeResult res;
         res.used_correction = use_corr;

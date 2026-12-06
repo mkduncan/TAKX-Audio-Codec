@@ -292,7 +292,7 @@ dec_opts.verify_md5 = true;
 auto dec = takx::TakxCodec::decode_file("output.takx", "restored.wav", dec_opts);
 ```
 
-> **Licensing note for library consumers:** In the current CMake build, `takx_core` and `tak_io` link `takenc_core` (`LGPL-2.1-or-later`), so binaries linking those targets are subject to GNU LGPL-2.1-or-later. See [License & Relationship to TAK](#license--relationship-to-tak).
+> **Licensing note for library consumers:** `takx::takx_core` and `takx::tak_io` are standalone **MIT-licensed** static libraries with zero LGPL dependencies. Linking the optional TAK 2.3.3 compatibility libraries (`takx::takdec_core`, `takx::takenc_core`) or distributing the `takc` CLI binary is governed by **GNU LGPL-2.1-or-later**. See [License & Relationship to TAK](#license--relationship-to-tak).
 
 ---
 
@@ -329,7 +329,7 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 
 | Suite | Executed Checks | Where It Runs | Coverage |
 | :--- | ---: | :--- | :--- |
-| `tests/unit/` (`cpp_unit_tests`) | `20` | CTest (`ci.yml` + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, BitStream/CRC-24, malformed headers & SeekTables |
+| `tests/unit/` (`cpp_unit_tests`) | `21` | CTest (`ci.yml` + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, BitStream/CRC-24/RFC-1321 MD5, malformed headers & SeekTables |
 | `tests/test_conformance.py` | `52` | CTest (`ci.yml`) | Normative TAK-X (TKX2/TKXC) vectors: Int8..32, Float32/64 special bits, 6ch, hybrid, `--seek`, malformed rejection |
 | `tests/test_takx.py` | `67` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, corruption |
 | `tests/test_multiformat.py` | `60` (`41` native-only) | CTest (`ci.yml`) | Native FLAC/QOA/G.711/ADPCM/containers, `.tak` <-> `.takx` tags, pipes + 19 FFmpeg bridge lossless/lossy checks |
@@ -372,8 +372,8 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 ├── include/
 │   ├── takx/                   # TAK-X public headers + version.hpp single source of truth (MIT)
 │   ├── tak_io/                 # Multi-format transcoder public header (MIT)
-│   ├── tak_encoder/            # TAK 2.3.3 encoder, MD5, psychoacoustic, & worker pool headers (LGPL-2.1+)
-│   └── tak_decoder/            # TAK 2.3.3 decoder, SIMD, & seek headers (LGPL-2.1+)
+│   ├── tak_encoder/            # TAK 2.3.3 encoder & MD5 headers (LGPL-2.1+), plus MIT psycho/worker_pool
+│   └── tak_decoder/            # TAK 2.3.3 decoder & seek headers (LGPL-2.1+), plus MIT simd_dot.hpp
 ├── src/
 │   ├── takx/                   # TAK-X predictor, Huber-NLMS, LTP, OMP, rANS codec (MIT)
 │   ├── io/                     # Built-in FLAC/QOA/G.711/ADPCM/containers + FFmpeg bridge (MIT)
@@ -400,7 +400,6 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 - **High-preset encode speed:** Maximum-compression presets (`-p3` at `0.8x` RT and `-p4m` at `0.2x` RT on the studio corpus) prioritize compression ratio over encoding speed and are much slower than Reference `Takc.exe` (`60.9x` RT at `-p4m`) or `FLAC -8 (FFmpeg)` (`72.2x` RT). Use `-p0` (`115.9x` RT) or `-p1` (`9.5x` RT) for fast encoding.
 - **Format ecosystem:** `.takx` (`TKX2`) is a custom format supported only by this codebase; no third-party audio player or upstream FFmpeg demuxer/decoder reads `.takx`.
 - **Optional runtime FFmpeg dependency:** Built-in Tier-1 codecs (`--backend=native`) need no external tools, but Tier-2 formats (`WavPack`, `ALAC`, `TTA`, `APE`, `MP3`, `Opus`, `Vorbis`, `AAC`, `AC-3`, `E-AC-3`, `MP2`, `WMA`) require `ffmpeg` and `ffprobe` on `PATH` at runtime.
-- **Library license coupling:** Although `src/takx/` and `src/io/` are MIT-licensed sources, the current CMake `takx_core` and `tak_io` targets link `takenc_core` (`LGPL-2.1-or-later`) for MD5, psychoacoustics, and the worker pool. They are not yet standalone MIT static libraries.
 - **TAK 2.3.3 compatibility scope:** Interoperability with Reference `Takc.exe` is verified across standard 8/16/24-bit, 1, 2, and 6 channels, 44.1–192 kHz matrices, decorrelation fixtures, and integrity checks, but because TAK 2.3.3 has no public specification, exhaustive conformance with every undocumented edge case of the proprietary binary is not claimed.
 - **Fuzzing scope:** Security testing in CI uses deterministic mutation and truncation fuzzing (`tests/test_sanitizers.py`, 189 streams under ASan+UBSan) rather than continuous coverage-guided fuzzing (e.g., libFuzzer/OSS-Fuzz).
 
@@ -418,12 +417,11 @@ The repository owner designs, specifies, and verifies the codec architecture, bi
 
 GitHub's repository sidebar displays **MIT** because of the root [LICENSE](LICENSE) file, but this repository contains **both MIT and GNU LGPL-2.1-or-later components**:
 
-- **MIT License ([LICENSE](LICENSE))** — covers original TAKX Audio Codec source files carrying `SPDX-License-Identifier: MIT`: `include/takx/`, `src/takx/`, `include/tak_io/`, `src/io/`, `examples/`, `cmake/`, original test/tool suites and generated synthetic fixtures (`tests/unit/`, `tests/conformance/`, `tests/fixtures/wavs/`, `tests/test_conformance.py`, `tests/test_takx.py`, `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`, `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`, `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`, `tests/strip_wave_data.py`, `tests/wav_compare.py`, `tools/benchmark.py`, `tools/generate_chart.py`, `tools/check_docs.py`, `tools/trace_bits.py`), MIT documentation (`README.md`, `docs/TAKX_FORMAT.md`, `docs/EXPERIMENTS.md`, `docs/assets/`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`), `CMakeLists.txt`, and `.github/workflows/`.
-- **GNU LGPL-2.1-or-later ([LICENSE-LGPL-2.1](LICENSE-LGPL-2.1))** — covers `include/tak_decoder/`, `include/tak_encoder/`, `src/tak_compat/`, `src/cli/`, `docs/TAK_FORMAT.md`, and the `Snesnopic/takdecomp` test scripts and fixtures (`tests/generate_test_wavs.py`, `tests/test_decoder_matrix.py`, `tests/test_decorrelation_fixtures.py`, `tests/test_encoder_matrix.py`, `tests/test_loud_stereo.py`, `tests/test_roundtrip.py`, `tests/data/decorrelation/*.tak`), which incorporate and extend code derived from [Snesnopic/takdecomp](https://github.com/Snesnopic/takdecomp) (Copyright (c) 2026 Snesnopic) and FFmpeg's TAK decoder (`libavcodec/tak*`, Copyright (c) 2012, 2015 Paul B Mahol).
+- **MIT License ([LICENSE](LICENSE))** — covers original TAKX Audio Codec source files carrying `SPDX-License-Identifier: MIT`: `include/takx/` (including `md5.hpp`), `src/takx/` (including `takx_psycho.cpp`), `include/tak_io/`, `src/io/`, shared runtime headers (`include/tak_decoder/simd_dot.hpp`, `include/tak_encoder/psycho.hpp`, `include/tak_encoder/worker_pool.hpp`), `examples/`, `cmake/`, original test/tool suites and generated synthetic fixtures (`tests/unit/`, `tests/conformance/`, `tests/fixtures/wavs/`, `tests/test_conformance.py`, `tests/test_takx.py`, `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`, `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`, `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`, `tests/strip_wave_data.py`, `tests/wav_compare.py`, `tools/benchmark.py`, `tools/generate_chart.py`, `tools/check_docs.py`, `tools/trace_bits.py`), MIT documentation (`README.md`, `docs/TAKX_FORMAT.md`, `docs/EXPERIMENTS.md`, `docs/assets/`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`), `CMakeLists.txt`, and `.github/workflows/`.
+- **GNU LGPL-2.1-or-later ([LICENSE-LGPL-2.1](LICENSE-LGPL-2.1))** — covers `include/tak_decoder/` (except `simd_dot.hpp`), `include/tak_encoder/` (except `psycho.hpp` and `worker_pool.hpp`), `src/tak_compat/`, `src/cli/`, `docs/TAK_FORMAT.md`, and the `Snesnopic/takdecomp` test scripts and fixtures (`tests/generate_test_wavs.py`, `tests/test_decoder_matrix.py`, `tests/test_decorrelation_fixtures.py`, `tests/test_encoder_matrix.py`, `tests/test_loud_stereo.py`, `tests/test_roundtrip.py`, `tests/data/decorrelation/*.tak`), which incorporate and extend code derived from [Snesnopic/takdecomp](https://github.com/Snesnopic/takdecomp) (Copyright (c) 2026 Snesnopic) and FFmpeg's TAK decoder (`libavcodec/tak*`, Copyright (c) 2012, 2015 Paul B Mahol).
 - **Effective license of built binaries and CMake targets:**
-  - The compiled **`takc` executable** is governed by **GNU LGPL-2.1-or-later**.
-  - In the current CMake build, **`takx_core` and `tak_io` link `takenc_core`** and their `.cpp` implementations include LGPL-2.1-or-later headers (`tak_decoder/simd_dot.hpp`, `tak_encoder/md5.hpp`, `tak_encoder/psycho.hpp`, `tak_encoder/worker_pool.hpp`). Any application linking the current CMake `takx_core` or `tak_io` targets is therefore also subject to **GNU LGPL-2.1-or-later**.
-  - Reusing the MIT-licensed source files independently under the MIT License requires omitting or replacing those LGPL-2.1-or-later dependencies. See [NOTICE](NOTICE) for full attribution details.
+  - **`takx::takx_core`** and **`takx::tak_io`** are standalone **MIT-licensed** static libraries (enforced in CI by [tools/check_docs.py](tools/check_docs.py): zero LGPL headers included and zero link dependency on `takdec_core` or `takenc_core`).
+  - **`takx::takdec_core`**, **`takx::takenc_core`**, and the unified **`takc` executable** are governed by **GNU LGPL-2.1-or-later**. See [NOTICE](NOTICE) for full attribution details.
 
 ### Relationship to TAK
 

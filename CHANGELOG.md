@@ -14,7 +14,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
   - Rewrote `docs/TAKX_FORMAT.md` into a self-contained normative bitstream specification for `TKX2` (v2 / v2.1) and `TKXC` derived directly from the decoder, covering container framing, integer predictors, PARCOR/direct Q15 LPC, LTP, sparse LPC, legacy & Huber-NLMS, Modes 0–5 rANS (including the frozen Mode 4 table note), IEEE-754 Float32/Float64 layers, hybrid restoration, decoder pseudocode, and mandatory rejection rules.
   - Added 10 valid and 6 malformed conformance vectors under `tests/conformance/` (`tests/test_conformance.py`, 52 checks) registered in CTest and `tests/run_all.{py,sh}`.
 - **Zero-dependency C++20 unit test suite (`takx_unit_tests`)**:
-  - Added 20 C++20 unit tests under `tests/unit/` covering rANS modes/table invariants, predictor/NLMS/decorrelation invertibility, TAK `BitStreamWriter`/`BitStreamReader` boundaries & CRC-24, and malformed header / seek-table handling. Runs on every CI target and under ASan+UBSan.
+  - Added 21 C++20 unit tests under `tests/unit/` covering rANS modes/table invariants, predictor/NLMS/decorrelation invertibility, TAK `BitStreamWriter`/`BitStreamReader` boundaries, CRC-24, RFC 1321 MD5 test vectors, and malformed header / seek-table handling. Runs on every CI target and under ASan+UBSan.
+- **Standalone MIT `takx::takx_core` and `takx::tak_io` libraries**:
+  - Added a fresh RFC 1321 MIT MD5 implementation (`include/takx/md5.hpp`), moved owner-authored psychoacoustics to `src/takx/takx_psycho.cpp`, relicensed the 4 owner-authored shared runtime files (`simd_dot.hpp`, `psycho.hpp`, `worker_pool.hpp`, `takx_psycho.cpp`) to MIT, and removed all `takenc_core` link dependencies from `takx_core` and `tak_io` (enforced by `tools/check_docs.py`).
 - **CMake library consumer packaging**:
   - Added `takx::` library aliases, `install(EXPORT takxTargets NAMESPACE takx::)`, `takxConfig.cmake`, `takxConfigVersion.cmake`, and `PROJECT_IS_TOP_LEVEL` gating for `TAKX_BUILD_*` and `TAKX_INSTALL` (with CMake 3.16–3.20 fallback).
   - Added standalone `examples/find_package_consumer/` and `examples/fetchcontent_consumer/` verification projects tested in CI.
@@ -27,7 +29,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ### Changed
 - Split the three largest source files (`src/takx/takx_predictor.cpp`, `src/io/audio_transcoder.cpp`, and `src/cli/takc.cpp`) into focused DSP, per-format codec/container, and CLI handler modules while preserving byte-identical bitstreams (78/78 baseline hashes verified identical).
-- Added LGPL-2.1 §2(b) upstream copyright holders, owner copyright lines, and modification notices across all LGPL-2.1-or-later files.
+- Added LGPL-2.1 §2(b) upstream copyright holders, owner copyright lines, and modification notices across all remaining LGPL-2.1-or-later files (`takdec_core`, `takenc_core`, `src/cli/`).
 - Rewrote the `README.md` opening for clarity, neutralized promotional prose in `docs/TAK_FORMAT.md`, cleaned leftover `takdecomp` log labels in `tests/takdecomp_matrix.sh`, and calmed exclamatory comments across `include/` and `src/`.
 
 ### Fixed

@@ -64,7 +64,7 @@ target_include_directories(takdec_core PUBLIC
     $<INSTALL_INTERFACE:include>)
 target_link_libraries(takdec_core PRIVATE Threads::Threads)
 
-# --- TAK 2.3.3 Compatibility Core (Encoder + Psychoacoustics — LGPL-2.1-or-later) ---
+# --- TAK 2.3.3 Compatibility Core (Encoder — LGPL-2.1-or-later) ---
 add_library(takenc_core STATIC
     src/tak_compat/tak_encoder.cpp
     src/tak_compat/tak_encoder_wav.cpp
@@ -73,7 +73,6 @@ add_library(takenc_core STATIC
     src/tak_compat/tak_encoder_bitstream.cpp
     src/tak_compat/tak_encoder_entropy.cpp
     src/tak_compat/tak_encoder_decorrelate.cpp
-    src/tak_compat/tak_encoder_psycho.cpp
     src/tak_compat/tak_encoder_md5.cpp
     src/tak_compat/ape_tag.cpp
     src/tak_compat/tak_crc.cpp)
@@ -82,9 +81,9 @@ takx_apply_target_options(takenc_core)
 target_include_directories(takenc_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-target_link_libraries(takenc_core PRIVATE Threads::Threads)
+target_link_libraries(takenc_core PRIVATE takx_core Threads::Threads)
 
-# --- TAK-X Core Codec (MIT) ---
+# --- TAK-X Core Codec (Standalone MIT) ---
 add_library(takx_core STATIC
     src/takx/takx_lpc.cpp
     src/takx/takx_nlms.cpp
@@ -92,15 +91,16 @@ add_library(takx_core STATIC
     src/takx/takx_decorrelate.cpp
     src/takx/takx_float.cpp
     src/takx/takx_predictor.cpp
+    src/takx/takx_psycho.cpp
     src/takx/takx_codec.cpp)
 add_library(takx::takx_core ALIAS takx_core)
 takx_apply_target_options(takx_core)
 target_include_directories(takx_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-target_link_libraries(takx_core PRIVATE takenc_core Threads::Threads)
+target_link_libraries(takx_core PRIVATE Threads::Threads)
 
-# --- Multi-Format Audio Transcoder Core (Native C++20 + Safe FFmpeg Bridge — MIT) ---
+# --- Multi-Format Audio Transcoder Core (Native C++20 + Safe FFmpeg Bridge — Standalone MIT) ---
 add_library(tak_io STATIC
     src/io/pcm_containers.cpp
     src/io/native_qoa.cpp
@@ -112,7 +112,6 @@ takx_apply_target_options(tak_io)
 target_include_directories(tak_io PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-target_link_libraries(tak_io PRIVATE takenc_core)
 
 # --- Unified CLI Executable ---
 if(TAKX_BUILD_CLI)
@@ -122,7 +121,7 @@ if(TAKX_BUILD_CLI)
         src/cli/takc_compat_encode.cpp
         src/cli/takc_takx.cpp)
     takx_apply_target_options(takc)
-    target_link_libraries(takc PRIVATE takx::takdec_core takx::takx_core takx::tak_io takx::takenc_core)
+    target_link_libraries(takc PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
     target_include_directories(takc PRIVATE src/cli)
 endif()
 
@@ -183,7 +182,7 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_headers_and_seek.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/takx)
-        target_link_libraries(takx_unit_tests PRIVATE takx::takx_core takx::takdec_core takx::takenc_core takx::tak_io)
+        target_link_libraries(takx_unit_tests PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
         add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
 
         if(TAKX_BUILD_EXAMPLES)

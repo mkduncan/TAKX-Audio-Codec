@@ -400,7 +400,7 @@ namespace takio::detail {
             out.wav_pcm.reserve(static_cast<size_t>(si_total_samples) * si_ch * wav_bytes);
         }
 
-        takenc::MD5 md5;
+        takx::Md5 md5;
         std::vector<uint8_t> md5_frame_buf;
         std::vector<std::vector<int64_t>> ch_buf(si_ch);
 
@@ -854,7 +854,7 @@ namespace takio::detail {
         uint16_t const sb = bps / 8u;
 
         // Precompute STREAMINFO 128-bit MD5 over signed LE PCM bytes so even piped stdout gets valid MD5.
-        takenc::MD5 md5;
+        takx::Md5 md5;
         if (bps == 8u) {
             std::vector<uint8_t> s8(a.wav_pcm.size());
             for (size_t i = 0; i < s8.size(); ++i) s8[i] = static_cast<uint8_t>(a.wav_pcm[i] ^ 0x80u);

@@ -3,9 +3,14 @@
 #include "tak_decoder/bitstream.hpp"
 #include "tak_decoder/tak_crc.hpp"
 #include "tak_encoder/bitstream_writer.hpp"
+#include "tak_encoder/md5.hpp"
+#include "takx/md5.hpp"
 #include "test_harness.hpp"
 
 #include <cstdint>
+#include <iomanip>
+#include <sstream>
+#include <string>
 #include <vector>
 
 TEST_CASE("bitstream_writer_reader_exact_widths_and_boundaries") {
@@ -113,5 +118,67 @@ TEST_CASE("tak_crc24_determinism_and_bit_flip_sensitivity") {
             CHECK(cf != c1);
             msg[i] ^= static_cast<uint8_t>(1u << b);
         }
+    }
+}
+
+TEST_CASE("takx_md5_rfc1321_vectors_and_streaming_parity") {
+    auto to_hex = [](const std::array<uint8_t, 16> &d) {
+        std::ostringstream oss;
+        oss << std::hex << std::setfill('0');
+        for (uint8_t b : d) {
+            oss << std::setw(2) << static_cast<unsigned>(b);
+        }
+        return oss.str();
+    };
+
+    struct Vec {
+        const char *msg;
+        const char *hex;
+    };
+    const Vec vectors[] = {
+        {"", "d41d8cd98f00b204e9800998ecf8427e"},
+        {"a", "0cc175b9c0f1b6a831c399e269772661"},
+        {"abc", "900150983cd24fb0d6963f7d28e17f72"},
+        {"message digest", "f96b697d7cb7938d525a2f31aaf161d0"},
+        {"abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"},
+        {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "d174ab98d277d9f5a5611c2c9f419d9f"},
+        {"12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+         "57edf4a22be3c955ac49da2e2107b67a"},
+    };
+
+    for (const auto &v : vectors) {
+        std::string const s(v.msg);
+        takx::Md5 one_shot;
+        one_shot.update(reinterpret_cast<const uint8_t *>(s.data()), s.size());
+        one_shot.finalize();
+        CHECK_EQ(to_hex(one_shot.digest()), std::string(v.hex));
+
+        // Streaming 1-byte and 7-byte chunks must match one-shot and takenc::MD5
+        takx::Md5 chunked;
+        takenc::MD5 compat;
+        for (size_t off = 0u; off < s.size(); off += 7u) {
+            size_t const n = (s.size() - off < 7u) ? (s.size() - off) : 7u;
+            chunked.update(reinterpret_cast<const uint8_t *>(s.data() + off), n);
+            compat.update(reinterpret_cast<const uint8_t *>(s.data() + off), n);
+        }
+        chunked.finalize();
+        compat.finalize();
+        CHECK(chunked.digest() == one_shot.digest());
+        CHECK(chunked.digest() == compat.digest());
+    }
+
+    // Exercise exact 55-, 56-, 57-, 63-, 64-, 65-byte padding boundaries against takenc::MD5
+    for (size_t len : {size_t{55}, size_t{56}, size_t{57}, size_t{63}, size_t{64}, size_t{65}, size_t{128}}) {
+        std::vector<uint8_t> buf(len);
+        for (size_t i = 0u; i < len; ++i) {
+            buf[i] = static_cast<uint8_t>((i * 37u + 13u) & 0xFFu);
+        }
+        takx::Md5 m1;
+        takenc::MD5 m2;
+        m1.update(buf.data(), buf.size());
+        m2.update(buf.data(), buf.size());
+        m1.finalize();
+        m2.finalize();
+        CHECK(m1.digest() == m2.digest());
     }
 }

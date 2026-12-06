@@ -1,6 +1,5 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-// Original TAKX Audio Codec extension (no upstream counterpart in Snesnopic/takdecomp)
 #ifndef TAK_ENCODER_WORKER_POOL_HPP
 #define TAK_ENCODER_WORKER_POOL_HPP
 

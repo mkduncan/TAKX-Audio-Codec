@@ -1,7 +1,6 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-// Original TAKX Audio Codec extension (no upstream counterpart in Snesnopic/takdecomp)
-#include "tak_encoder/filter.hpp"
+#include "tak_decoder/simd_dot.hpp"
 #include "tak_encoder/psycho.hpp"
 #include <algorithm>
 #include <array>
@@ -14,6 +13,76 @@
 namespace takenc {
     namespace {
         constexpr double kPi = 3.14159265358979323846;
+
+        // Fast order-24 Levinson-Durbin LPC bit-cost proxy used to rank psychoacoustic
+        // noise-shaping and joint-stereo quantization candidates.
+        double estimate_channel_lpc_bits_local(const int32_t *samples, int length) {
+            if (length <= 2) return 0.0;
+            const int32_t *p = samples + 1;
+            int const n = length - 1;
+            uint32_t peak = 0u;
+            for (int i = 0; i < n; ++i) {
+                uint32_t const s = static_cast<uint32_t>(p[i]);
+                uint32_t const a = (p[i] < 0) ? (0u - s) : s;
+                if (a > peak) peak = a;
+            }
+            if (peak == 0u) return 7.0;
+
+            int sh = 0;
+            while ((peak >> sh) > 32767u) sh++;
+            std::vector<double> x(static_cast<size_t>(n));
+            for (int i = 0; i < n; ++i) {
+                x[static_cast<size_t>(i)] = static_cast<double>(p[i] >> sh);
+            }
+
+            int const order = std::min(24, n - 1);
+            double r[25]{};
+            takdecomp::simd::autocorr_range_d_simd(x.data(), n, r, 0, order);
+            if (r[0] <= 0.0 || !std::isfinite(r[0])) return 7.0;
+
+            std::array<double, 25> a{};
+            std::array<double, 25> a_prev{};
+            double E = r[0];
+            double const inv_len = 1.0 / static_cast<double>(std::max(1, n));
+            double var = r[0] * inv_len;
+            for (int i = 0; i < order; ++i) {
+                double sum = r[i + 1];
+                for (int j = 0; j < i; ++j) {
+                    sum += a_prev[static_cast<size_t>(j)] * r[i - j];
+                }
+                double k = -sum / E;
+                if (!std::isfinite(k)) break;
+                if (std::abs(k) >= 0.9995) k = (k > 0.0) ? 0.9995 : -0.9995;
+                for (int j = 0; j < i; ++j) {
+                    a[static_cast<size_t>(j)] =
+                        a_prev[static_cast<size_t>(j)] + k * a_prev[static_cast<size_t>(i - 1 - j)];
+                }
+                a[static_cast<size_t>(i)] = k;
+                E *= (1.0 - k * k);
+                if (E <= 1e-12 || !std::isfinite(E)) {
+                    var = std::min(var, 1e-12);
+                    break;
+                }
+                var = std::min(var, E * inv_len);
+                for (int j = 0; j <= i; ++j) {
+                    a_prev[static_cast<size_t>(j)] = a[static_cast<size_t>(j)];
+                }
+            }
+            double const scale_bits = static_cast<double>(sh);
+            double const per_sample = std::max(0.5, 0.5 * std::log2(std::max(1.0, var)) + scale_bits + 1.5);
+            return per_sample * static_cast<double>(n);
+        }
+
+        double estimate_piecewise_lpc_bits(const int32_t *samples, int length) {
+            double best = estimate_channel_lpc_bits_local(samples, length);
+            if (length >= 512) {
+                int const half = (length - 1) / 2;
+                double const c0 = estimate_channel_lpc_bits_local(samples, half + 1);
+                double const c1 = estimate_channel_lpc_bits_local(samples + half, length - half);
+                best = std::min(best, c0 + c1 + 90.0);
+            }
+            return best;
+        }
 
         // In-place iterative radix-2 Cooley-Tukey FFT.
         void fft_radix2(std::vector<std::complex<double>> &buf, bool inverse) {

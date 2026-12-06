@@ -3,8 +3,8 @@
 #ifndef TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
 #define TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
 
-#include "tak_encoder/md5.hpp"
 #include "tak_io/audio_transcoder.hpp"
+#include "takx/md5.hpp"
 #include "takx/version.hpp"
 
 #include <algorithm>

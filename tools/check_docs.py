@@ -207,6 +207,53 @@ def check_spdx(errors: list[str]) -> None:
             errors.append(f"Missing SPDX-License-Identifier header: {p.relative_to(ROOT)}")
 
 
+def read_spdx(path: Path) -> str | None:
+    head = path.read_text(encoding="utf-8", errors="replace")[:400]
+    m = re.search(r"SPDX-License-Identifier:\s*([^\s]+)", head)
+    return m.group(1) if m else None
+
+
+def check_mit_library_purity(errors: list[str]) -> None:
+    mit_dirs = [ROOT / "include" / "takx", ROOT / "src" / "takx", ROOT / "include" / "tak_io", ROOT / "src" / "io"]
+    include_root = ROOT / "include"
+    visited: set[Path] = set()
+    queue: list[tuple[Path, str]] = []
+
+    for d in mit_dirs:
+        if not d.exists():
+            continue
+        for p in sorted(d.rglob("*")):
+            if p.is_file() and p.suffix in {".hpp", ".cpp"}:
+                queue.append((p.resolve(), str(p.relative_to(ROOT))))
+
+    inc_re = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
+    while queue:
+        cur, origin = queue.pop(0)
+        if cur in visited:
+            continue
+        visited.add(cur)
+        spdx = read_spdx(cur)
+        if spdx != "MIT":
+            errors.append(
+                f"MIT library purity violation: {cur.relative_to(ROOT)} (reached from {origin}) has SPDX '{spdx}', expected 'MIT'"
+            )
+        text = cur.read_text(encoding="utf-8", errors="replace")
+        for m in inc_re.finditer(text):
+            inc = m.group(1)
+            for cand in (cur.parent / inc, include_root / inc):
+                if cand.is_file():
+                    queue.append((cand.resolve(), f"{origin} -> {inc}"))
+                    break
+
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    for tgt in ("takx_core", "tak_io"):
+        for m in re.finditer(rf"target_link_libraries\(\s*{tgt}\b[^)]*\)", cmake, re.DOTALL):
+            block = m.group(0)
+            for forbidden in ("takenc_core", "takdec_core"):
+                if forbidden in block:
+                    errors.append(f"CMakeLists.txt links MIT target '{tgt}' against LGPL target '{forbidden}'")
+
+
 def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
     if proc.returncode != 0:
@@ -222,6 +269,7 @@ def main() -> int:
     ver = check_versions(args.tag, errors)
     check_benchmarks(errors)
     check_spdx(errors)
+    check_mit_library_purity(errors)
     run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
     run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)
 
@@ -231,7 +279,9 @@ def main() -> int:
             print(f"  - {e}")
         return 1
 
-    print(f"PASS [check_docs]: version={ver}, benchmark math, charts, MIT fixtures, and SPDX headers all verified.")
+    print(
+        f"PASS [check_docs]: version={ver}, benchmark math, charts, MIT fixtures, SPDX headers, and MIT library purity all verified."
+    )
     return 0
 
 
