@@ -11,12 +11,12 @@
 namespace takenc {
 
     struct PsychoStats {
-        uint64_t total_samples = 0;       // per-channel sample count processed
-        uint64_t total_frames = 0;        // frames processed
-        double sum_shift_bits = 0.0;      // sum of sample_shift across channel-frames
-        uint64_t channel_frames = 0;      // total channel-frames processed
-        double sum_signal_sq = 0.0;       // sum of original x^2 (full-scale normalized)
-        double sum_error_sq = 0.0;        // sum of (q - x)^2 (full-scale normalized)
+        uint64_t total_samples = 0;  // per-channel sample count processed
+        uint64_t total_frames = 0;   // frames processed
+        double sum_shift_bits = 0.0; // sum of sample_shift across channel-frames
+        uint64_t channel_frames = 0; // total channel-frames processed
+        double sum_signal_sq = 0.0;  // sum of original x^2 (full-scale normalized)
+        double sum_error_sq = 0.0;   // sum of (q - x)^2 (full-scale normalized)
     };
 
     /**
@@ -42,7 +42,7 @@ namespace takenc {
      *   5 = Audiophile/Near-Lossless (time-domain noise-shaped sample_shift only).
      */
     class PsychoacousticProcessor {
-    public:
+      public:
         PsychoacousticProcessor(int sample_rate, int channels, int bps, int quality);
 
         /**
@@ -53,13 +53,12 @@ namespace takenc {
          *              seamless WOLA lookahead (nullptr on the final frame).
          * @param next_n Number of samples in `next` (0 if nullptr).
          */
-        void process_frame(std::vector<std::vector<int32_t>> &cur,
-                           const std::vector<std::vector<int32_t>> *next,
+        void process_frame(std::vector<std::vector<int32_t>> &cur, const std::vector<std::vector<int32_t>> *next,
                            int next_n);
 
         [[nodiscard]] const PsychoStats &stats() const { return stats_; }
 
-    private:
+      private:
         static constexpr int kMaxOrder = 10;
         static constexpr int kMaxBark = 26;
 
@@ -76,10 +75,10 @@ namespace takenc {
         };
 
         struct ChannelState {
-            std::vector<double> prev_tail;         // last hop_size samples of previous frame (raw)
-            std::vector<double> prev_gain;         // smoothed spectral gains from last hop
-            double prev_hop_energy = 0.0;          // for transient onset detection
-            double prev_frame_floor = 0.0;         // gentle forward-masking state
+            std::vector<double> prev_tail;            // last hop_size samples of previous frame (raw)
+            std::vector<double> prev_gain;            // smoothed spectral gains from last hop
+            double prev_hop_energy = 0.0;             // for transient onset detection
+            double prev_frame_floor = 0.0;            // gentle forward-masking state
             std::array<double, kMaxOrder> err_hist{}; // noise-shaper error feedback history
             bool initialized = false;
         };
@@ -97,14 +96,14 @@ namespace takenc {
         QualityParams params_{};
         PsychoStats stats_{};
 
-        std::vector<double> window_;      // exact-COLA sine window sin(pi*(n+0.5)/N)
-        std::vector<double> ath_pow_;     // ATH in full-scale squared power units per bin
-        std::vector<double> bin_freq_;    // frequency in Hz per bin
-        std::vector<int> bin_bark_;       // Bark band index per bin
+        std::vector<double> window_;   // exact-COLA sine window sin(pi*(n+0.5)/N)
+        std::vector<double> ath_pow_;  // ATH in full-scale squared power units per bin
+        std::vector<double> bin_freq_; // frequency in Hz per bin
+        std::vector<int> bin_bark_;    // Bark band index per bin
         int num_barks_ = 0;
         std::array<int, kMaxBark> bark_count_{};
         std::array<double, kMaxBark> bark_center_{};
-        std::vector<double> spread_mat_;  // [num_barks * num_barks] normalized spreading matrix
+        std::vector<double> spread_mat_; // [num_barks * num_barks] normalized spreading matrix
 
         std::vector<ChannelState> ch_state_;
         uint64_t rng_state_ = 0x9E3779B97F4A7C15ULL;
@@ -118,8 +117,7 @@ namespace takenc {
 
         // Design minimum-phase monic noise-shaping filter A(z) = 1 + sum_{k=1}^order a[k] z^-k
         // matching target noise PSD mask_sample_var[0..n_bins-1], and compute max safe shift b.
-        int design_noise_shaper(const double *mask_sample_var, int order,
-                                double dither_amp, double max_shape_db,
+        int design_noise_shaper(const double *mask_sample_var, int order, double dither_amp, double max_shape_db,
                                 std::array<double, kMaxOrder> &a_out) const;
     };
 

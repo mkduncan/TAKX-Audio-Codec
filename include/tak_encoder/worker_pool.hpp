@@ -26,7 +26,7 @@ namespace takenc {
      * and tears down deterministically on destruction.
      */
     class WorkerPool {
-    public:
+      public:
         explicit WorkerPool(size_t num_workers, size_t max_queue_size = 0)
             : max_queue_(max_queue_size > 0 ? max_queue_size : (num_workers * 2u + 2u)) {
             if (num_workers == 0) return;
@@ -41,20 +41,15 @@ namespace takenc {
         WorkerPool(WorkerPool &&) = delete;
         WorkerPool &operator=(WorkerPool &&) = delete;
 
-        ~WorkerPool() {
-            shutdown();
-        }
+        ~WorkerPool() { shutdown(); }
 
-        [[nodiscard]] size_t worker_count() const noexcept {
-            return workers_.size();
-        }
+        [[nodiscard]] size_t worker_count() const noexcept { return workers_.size(); }
 
         template <typename F, typename... Args>
         auto submit(F &&fn, Args &&...args) -> std::future<std::invoke_result_t<F, Args...>> {
             using ReturnT = std::invoke_result_t<F, Args...>;
             auto task = std::make_shared<std::packaged_task<ReturnT()>>(
-                [f = std::forward<F>(fn),
-                 tup = std::make_tuple(std::forward<Args>(args)...)]() mutable -> ReturnT {
+                [f = std::forward<F>(fn), tup = std::make_tuple(std::forward<Args>(args)...)]() mutable -> ReturnT {
                     return std::apply(std::move(f), std::move(tup));
                 });
             std::future<ReturnT> fut = task->get_future();
@@ -90,7 +85,7 @@ namespace takenc {
             workers_.clear();
         }
 
-    private:
+      private:
         void worker_loop() {
             for (;;) {
                 std::function<void()> job;

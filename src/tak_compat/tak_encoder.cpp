@@ -2,20 +2,20 @@
 // Copyright (c) 2026 Snesnopic
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/tak_encoder.cpp
-#include "tak_encoder/encoder.hpp"
-#include "tak_encoder/frame_encoder.hpp"
-#include "tak_encoder/worker_pool.hpp"
-#include "tak_encoder/decorrelate.hpp"
 #include "tak_decoder/constants.hpp"
 #include "tak_decoder/seek_index.hpp"
 #include "tak_decoder/tak_crc.hpp"
-#include "tak_encoder/bitstream_writer.hpp"
-#include "tak_encoder/wav_reader.hpp"
-#include "tak_encoder/filter.hpp"
-#include "tak_encoder/subframe.hpp"
-#include "tak_encoder/psycho.hpp"
-#include "tak_encoder/md5.hpp"
 #include "tak_encoder/ape_tag.hpp"
+#include "tak_encoder/bitstream_writer.hpp"
+#include "tak_encoder/decorrelate.hpp"
+#include "tak_encoder/encoder.hpp"
+#include "tak_encoder/filter.hpp"
+#include "tak_encoder/frame_encoder.hpp"
+#include "tak_encoder/md5.hpp"
+#include "tak_encoder/psycho.hpp"
+#include "tak_encoder/subframe.hpp"
+#include "tak_encoder/wav_reader.hpp"
+#include "tak_encoder/worker_pool.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -124,7 +124,8 @@ namespace takenc {
             }
         }
 
-        void select_frame_size(int sample_rate, int bps, const EncoderConfig &cfg, int &frame_samples_out, int &frame_size_type_out) {
+        void select_frame_size(int sample_rate, int bps, const EncoderConfig &cfg, int &frame_samples_out,
+                               int &frame_size_type_out) {
             // Maximum 250ms frame size matches Decoder::get_nb_samples(sr, Fs250ms).
             int const max_250ms = (sample_rate * 8) >> takdecomp::constants::FRAME_DURATION_QUANT_SHIFT;
 
@@ -133,10 +134,14 @@ namespace takenc {
             // per-frame sample_shift adapts to dynamics with <0.5% header overhead.
             int eff_limit = cfg.frame_size_limit;
             if (eff_limit == 0 && cfg.lossy_quality >= 0 && bps >= 16) {
-                if (sample_rate <= 12000) eff_limit = 1024;
-                else if (sample_rate <= 24000) eff_limit = 2048;
-                else if (sample_rate <= 56000) eff_limit = 4096;
-                else eff_limit = 16384; // ~170ms at 96kHz, ~85ms at 192kHz (cuts header/LPC overhead)
+                if (sample_rate <= 12000)
+                    eff_limit = 1024;
+                else if (sample_rate <= 24000)
+                    eff_limit = 2048;
+                else if (sample_rate <= 56000)
+                    eff_limit = 4096;
+                else
+                    eff_limit = 16384; // ~170ms at 96kHz, ~85ms at 192kHz (cuts header/LPC overhead)
             }
 
             if (eff_limit > 0) {
@@ -146,14 +151,11 @@ namespace takenc {
                     takdecomp::FrameSizeType type;
                 };
                 constexpr FixedOpt opts[] = {
-                    {16384, takdecomp::FrameSizeType::Fs16384},
-                    {8192, takdecomp::FrameSizeType::Fs8192},
-                    {4096, takdecomp::FrameSizeType::Fs4096},
-                    {2048, takdecomp::FrameSizeType::Fs2048},
-                    {1024, takdecomp::FrameSizeType::Fs1024},
-                    {512, takdecomp::FrameSizeType::Fs512},
+                    {16384, takdecomp::FrameSizeType::Fs16384}, {8192, takdecomp::FrameSizeType::Fs8192},
+                    {4096, takdecomp::FrameSizeType::Fs4096},   {2048, takdecomp::FrameSizeType::Fs2048},
+                    {1024, takdecomp::FrameSizeType::Fs1024},   {512, takdecomp::FrameSizeType::Fs512},
                 };
-                for (auto const &opt: opts) {
+                for (auto const &opt : opts) {
                     if (opt.samples <= lim) {
                         frame_samples_out = opt.samples;
                         frame_size_type_out = static_cast<int>(opt.type);
@@ -177,9 +179,8 @@ namespace takenc {
             }
         }
 
-        std::vector<std::vector<int32_t>> unpack_pcm_frame(const std::vector<uint8_t> &raw_bytes,
-                                                           int n_samples, int channels, int bps,
-                                                           bool is_float = false) {
+        std::vector<std::vector<int32_t>> unpack_pcm_frame(const std::vector<uint8_t> &raw_bytes, int n_samples,
+                                                           int channels, int bps, bool is_float = false) {
             std::vector<std::vector<int32_t>> c(static_cast<size_t>(channels),
                                                 std::vector<int32_t>(static_cast<size_t>(n_samples)));
             size_t byte_idx = 0;
@@ -194,15 +195,16 @@ namespace takenc {
                         float fv = 0.0f;
                         std::memcpy(&fv, &bits, sizeof(float));
                         double const d = std::isfinite(fv) ? std::clamp(static_cast<double>(fv), -2.0, 2.0) : 0.0;
-                        int64_t const q = std::clamp<int64_t>(
-                            static_cast<int64_t>(std::llround(d * 8388608.0)), -8388608LL, 8388607LL);
+                        int64_t const q = std::clamp<int64_t>(static_cast<int64_t>(std::llround(d * 8388608.0)),
+                                                              -8388608LL, 8388607LL);
                         c[static_cast<size_t>(ch)][static_cast<size_t>(i)] = static_cast<int32_t>(q);
                     } else if (bps == 8) {
-                        c[static_cast<size_t>(ch)][static_cast<size_t>(i)] = static_cast<int32_t>(raw_bytes[byte_idx]) - 128;
+                        c[static_cast<size_t>(ch)][static_cast<size_t>(i)] =
+                            static_cast<int32_t>(raw_bytes[byte_idx]) - 128;
                     } else if (bps == 16) {
-                        uint16_t const u16 = static_cast<uint16_t>(
-                            static_cast<uint32_t>(raw_bytes[byte_idx]) |
-                            (static_cast<uint32_t>(raw_bytes[byte_idx + 1]) << 8));
+                        uint16_t const u16 =
+                            static_cast<uint16_t>(static_cast<uint32_t>(raw_bytes[byte_idx]) |
+                                                  (static_cast<uint32_t>(raw_bytes[byte_idx + 1]) << 8));
                         c[static_cast<size_t>(ch)][static_cast<size_t>(i)] = static_cast<int16_t>(u16);
                     } else if (bps == 24) {
                         uint32_t u24 = static_cast<uint32_t>(raw_bytes[byte_idx]) |
@@ -217,8 +219,8 @@ namespace takenc {
             return c;
         }
 
-        void pack_pcm_frame(const std::vector<std::vector<int32_t>> &c, int n_samples,
-                            int channels, int bps, std::vector<uint8_t> &out_bytes) {
+        void pack_pcm_frame(const std::vector<std::vector<int32_t>> &c, int n_samples, int channels, int bps,
+                            std::vector<uint8_t> &out_bytes) {
             size_t const bytes_per_sample = static_cast<size_t>(bps / 8);
             out_bytes.resize(static_cast<size_t>(n_samples) * static_cast<size_t>(channels) * bytes_per_sample);
             size_t byte_idx = 0;
@@ -268,9 +270,8 @@ namespace takenc {
 
         // Encode a single channel trying the top promising lpc_mode values and
         // returning the smallest exact encoded BitStreamWriter.
-        BitStreamWriter encode_single_channel_best(const std::vector<int32_t> &raw, int bps,
-                                                   int sample_shift, int sample_rate,
-                                                   const EncoderConfig &cfg) {
+        BitStreamWriter encode_single_channel_best(const std::vector<int32_t> &raw, int bps, int sample_shift,
+                                                   int sample_rate, const EncoderConfig &cfg) {
             int const n = static_cast<int>(raw.size());
             std::vector<int32_t> shifted(static_cast<size_t>(n));
             for (int i = 0; i < n; i++) shifted[static_cast<size_t>(i)] = raw[static_cast<size_t>(i)] >> sample_shift;
@@ -292,8 +293,7 @@ namespace takenc {
             sort_ranked_pairs(ranked, count);
 
             auto is_over_diff = [&](int m) {
-                return m >= 1 &&
-                       energy_by_m[static_cast<size_t>(m)] > 1.5 * energy_by_m[0] &&
+                return m >= 1 && energy_by_m[static_cast<size_t>(m)] > 1.5 * energy_by_m[0] &&
                        est_by_m[static_cast<size_t>(m)] > est_by_m[0];
             };
 
@@ -311,7 +311,7 @@ namespace takenc {
             // dshift scaling on clipped/transient audio favors lpc_mode 0/1 over 2/3.
             if (max_m >= 1) {
                 bool has0 = false, has1 = false;
-                for (int m: modes_to_try) {
+                for (int m : modes_to_try) {
                     if (m == 0) has0 = true;
                     if (m == 1) has1 = true;
                 }
@@ -333,7 +333,7 @@ namespace takenc {
             if (modes_to_try.size() > 1) {
                 std::vector<std::pair<size_t, int>> screened;
                 screened.reserve(modes_to_try.size());
-                for (int m: modes_to_try) {
+                for (int m : modes_to_try) {
                     BitStreamWriter bw;
                     encode_channel(diffed[static_cast<size_t>(m)].data(), n, bps, sample_shift, m, sample_rate,
                                    screen_cfg, bw);
@@ -357,18 +357,18 @@ namespace takenc {
 
             if (finalists.size() == 1) {
                 BitStreamWriter bw;
-                encode_channel(diffed[static_cast<size_t>(finalists[0])].data(), n, bps, sample_shift,
-                               finalists[0], sample_rate, cfg, bw);
+                encode_channel(diffed[static_cast<size_t>(finalists[0])].data(), n, bps, sample_shift, finalists[0],
+                               sample_rate, cfg, bw);
                 return bw;
             }
 
             int best_m = finalists[0];
             size_t best_rank_bits = std::numeric_limits<size_t>::max();
             BitStreamWriter best_rank_bw;
-            for (int m: finalists) {
+            for (int m : finalists) {
                 BitStreamWriter bw;
-                encode_channel(diffed[static_cast<size_t>(m)].data(), n, bps, sample_shift, m, sample_rate,
-                               rank_cfg, bw);
+                encode_channel(diffed[static_cast<size_t>(m)].data(), n, bps, sample_shift, m, sample_rate, rank_cfg,
+                               bw);
                 if (bw.get_pos() < best_rank_bits) {
                     best_rank_bits = bw.get_pos();
                     best_m = m;
@@ -380,8 +380,8 @@ namespace takenc {
                 return best_rank_bw;
             }
             BitStreamWriter polished;
-            encode_channel(diffed[static_cast<size_t>(best_m)].data(), n, bps, sample_shift, best_m,
-                           sample_rate, cfg, polished);
+            encode_channel(diffed[static_cast<size_t>(best_m)].data(), n, bps, sample_shift, best_m, sample_rate, cfg,
+                           polished);
             if (polished.get_pos() < best_rank_bits) {
                 return polished;
             }
@@ -390,8 +390,7 @@ namespace takenc {
 
         // Encode a stereo frame payload (channels 0 & 1 + decorrelation header/params),
         // jointly optimizing lpc_mode, sample_shift, and decorrelation mode 0..7.
-        void encode_stereo_payload(const std::vector<std::vector<int32_t>> &raw_c,
-                                   int n, int bps, int sample_rate,
+        void encode_stereo_payload(const std::vector<std::vector<int32_t>> &raw_c, int n, int bps, int sample_rate,
                                    const EncoderConfig &cfg, BitStreamWriter &fw) {
             int const sh0 = detect_trailing_zero_shift(raw_c[0].data(), n, bps);
             int const sh1 = detect_trailing_zero_shift(raw_c[1].data(), n, bps);
@@ -441,8 +440,7 @@ namespace takenc {
             sort_ranked_pairs(lpc_rank, lpc_cnt);
 
             auto is_stereo_over_diff = [&](int m) {
-                return m >= 1 &&
-                       energy_m[static_cast<size_t>(m)] > 1.5 * energy_m[0] &&
+                return m >= 1 && energy_m[static_cast<size_t>(m)] > 1.5 * energy_m[0] &&
                        est_m[static_cast<size_t>(m)] > est_m[0];
             };
 
@@ -463,7 +461,7 @@ namespace takenc {
             std::vector<StereoCand> family_best_simple; // modes 0..3
             std::vector<StereoCand> family_best_scaled; // modes 4..5
             std::vector<StereoCand> family_best_fir;    // modes 6..7
-            for (int m: lpc_to_search) {
+            for (int m : lpc_to_search) {
                 auto decs = Decorrelator::find_best_candidates(d0[static_cast<size_t>(m)].data(),
                                                                d1[static_cast<size_t>(m)].data(), n, 8);
                 bool got_simple = false, got_scaled = false, got_fir = false;
@@ -476,9 +474,18 @@ namespace takenc {
                     sc.est_cost = decs[k].est_cost;
                     sc.dec = std::move(decs[k]);
                     if (k == 0) per_lpc_best.push_back(sc);
-                    if (sc.dec.mode <= 3 && !got_simple) { family_best_simple.push_back(sc); got_simple = true; }
-                    if ((sc.dec.mode == 4 || sc.dec.mode == 5) && !got_scaled) { family_best_scaled.push_back(sc); got_scaled = true; }
-                    if (sc.dec.mode >= 6 && !got_fir) { family_best_fir.push_back(sc); got_fir = true; }
+                    if (sc.dec.mode <= 3 && !got_simple) {
+                        family_best_simple.push_back(sc);
+                        got_simple = true;
+                    }
+                    if ((sc.dec.mode == 4 || sc.dec.mode == 5) && !got_scaled) {
+                        family_best_scaled.push_back(sc);
+                        got_scaled = true;
+                    }
+                    if (sc.dec.mode >= 6 && !got_fir) {
+                        family_best_fir.push_back(sc);
+                        got_fir = true;
+                    }
                     if (k < 4) cands.push_back(std::move(sc));
                 }
             }
@@ -493,16 +500,16 @@ namespace takenc {
             std::vector<StereoCand> chosen;
             chosen.reserve(static_cast<size_t>(max_exact + 4));
             auto already_in = [](const std::vector<StereoCand> &list, const StereoCand &s) {
-                for (const auto &x: list) {
-                    if (x.lpc0 == s.lpc0 && x.lpc1 == s.lpc1 && x.shift0 == s.shift0 &&
-                        x.shift1 == s.shift1 && x.dec.mode == s.dec.mode) {
+                for (const auto &x : list) {
+                    if (x.lpc0 == s.lpc0 && x.lpc1 == s.lpc1 && x.shift0 == s.shift0 && x.shift1 == s.shift1 &&
+                        x.dec.mode == s.dec.mode) {
                         return true;
                     }
                 }
                 return false;
             };
 
-            for (const auto &c: cands) {
+            for (const auto &c : cands) {
                 if (static_cast<int>(chosen.size()) >= max_exact) break;
                 if (!already_in(chosen, c)) chosen.push_back(c);
             }
@@ -519,7 +526,7 @@ namespace takenc {
                     chosen.push_back(family_best_fir[0]);
                 }
                 if (max_m >= 1) {
-                    for (const auto &b: per_lpc_best) {
+                    for (const auto &b : per_lpc_best) {
                         if (b.lpc0 == 1 && !already_in(chosen, b)) {
                             chosen.push_back(b);
                             break;
@@ -527,7 +534,7 @@ namespace takenc {
                     }
                     // Also include the best lpc_mode=1 scaled mode (4/5) at -p2+!
                     if (cfg.preset >= 2) {
-                        for (const auto &b: family_best_scaled) {
+                        for (const auto &b : family_best_scaled) {
                             if (b.lpc0 == 1 && !already_in(chosen, b)) {
                                 chosen.push_back(b);
                                 break;
@@ -541,8 +548,8 @@ namespace takenc {
             // per-channel lpc_modes may beat shared lpc_mode), also consider mode 0
             // with independent per-channel (sample_shift, lpc_mode).
             bool const diff_shifts = (sh0 != sh1);
-            bool const try_indep_mode0 = diff_shifts || (cfg.preset >= 3 && !family_best_simple.empty() &&
-                                                         family_best_simple[0].dec.mode == 0);
+            bool const try_indep_mode0 =
+                diff_shifts || (cfg.preset >= 3 && !family_best_simple.empty() && family_best_simple[0].dec.mode == 0);
 
             std::vector<int32_t> enc0(static_cast<size_t>(n));
             std::vector<int32_t> enc1(static_cast<size_t>(n));
@@ -565,8 +572,7 @@ namespace takenc {
                 for (size_t ci = 0; ci < chosen.size(); ci++) {
                     const auto &sc = chosen[ci];
                     Decorrelator::apply_result(sc.dec, d0[static_cast<size_t>(sc.lpc0)].data(),
-                                               d1[static_cast<size_t>(sc.lpc1)].data(),
-                                               enc0.data(), enc1.data(), n);
+                                               d1[static_cast<size_t>(sc.lpc1)].data(), enc0.data(), enc1.data(), n);
                     BitStreamWriter trial;
                     encode_channel(enc0.data(), n, bps, sc.shift0, sc.lpc0, sample_rate, screen_cfg, trial);
                     encode_channel(enc1.data(), n, bps, sc.shift1, sc.lpc1, sample_rate, screen_cfg, trial);
@@ -575,8 +581,7 @@ namespace takenc {
                     write_decorrelation_params(sc.dec, trial);
                     scores.push_back({trial.get_pos(), ci});
                 }
-                std::sort(scores.begin(), scores.end(),
-                          [](const auto &a, const auto &b) { return a.first < b.first; });
+                std::sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
                 int const max_fin = (cfg.preset <= 1) ? 2 : ((cfg.preset == 2) ? 3 : ((cfg.preset == 3) ? 4 : 6));
                 size_t const margin_num = (cfg.preset <= 2) ? 205u : ((cfg.preset == 3) ? 208u : 212u);
                 finalist_indices.push_back(scores[0].second);
@@ -601,8 +606,7 @@ namespace takenc {
             if (finalist_indices.size() == 1) {
                 const auto &sc = chosen[finalist_indices[0]];
                 Decorrelator::apply_result(sc.dec, d0[static_cast<size_t>(sc.lpc0)].data(),
-                                           d1[static_cast<size_t>(sc.lpc1)].data(),
-                                           enc0.data(), enc1.data(), n);
+                                           d1[static_cast<size_t>(sc.lpc1)].data(), enc0.data(), enc1.data(), n);
                 encode_channel(enc0.data(), n, bps, sc.shift0, sc.lpc0, sample_rate, cfg, best_payload);
                 encode_channel(enc1.data(), n, bps, sc.shift1, sc.lpc1, sample_rate, cfg, best_payload);
                 best_payload.write_bit(0);
@@ -610,11 +614,10 @@ namespace takenc {
                 write_decorrelation_params(sc.dec, best_payload);
                 best_bits = best_payload.get_pos();
             } else {
-                for (size_t ci: finalist_indices) {
+                for (size_t ci : finalist_indices) {
                     const auto &sc = chosen[ci];
                     Decorrelator::apply_result(sc.dec, d0[static_cast<size_t>(sc.lpc0)].data(),
-                                               d1[static_cast<size_t>(sc.lpc1)].data(),
-                                               enc0.data(), enc1.data(), n);
+                                               d1[static_cast<size_t>(sc.lpc1)].data(), enc0.data(), enc1.data(), n);
                     BitStreamWriter trial;
                     encode_channel(enc0.data(), n, bps, sc.shift0, sc.lpc0, sample_rate, rank_cfg, trial);
                     encode_channel(enc1.data(), n, bps, sc.shift1, sc.lpc1, sample_rate, rank_cfg, trial);
@@ -631,8 +634,7 @@ namespace takenc {
                 if (cfg.deep_polish) {
                     const auto &sc = chosen[best_ci];
                     Decorrelator::apply_result(sc.dec, d0[static_cast<size_t>(sc.lpc0)].data(),
-                                               d1[static_cast<size_t>(sc.lpc1)].data(),
-                                               enc0.data(), enc1.data(), n);
+                                               d1[static_cast<size_t>(sc.lpc1)].data(), enc0.data(), enc1.data(), n);
                     BitStreamWriter polished;
                     encode_channel(enc0.data(), n, bps, sc.shift0, sc.lpc0, sample_rate, cfg, polished);
                     encode_channel(enc1.data(), n, bps, sc.shift1, sc.lpc1, sample_rate, cfg, polished);
@@ -654,9 +656,8 @@ namespace takenc {
                 int const base_align = (((sample_rate + 511) >> 9) + 3) & ~3;
                 int const subframe_scale = base_align << 1;
                 int const sub_n = n - 1;
-                int const max_cut_unit = (sub_n >= 2 * subframe_scale)
-                                             ? std::min(63, (sub_n - subframe_scale) / subframe_scale)
-                                             : 0;
+                int const max_cut_unit =
+                    (sub_n >= 2 * subframe_scale) ? std::min(63, (sub_n - subframe_scale) / subframe_scale) : 0;
                 if (max_cut_unit >= 1) {
                     int const m = chosen[best_ci].lpc0;
                     const int32_t *s0 = d0[static_cast<size_t>(m)].data();
@@ -666,9 +667,7 @@ namespace takenc {
                     std::vector<double> p00(static_cast<size_t>(B + 1), 0.0);
                     std::vector<double> p11(static_cast<size_t>(B + 1), 0.0);
                     std::vector<double> p01(static_cast<size_t>(B + 1), 0.0);
-                    auto b_off = [&](int b) {
-                        return (b >= B) ? n : (1 + b * subframe_scale);
-                    };
+                    auto b_off = [&](int b) { return (b >= B) ? n : (1 + b * subframe_scale); };
                     for (int b = 0; b < B; b++) {
                         int const i0 = b_off(b);
                         int const i1 = b_off(b + 1);
@@ -703,11 +702,13 @@ namespace takenc {
                         double const e11 = std::max(1.0, p11[static_cast<size_t>(b)] - p11[static_cast<size_t>(a)]);
                         double const e01 = p01[static_cast<size_t>(b)] - p01[static_cast<size_t>(a)];
                         if (dir01) {
-                            double const err_w = std::max(1.0, e11 - 2.0 * beta1_whole * e01 + beta1_whole * beta1_whole * e00);
+                            double const err_w =
+                                std::max(1.0, e11 - 2.0 * beta1_whole * e01 + beta1_whole * beta1_whole * e00);
                             double const err_s = std::max(1.0, e11 - (e01 * e01) / e00);
                             return (err_w > err_s) ? (0.5 * static_cast<double>(len) * std::log2(err_w / err_s)) : 0.0;
                         } else {
-                            double const err_w = std::max(1.0, e00 - 2.0 * beta0_whole * e01 + beta0_whole * beta0_whole * e11);
+                            double const err_w =
+                                std::max(1.0, e00 - 2.0 * beta0_whole * e01 + beta0_whole * beta0_whole * e11);
                             double const err_s = std::max(1.0, e00 - (e01 * e01) / e11);
                             return (err_w > err_s) ? (0.5 * static_cast<double>(len) * std::log2(err_w / err_s)) : 0.0;
                         }
@@ -751,7 +752,7 @@ namespace takenc {
                     Decorrelator::DecorrelationResult best_dec1{};
                     Decorrelator::DecorrelationResult best_dec2{};
 
-                    for (int split_idx: split_cands) {
+                    for (int split_idx : split_cands) {
                         int const len1 = split_idx * subframe_scale;
                         int const len2 = sub_n - len1;
                         if (len1 < subframe_scale || len2 < subframe_scale) continue;
@@ -771,10 +772,8 @@ namespace takenc {
                     }
 
                     bool const halves_differ =
-                        (best_dec1.mode != best_dec2.mode) ||
-                        (best_dec1.shift != best_dec2.shift) ||
-                        (best_dec1.factor != best_dec2.factor) ||
-                        (best_dec1.filter != best_dec2.filter);
+                        (best_dec1.mode != best_dec2.mode) || (best_dec1.shift != best_dec2.shift) ||
+                        (best_dec1.factor != best_dec2.factor) || (best_dec1.filter != best_dec2.filter);
                     double const est_tol = (cfg.preset >= 4) ? 1.020 : ((cfg.preset == 3) ? 1.015 : 1.010);
                     if (best_split_idx >= 1 && halves_differ &&
                         (best_split_est < chosen[best_ci].est_cost * est_tol || best_gain > min_gain)) {
@@ -867,9 +866,8 @@ namespace takenc {
 
         // Encode a multichannel (>2 channels) frame payload, optionally using TAK's
         // native multichannel decorrelation forest (MC_DMODES = {1, 3, 4, 6}).
-        void encode_multichannel_payload(const std::vector<std::vector<int32_t>> &raw_c,
-                                         int channels, int n, int bps, int sample_rate,
-                                         const EncoderConfig &cfg, BitStreamWriter &fw) {
+        void encode_multichannel_payload(const std::vector<std::vector<int32_t>> &raw_c, int channels, int n, int bps,
+                                         int sample_rate, const EncoderConfig &cfg, BitStreamWriter &fw) {
             auto append_bw = [](BitStreamWriter &dst, const BitStreamWriter &src) {
                 size_t const total = src.get_pos();
                 size_t const full_bytes = total / 8;
@@ -890,7 +888,8 @@ namespace takenc {
             std::vector<int> shifts(static_cast<size_t>(channels), 0);
             std::vector<int> dup_of(static_cast<size_t>(channels), -1);
             for (int ch = 0; ch < channels; ch++) {
-                shifts[static_cast<size_t>(ch)] = detect_trailing_zero_shift(raw_c[static_cast<size_t>(ch)].data(), n, bps);
+                shifts[static_cast<size_t>(ch)] =
+                    detect_trailing_zero_shift(raw_c[static_cast<size_t>(ch)].data(), n, bps);
                 for (int prev = 0; prev < ch; prev++) {
                     if (raw_c[static_cast<size_t>(ch)] == raw_c[static_cast<size_t>(prev)]) {
                         dup_of[static_cast<size_t>(ch)] = prev;
@@ -958,13 +957,13 @@ namespace takenc {
                 sort_ranked_pairs(mc_lpc_rank, mc_lpc_cnt);
 
                 auto is_mc_over_diff = [&](int m) {
-                    return m >= 1 &&
-                           mc_energy_m[static_cast<size_t>(m)] > 1.5 * mc_energy_m[0] &&
+                    return m >= 1 && mc_energy_m[static_cast<size_t>(m)] > 1.5 * mc_energy_m[0] &&
                            mc_est_m[static_cast<size_t>(m)] > mc_est_m[0];
                 };
 
                 std::vector<int> mc_lpcs;
-                int const mc_lpc_tries = (cfg.preset <= 1) ? 1 : ((cfg.preset <= 3) ? 2 : (cfg.max_compression ? mc_lpc_cnt : 2));
+                int const mc_lpc_tries =
+                    (cfg.preset <= 1) ? 1 : ((cfg.preset <= 3) ? 2 : (cfg.max_compression ? mc_lpc_cnt : 2));
                 for (int i = 0; i < mc_lpc_cnt && static_cast<int>(mc_lpcs.size()) < mc_lpc_tries; i++) {
                     int const m = mc_lpc_rank[static_cast<size_t>(i)].second;
                     if (!is_mc_over_diff(m)) mc_lpcs.push_back(m);
@@ -975,7 +974,7 @@ namespace takenc {
                     mc_lpcs.push_back(1);
                 }
 
-                for (int best_mc_lpc: mc_lpcs) {
+                for (int best_mc_lpc : mc_lpcs) {
                     for (int ch = 0; ch < channels; ch++) {
                         for (int i = 0; i < n; i++) {
                             work_c[static_cast<size_t>(ch)][static_cast<size_t>(i)] =
@@ -1004,7 +1003,9 @@ namespace takenc {
                                 Decorrelator::DecorrelationResult r;
                                 double g = 0.0;
                                 if (Decorrelator::evaluate_mc_pair(1, work_c[static_cast<size_t>(c2)].data(),
-                                                                   work_c[static_cast<size_t>(c1)].data(), n, r, g, b2, b1) && g > 128.0) {
+                                                                   work_c[static_cast<size_t>(c1)].data(), n, r, g, b2,
+                                                                   b1) &&
+                                    g > 128.0) {
                                     edges.push_back({c2, c1, 0, std::move(r), g});
                                 }
                                 continue;
@@ -1014,16 +1015,20 @@ namespace takenc {
                                 Decorrelator::DecorrelationResult r;
                                 double g = 0.0;
                                 if (Decorrelator::evaluate_mc_pair(3, work_c[static_cast<size_t>(c2)].data(),
-                                                                   work_c[static_cast<size_t>(c1)].data(), n, r, g, b2, b1) && g > 128.0) {
+                                                                   work_c[static_cast<size_t>(c1)].data(), n, r, g, b2,
+                                                                   b1) &&
+                                    g > 128.0) {
                                     edges.push_back({c2, c1, 1, std::move(r), g});
                                 }
                             }
-                            for (int idx: {0, 2, 3}) {
+                            for (int idx : {0, 2, 3}) {
                                 int const mode = takdecomp::constants::MC_DMODES[static_cast<size_t>(idx)];
                                 Decorrelator::DecorrelationResult r;
                                 double g = 0.0;
                                 if (Decorrelator::evaluate_mc_pair(mode, work_c[static_cast<size_t>(c2)].data(),
-                                                                   work_c[static_cast<size_t>(c1)].data(), n, r, g, b2, b1) && g > 128.0) {
+                                                                   work_c[static_cast<size_t>(c1)].data(), n, r, g, b2,
+                                                                   b1) &&
+                                    g > 128.0) {
                                     edges.push_back({c2, c1, idx, std::move(r), g});
                                 }
                             }
@@ -1032,9 +1037,7 @@ namespace takenc {
 
                     if (edges.empty()) continue;
 
-                    std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
-                        return a.gain > b.gain;
-                    });
+                    std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) { return a.gain > b.gain; });
 
                     std::vector<MCEntry> entries;
                     uint32_t covered = 0;
@@ -1042,7 +1045,7 @@ namespace takenc {
 
                     while (covered != full_mask) {
                         bool added = false;
-                        for (const auto &e: edges) {
+                        for (const auto &e : edges) {
                             bool const c1_cov = (covered & (1u << e.c1)) != 0u;
                             bool const c2_cov = (covered & (1u << e.c2)) != 0u;
                             if (e.index == 1) {
@@ -1064,7 +1067,7 @@ namespace takenc {
                         if (added) continue;
 
                         int root = -1;
-                        for (const auto &e: edges) {
+                        for (const auto &e : edges) {
                             if (e.index != 1 && ((covered & (1u << e.c2)) == 0u) && ((covered & (1u << e.c1)) == 0u)) {
                                 root = e.c2;
                                 break;
@@ -1084,7 +1087,7 @@ namespace takenc {
 
                     bool any_present = false;
                     uint32_t used_as_ref = 0;
-                    for (const auto &en: entries) {
+                    for (const auto &en : entries) {
                         if (en.present) {
                             any_present = true;
                             used_as_ref |= (1u << en.chan2);
@@ -1103,7 +1106,8 @@ namespace takenc {
                 out_bw.write_bit(0);
                 for (int ch = 0; ch < channels; ch++) {
                     if (dup_of[static_cast<size_t>(ch)] >= 0) {
-                        indep_ch[static_cast<size_t>(ch)] = indep_ch[static_cast<size_t>(dup_of[static_cast<size_t>(ch)])];
+                        indep_ch[static_cast<size_t>(ch)] =
+                            indep_ch[static_cast<size_t>(dup_of[static_cast<size_t>(ch)])];
                     } else {
                         indep_ch[static_cast<size_t>(ch)] = encode_single_channel_best(
                             raw_c[static_cast<size_t>(ch)], bps, shifts[static_cast<size_t>(ch)], sample_rate, cfg);
@@ -1124,7 +1128,8 @@ namespace takenc {
             best_bw.write_bit(0);
             for (int ch = 0; ch < channels; ch++) {
                 if (dup_of[static_cast<size_t>(ch)] >= 0) {
-                    indep_rank_bw[static_cast<size_t>(ch)] = indep_rank_bw[static_cast<size_t>(dup_of[static_cast<size_t>(ch)])];
+                    indep_rank_bw[static_cast<size_t>(ch)] =
+                        indep_rank_bw[static_cast<size_t>(dup_of[static_cast<size_t>(ch)])];
                 } else {
                     indep_rank_bw[static_cast<size_t>(ch)] = encode_single_channel_best(
                         raw_c[static_cast<size_t>(ch)], bps, shifts[static_cast<size_t>(ch)], sample_rate, rank_cfg);
@@ -1147,7 +1152,7 @@ namespace takenc {
                 BitStreamWriter bw;
                 bw.write_bit(1);
                 bw.write_bits(static_cast<uint32_t>(plan.entries.size() - 1), 4);
-                for (const auto &en: plan.entries) {
+                for (const auto &en : plan.entries) {
                     bw.write_bits(static_cast<uint32_t>(en.chan1), 4);
                     bw.write_bit(en.present ? 1u : 0u);
                     if (en.present) {
@@ -1158,32 +1163,31 @@ namespace takenc {
 
                 std::vector<int32_t> enc_a(static_cast<size_t>(n));
                 std::vector<int32_t> enc_b(static_cast<size_t>(n));
-                for (const auto &en: plan.entries) {
+                for (const auto &en : plan.entries) {
                     if (en.present && en.index == 1) {
-                        Decorrelator::apply_result(en.res,
-                                                   work_c[static_cast<size_t>(en.chan2)].data(),
-                                                   work_c[static_cast<size_t>(en.chan1)].data(),
-                                                   enc_a.data(), enc_b.data(), n);
+                        Decorrelator::apply_result(en.res, work_c[static_cast<size_t>(en.chan2)].data(),
+                                                   work_c[static_cast<size_t>(en.chan1)].data(), enc_a.data(),
+                                                   enc_b.data(), n);
                         encode_channel(enc_a.data(), n, bps, common_sh, plan.lpc_mode, sample_rate, ecfg, bw);
                         encode_channel(enc_b.data(), n, bps, common_sh, plan.lpc_mode, sample_rate, ecfg, bw);
                     } else if (en.present) {
-                        Decorrelator::apply_result(en.res,
-                                                   work_c[static_cast<size_t>(en.chan2)].data(),
-                                                   work_c[static_cast<size_t>(en.chan1)].data(),
-                                                   enc_a.data(), enc_b.data(), n);
+                        Decorrelator::apply_result(en.res, work_c[static_cast<size_t>(en.chan2)].data(),
+                                                   work_c[static_cast<size_t>(en.chan1)].data(), enc_a.data(),
+                                                   enc_b.data(), n);
                         encode_channel(enc_b.data(), n, bps, common_sh, plan.lpc_mode, sample_rate, ecfg, bw);
                         write_decorrelation_params(en.res, bw);
                     } else if ((plan.used_as_ref & (1u << en.chan1)) == 0u) {
                         if (reuse_indep != nullptr) {
                             append_bw(bw, (*reuse_indep)[static_cast<size_t>(en.chan1)]);
                         } else {
-                            BitStreamWriter ch_bw = encode_single_channel_best(
-                                raw_c[static_cast<size_t>(en.chan1)], bps, shifts[static_cast<size_t>(en.chan1)], sample_rate, ecfg);
+                            BitStreamWriter ch_bw =
+                                encode_single_channel_best(raw_c[static_cast<size_t>(en.chan1)], bps,
+                                                           shifts[static_cast<size_t>(en.chan1)], sample_rate, ecfg);
                             append_bw(bw, ch_bw);
                         }
                     } else {
-                        encode_channel(work_c[static_cast<size_t>(en.chan1)].data(), n, bps,
-                                       common_sh, plan.lpc_mode, sample_rate, ecfg, bw);
+                        encode_channel(work_c[static_cast<size_t>(en.chan1)].data(), n, bps, common_sh, plan.lpc_mode,
+                                       sample_rate, ecfg, bw);
                     }
                 }
                 return bw;
@@ -1206,7 +1210,8 @@ namespace takenc {
                     polished.write_bit(0);
                     for (int ch = 0; ch < channels; ch++) {
                         if (dup_of[static_cast<size_t>(ch)] >= 0) {
-                            pol_ch[static_cast<size_t>(ch)] = pol_ch[static_cast<size_t>(dup_of[static_cast<size_t>(ch)])];
+                            pol_ch[static_cast<size_t>(ch)] =
+                                pol_ch[static_cast<size_t>(dup_of[static_cast<size_t>(ch)])];
                         } else {
                             pol_ch[static_cast<size_t>(ch)] = encode_single_channel_best(
                                 raw_c[static_cast<size_t>(ch)], bps, shifts[static_cast<size_t>(ch)], sample_rate, cfg);
@@ -1215,7 +1220,8 @@ namespace takenc {
                     }
                     if (polished.get_pos() < best_bw.get_pos()) best_bw = std::move(polished);
                 } else {
-                    BitStreamWriter polished = encode_mc_plan(mc_plans[static_cast<size_t>(best_plan_idx)], cfg, nullptr);
+                    BitStreamWriter polished =
+                        encode_mc_plan(mc_plans[static_cast<size_t>(best_plan_idx)], cfg, nullptr);
                     if (polished.get_pos() < best_bw.get_pos()) best_bw = std::move(polished);
                 }
             }
@@ -1226,9 +1232,8 @@ namespace takenc {
 
     // Encodes a WAV stream whose header the caller has already read and
     // validated; every public entry point validates before calling this.
-    static EncodeResult encode_stream_impl(std::istream &is, std::ostream &os, WavInfo wav,
-                                           const EncoderConfig &cfg, const ProgressCallback &progress,
-                                           std::ostream *corr_os);
+    static EncodeResult encode_stream_impl(std::istream &is, std::ostream &os, WavInfo wav, const EncoderConfig &cfg,
+                                           const ProgressCallback &progress, std::ostream *corr_os);
 
     EncodeResult Encoder::encode_file(const char *wav_path, const char *tak_path, const EncoderConfig &cfg,
                                       const ProgressCallback &progress) {
@@ -1244,7 +1249,8 @@ namespace takenc {
         // truncate or delete a .tak/.takc that is already there.
         WavInfo wav = read_wav_header(is, cfg.ignore_header_size, use_lossy);
         if (cfg.write_correction && wav.is_float) {
-            throw std::runtime_error("Hybrid correction file (-c) requires 8/16/24-bit integer PCM input (32-bit float is lossy-only)");
+            throw std::runtime_error(
+                "Hybrid correction file (-c) requires 8/16/24-bit integer PCM input (32-bit float is lossy-only)");
         }
         if (has_no_audio_samples(wav, is, cfg)) {
             throw std::runtime_error("Input file contains no audio samples");
@@ -1281,8 +1287,8 @@ namespace takenc {
         }
         OutputGuard corr_guard{corr_os, corr_path.c_str(), cfg.write_correction, false};
 
-        EncodeResult res = encode_stream_impl(is, os, std::move(wav), cfg, progress,
-                                              cfg.write_correction ? &corr_os : nullptr);
+        EncodeResult res =
+            encode_stream_impl(is, os, std::move(wav), cfg, progress, cfg.write_correction ? &corr_os : nullptr);
         guard.committed = true;
         corr_guard.committed = true;
         return res;
@@ -1296,7 +1302,8 @@ namespace takenc {
         }
         WavInfo wav = read_wav_header(is, cfg.ignore_header_size, use_lossy);
         if ((cfg.write_correction || corr_os != nullptr) && wav.is_float) {
-            throw std::runtime_error("Hybrid correction file (-c) requires 8/16/24-bit integer PCM input (32-bit float is lossy-only)");
+            throw std::runtime_error(
+                "Hybrid correction file (-c) requires 8/16/24-bit integer PCM input (32-bit float is lossy-only)");
         }
         if (has_no_audio_samples(wav, is, cfg)) {
             throw std::runtime_error("Input file contains no audio samples");
@@ -1304,9 +1311,8 @@ namespace takenc {
         return encode_stream_impl(is, os, std::move(wav), cfg, progress, corr_os);
     }
 
-    static EncodeResult encode_stream_impl(std::istream &is, std::ostream &os, WavInfo wav,
-                                           const EncoderConfig &cfg, const ProgressCallback &progress,
-                                           std::ostream *corr_os) {
+    static EncodeResult encode_stream_impl(std::istream &is, std::ostream &os, WavInfo wav, const EncoderConfig &cfg,
+                                           const ProgressCallback &progress, std::ostream *corr_os) {
         int const channels = wav.channels;
         int const bps = wav.bps;
         int const src_bps = (wav.src_bps > 0) ? wav.src_bps : bps;
@@ -1346,7 +1352,8 @@ namespace takenc {
             if (!os_seekable) os.clear();
         }
         if (!os_seekable && unknown_len) {
-            throw std::runtime_error("Cannot write unknown-length (-ihs / streaming stdin) stream to non-seekable stdout; write to a file instead");
+            throw std::runtime_error("Cannot write unknown-length (-ihs / streaming stdin) stream to non-seekable "
+                                     "stdout; write to a file instead");
         }
 
         size_t corr_base_offset = 0;
@@ -1378,8 +1385,7 @@ namespace takenc {
         uint32_t channel_mask = 0;
         if (wav.fmt_chunk.size() >= 40 && wav.fmt_chunk[0] == 0xFE && wav.fmt_chunk[1] == 0xFF) {
             // Extensible format (explicit unsigned little-endian unpack).
-            channel_mask = static_cast<uint32_t>(wav.fmt_chunk[20]) |
-                           (static_cast<uint32_t>(wav.fmt_chunk[21]) << 8) |
+            channel_mask = static_cast<uint32_t>(wav.fmt_chunk[20]) | (static_cast<uint32_t>(wav.fmt_chunk[21]) << 8) |
                            (static_cast<uint32_t>(wav.fmt_chunk[22]) << 16) |
                            (static_cast<uint32_t>(wav.fmt_chunk[23]) << 24);
         }
@@ -1393,10 +1399,8 @@ namespace takenc {
                     fw.write_bits(1, 1); // has_channel_layout = 1
 
                     constexpr uint32_t tak_channel_layouts[19] = {
-                        0, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80,
-                        0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000,
-                        0x8000, 0x10000, 0x20000
-                    };
+                        0,     0x1,   0x2,   0x4,    0x8,    0x10,   0x20,   0x40,    0x80,   0x100,
+                        0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000, 0x20000};
 
                     // Never write more than `channels` entries even if channel_mask
                     // has extra bits set, otherwise StreamInfo desynchronizes.
@@ -1428,20 +1432,21 @@ namespace takenc {
 
         auto write_si = [&](int64_t ts, int frame_size_type_val, int profile_val) {
             BitStreamWriter si_gb;
-            takdecomp::CodecType const codec = (channels > 2)
-                                                   ? takdecomp::CodecType::MultiChannel
-                                                   : takdecomp::CodecType::MonoStereo;
+            takdecomp::CodecType const codec =
+                (channels > 2) ? takdecomp::CodecType::MultiChannel : takdecomp::CodecType::MonoStereo;
             si_gb.write_bits(static_cast<uint32_t>(codec), takdecomp::constants::ENCODER_CODEC_BITS);
-            si_gb.write_bits(static_cast<uint32_t>(profile_val),
-                             takdecomp::constants::ENCODER_PROFILE_BITS);
+            si_gb.write_bits(static_cast<uint32_t>(profile_val), takdecomp::constants::ENCODER_PROFILE_BITS);
 
-            si_gb.write_bits(static_cast<uint32_t>(frame_size_type_val), takdecomp::constants::SIZE_FRAME_DURATION_BITS);
+            si_gb.write_bits(static_cast<uint32_t>(frame_size_type_val),
+                             takdecomp::constants::SIZE_FRAME_DURATION_BITS);
             si_gb.write_bits64(static_cast<uint64_t>(ts), takdecomp::constants::SIZE_SAMPLES_NUM_BITS);
             si_gb.write_bits(0, takdecomp::constants::FORMAT_DATA_TYPE_BITS);
             si_gb.write_bits(static_cast<uint32_t>(sample_rate - takdecomp::constants::SAMPLE_RATE_MIN),
                              takdecomp::constants::FORMAT_SAMPLE_RATE_BITS);
-            si_gb.write_bits(static_cast<uint32_t>(bps - takdecomp::constants::BPS_MIN), takdecomp::constants::FORMAT_BPS_BITS);
-            si_gb.write_bits(static_cast<uint32_t>(channels - takdecomp::constants::CHANNELS_MIN), takdecomp::constants::FORMAT_CHANNEL_BITS);
+            si_gb.write_bits(static_cast<uint32_t>(bps - takdecomp::constants::BPS_MIN),
+                             takdecomp::constants::FORMAT_BPS_BITS);
+            si_gb.write_bits(static_cast<uint32_t>(channels - takdecomp::constants::CHANNELS_MIN),
+                             takdecomp::constants::FORMAT_CHANNEL_BITS);
             write_format_info(si_gb);
             si_gb.align_write_bits();
             return si_gb;
@@ -1465,8 +1470,8 @@ namespace takenc {
         }
 
         // [patch][minor][major][eval<<4 | preset]: matches the reference Takc.exe layout.
-        uint8_t const enc_preset_byte = static_cast<uint8_t>(
-            ((std::clamp(cfg.eval_level, 0, 2) & 0x0F) << 4) | (recorded_profile & 0x0F));
+        uint8_t const enc_preset_byte =
+            static_cast<uint8_t>(((std::clamp(cfg.eval_level, 0, 2) & 0x0F) << 4) | (recorded_profile & 0x0F));
         uint8_t enc_info[7] = {0x03, 0x03, 0x02, enc_preset_byte, 0, 0, 0};
         uint32_t const enc_crc = takdecomp::compute_crc24(enc_info, 4);
         enc_info[4] = static_cast<uint8_t>((enc_crc >> 16) & 0xFFu);
@@ -1542,7 +1547,8 @@ namespace takenc {
         if (cfg.require_exact_file && !exact_file_guaranteed) {
             throw std::runtime_error(
                 "Strict archival mode (--strict-archival) requires exact whole-file WAV preservation "
-                "(requires lossless or hybrid -c mode, integer PCM, seekable known-length input, and WAV metadata <= -wm limit)");
+                "(requires lossless or hybrid -c mode, integer PCM, seekable known-length input, and WAV metadata <= "
+                "-wm limit)");
         }
 
         // Optional CRC-24-protected SeekTable (0x02) placeholder when total_samples is known up front.
@@ -1552,8 +1558,9 @@ namespace takenc {
         std::vector<takdecomp::SeekIndex::Entry> seek_entries;
         if (cfg.write_seek_table && os_seekable && !unknown_len && total_samples > 0 && frame_samples > 0) {
             seek_interval = static_cast<uint16_t>(std::clamp(cfg.seek_interval_frames, 1, 65535));
-            uint64_t const exp_frames = (static_cast<uint64_t>(total_samples) + static_cast<uint64_t>(frame_samples) - 1u) /
-                                        static_cast<uint64_t>(frame_samples);
+            uint64_t const exp_frames =
+                (static_cast<uint64_t>(total_samples) + static_cast<uint64_t>(frame_samples) - 1u) /
+                static_cast<uint64_t>(frame_samples);
             size_t const exp_entries = static_cast<size_t>((exp_frames + seek_interval - 1u) / seek_interval);
             size_t const st_bytes = 15u + exp_entries * 12u;
             if (exp_entries > 0 && st_bytes <= 0xFFFFF0u) {
@@ -1694,20 +1701,17 @@ namespace takenc {
         // Embed periodic StreamInfo every ~2 seconds when SeekTable/random access is enabled
         // (matching Reference Takc.exe's mid-stream sync behavior).
         int const info_interval_frames =
-            (cfg.write_seek_table && frame_samples > 0)
-                ? std::max(1, (2 * sample_rate) / frame_samples)
-                : 0;
+            (cfg.write_seek_table && frame_samples > 0) ? std::max(1, (2 * sample_rate) / frame_samples) : 0;
 
-        auto encode_frame_with_cfg = [channels, bps, sample_rate, header_total_samples,
-                                      frame_size_type, write_format_info](
-                                         std::vector<std::vector<int32_t>> c,
-                                         int current_frame_samples, int f_num,
-                                         bool is_last, const EncoderConfig &ecfg,
-                                         int profile_val, bool embed_info) -> FrameRes {
+        auto encode_frame_with_cfg = [channels, bps, sample_rate, header_total_samples, frame_size_type,
+                                      write_format_info](std::vector<std::vector<int32_t>> c, int current_frame_samples,
+                                                         int f_num, bool is_last, const EncoderConfig &ecfg,
+                                                         int profile_val, bool embed_info) -> FrameRes {
             Encoder::ScopedEntropyOptions const entropy_guard(ecfg.max_lpc_mode, ecfg.exact_entropy_search);
             BitStreamWriter fw;
             fw.reserve(static_cast<size_t>(current_frame_samples) * static_cast<size_t>(channels) *
-                       static_cast<size_t>(bps / 8) + 64u);
+                           static_cast<size_t>(bps / 8) +
+                       64u);
             fw.write_bits(takdecomp::constants::FRAME_HEADER_SYNC_ID, takdecomp::constants::FRAME_HEADER_SYNC_ID_BITS);
             uint32_t flags = 0;
             if (is_last) flags |= takdecomp::constants::FRAME_FLAG_IS_LAST;
@@ -1723,8 +1727,7 @@ namespace takenc {
                 fw.write_bits(static_cast<uint32_t>(channels > 2 ? takdecomp::CodecType::MultiChannel
                                                                  : takdecomp::CodecType::MonoStereo),
                               takdecomp::constants::ENCODER_CODEC_BITS);
-                fw.write_bits(static_cast<uint32_t>(profile_val),
-                              takdecomp::constants::ENCODER_PROFILE_BITS);
+                fw.write_bits(static_cast<uint32_t>(profile_val), takdecomp::constants::ENCODER_PROFILE_BITS);
                 fw.write_bits(static_cast<uint32_t>(frame_size_type), takdecomp::constants::SIZE_FRAME_DURATION_BITS);
                 fw.write_bits64(header_total_samples, takdecomp::constants::SIZE_SAMPLES_NUM_BITS);
                 fw.write_bits(0, takdecomp::constants::FORMAT_DATA_TYPE_BITS); // PCM
@@ -1779,37 +1782,35 @@ namespace takenc {
         };
 
         auto encode_frame_pair = [cfg, recorded_profile, corr_cfg, info_interval_frames, encode_frame_with_cfg](
-                                     std::vector<std::vector<int32_t>> main_c,
-                                     std::vector<std::vector<int32_t>> corr_c,
-                                     bool has_corr,
-                                     int current_frame_samples, int f_num,
+                                     std::vector<std::vector<int32_t>> main_c, std::vector<std::vector<int32_t>> corr_c,
+                                     bool has_corr, int current_frame_samples, int f_num,
                                      bool is_last) -> FramePairRes {
             bool const embed = (f_num == 0) || (info_interval_frames > 0 && (f_num % info_interval_frames) == 0);
             FramePairRes out;
-            out.main = encode_frame_with_cfg(std::move(main_c), current_frame_samples, f_num, is_last, cfg, recorded_profile, embed);
+            out.main = encode_frame_with_cfg(std::move(main_c), current_frame_samples, f_num, is_last, cfg,
+                                             recorded_profile, embed);
             if (has_corr) {
-                out.corr = encode_frame_with_cfg(std::move(corr_c), current_frame_samples, f_num, is_last, corr_cfg, 0, f_num == 0);
+                out.corr = encode_frame_with_cfg(std::move(corr_c), current_frame_samples, f_num, is_last, corr_cfg, 0,
+                                                 f_num == 0);
                 out.has_corr = true;
             }
             return out;
         };
 
         auto process_frame_raw = [channels, bps, cfg, recorded_profile, info_interval_frames, encode_frame_with_cfg](
-                                     const std::vector<uint8_t> &raw_bytes,
-                                     int current_frame_samples, int f_num,
+                                     const std::vector<uint8_t> &raw_bytes, int current_frame_samples, int f_num,
                                      bool is_last) -> FramePairRes {
             bool const embed = (f_num == 0) || (info_interval_frames > 0 && (f_num % info_interval_frames) == 0);
             auto c = unpack_pcm_frame(raw_bytes, current_frame_samples, channels, bps, false);
             FramePairRes out;
-            out.main = encode_frame_with_cfg(std::move(c), current_frame_samples, f_num, is_last, cfg, recorded_profile, embed);
+            out.main = encode_frame_with_cfg(std::move(c), current_frame_samples, f_num, is_last, cfg, recorded_profile,
+                                             embed);
             out.has_corr = false;
             return out;
         };
 
         int const hw_threads = static_cast<int>(std::thread::hardware_concurrency());
-        int const eff_threads = (cfg.threads <= 0)
-                                    ? std::clamp(hw_threads > 0 ? hw_threads : 1, 1, 8)
-                                    : cfg.threads;
+        int const eff_threads = (cfg.threads <= 0) ? std::clamp(hw_threads > 0 ? hw_threads : 1, 1, 8) : cfg.threads;
         size_t const max_in_flight = static_cast<size_t>(std::max(1, eff_threads));
         // Persistent bounded-queue worker pool (created lazily only on multi-frame streams).
         std::unique_ptr<WorkerPool> pool;
@@ -1826,16 +1827,14 @@ namespace takenc {
 
         auto write_frame_result = [&](const FramePairRes &res) {
             if (os_seekable) {
-                bool const need_pos = res.main.is_last ||
-                                      (seek_table_md_offset > 0 && seek_interval > 0 &&
-                                       (written_frame_num % seek_interval) == 0 &&
-                                       seek_entries.size() < seek_expected_entries);
+                bool const need_pos = res.main.is_last || (seek_table_md_offset > 0 && seek_interval > 0 &&
+                                                           (written_frame_num % seek_interval) == 0 &&
+                                                           seek_entries.size() < seek_expected_entries);
                 if (need_pos) {
                     std::streampos const lp = os.tellp();
                     if (!os || lp < 0) throw std::runtime_error("Failed to query TAK output stream position");
                     size_t const fpos = static_cast<size_t>(lp);
-                    if (seek_table_md_offset > 0 && seek_interval > 0 &&
-                        (written_frame_num % seek_interval) == 0 &&
+                    if (seek_table_md_offset > 0 && seek_interval > 0 && (written_frame_num % seek_interval) == 0 &&
                         seek_entries.size() < seek_expected_entries) {
                         seek_entries.push_back({written_frame_num, static_cast<uint64_t>(fpos - audio_start_offset)});
                     }
@@ -1874,11 +1873,12 @@ namespace takenc {
         auto read_next_frame = [&](ReadFrame &out) -> bool {
             if (!unknown_len && remaining_samples <= 0) return false;
 
-            int current_frame_samples = unknown_len
-                                            ? frame_samples
-                                            : static_cast<int>(std::min(static_cast<int64_t>(frame_samples), remaining_samples));
+            int current_frame_samples =
+                unknown_len ? frame_samples
+                            : static_cast<int>(std::min(static_cast<int64_t>(frame_samples), remaining_samples));
 
-            std::vector<uint8_t> raw_bytes(static_cast<size_t>(current_frame_samples) * static_cast<size_t>(src_block_align));
+            std::vector<uint8_t> raw_bytes(static_cast<size_t>(current_frame_samples) *
+                                           static_cast<size_t>(src_block_align));
             is.read(reinterpret_cast<char *>(raw_bytes.data()), static_cast<std::streamsize>(raw_bytes.size()));
             std::streamsize const bytes_read = is.gcount();
             if (bytes_read <= 0) return false;
@@ -1926,8 +1926,8 @@ namespace takenc {
                 if (need_md5) md5.update(rf.raw_bytes.data(), rf.raw_bytes.size());
 
                 if (eff_threads > 1 && (!rf.is_last || !futures.empty())) {
-                    futures.push_back(get_pool().submit(process_frame_raw, std::move(rf.raw_bytes),
-                                                        rf.n_samples, frame_num, rf.is_last));
+                    futures.push_back(get_pool().submit(process_frame_raw, std::move(rf.raw_bytes), rf.n_samples,
+                                                        frame_num, rf.is_last));
 
                     while (futures.size() >= max_in_flight) {
                         FramePairRes const res = futures.front().get();
@@ -1972,7 +1972,8 @@ namespace takenc {
                 if (!cur_rf.is_last) {
                     has_next = read_next_frame(next_rf);
                     if (has_next) {
-                        next_rf.samples = unpack_pcm_frame(next_rf.raw_bytes, next_rf.n_samples, channels, bps, wav.is_float);
+                        next_rf.samples =
+                            unpack_pcm_frame(next_rf.raw_bytes, next_rf.n_samples, channels, bps, wav.is_float);
                         next_rf.raw_bytes.clear();
                     } else {
                         cur_rf.is_last = true;
@@ -1986,8 +1987,7 @@ namespace takenc {
                     orig_md5.update(packed_orig_buf.data(), packed_orig_buf.size());
                 }
 
-                psycho->process_frame(cur_rf.samples,
-                                      has_next ? &next_rf.samples : nullptr,
+                psycho->process_frame(cur_rf.samples, has_next ? &next_rf.samples : nullptr,
                                       has_next ? next_rf.n_samples : 0);
 
                 if (need_md5) {
@@ -2015,9 +2015,9 @@ namespace takenc {
                 bool const was_last = cur_rf.is_last;
 
                 if (eff_threads > 1 && (!was_last || !futures.empty())) {
-                    futures.push_back(get_pool().submit(encode_frame_pair,
-                                                        std::move(cur_rf.samples), std::move(err_samples), write_corr,
-                                                        cur_rf.n_samples, frame_num, was_last));
+                    futures.push_back(get_pool().submit(encode_frame_pair, std::move(cur_rf.samples),
+                                                        std::move(err_samples), write_corr, cur_rf.n_samples, frame_num,
+                                                        was_last));
 
                     while (futures.size() >= max_in_flight) {
                         FramePairRes const res = futures.front().get();
@@ -2115,11 +2115,9 @@ namespace takenc {
                 auto const digest = md5.digest();
                 os.write(reinterpret_cast<const char *>(digest.data()), 16);
                 uint32_t const md5_crc = takdecomp::compute_crc24(digest.data(), 16);
-                uint8_t const crc_be[3] = {
-                    static_cast<uint8_t>((md5_crc >> 16) & 0xffu),
-                    static_cast<uint8_t>((md5_crc >> 8) & 0xffu),
-                    static_cast<uint8_t>(md5_crc & 0xffu)
-                };
+                uint8_t const crc_be[3] = {static_cast<uint8_t>((md5_crc >> 16) & 0xffu),
+                                           static_cast<uint8_t>((md5_crc >> 8) & 0xffu),
+                                           static_cast<uint8_t>(md5_crc & 0xffu)};
                 os.write(reinterpret_cast<const char *>(crc_be), 3);
                 os.seekp(0, std::ios::end);
             }
@@ -2127,7 +2125,7 @@ namespace takenc {
 
         if (cfg.write_ape_tag && !cfg.ape_tags.empty()) {
             ApeTagWriter ape;
-            for (const auto &pair: cfg.ape_tags) ape.add_item(pair.first, pair.second);
+            for (const auto &pair : cfg.ape_tags) ape.add_item(pair.first, pair.second);
             std::vector<uint8_t> const ape_data = ape.generate();
             if (!ape_data.empty()) {
                 os.write(reinterpret_cast<const char *>(ape_data.data()),
@@ -2183,11 +2181,9 @@ namespace takenc {
             corr_os->seekp(static_cast<std::streamoff>(corr_md5_md_offset + 4));
             corr_os->write(reinterpret_cast<const char *>(err_digest.data()), 16);
             uint32_t const emd5_crc = takdecomp::compute_crc24(err_digest.data(), 16);
-            uint8_t const ecrc_be[3] = {
-                static_cast<uint8_t>((emd5_crc >> 16) & 0xffu),
-                static_cast<uint8_t>((emd5_crc >> 8) & 0xffu),
-                static_cast<uint8_t>(emd5_crc & 0xffu)
-            };
+            uint8_t const ecrc_be[3] = {static_cast<uint8_t>((emd5_crc >> 16) & 0xffu),
+                                        static_cast<uint8_t>((emd5_crc >> 8) & 0xffu),
+                                        static_cast<uint8_t>(emd5_crc & 0xffu)};
             corr_os->write(reinterpret_cast<const char *>(ecrc_be), 3);
 
             // Patch 43-byte TAKC wrapper header at corr_base_offset.
@@ -2230,9 +2226,8 @@ namespace takenc {
         if (use_lossy && psycho) {
             const auto &st = psycho->stats();
             out_res.lossy = true;
-            out_res.avg_shift_bits = (st.channel_frames > 0u)
-                                         ? (st.sum_shift_bits / static_cast<double>(st.channel_frames))
-                                         : 0.0;
+            out_res.avg_shift_bits =
+                (st.channel_frames > 0u) ? (st.sum_shift_bits / static_cast<double>(st.channel_frames)) : 0.0;
             if (st.sum_error_sq > 0.0 && st.sum_signal_sq > 0.0) {
                 out_res.snr_db = 10.0 * std::log10(st.sum_signal_sq / st.sum_error_sq);
             } else {
@@ -2246,14 +2241,10 @@ namespace takenc {
     // Low-Level Raw PCM FrameEncoder API (§6)
     // ============================================================================
 
-    FrameEncoder::FrameEncoder(int sample_rate, int channels, int bps, const EncoderConfig &cfg,
-                               uint64_t total_samples, uint32_t channel_mask)
-        : sample_rate_(sample_rate),
-          channels_(channels),
-          bps_(bps),
-          total_samples_(total_samples),
-          channel_mask_(channel_mask),
-          cfg_(cfg) {
+    FrameEncoder::FrameEncoder(int sample_rate, int channels, int bps, const EncoderConfig &cfg, uint64_t total_samples,
+                               uint32_t channel_mask)
+        : sample_rate_(sample_rate), channels_(channels), bps_(bps), total_samples_(total_samples),
+          channel_mask_(channel_mask), cfg_(cfg) {
         if (sample_rate_ < 6000 || sample_rate_ > 192000) {
             throw std::invalid_argument("Unsupported TAK sample rate (6000..192000 Hz)");
         }
@@ -2275,11 +2266,9 @@ namespace takenc {
             fw.write_bits(static_cast<uint32_t>(bps - 1), takdecomp::constants::FORMAT_VALID_BITS);
             if (channel_mask != 0u) {
                 fw.write_bits(1, 1);
-                constexpr uint32_t tak_channel_layouts[19] = {
-                    0, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80,
-                    0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000,
-                    0x8000, 0x10000, 0x20000
-                };
+                constexpr uint32_t tak_channel_layouts[19] = {0,      0x1,    0x2,    0x4,     0x8,    0x10,  0x20,
+                                                              0x40,   0x80,   0x100,  0x200,   0x400,  0x800, 0x1000,
+                                                              0x2000, 0x4000, 0x8000, 0x10000, 0x20000};
                 int written = 0;
                 for (int i = 1; i < 19 && written < channels; i++) {
                     if ((channel_mask & tak_channel_layouts[i]) != 0u) {
@@ -2303,9 +2292,8 @@ namespace takenc {
         uint64_t const ts = (total_samples_override > 0) ? total_samples_override : total_samples_;
         int const profile = std::clamp(cfg_.preset, 0, 5);
         BitStreamWriter si_gb;
-        takdecomp::CodecType const codec = (channels_ > 2)
-                                               ? takdecomp::CodecType::MultiChannel
-                                               : takdecomp::CodecType::MonoStereo;
+        takdecomp::CodecType const codec =
+            (channels_ > 2) ? takdecomp::CodecType::MultiChannel : takdecomp::CodecType::MonoStereo;
         si_gb.write_bits(static_cast<uint32_t>(codec), takdecomp::constants::ENCODER_CODEC_BITS);
         si_gb.write_bits(static_cast<uint32_t>(profile), takdecomp::constants::ENCODER_PROFILE_BITS);
         si_gb.write_bits(static_cast<uint32_t>(frame_size_type_), takdecomp::constants::SIZE_FRAME_DURATION_BITS);
@@ -2326,8 +2314,8 @@ namespace takenc {
         si_payload.push_back(static_cast<uint8_t>((si_crc >> 8) & 0xFFu));
         si_payload.push_back(static_cast<uint8_t>(si_crc & 0xFFu));
 
-        uint8_t const enc_preset_byte = static_cast<uint8_t>(
-            ((std::clamp(cfg_.eval_level, 0, 2) & 0x0F) << 4) | (profile & 0x0F));
+        uint8_t const enc_preset_byte =
+            static_cast<uint8_t>(((std::clamp(cfg_.eval_level, 0, 2) & 0x0F) << 4) | (profile & 0x0F));
         uint8_t enc_info[7] = {0x03, 0x03, 0x02, enc_preset_byte, 0, 0, 0};
         uint32_t const enc_crc = takdecomp::compute_crc24(enc_info, 4);
         enc_info[4] = static_cast<uint8_t>((enc_crc >> 16) & 0xFFu);
@@ -2350,9 +2338,9 @@ namespace takenc {
         return out;
     }
 
-    std::vector<uint8_t> FrameEncoder::encode_planar_frame(
-        const std::vector<std::vector<int32_t>> &planar,
-        int n_samples, uint32_t frame_num, bool is_last, bool embed_info) const {
+    std::vector<uint8_t> FrameEncoder::encode_planar_frame(const std::vector<std::vector<int32_t>> &planar,
+                                                           int n_samples, uint32_t frame_num, bool is_last,
+                                                           bool embed_info) const {
         if (static_cast<int>(planar.size()) != channels_ || n_samples <= 0 || n_samples > frame_samples_) {
             throw std::invalid_argument("Invalid planar PCM frame dimensions");
         }
@@ -2368,8 +2356,8 @@ namespace takenc {
         Encoder::ScopedEntropyOptions const entropy_guard(cfg_.max_lpc_mode, cfg_.exact_entropy_search);
         int const profile = std::clamp(cfg_.preset, 0, 5);
         BitStreamWriter fw;
-        fw.reserve(static_cast<size_t>(n_samples) * static_cast<size_t>(channels_) *
-                   static_cast<size_t>(bps_ / 8) + 64u);
+        fw.reserve(static_cast<size_t>(n_samples) * static_cast<size_t>(channels_) * static_cast<size_t>(bps_ / 8) +
+                   64u);
         fw.write_bits(takdecomp::constants::FRAME_HEADER_SYNC_ID, takdecomp::constants::FRAME_HEADER_SYNC_ID_BITS);
         uint32_t flags = 0;
         if (is_last) flags |= takdecomp::constants::FRAME_FLAG_IS_LAST;
@@ -2436,9 +2424,9 @@ namespace takenc {
         return std::move(fw.get_data());
     }
 
-    std::vector<uint8_t> FrameEncoder::encode_interleaved_frame(
-        std::span<const int32_t> interleaved,
-        int n_samples, uint32_t frame_num, bool is_last, bool embed_info) const {
+    std::vector<uint8_t> FrameEncoder::encode_interleaved_frame(std::span<const int32_t> interleaved, int n_samples,
+                                                                uint32_t frame_num, bool is_last,
+                                                                bool embed_info) const {
         if (n_samples <= 0 || interleaved.size() < static_cast<size_t>(n_samples) * static_cast<size_t>(channels_)) {
             throw std::invalid_argument("Interleaved PCM span shorter than n_samples * channels");
         }

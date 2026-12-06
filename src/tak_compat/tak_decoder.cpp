@@ -3,9 +3,9 @@
 // Copyright (c) 2026 Snesnopic
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/tak_decoder.cpp
+#include "tak_decoder/bitstream.hpp"
 #include "tak_decoder/constants.hpp"
 #include "tak_decoder/decoder.hpp"
-#include "tak_decoder/bitstream.hpp"
 #include "tak_decoder/streaminfo.hpp"
 #include "tak_decoder/tak_crc.hpp"
 #include "tak_decoder/trace.hpp"
@@ -203,7 +203,7 @@ namespace takdecomp {
     }
 
     size_t Decoder::decode_frame(const std::span<const uint8_t> data, StreamInfo &info,
-                                 std::vector<std::vector<int32_t> > &output) {
+                                 std::vector<std::vector<int32_t>> &output) {
         size_t const consumed = decode_frame_in_place(data, info);
         output = decoded_;
         return consumed;
@@ -272,8 +272,8 @@ namespace takdecomp {
         }
 
         if (trace::on()) {
-            std::fprintf(stderr, "FRAME f=%d n=%d bps=%d ch=%d uval=%d sscale=%d\n", tr.frame,
-                         nb_samples_, bps_, channels_, uval_, subframe_scale_);
+            std::fprintf(stderr, "FRAME f=%d n=%d bps=%d ch=%d uval=%d sscale=%d\n", tr.frame, nb_samples_, bps_,
+                         channels_, uval_, subframe_scale_);
         }
 
         decoded_.resize(static_cast<size_t>(channels_));
@@ -282,7 +282,8 @@ namespace takdecomp {
         }
 
         if (nb_samples_ < 16) {
-            if (gb.get_bits_left() < static_cast<size_t>(channels_) * static_cast<size_t>(nb_samples_) * static_cast<size_t>(bps_)) {
+            if (gb.get_bits_left() <
+                static_cast<size_t>(channels_) * static_cast<size_t>(nb_samples_) * static_cast<size_t>(bps_)) {
                 throw std::runtime_error("Truncated short PCM frame");
             }
             for (int chan = 0; chan < channels_; chan++) {
@@ -385,8 +386,8 @@ namespace takdecomp {
                     if (mc.present != 0) {
                         dmode_ = constants::MC_DMODES[static_cast<size_t>(mc.index)];
                         if (trace::on()) {
-                            std::fprintf(stderr, "DEC f=%d mode=%d c1=%d c2=%d\n", tr.frame, dmode_,
-                                         mc.chan2, mc.chan1);
+                            std::fprintf(stderr, "DEC f=%d mode=%d c1=%d c2=%d\n", tr.frame, dmode_, mc.chan2,
+                                         mc.chan1);
                         }
                         decorrelate(mc.chan2, mc.chan1, 1, nb_samples_ - 1, gb);
                     }
@@ -395,8 +396,8 @@ namespace takdecomp {
 
             for (int chan = 0; chan < channels_; chan++) {
                 if (lpc_mode_[static_cast<size_t>(chan)] != 0) {
-                    decode_lpc(decoded_[static_cast<size_t>(chan)].data(),
-                               lpc_mode_[static_cast<size_t>(chan)], nb_samples_);
+                    decode_lpc(decoded_[static_cast<size_t>(chan)].data(), lpc_mode_[static_cast<size_t>(chan)],
+                               nb_samples_);
                 }
 
                 if (sample_shift_[static_cast<size_t>(chan)] > 0) {
@@ -422,8 +423,7 @@ namespace takdecomp {
             throw std::runtime_error("Truncated frame (missing data CRC)");
         }
 
-        std::span<const uint8_t> const payload =
-            data.subspan(payload_start, payload_end - payload_start + 3);
+        std::span<const uint8_t> const payload = data.subspan(payload_start, payload_end - payload_start + 3);
         if (!check_crc24(payload)) {
             throw std::runtime_error("CRC mismatch in frame data");
         }
@@ -444,7 +444,6 @@ bool takdecomp::Decoder::check_crc24(const std::span<const uint8_t> data) {
 
     // The stream stores CRCs big-endian, like the frame header CRC.
     uint32_t const expected_crc = (static_cast<uint32_t>(data[len]) << 16) |
-                                  (static_cast<uint32_t>(data[len + 1]) << 8) |
-                                  static_cast<uint32_t>(data[len + 2]);
+                                  (static_cast<uint32_t>(data[len + 1]) << 8) | static_cast<uint32_t>(data[len + 2]);
     return crc == expected_crc;
 }

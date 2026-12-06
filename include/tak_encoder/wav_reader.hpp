@@ -5,20 +5,20 @@
 #ifndef TAK_ENCODER_WAV_READER_HPP
 #define TAK_ENCODER_WAV_READER_HPP
 
-#include <iostream>
 #include <cstdint>
+#include <iostream>
 #include <vector>
 
 namespace takenc {
     struct WavInfo {
         uint16_t channels;
         uint32_t sample_rate;
-        uint16_t bps;          // TAK target PCM bit depth (8, 16, or 24)
-        uint16_t src_bps;      // Source WAV sample container bits (8, 16, 24, or 32 for float)
-        uint64_t data_size;    // 64-bit to support RF64 (>4 GB WAV)
-        bool is_float = false;        // true for 32-bit IEEE float (allowed only when allow_float=true)
-        bool is_rf64 = false;         // true when input container is RF64/ds64
-        bool unknown_length = false;  // true for non-seekable streaming WAV sentinel (0xFFFFFFFF / 0)
+        uint16_t bps;                // TAK target PCM bit depth (8, 16, or 24)
+        uint16_t src_bps;            // Source WAV sample container bits (8, 16, 24, or 32 for float)
+        uint64_t data_size;          // 64-bit to support RF64 (>4 GB WAV)
+        bool is_float = false;       // true for 32-bit IEEE float (allowed only when allow_float=true)
+        bool is_rf64 = false;        // true when input container is RF64/ds64
+        bool unknown_length = false; // true for non-seekable streaming WAV sentinel (0xFFFFFFFF / 0)
         std::vector<uint8_t> fmt_chunk;
 
         struct ForeignChunk {

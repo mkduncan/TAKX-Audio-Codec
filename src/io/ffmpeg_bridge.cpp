@@ -92,7 +92,8 @@ namespace takio::detail {
 
         std::wstring widen_arg_utf8_or_acp(const std::string &s) {
             if (s.empty()) return std::wstring();
-            int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
+            int n =
+                MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
             UINT cp = CP_UTF8;
             DWORD flags = MB_ERR_INVALID_CHARS;
             if (n <= 0) {
@@ -152,8 +153,8 @@ namespace takio::detail {
             WinHandleGuard wr_pipe(wr_raw);
             SetHandleInformation(rd_pipe.h, HANDLE_FLAG_INHERIT, 0);
 
-            WinHandleGuard nul_in(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                              &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+            WinHandleGuard nul_in(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
 
             STARTUPINFOW si{};
             si.cb = sizeof(si);
@@ -166,8 +167,8 @@ namespace takio::detail {
             std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
             cmd_buf.push_back(L'\0');
 
-            BOOL const ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
-                                           CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+            BOOL const ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                           nullptr, &si, &pi);
             // Close child write end in parent immediately so ReadFile reaches EOF when child exits.
             CloseHandle(wr_pipe.h);
             wr_pipe.h = nullptr;
@@ -242,13 +243,18 @@ namespace takio::detail {
 
     ProbedAudioInfo probe_with_ffprobe(const std::string &path) {
         ProbedAudioInfo info;
-        std::vector<std::string> args = {
-            "ffprobe", "-v", "error", "-select_streams", "a:0",
-            "-show_entries", "stream=codec_name,sample_fmt,bits_per_raw_sample,sample_rate,channels",
-            "-show_entries", "format_tags:stream_tags",
-            "-of", "default=noprint_wrappers=1",
-            path
-        };
+        std::vector<std::string> args = {"ffprobe",
+                                         "-v",
+                                         "error",
+                                         "-select_streams",
+                                         "a:0",
+                                         "-show_entries",
+                                         "stream=codec_name,sample_fmt,bits_per_raw_sample,sample_rate,channels",
+                                         "-show_entries",
+                                         "format_tags:stream_tags",
+                                         "-of",
+                                         "default=noprint_wrappers=1",
+                                         path};
         ProcResult const r = run_process_capture(args);
         if (r.spawn_failed || r.exit_code != 0) return info;
         info.ok = true;
@@ -265,8 +271,10 @@ namespace takio::detail {
                 long const val = std::strtol(s.c_str(), &end, 10);
                 return (end != s.c_str() && val >= 0 && val <= 10000000L) ? static_cast<int>(val) : 0;
             };
-            if (k == "codec_name") info.codec_name = to_lower_ascii(v);
-            else if (k == "sample_fmt") info.sample_fmt = to_lower_ascii(v);
+            if (k == "codec_name")
+                info.codec_name = to_lower_ascii(v);
+            else if (k == "sample_fmt")
+                info.sample_fmt = to_lower_ascii(v);
             else if (k == "bits_per_raw_sample" && v != "N/A" && !v.empty()) {
                 info.bits_per_raw_sample = parse_i32(v);
             } else if (k == "sample_rate" && v != "N/A" && !v.empty()) {
@@ -286,17 +294,14 @@ namespace takio::detail {
     }
 
     bool is_lossy_codec_name(const std::string &cn) {
-        return cn == "mp3" || cn == "mp2" || cn == "mp1" || cn == "opus" || cn == "vorbis" ||
-               cn == "aac" || cn == "ac3" || cn == "eac3" || cn == "wmav1" || cn == "wmav2" ||
-               cn == "wmapro" || cn.rfind("mpc", 0u) == 0u || cn.rfind("amr", 0u) == 0u ||
-               cn == "qoa" || cn == "pcm_mulaw" || cn == "pcm_alaw" || cn.rfind("adpcm_", 0u) == 0u;
+        return cn == "mp3" || cn == "mp2" || cn == "mp1" || cn == "opus" || cn == "vorbis" || cn == "aac" ||
+               cn == "ac3" || cn == "eac3" || cn == "wmav1" || cn == "wmav2" || cn == "wmapro" ||
+               cn.rfind("mpc", 0u) == 0u || cn.rfind("amr", 0u) == 0u || cn == "qoa" || cn == "pcm_mulaw" ||
+               cn == "pcm_alaw" || cn.rfind("adpcm_", 0u) == 0u;
     }
 
-    void ffmpeg_decode_to_wav(const std::string &input_path,
-                              AudioFormat in_fmt,
-                              const TranscodeOptions &opts,
-                              const std::string &wav_out_path,
-                              std::map<std::string, std::string> &tags_out) {
+    void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,
+                              const std::string &wav_out_path, std::map<std::string, std::string> &tags_out) {
         TempWavGuard stdin_tmp;
         std::string eff_in = input_path;
         if (input_path == "-") {
@@ -320,11 +325,16 @@ namespace takio::detail {
 
         std::string pcm_codec = "pcm_s24le";
         if (opts.target_pcm_bits != 0) {
-            if (opts.target_pcm_bits == 8) pcm_codec = "pcm_u8";
-            else if (opts.target_pcm_bits == 16) pcm_codec = "pcm_s16le";
-            else if (opts.target_pcm_bits == 24) pcm_codec = "pcm_s24le";
-            else if (opts.target_pcm_bits == 32) pcm_codec = "pcm_s32le";
-            else throw std::runtime_error("Invalid --pcm-bits value (expected 8, 16, 24, or 32)");
+            if (opts.target_pcm_bits == 8)
+                pcm_codec = "pcm_u8";
+            else if (opts.target_pcm_bits == 16)
+                pcm_codec = "pcm_s16le";
+            else if (opts.target_pcm_bits == 24)
+                pcm_codec = "pcm_s24le";
+            else if (opts.target_pcm_bits == 32)
+                pcm_codec = "pcm_s32le";
+            else
+                throw std::runtime_error("Invalid --pcm-bits value (expected 8, 16, 24, or 32)");
         } else {
             bool const src_lossy = is_lossy_format(in_fmt) || (pr.ok && is_lossy_codec_name(pr.codec_name));
             if (src_lossy && pr.codec_name != "alac") {
@@ -365,35 +375,33 @@ namespace takio::detail {
             }
         }
 
-        std::vector<std::string> args = {
-            "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error"
-        };
+        std::vector<std::string> args = {"ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error"};
         if (!opts.in_format_hint.empty() && in_fmt != AudioFormat::M4a && in_fmt != AudioFormat::Alac) {
             std::string const fl = to_lower_ascii(opts.in_format_hint);
-            if (fl == "wv") args.insert(args.end(), {"-f", "wv"});
-            else if (fl == "tta") args.insert(args.end(), {"-f", "tta"});
-            else if (fl == "ape") args.insert(args.end(), {"-f", "ape"});
-            else if (fl == "mp3") args.insert(args.end(), {"-f", "mp3"});
-            else if (fl == "ogg" || fl == "vorbis" || fl == "opus") args.insert(args.end(), {"-f", "ogg"});
-            else if (fl == "aac") args.insert(args.end(), {"-f", "aac"});
-            else if (fl == "ac3") args.insert(args.end(), {"-f", "ac3"});
-            else if (fl == "eac3") args.insert(args.end(), {"-f", "eac3"});
+            if (fl == "wv")
+                args.insert(args.end(), {"-f", "wv"});
+            else if (fl == "tta")
+                args.insert(args.end(), {"-f", "tta"});
+            else if (fl == "ape")
+                args.insert(args.end(), {"-f", "ape"});
+            else if (fl == "mp3")
+                args.insert(args.end(), {"-f", "mp3"});
+            else if (fl == "ogg" || fl == "vorbis" || fl == "opus")
+                args.insert(args.end(), {"-f", "ogg"});
+            else if (fl == "aac")
+                args.insert(args.end(), {"-f", "aac"});
+            else if (fl == "ac3")
+                args.insert(args.end(), {"-f", "ac3"});
+            else if (fl == "eac3")
+                args.insert(args.end(), {"-f", "eac3"});
         }
-        args.insert(args.end(), {
-            "-i", eff_in,
-            "-vn", "-sn", "-dn",
-            "-map_metadata", "-1",
-            "-bitexact",
-            "-rf64", "auto",
-            "-c:a", pcm_codec,
-            "-f", "wav",
-            wav_out_path
-        });
+        args.insert(args.end(), {"-i", eff_in, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-bitexact", "-rf64", "auto",
+                                 "-c:a", pcm_codec, "-f", "wav", wav_out_path});
 
         ProcResult const r = run_process_capture(args);
         if (r.spawn_failed) {
-            throw std::runtime_error(
-                "FFmpeg executable not found on PATH (required for " + format_display_name(in_fmt) + " decoding)");
+            throw std::runtime_error("FFmpeg executable not found on PATH (required for " +
+                                     format_display_name(in_fmt) + " decoding)");
         }
         if (r.exit_code != 0) {
             throw std::runtime_error("FFmpeg failed decoding '" + input_path + "': " + r.output);
@@ -436,103 +444,103 @@ namespace takio::detail {
         }
     }
 
-    void ffmpeg_encode_from_wav(const std::string &wav_in_path,
-                                const std::string &output_path,
-                                AudioFormat out_fmt,
-                                const TranscodeOptions &opts,
-                                const std::map<std::string, std::string> &tags) {
+    void ffmpeg_encode_from_wav(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,
+                                const TranscodeOptions &opts, const std::map<std::string, std::string> &tags) {
         std::string muxer;
         std::string codec = to_lower_ascii(opts.out_codec);
-        bool const want_aac_in_m4a = (out_fmt == AudioFormat::M4a) &&
-                                     (codec == "aac" || !opts.bitrate.empty() || opts.vbr_quality >= 0);
+        bool const want_aac_in_m4a =
+            (out_fmt == AudioFormat::M4a) && (codec == "aac" || !opts.bitrate.empty() || opts.vbr_quality >= 0);
 
         switch (out_fmt) {
-            case AudioFormat::Flac:
-                muxer = "flac";
-                if (codec.empty()) codec = "flac";
-                break;
-            case AudioFormat::WavPack:
-                muxer = "wv";
-                if (codec.empty()) codec = "wavpack";
-                break;
-            case AudioFormat::Alac:
-                muxer = "ipod";
-                if (codec.empty() || codec == "alac") codec = "alac";
-                break;
-            case AudioFormat::M4a:
-                muxer = "ipod";
-                if (codec.empty()) codec = want_aac_in_m4a ? "aac" : "alac";
-                break;
-            case AudioFormat::Tta:
-                muxer = "tta";
-                if (codec.empty()) codec = "tta";
-                break;
-            case AudioFormat::Ape:
-                throw std::runtime_error(
-                    "Monkey's Audio (.ape) encoding is not supported by FFmpeg (decoding .ape -> .tak/.takx IS supported)");
-            case AudioFormat::Mp3:
-                muxer = "mp3";
-                if (codec.empty() || codec == "mp3") codec = "libmp3lame";
-                break;
-            case AudioFormat::Opus:
-                muxer = "opus";
-                if (codec.empty() || codec == "opus") codec = "libopus";
-                break;
-            case AudioFormat::Vorbis:
-                muxer = "ogg";
-                if (codec.empty() || codec == "vorbis") codec = "libvorbis";
-                else if (codec == "flac") codec = "flac";
-                else if (codec == "opus") codec = "libopus";
-                break;
-            case AudioFormat::Aac:
-                muxer = "adts";
-                if (codec.empty()) codec = "aac";
-                break;
-            case AudioFormat::Ac3:
-                muxer = "ac3";
-                if (codec.empty()) codec = "ac3";
-                break;
-            case AudioFormat::Eac3:
-                muxer = "eac3";
-                if (codec.empty()) codec = "eac3";
-                break;
-            case AudioFormat::Mp2:
-                muxer = "mp2";
-                if (codec.empty()) codec = "mp2";
-                break;
-            case AudioFormat::Wma:
-                muxer = "asf";
-                if (codec.empty() || codec == "wma") codec = "wmav2";
-                break;
-            case AudioFormat::Wav:
-                muxer = "wav";
-                if (codec.empty()) codec = "pcm_s16le";
-                break;
-            case AudioFormat::Rf64:
-                muxer = "wav";
-                if (codec.empty()) codec = "pcm_s24le";
-                break;
-            case AudioFormat::Wave64:
-                muxer = "w64";
-                if (codec.empty()) codec = "pcm_s24le";
-                break;
-            case AudioFormat::Aiff:
-                muxer = "aiff";
-                if (codec.empty()) codec = "pcm_s24be";
-                break;
-            case AudioFormat::Caf:
-                muxer = "caf";
-                if (codec.empty()) codec = "pcm_s24be";
-                break;
-            case AudioFormat::Au:
-                muxer = "au";
-                if (codec.empty()) codec = "pcm_s16be";
-                break;
-            default:
-                if (codec.empty()) {
-                    throw std::runtime_error("Unsupported output audio format for FFmpeg backend");
-                }
-                break;
+        case AudioFormat::Flac:
+            muxer = "flac";
+            if (codec.empty()) codec = "flac";
+            break;
+        case AudioFormat::WavPack:
+            muxer = "wv";
+            if (codec.empty()) codec = "wavpack";
+            break;
+        case AudioFormat::Alac:
+            muxer = "ipod";
+            if (codec.empty() || codec == "alac") codec = "alac";
+            break;
+        case AudioFormat::M4a:
+            muxer = "ipod";
+            if (codec.empty()) codec = want_aac_in_m4a ? "aac" : "alac";
+            break;
+        case AudioFormat::Tta:
+            muxer = "tta";
+            if (codec.empty()) codec = "tta";
+            break;
+        case AudioFormat::Ape:
+            throw std::runtime_error(
+                "Monkey's Audio (.ape) encoding is not supported by FFmpeg (decoding .ape -> .tak/.takx IS supported)");
+        case AudioFormat::Mp3:
+            muxer = "mp3";
+            if (codec.empty() || codec == "mp3") codec = "libmp3lame";
+            break;
+        case AudioFormat::Opus:
+            muxer = "opus";
+            if (codec.empty() || codec == "opus") codec = "libopus";
+            break;
+        case AudioFormat::Vorbis:
+            muxer = "ogg";
+            if (codec.empty() || codec == "vorbis")
+                codec = "libvorbis";
+            else if (codec == "flac")
+                codec = "flac";
+            else if (codec == "opus")
+                codec = "libopus";
+            break;
+        case AudioFormat::Aac:
+            muxer = "adts";
+            if (codec.empty()) codec = "aac";
+            break;
+        case AudioFormat::Ac3:
+            muxer = "ac3";
+            if (codec.empty()) codec = "ac3";
+            break;
+        case AudioFormat::Eac3:
+            muxer = "eac3";
+            if (codec.empty()) codec = "eac3";
+            break;
+        case AudioFormat::Mp2:
+            muxer = "mp2";
+            if (codec.empty()) codec = "mp2";
+            break;
+        case AudioFormat::Wma:
+            muxer = "asf";
+            if (codec.empty() || codec == "wma") codec = "wmav2";
+            break;
+        case AudioFormat::Wav:
+            muxer = "wav";
+            if (codec.empty()) codec = "pcm_s16le";
+            break;
+        case AudioFormat::Rf64:
+            muxer = "wav";
+            if (codec.empty()) codec = "pcm_s24le";
+            break;
+        case AudioFormat::Wave64:
+            muxer = "w64";
+            if (codec.empty()) codec = "pcm_s24le";
+            break;
+        case AudioFormat::Aiff:
+            muxer = "aiff";
+            if (codec.empty()) codec = "pcm_s24be";
+            break;
+        case AudioFormat::Caf:
+            muxer = "caf";
+            if (codec.empty()) codec = "pcm_s24be";
+            break;
+        case AudioFormat::Au:
+            muxer = "au";
+            if (codec.empty()) codec = "pcm_s16be";
+            break;
+        default:
+            if (codec.empty()) {
+                throw std::runtime_error("Unsupported output audio format for FFmpeg backend");
+            }
+            break;
         }
 
         // Probe source WAV to clamp sample rate / bit depth if target codec requires it
@@ -547,18 +555,18 @@ namespace takio::detail {
             eff_out = stdout_tmp.path;
         }
 
-        std::vector<std::string> args = {
-            "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
-            "-i", wav_in_path,
-            "-vn", "-sn", "-dn",
-            "-c:a", codec
-        };
+        std::vector<std::string> args = {"ffmpeg",    "-nostdin", "-y",  "-hide_banner", "-loglevel", "error", "-i",
+                                         wav_in_path, "-vn",      "-sn", "-dn",          "-c:a",      codec};
 
         if (codec == "flac") {
-            int const cl = (opts.preset <= 0) ? 1 : ((opts.preset == 1) ? 4 : ((opts.preset == 2) ? 5 : ((opts.preset == 3) ? 8 : 12)));
+            int const cl = (opts.preset <= 0)
+                               ? 1
+                               : ((opts.preset == 1) ? 4 : ((opts.preset == 2) ? 5 : ((opts.preset == 3) ? 8 : 12)));
             args.insert(args.end(), {"-compression_level", std::to_string(cl)});
         } else if (codec == "wavpack") {
-            int const cl = (opts.preset <= 0) ? 0 : ((opts.preset == 1) ? 1 : ((opts.preset == 2) ? 2 : ((opts.preset == 3) ? 4 : 6)));
+            int const cl = (opts.preset <= 0)
+                               ? 0
+                               : ((opts.preset == 1) ? 1 : ((opts.preset == 2) ? 2 : ((opts.preset == 3) ? 4 : 6)));
             args.insert(args.end(), {"-compression_level", std::to_string(cl)});
             if (wpr.ok && wpr.sample_fmt == "dbl") {
                 args.insert(args.end(), {"-sample_fmt", "fltp"});
@@ -567,7 +575,8 @@ namespace takio::detail {
             // FFmpeg ALAC supports s16p (16-bit) and s32p (24-bit)
             if (wpr.ok && (wpr.sample_fmt == "u8" || wpr.bits_per_raw_sample == 8)) {
                 args.insert(args.end(), {"-sample_fmt", "s16p"});
-            } else if (wpr.ok && (wpr.sample_fmt == "flt" || wpr.sample_fmt == "dbl" || wpr.bits_per_raw_sample == 32)) {
+            } else if (wpr.ok &&
+                       (wpr.sample_fmt == "flt" || wpr.sample_fmt == "dbl" || wpr.bits_per_raw_sample == 32)) {
                 args.insert(args.end(), {"-sample_fmt", "s32p", "-bits_per_raw_sample", "24"});
             }
         } else if (codec == "libmp3lame") {
@@ -609,9 +618,9 @@ namespace takio::detail {
             args.insert(args.end(), {"-b:a", opts.bitrate});
         }
 
-        if (opts.target_pcm_bits != 0 && (out_fmt == AudioFormat::WavPack || out_fmt == AudioFormat::Flac ||
-                                           out_fmt == AudioFormat::Tta || out_fmt == AudioFormat::Alac ||
-                                           (out_fmt == AudioFormat::M4a && codec == "alac"))) {
+        if (opts.target_pcm_bits != 0 &&
+            (out_fmt == AudioFormat::WavPack || out_fmt == AudioFormat::Flac || out_fmt == AudioFormat::Tta ||
+             out_fmt == AudioFormat::Alac || (out_fmt == AudioFormat::M4a && codec == "alac"))) {
             if (opts.target_pcm_bits == 16) {
                 args.insert(args.end(), {"-sample_fmt", (codec == "wavpack" || codec == "alac") ? "s16p" : "s16"});
             }
@@ -637,8 +646,8 @@ namespace takio::detail {
 
         ProcResult const r = run_process_capture(args);
         if (r.spawn_failed) {
-            throw std::runtime_error(
-                "FFmpeg executable not found on PATH (required for " + format_display_name(out_fmt) + " encoding)");
+            throw std::runtime_error("FFmpeg executable not found on PATH (required for " +
+                                     format_display_name(out_fmt) + " encoding)");
         }
         if (r.exit_code != 0) {
             throw std::runtime_error("FFmpeg failed encoding '" + output_path + "': " + r.output);
@@ -650,46 +659,46 @@ namespace takio::detail {
 
     bool is_native_readable_format(AudioFormat f) noexcept {
         switch (f) {
-            case AudioFormat::Wav:
-            case AudioFormat::Rf64:
-            case AudioFormat::Wave64:
-            case AudioFormat::Aiff:
-            case AudioFormat::Caf:
-            case AudioFormat::Au:
-            case AudioFormat::Raw:
-            case AudioFormat::Ulaw:
-            case AudioFormat::Alaw:
-            case AudioFormat::Qoa:
-            case AudioFormat::Flac:
-                return true;
-            default:
-                return false;
+        case AudioFormat::Wav:
+        case AudioFormat::Rf64:
+        case AudioFormat::Wave64:
+        case AudioFormat::Aiff:
+        case AudioFormat::Caf:
+        case AudioFormat::Au:
+        case AudioFormat::Raw:
+        case AudioFormat::Ulaw:
+        case AudioFormat::Alaw:
+        case AudioFormat::Qoa:
+        case AudioFormat::Flac:
+            return true;
+        default:
+            return false;
         }
     }
 
     bool is_native_writable_format(AudioFormat f, const std::string &out_codec) noexcept {
         std::string const oc = to_lower_ascii(out_codec);
         switch (f) {
-            case AudioFormat::Wav:
-            case AudioFormat::Rf64:
-                return oc.empty() || oc == "pcm" || oc == "ulaw" || oc == "mulaw" || oc == "alaw" ||
-                       oc == "adpcm" || oc == "ima_adpcm";
-            case AudioFormat::Wave64:
-                return oc.empty() || oc == "pcm";
-            case AudioFormat::Aiff:
-            case AudioFormat::Caf:
-            case AudioFormat::Au:
-                return oc.empty() || oc == "pcm" || oc == "ulaw" || oc == "mulaw" || oc == "alaw" ||
-                       oc == "sowt" || oc == "twos" || oc == "fl32" || oc == "fl64";
-            case AudioFormat::Raw:
-            case AudioFormat::Ulaw:
-            case AudioFormat::Alaw:
-            case AudioFormat::Qoa:
-                return true;
-            case AudioFormat::Flac:
-                return oc.empty() || oc == "flac";
-            default:
-                return false;
+        case AudioFormat::Wav:
+        case AudioFormat::Rf64:
+            return oc.empty() || oc == "pcm" || oc == "ulaw" || oc == "mulaw" || oc == "alaw" || oc == "adpcm" ||
+                   oc == "ima_adpcm";
+        case AudioFormat::Wave64:
+            return oc.empty() || oc == "pcm";
+        case AudioFormat::Aiff:
+        case AudioFormat::Caf:
+        case AudioFormat::Au:
+            return oc.empty() || oc == "pcm" || oc == "ulaw" || oc == "mulaw" || oc == "alaw" || oc == "sowt" ||
+                   oc == "twos" || oc == "fl32" || oc == "fl64";
+        case AudioFormat::Raw:
+        case AudioFormat::Ulaw:
+        case AudioFormat::Alaw:
+        case AudioFormat::Qoa:
+            return true;
+        case AudioFormat::Flac:
+            return oc.empty() || oc == "flac";
+        default:
+            return false;
         }
     }
 

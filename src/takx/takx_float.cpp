@@ -7,9 +7,8 @@ namespace takx::detail {
     // =========================================================================
     // Bit-Exact 32-Bit IEEE-754 Float Codec (Exponent-Conditioned Mantissa Tail)
     // =========================================================================
-    std::vector<uint8_t> encode_float32_frame(const std::vector<std::vector<uint32_t>> &raw_bits,
-                                              int n_samples, const TakxConfig &cfg,
-                                              FrameStats *stats_out) {
+    std::vector<uint8_t> encode_float32_frame(const std::vector<std::vector<uint32_t>> &raw_bits, int n_samples,
+                                              const TakxConfig &cfg, FrameStats *stats_out) {
         int const channels = static_cast<int>(raw_bits.size());
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid float32 frame dimensions");
@@ -58,10 +57,8 @@ namespace takx::detail {
             std::vector<int64_t> hi_res;
         };
 
-        auto quantize_with_shift = [&](int exp_shift,
-                                       std::vector<std::vector<int64_t>> &q_out,
-                                       std::vector<Float32Layer> &layers_out,
-                                       double &err_bits_est,
+        auto quantize_with_shift = [&](int exp_shift, std::vector<std::vector<int64_t>> &q_out,
+                                       std::vector<Float32Layer> &layers_out, double &err_bits_est,
                                        bool &all_err_zero) {
             double const scale = std::ldexp(1.0, exp_shift);
             double const inv_scale = std::ldexp(1.0, -exp_shift);
@@ -211,7 +208,8 @@ namespace takx::detail {
 
             if (mant_tz == 24u) {
                 for (int i = 0; i < n_samples; ++i) {
-                    float const f_recon = static_cast<float>(static_cast<double>(qv[static_cast<size_t>(i)]) * inv_scale);
+                    float const f_recon =
+                        static_cast<float>(static_cast<double>(qv[static_cast<size_t>(i)]) * inv_scale);
                     dst[static_cast<size_t>(i)] = std::bit_cast<uint32_t>(f_recon);
                 }
                 continue;
@@ -242,7 +240,8 @@ namespace takx::detail {
                     ki = std::clamp(implied_ref_exp - ei - static_cast<int>(mant_tz), 0, 23);
                 }
                 uint32_t const lo = (ki > 0) ? static_cast<uint32_t>(tbr.read_bits(ki)) : 0u;
-                uint32_t const d_sh = (static_cast<uint32_t>(static_cast<int32_t>(hi_buf[static_cast<size_t>(i)])) << ki) | lo;
+                uint32_t const d_sh =
+                    (static_cast<uint32_t>(static_cast<int32_t>(hi_buf[static_cast<size_t>(i)])) << ki) | lo;
                 dst[static_cast<size_t>(i)] = rbits + (d_sh << mant_tz);
             }
         }
@@ -251,9 +250,8 @@ namespace takx::detail {
     // =========================================================================
     // Bit-Exact 64-Bit IEEE-754 Double Codec (Exponent-Conditioned Mantissa Tail)
     // =========================================================================
-    std::vector<uint8_t> encode_float64_frame(const std::vector<std::vector<uint64_t>> &raw_bits,
-                                              int n_samples, const TakxConfig &cfg,
-                                              FrameStats *stats_out) {
+    std::vector<uint8_t> encode_float64_frame(const std::vector<std::vector<uint64_t>> &raw_bits, int n_samples,
+                                              const TakxConfig &cfg, FrameStats *stats_out) {
         int const channels = static_cast<int>(raw_bits.size());
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid float64 frame dimensions");

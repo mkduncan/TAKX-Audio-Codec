@@ -3,9 +3,9 @@
 #ifndef TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
 #define TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
 
+#include "tak_encoder/md5.hpp"
 #include "tak_io/audio_transcoder.hpp"
 #include "takx/version.hpp"
-#include "tak_encoder/md5.hpp"
 
 #include <algorithm>
 #include <array>
@@ -49,8 +49,8 @@ namespace takio::detail {
         return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16);
     }
     inline uint32_t rd_le32(const uint8_t *p) noexcept {
-        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-               (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+               (static_cast<uint32_t>(p[3]) << 24);
     }
     inline uint64_t rd_le64(const uint8_t *p) noexcept {
         return static_cast<uint64_t>(rd_le32(p)) | (static_cast<uint64_t>(rd_le32(p + 4u)) << 32);
@@ -171,14 +171,7 @@ namespace takio::detail {
         wr_be64(out + 2u, mant);
     }
 
-    enum class PcmKind : uint8_t {
-        Int8 = 0,
-        Int16 = 1,
-        Int24 = 2,
-        Int32 = 3,
-        Float32 = 4,
-        Float64 = 5
-    };
+    enum class PcmKind : uint8_t { Int8 = 0, Int16 = 1, Int24 = 2, Int32 = 3, Float32 = 4, Float64 = 5 };
 
     inline uint16_t pcm_kind_bits(PcmKind k) noexcept {
         if (k == PcmKind::Int8) return 8u;
@@ -235,9 +228,7 @@ namespace takio::detail {
 
     // --- native_flac.cpp ---
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size);
-    void write_flac_stream(std::ostream &os,
-                           const DecodedAudio &src_a,
-                           int preset,
+    void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags);
 
     // --- ffmpeg_bridge.cpp ---
@@ -245,16 +236,10 @@ namespace takio::detail {
     void stream_file_to_stdout(const std::string &path);
     ProbedAudioInfo probe_with_ffprobe(const std::string &path);
     bool is_lossy_codec_name(const std::string &cn);
-    void ffmpeg_decode_to_wav(const std::string &input_path,
-                              AudioFormat in_fmt,
-                              const TranscodeOptions &opts,
-                              const std::string &wav_out_path,
-                              std::map<std::string, std::string> &tags_out);
-    void ffmpeg_encode_from_wav(const std::string &wav_in_path,
-                                const std::string &output_path,
-                                AudioFormat out_fmt,
-                                const TranscodeOptions &opts,
-                                const std::map<std::string, std::string> &tags);
+    void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,
+                              const std::string &wav_out_path, std::map<std::string, std::string> &tags_out);
+    void ffmpeg_encode_from_wav(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,
+                                const TranscodeOptions &opts, const std::map<std::string, std::string> &tags);
     bool is_native_readable_format(AudioFormat f) noexcept;
     bool is_native_writable_format(AudioFormat f, const std::string &out_codec) noexcept;
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#include "test_harness.hpp"
 #include "tak_decoder/decoder.hpp"
 #include "tak_decoder/seek_index.hpp"
 #include "takx/takx_codec.hpp"
+#include "test_harness.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -14,42 +14,42 @@
 
 namespace {
 
-std::string build_wav_s16_stereo(uint32_t sr, uint32_t n_frames) {
-    uint32_t const data_bytes = n_frames * 4u;
-    uint32_t const riff_size = 36u + data_bytes;
-    std::string buf;
-    buf.reserve(44u + data_bytes);
-    auto put_u16 = [&](uint16_t v) {
-        buf.push_back(static_cast<char>(v & 0xFFu));
-        buf.push_back(static_cast<char>((v >> 8) & 0xFFu));
-    };
-    auto put_u32 = [&](uint32_t v) {
-        buf.push_back(static_cast<char>(v & 0xFFu));
-        buf.push_back(static_cast<char>((v >> 8) & 0xFFu));
-        buf.push_back(static_cast<char>((v >> 16) & 0xFFu));
-        buf.push_back(static_cast<char>((v >> 24) & 0xFFu));
-    };
-    buf.append("RIFF", 4);
-    put_u32(riff_size);
-    buf.append("WAVEfmt ", 8);
-    put_u32(16u);
-    put_u16(1u);
-    put_u16(2u);
-    put_u32(sr);
-    put_u32(sr * 4u);
-    put_u16(4u);
-    put_u16(16u);
-    buf.append("data", 4);
-    put_u32(data_bytes);
-    for (uint32_t i = 0; i < n_frames; ++i) {
-        double const t = 6.28318530717958647692 * 440.0 * static_cast<double>(i) / static_cast<double>(sr);
-        int16_t const l = static_cast<int16_t>(std::llround(20000.0 * std::sin(t)));
-        int16_t const r = static_cast<int16_t>(std::llround(18000.0 * std::cos(t * 0.5)));
-        put_u16(static_cast<uint16_t>(l));
-        put_u16(static_cast<uint16_t>(r));
+    std::string build_wav_s16_stereo(uint32_t sr, uint32_t n_frames) {
+        uint32_t const data_bytes = n_frames * 4u;
+        uint32_t const riff_size = 36u + data_bytes;
+        std::string buf;
+        buf.reserve(44u + data_bytes);
+        auto put_u16 = [&](uint16_t v) {
+            buf.push_back(static_cast<char>(v & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 8) & 0xFFu));
+        };
+        auto put_u32 = [&](uint32_t v) {
+            buf.push_back(static_cast<char>(v & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 8) & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 16) & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 24) & 0xFFu));
+        };
+        buf.append("RIFF", 4);
+        put_u32(riff_size);
+        buf.append("WAVEfmt ", 8);
+        put_u32(16u);
+        put_u16(1u);
+        put_u16(2u);
+        put_u32(sr);
+        put_u32(sr * 4u);
+        put_u16(4u);
+        put_u16(16u);
+        buf.append("data", 4);
+        put_u32(data_bytes);
+        for (uint32_t i = 0; i < n_frames; ++i) {
+            double const t = 6.28318530717958647692 * 440.0 * static_cast<double>(i) / static_cast<double>(sr);
+            int16_t const l = static_cast<int16_t>(std::llround(20000.0 * std::sin(t)));
+            int16_t const r = static_cast<int16_t>(std::llround(18000.0 * std::cos(t * 0.5)));
+            put_u16(static_cast<uint16_t>(l));
+            put_u16(static_cast<uint16_t>(r));
+        }
+        return buf;
     }
-    return buf;
-}
 
 } // namespace
 

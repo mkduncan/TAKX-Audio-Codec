@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (c) 2026 mkduncan
 // Original TAKX Audio Codec extension (no upstream counterpart in Snesnopic/takdecomp)
-#include "tak_encoder/psycho.hpp"
 #include "tak_encoder/filter.hpp"
+#include "tak_encoder/psycho.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -47,7 +47,7 @@ namespace takenc {
             }
             if (inverse) {
                 double const inv_n = 1.0 / static_cast<double>(n);
-                for (auto &c: buf) c *= inv_n;
+                for (auto &c : buf) c *= inv_n;
             }
         }
 
@@ -63,9 +63,8 @@ namespace takenc {
             double const f_clamped = std::clamp(f_hz, 20.0, 24000.0);
             double const fk = f_clamped * 0.001;
             double const ear_dip = fk - 3.3;
-            double ath = 3.64 * std::pow(fk, -0.8)
-                         - 6.5 * std::exp(-0.6 * ear_dip * ear_dip)
-                         + 1e-3 * std::pow(fk, 4.0);
+            double ath =
+                3.64 * std::pow(fk, -0.8) - 6.5 * std::exp(-0.6 * ear_dip * ear_dip) + 1e-3 * std::pow(fk, 4.0);
             if (f_hz > 20000.0) {
                 double const extra = (f_hz - 20000.0) * 0.006;
                 ath = std::max(ath, 85.0 + extra);
@@ -117,17 +116,20 @@ namespace takenc {
     } // namespace
 
     PsychoacousticProcessor::PsychoacousticProcessor(int sample_rate, int channels, int bps, int quality)
-        : sample_rate_(std::max(8000, sample_rate)),
-          channels_(std::max(1, channels)),
-          bps_(std::clamp(bps, 8, 24)),
+        : sample_rate_(std::max(8000, sample_rate)), channels_(std::max(1, channels)), bps_(std::clamp(bps, 8, 24)),
           quality_(std::clamp(quality, 0, 5)) {
 
         // Choose ~10-12 ms analysis window scaled cleanly by sample rate.
-        if (sample_rate_ <= 12000) n_fft_ = 128;
-        else if (sample_rate_ <= 24000) n_fft_ = 256;
-        else if (sample_rate_ <= 56000) n_fft_ = 512;
-        else if (sample_rate_ <= 112000) n_fft_ = 1024;
-        else n_fft_ = 2048;
+        if (sample_rate_ <= 12000)
+            n_fft_ = 128;
+        else if (sample_rate_ <= 24000)
+            n_fft_ = 256;
+        else if (sample_rate_ <= 56000)
+            n_fft_ = 512;
+        else if (sample_rate_ <= 112000)
+            n_fft_ = 1024;
+        else
+            n_fft_ = 2048;
 
         hop_ = n_fft_ / 2;
         n_bins_ = n_fft_ / 2 + 1;
@@ -141,31 +143,32 @@ namespace takenc {
         bool const is_high_sr = (sample_rate_ >= 64000);
         bool const is_8bit = (bps_ <= 8);
         switch (quality_) {
-            case 0: // Compact: aggressive HAS masking + RD-gated WOLA + full PPNSQ + Joint M/S
-                params_ = {-9.5, 22.0, 14800.0, 2200.0, 0.95, 0.0, 1.15, 8, true};
-                break;
-            case 1: // Portable: strong HAS masking + RD-gated WOLA + PPNSQ + Joint M/S
-                params_ = {-6.0, 20.0, 16400.0, 3200.0, 0.85, 0.0, 1.00, 8, true};
-                break;
-            case 2: // Standard: balanced perceptual coding + RD-gated WOLA + PPNSQ + Joint M/S
-                params_ = {-3.0, 18.0, 18200.0, 4800.0, 0.65, 0.0, 0.85, 8, !is_8bit};
-                break;
-            case 3: // Transparent (default for -lossy): conservative HAS masking (< 0 dB NMR)
-                // Keeps 20Hz-20kHz LPF-free; causal temporal burst dead-zone only on loud intra-frame hits.
-                params_ = {+0.5, 16.0, 20000.0, 20000.0, 0.00, 0.0, is_8bit ? 0.0 : 0.45, 8, is_high_sr};
-                break;
-            case 4: // Extrahigh / Archival: wide masking safety margin, pure RD noise-shaped shift
-                params_ = {+3.5, 14.0, 20800.0, 20800.0, 0.00, 0.0, 0.00, 6, is_high_sr};
-                break;
-            default: // 5 = Audiophile / Near-Lossless: pure time-domain RD noise-shaped sample_shift
-                params_ = {+6.5, 12.0, 22050.0, 22050.0, 0.00, 0.0, 0.00, 6, false};
-                break;
+        case 0: // Compact: aggressive HAS masking + RD-gated WOLA + full PPNSQ + Joint M/S
+            params_ = {-9.5, 22.0, 14800.0, 2200.0, 0.95, 0.0, 1.15, 8, true};
+            break;
+        case 1: // Portable: strong HAS masking + RD-gated WOLA + PPNSQ + Joint M/S
+            params_ = {-6.0, 20.0, 16400.0, 3200.0, 0.85, 0.0, 1.00, 8, true};
+            break;
+        case 2: // Standard: balanced perceptual coding + RD-gated WOLA + PPNSQ + Joint M/S
+            params_ = {-3.0, 18.0, 18200.0, 4800.0, 0.65, 0.0, 0.85, 8, !is_8bit};
+            break;
+        case 3: // Transparent (default for -lossy): conservative HAS masking (< 0 dB NMR)
+            // Keeps 20Hz-20kHz LPF-free; causal temporal burst dead-zone only on loud intra-frame hits.
+            params_ = {+0.5, 16.0, 20000.0, 20000.0, 0.00, 0.0, is_8bit ? 0.0 : 0.45, 8, is_high_sr};
+            break;
+        case 4: // Extrahigh / Archival: wide masking safety margin, pure RD noise-shaped shift
+            params_ = {+3.5, 14.0, 20800.0, 20800.0, 0.00, 0.0, 0.00, 6, is_high_sr};
+            break;
+        default: // 5 = Audiophile / Near-Lossless: pure time-domain RD noise-shaped sample_shift
+            params_ = {+6.5, 12.0, 22050.0, 22050.0, 0.00, 0.0, 0.00, 6, false};
+            break;
         }
 
         // Exact-COLA sine window: w[n]^2 + w[n + N/2]^2 == 1.0 identically.
         window_.resize(static_cast<size_t>(n_fft_));
         for (int i = 0; i < n_fft_; i++) {
-            window_[static_cast<size_t>(i)] = std::sin(kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(n_fft_));
+            window_[static_cast<size_t>(i)] =
+                std::sin(kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(n_fft_));
         }
 
         // Precompute per-bin frequency, Bark band mapping, and critical-band ATH density.
@@ -225,7 +228,7 @@ namespace takenc {
         }
 
         ch_state_.resize(static_cast<size_t>(channels_));
-        for (auto &st: ch_state_) {
+        for (auto &st : ch_state_) {
             st.prev_tail.assign(static_cast<size_t>(hop_), 0.0);
             st.prev_gain.assign(static_cast<size_t>(n_bins_), 1.0);
             st.err_hist.fill(0.0);
@@ -269,8 +272,7 @@ namespace takenc {
         for (int dst = 0; dst < num_barks_; dst++) {
             double acc = 0.0;
             for (int src = 0; src < num_barks_; src++) {
-                acc += band_e[static_cast<size_t>(src)] *
-                       spread_mat_[static_cast<size_t>(src * num_barks_ + dst)];
+                acc += band_e[static_cast<size_t>(src)] * spread_mat_[static_cast<size_t>(src * num_barks_ + dst)];
             }
             spread_e[static_cast<size_t>(dst)] = acc;
         }
@@ -288,7 +290,8 @@ namespace takenc {
                 double const gm = std::exp(band_log_sum[static_cast<size_t>(b)] / static_cast<double>(cnt));
                 double const sfm_db = 10.0 * std::log10(std::max(1e-12, gm / std::max(kEps, am)));
                 double const alpha_sfm = std::clamp(sfm_db / -45.0, 0.0, 1.0);
-                double const crest_db = 10.0 * std::log10(std::max(1.0, band_peak[static_cast<size_t>(b)] / std::max(kEps, am)));
+                double const crest_db =
+                    10.0 * std::log10(std::max(1.0, band_peak[static_cast<size_t>(b)] / std::max(kEps, am)));
                 double const alpha_crest = std::clamp((crest_db - 2.0) / 10.0, 0.0, 1.0);
                 alpha = std::max(alpha_sfm, alpha_crest);
             } else {
@@ -312,9 +315,8 @@ namespace takenc {
         }
     }
 
-    int PsychoacousticProcessor::design_noise_shaper(const double *mask_sample_var, int order,
-                                                     double dither_amp, double max_shape_db,
-                                                     std::array<double, kMaxOrder> &a_out) const {
+    int PsychoacousticProcessor::design_noise_shaper(const double *mask_sample_var, int order, double dither_amp,
+                                                     double max_shape_db, std::array<double, kMaxOrder> &a_out) const {
         a_out.fill(0.0);
         int const ord = std::clamp(order, 0, kMaxOrder);
 
@@ -390,8 +392,7 @@ namespace takenc {
     }
 
     void PsychoacousticProcessor::process_frame(std::vector<std::vector<int32_t>> &cur,
-                                                const std::vector<std::vector<int32_t>> *next,
-                                                int next_n) {
+                                                const std::vector<std::vector<int32_t>> *next, int next_n) {
         if (cur.empty()) return;
         int const n = static_cast<int>(cur[0].size());
         if (n <= 0) return;
@@ -451,9 +452,11 @@ namespace takenc {
             }
 
             int const right_need = ext_len - (hop_ + n);
-            int const avail_next = (next != nullptr && ch < static_cast<int>(next->size())) ? std::min(right_need, next_n) : 0;
+            int const avail_next =
+                (next != nullptr && ch < static_cast<int>(next->size())) ? std::min(right_need, next_n) : 0;
             for (int i = 0; i < avail_next; i++) {
-                in_buf[static_cast<size_t>(hop_ + n + i)] = static_cast<double>((*next)[static_cast<size_t>(ch)][static_cast<size_t>(i)]);
+                in_buf[static_cast<size_t>(hop_ + n + i)] =
+                    static_cast<double>((*next)[static_cast<size_t>(ch)][static_cast<size_t>(i)]);
             }
             for (int i = avail_next; i < right_need; i++) {
                 int const back = i - avail_next;
@@ -467,8 +470,10 @@ namespace takenc {
                 }
             } else {
                 int const keep = hop_ - n;
-                for (int i = 0; i < keep; i++) st.prev_tail[static_cast<size_t>(i)] = st.prev_tail[static_cast<size_t>(i + n)];
-                for (int i = 0; i < n; i++) st.prev_tail[static_cast<size_t>(keep + i)] = static_cast<double>(src[static_cast<size_t>(i)]);
+                for (int i = 0; i < keep; i++)
+                    st.prev_tail[static_cast<size_t>(i)] = st.prev_tail[static_cast<size_t>(i + n)];
+                for (int i = 0; i < n; i++)
+                    st.prev_tail[static_cast<size_t>(keep + i)] = static_cast<double>(src[static_cast<size_t>(i)]);
             }
             st.initialized = true;
         }
@@ -491,15 +496,15 @@ namespace takenc {
 
         // Per-channel minimum masking threshold across all hops (pre-echo safe!) and
         // per-hop minimum masking floor for 5.8 ms intra-frame PPNSQ dead-zone adaptation.
-        std::vector<std::vector<double>> min_mask(static_cast<size_t>(ch_cnt),
-                                                  std::vector<double>(static_cast<size_t>(n_bins_),
-                                                                      std::numeric_limits<double>::infinity()));
-        std::vector<std::vector<double>> hop_min_m(static_cast<size_t>(ch_cnt),
-                                                   std::vector<double>(static_cast<size_t>(num_hops),
-                                                                       std::numeric_limits<double>::infinity()));
+        std::vector<std::vector<double>> min_mask(
+            static_cast<size_t>(ch_cnt),
+            std::vector<double>(static_cast<size_t>(n_bins_), std::numeric_limits<double>::infinity()));
+        std::vector<std::vector<double>> hop_min_m(
+            static_cast<size_t>(ch_cnt),
+            std::vector<double>(static_cast<size_t>(num_hops), std::numeric_limits<double>::infinity()));
 
         double sum_w2 = 0.0;
-        for (double w: window_) sum_w2 += w * w;
+        for (double w : window_) sum_w2 += w * w;
         double const pow_norm = 2.0 / (static_cast<double>(n_fft_) * sum_w2 * full_scale_ * full_scale_);
 
         // Smooth ultrasonic low-pass curve per bin (cosine taper over 1.8 kHz).
@@ -518,8 +523,8 @@ namespace takenc {
             }
         }
 
-        std::vector<std::vector<std::complex<double>>> hop_fft(static_cast<size_t>(ch_cnt),
-                                                               std::vector<std::complex<double>>(static_cast<size_t>(n_fft_)));
+        std::vector<std::vector<std::complex<double>>> hop_fft(
+            static_cast<size_t>(ch_cnt), std::vector<std::complex<double>>(static_cast<size_t>(n_fft_)));
         std::vector<std::vector<double>> hop_pow(static_cast<size_t>(ch_cnt),
                                                  std::vector<double>(static_cast<size_t>(n_bins_)));
         std::vector<std::vector<double>> hop_mask(static_cast<size_t>(ch_cnt),
@@ -573,8 +578,7 @@ namespace takenc {
                     }
                     if (m_eff < h_min) h_min = m_eff;
                 }
-                hop_min_m[static_cast<size_t>(ch)][static_cast<size_t>(h)] =
-                    std::isfinite(h_min) ? h_min : 0.0;
+                hop_min_m[static_cast<size_t>(ch)][static_cast<size_t>(h)] = std::isfinite(h_min) ? h_min : 0.0;
             }
 
             if (!params_.enable_spectral) continue;
@@ -646,13 +650,14 @@ namespace takenc {
                     std::complex<double> const m_c = 0.5 * (f0[static_cast<size_t>(k)] + f1[static_cast<size_t>(k)]);
                     std::complex<double> const s_c = 0.5 * (f0[static_cast<size_t>(k)] - f1[static_cast<size_t>(k)]);
                     double const p_s = std::norm(s_c) * pow_norm;
-                    double const e_allow = std::min(hop_mask[0][static_cast<size_t>(k)],
-                                                    hop_mask[1][static_cast<size_t>(k)]) *
-                                           (0.45 * params_.spectral_strength);
+                    double const e_allow =
+                        std::min(hop_mask[0][static_cast<size_t>(k)], hop_mask[1][static_cast<size_t>(k)]) *
+                        (0.45 * params_.spectral_strength);
                     if (p_s < 4.0 * e_allow) {
                         double const r = p_s / std::max(1e-24, e_allow);
                         double const g_floor = (r <= 1.0) ? 0.0 : std::max(0.0, 1.0 - 1.0 / std::sqrt(r));
-                        double const g_sm = 1.0 - ramp * params_.spectral_strength * (1.0 - smoothstep01((r - 1.0) / 3.0));
+                        double const g_sm =
+                            1.0 - ramp * params_.spectral_strength * (1.0 - smoothstep01((r - 1.0) / 3.0));
                         double const g_s = std::max(g_floor, g_sm);
                         std::complex<double> const s_new = s_c * g_s;
                         f0[static_cast<size_t>(k)] = m_c + s_new;
@@ -669,7 +674,8 @@ namespace takenc {
                 fft_radix2(fft_buf, true);
                 auto &out_buf = ext_out[static_cast<size_t>(ch)];
                 for (int i = 0; i < n_fft_; i++) {
-                    out_buf[static_cast<size_t>(pos + i)] += fft_buf[static_cast<size_t>(i)].real() * window_[static_cast<size_t>(i)];
+                    out_buf[static_cast<size_t>(pos + i)] +=
+                        fft_buf[static_cast<size_t>(i)].real() * window_[static_cast<size_t>(i)];
                 }
             }
         }
@@ -711,14 +717,13 @@ namespace takenc {
             // Compute flat shift (zero feedback) and shaped shift + filter.
             double const q_var_coeff = (1.0 / 12.0) + (params_.dither_amp * params_.dither_amp) * (1.0 / 6.0);
             double const flat_step2 = (r_max_flat > 0.0) ? (1.0 / (q_var_coeff * r_max_flat)) : 0.0;
-            int const b_f = (flat_step2 >= 4.0)
-                                ? std::clamp(static_cast<int>(std::floor(0.5 * std::log2(flat_step2))),
-                                             0, std::min(std::max(0, bps_ - 3), 16))
-                                : 0;
+            int const b_f = (flat_step2 >= 4.0) ? std::clamp(static_cast<int>(std::floor(0.5 * std::log2(flat_step2))),
+                                                             0, std::min(std::max(0, bps_ - 3), 16))
+                                                : 0;
             shifts_flat[static_cast<size_t>(ch)] = b_f;
-            shifts[static_cast<size_t>(ch)] = design_noise_shaper(
-                mask_var.data(), params_.shape_order, params_.dither_amp, params_.max_shape_db,
-                shapers[static_cast<size_t>(ch)]);
+            shifts[static_cast<size_t>(ch)] =
+                design_noise_shaper(mask_var.data(), params_.shape_order, params_.dither_amp, params_.max_shape_db,
+                                    shapers[static_cast<size_t>(ch)]);
         }
 
         // Helper: run error-feedback quantization for one channel given (b, a, eh_init).
@@ -815,9 +820,8 @@ namespace takenc {
             // Pick best quantization for a given source buffer, including optional
             // Perceptual Predictive Dead-Zone (PPNSQ) to recover fractional shift bits
             // and 5.8 ms intra-frame temporal masking (strictly RD-verified against TAK LPC!).
-            auto eval_source = [&](const double *src, std::vector<int32_t> &best_q,
-                                   int &best_b, std::array<double, kMaxOrder> &best_eh,
-                                   double &best_cost) {
+            auto eval_source = [&](const double *src, std::vector<int32_t> &best_q, int &best_b,
+                                   std::array<double, kMaxOrder> &best_eh, double &best_cost) {
                 std::array<double, kMaxOrder> eh_fl{};
                 quantize_channel(src, b_fl, zero_a, eh_fl, flat_q, flat_qs);
                 double const cost_fl = estimate_piecewise_lpc_bits(flat_qs.data(), n);
@@ -831,9 +835,8 @@ namespace takenc {
                     std::array<double, kMaxOrder> eh_sh = st.err_hist;
                     quantize_channel(src, b_sh, shapers[static_cast<size_t>(ch)], eh_sh, cand_q, cand_qs);
                     double const cost_sh = estimate_piecewise_lpc_bits(cand_qs.data(), n);
-                    bool const prefer_shaped = (b_sh > b_fl)
-                                                   ? (cost_sh < cost_fl - 16.0)
-                                                   : (cost_sh <= cost_fl * 1.015);
+                    bool const prefer_shaped =
+                        (b_sh > b_fl) ? (cost_sh < cost_fl - 16.0) : (cost_sh <= cost_fl * 1.015);
                     if (prefer_shaped) {
                         best_q = cand_q;
                         best_b = b_sh;
@@ -874,9 +877,8 @@ namespace takenc {
                         int const h0 = std::min(num_hops - 1, i / hop_);
                         int const hp = std::max(0, h0 - 1);
                         int const h1 = std::min(num_hops - 1, h0 + 1);
-                        double const min_h = std::min({hm[static_cast<size_t>(hp)],
-                                                       hm[static_cast<size_t>(h0)],
-                                                       hm[static_cast<size_t>(h1)]});
+                        double const min_h = std::min(
+                            {hm[static_cast<size_t>(hp)], hm[static_cast<size_t>(h0)], hm[static_cast<size_t>(h1)]});
                         if (quality_ >= 3) {
                             double const rel_ratio = (frame_min_h > 0.0) ? (min_h / frame_min_h) : 1.0;
                             if (rel_ratio < 2.5) continue;
@@ -910,7 +912,8 @@ namespace takenc {
 
                         if (ar_ord >= 2) {
                             int64_t const q_min_s = pcm_min >> b_dz;
-                            int64_t const q_max_s = (b_dz > 0) ? (((1LL << (bps_ - 1)) - step_i) >> b_dz) : pcm_max_full;
+                            int64_t const q_max_s =
+                                (b_dz > 0) ? (((1LL << (bps_ - 1)) - step_i) >> b_dz) : pcm_max_full;
                             std::vector<int32_t> dz_q(static_cast<size_t>(n));
                             std::vector<int32_t> dz_qs(static_cast<size_t>(n));
 
@@ -987,8 +990,7 @@ namespace takenc {
         // and shaper/dead-zone, reconstructing Q_tgt = Q_ref + D_q. Because Q_tgt - src_tgt
         // == D_q - D, error never accumulates from Q_ref while TAK's stereo Side channel
         // avoids independent L/R quantization noise widening (+3 dB) and compresses smaller.
-        if (ch_cnt == 2 && !is_silent[0] && !is_silent[1] &&
-            stereo_corr > 0.35 && n >= 64 &&
+        if (ch_cnt == 2 && !is_silent[0] && !is_silent[1] && stereo_corr > 0.35 && n >= 64 &&
             chosen_src[0] != nullptr && chosen_src[1] != nullptr) {
             int const b_com = std::min(chosen_b[0], chosen_b[1]);
             std::vector<int32_t> l_sh(static_cast<size_t>(n));
@@ -997,15 +999,16 @@ namespace takenc {
             for (int i = 0; i < n; i++) {
                 l_sh[static_cast<size_t>(i)] = chosen_q[0][static_cast<size_t>(i)] >> b_com;
                 r_sh[static_cast<size_t>(i)] = chosen_q[1][static_cast<size_t>(i)] >> b_com;
-                d_sh[static_cast<size_t>(i)] = (chosen_q[1][static_cast<size_t>(i)] - chosen_q[0][static_cast<size_t>(i)]) >> b_com;
+                d_sh[static_cast<size_t>(i)] =
+                    (chosen_q[1][static_cast<size_t>(i)] - chosen_q[0][static_cast<size_t>(i)]) >> b_com;
             }
             double const c_l = estimate_piecewise_lpc_bits(l_sh.data(), n);
             double const c_r = estimate_piecewise_lpc_bits(r_sh.data(), n);
             double const c_d = estimate_piecewise_lpc_bits(d_sh.data(), n);
             double const ind_cost = std::min(c_l + c_r, std::min(c_l, c_r) + c_d);
 
-            int const ref_ch = (chosen_b[0] < chosen_b[1]) ? 0
-                               : ((chosen_b[1] < chosen_b[0]) ? 1 : (c_l <= c_r ? 0 : 1));
+            int const ref_ch =
+                (chosen_b[0] < chosen_b[1]) ? 0 : ((chosen_b[1] < chosen_b[0]) ? 1 : (c_l <= c_r ? 0 : 1));
             int const tgt_ch = 1 - ref_ch;
             int const b_ref = chosen_b[static_cast<size_t>(ref_ch)];
             int const b_tgt_sh = shifts[static_cast<size_t>(tgt_ch)];
@@ -1029,11 +1032,12 @@ namespace takenc {
                     std::vector<int32_t> qt(static_cast<size_t>(n));
                     std::vector<int32_t> ds(static_cast<size_t>(n));
                     for (int i = 0; i < n; i++) {
-                        int64_t const v = std::clamp<int64_t>(
-                            static_cast<int64_t>(q_ref[static_cast<size_t>(i)]) + static_cast<int64_t>(dq[static_cast<size_t>(i)]),
-                            pcm_min, q_max_t);
+                        int64_t const v = std::clamp<int64_t>(static_cast<int64_t>(q_ref[static_cast<size_t>(i)]) +
+                                                                  static_cast<int64_t>(dq[static_cast<size_t>(i)]),
+                                                              pcm_min, q_max_t);
                         qt[static_cast<size_t>(i)] = static_cast<int32_t>(v);
-                        ds[static_cast<size_t>(i)] = static_cast<int32_t>((v - static_cast<int64_t>(q_ref[static_cast<size_t>(i)])) >> b_j);
+                        ds[static_cast<size_t>(i)] =
+                            static_cast<int32_t>((v - static_cast<int64_t>(q_ref[static_cast<size_t>(i)])) >> b_j);
                     }
                     double const c_ref = (ref_ch == 0) ? c_l : c_r;
                     double const j_cost = c_ref + estimate_piecewise_lpc_bits(ds.data(), n);
@@ -1048,7 +1052,8 @@ namespace takenc {
                 std::array<double, kMaxOrder> eh_d{};
                 std::vector<int32_t> dq_buf, dqs_buf;
                 if (b_tgt_sh >= b_ref && b_tgt_sh > 0) {
-                    quantize_channel(d_target.data(), b_tgt_sh, shapers[static_cast<size_t>(tgt_ch)], eh_d, dq_buf, dqs_buf);
+                    quantize_channel(d_target.data(), b_tgt_sh, shapers[static_cast<size_t>(tgt_ch)], eh_d, dq_buf,
+                                     dqs_buf);
                     test_diff_cand(dq_buf, b_tgt_sh);
                 }
 
@@ -1075,17 +1080,18 @@ namespace takenc {
                         int const h0 = std::min(num_hops - 1, i / hop_);
                         int const hp = std::max(0, h0 - 1);
                         int const h1 = std::min(num_hops - 1, h0 + 1);
-                        double const min_h = std::min({hm[static_cast<size_t>(hp)],
-                                                       hm[static_cast<size_t>(h0)],
-                                                       hm[static_cast<size_t>(h1)]});
+                        double const min_h = std::min(
+                            {hm[static_cast<size_t>(hp)], hm[static_cast<size_t>(h0)], hm[static_cast<size_t>(h1)]});
                         double const excess = (min_h * var_scale) * dz2 * inv_step2 - (1.0 / 12.0);
                         double const tau = (excess > 0.0) ? std::min(tau_cap, std::sqrt(3.0 * excess)) : 0.0;
                         double const xi = d_target[static_cast<size_t>(i)] * inv_step;
                         double q_s = xi;
                         if (tau > 0.25) {
                             any_tau = true;
-                            if (std::abs(xi) <= tau) q_s = 0.0;
-                            else q_s = (xi > 0.0) ? (xi - tau) : (xi + tau);
+                            if (std::abs(xi) <= tau)
+                                q_s = 0.0;
+                            else
+                                q_s = (xi > 0.0) ? (xi - tau) : (xi + tau);
                         }
                         int64_t const qi = static_cast<int64_t>(std::llround(q_s)) * step_i;
                         dq_dz[static_cast<size_t>(i)] = static_cast<int32_t>(std::clamp(qi, pcm_min, pcm_max_full));

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#include "test_harness.hpp"
 #include "tak_decoder/bitstream.hpp"
 #include "tak_decoder/tak_crc.hpp"
 #include "tak_encoder/bitstream_writer.hpp"
+#include "test_harness.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -19,20 +19,9 @@ TEST_CASE("bitstream_writer_reader_exact_widths_and_boundaries") {
         int bits;
     };
     const std::vector<Item> items = {
-        {1u, 1},
-        {0u, 1},
-        {0x5Au, 7},
-        {0xFFu, 8},
-        {0x123u, 9},
-        {0x7FFFu, 15},
-        {0xBEEFu, 16},
-        {0x5A5A5Au, 23},
-        {0xABCDEFu, 24},
-        {0x7FFFFFFFu, 31},
-        {0xDEADBEEFu, 32},
-        {0x0u, 32},
-        {0x3u, 2},
-        {0x1u, 1},
+        {1u, 1},           {0u, 1},       {0x5Au, 7},      {0xFFu, 8},      {0x123u, 9},
+        {0x7FFFu, 15},     {0xBEEFu, 16}, {0x5A5A5Au, 23}, {0xABCDEFu, 24}, {0x7FFFFFFFu, 31},
+        {0xDEADBEEFu, 32}, {0x0u, 32},    {0x3u, 2},       {0x1u, 1},
     };
 
     for (const auto &it : items) {
@@ -68,10 +57,8 @@ TEST_CASE("bitstream_signed_sbits_and_64bit_writes") {
     bw.init(buf);
 
     const std::pair<int32_t, int> signed_cases[] = {
-        {0, 2}, {-1, 2}, {-2, 2}, {1, 2},
-        {-128, 8}, {127, 8}, {-1, 8},
-        {-32768, 16}, {32767, 16},
-        {-(1 << 23), 24}, {(1 << 23) - 1, 24},
+        {0, 2},  {-1, 2},      {-2, 2},     {1, 2},           {-128, 8},           {127, 8},
+        {-1, 8}, {-32768, 16}, {32767, 16}, {-(1 << 23), 24}, {(1 << 23) - 1, 24},
     };
     for (auto [val, bits] : signed_cases) {
         uint32_t const mask = (bits == 32) ? 0xFFFFFFFFu : ((1u << bits) - 1u);

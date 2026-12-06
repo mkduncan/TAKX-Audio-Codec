@@ -10,9 +10,8 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))
 #endif
-        void apply_edge_fir_body_avx2(const int64_t *__restrict pp, int64_t *__restrict cp,
-                                      int lo_in, int hi_in, int d, int half_w, int nt,
-                                      const std::array<int16_t, kMaxDecorrTaps> &taps) {
+        void apply_edge_fir_body_avx2(const int64_t *__restrict pp, int64_t *__restrict cp, int lo_in, int hi_in, int d,
+                                      int half_w, int nt, const std::array<int16_t, kMaxDecorrTaps> &taps) {
             int const count = hi_in - lo_in;
             int const p_lo = lo_in - d - half_w;
             int const p_len = count + nt - 1;
@@ -63,22 +62,28 @@ namespace takx::detail {
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0))),
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1))),
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2))),
-                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3))),
-                            p0, p1, p2, p3);
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3))), p0,
+                            p1, p2, p3);
                         hsum4_madd_i64_regs_avx2(
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 4))),
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 5))),
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 6))),
-                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 7))),
-                            p4, p5, p6, p7);
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 7))), p4,
+                            p5, p6, p7);
                         int64_t *c = cp + lo_in + k;
                         auto upd = [&](int j, int64_t pj) noexcept {
                             int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
                             ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
                             c[j] = v;
                         };
-                        upd(0, p0); upd(1, p1); upd(2, p2); upd(3, p3);
-                        upd(4, p4); upd(5, p5); upd(6, p6); upd(7, p7);
+                        upd(0, p0);
+                        upd(1, p1);
+                        upd(2, p2);
+                        upd(3, p3);
+                        upd(4, p4);
+                        upd(5, p5);
+                        upd(6, p6);
+                        upd(7, p7);
                     }
                 } else {
                     __m256i const vt1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(tpad + 16));
@@ -89,27 +94,31 @@ namespace takx::detail {
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0))),
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1))),
                             _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2))),
-                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3))),
-                            p0, p1, p2, p3);
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3))), p0,
+                            p1, p2, p3);
                         hsum4_madd_i64_regs_avx2(
                             _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 16))),
                             _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 17))),
                             _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 18))),
-                            _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 19))),
-                            p0, p1, p2, p3);
+                            _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 19))), p0,
+                            p1, p2, p3);
                         int64_t *c = cp + lo_in + k;
                         auto upd = [&](int j, int64_t pj) noexcept {
                             int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
                             ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
                             c[j] = v;
                         };
-                        upd(0, p0); upd(1, p1); upd(2, p2); upd(3, p3);
+                        upd(0, p0);
+                        upd(1, p1);
+                        upd(2, p2);
+                        upd(3, p3);
                     }
                 }
                 for (; k < count; ++k) {
                     int64_t sum = 4096LL;
                     const int16_t *r0 = p16 + k;
-                    for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
+                    for (int t = 0; t < nt; ++t)
+                        sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
                     int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
                     ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
                     cp[lo_in + k] = v;
@@ -134,7 +143,8 @@ namespace takx::detail {
                     __m256i vsum = vbias;
                     const int32_t *r0 = p32 + k;
                     for (int t = 0; t < nt; ++t) {
-                        __m256i const vp = _mm256_cvtepi32_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + t)));
+                        __m256i const vp =
+                            _mm256_cvtepi32_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + t)));
                         __m256i const vt = _mm256_set1_epi64x(static_cast<int64_t>(taps[static_cast<size_t>(t)]));
                         vsum = _mm256_add_epi64(vsum, _mm256_mul_epi32(vp, vt));
                     }
@@ -150,7 +160,8 @@ namespace takx::detail {
                 for (; k < count; ++k) {
                     int64_t sum = 4096LL;
                     const int32_t *r0 = p32 + k;
-                    for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
+                    for (int t = 0; t < nt; ++t)
+                        sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
                     int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
                     ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
                     cp[lo_in + k] = v;
@@ -177,80 +188,83 @@ namespace takx::detail {
     } // namespace
 
     template <bool IsAdd>
-    void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp,
-                              int n, int s0, int s1, const DecorrEdge &e) {
-            if (e.n_taps == 0) {
-                for (int i = s0; i < s1; ++i) {
-                    int64_t const v = IsAdd ? (cp[i] + pp[i]) : (cp[i] - pp[i]);
-                    if (std::abs(v) > kSampleSafetyLimit) {
-                        throw std::runtime_error(IsAdd ? "TAK-X decorr add overflow" : "TAK-X decorr sub overflow");
-                    }
-                    cp[i] = v;
+    void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp, int n, int s0, int s1,
+                              const DecorrEdge &e) {
+        if (e.n_taps == 0) {
+            for (int i = s0; i < s1; ++i) {
+                int64_t const v = IsAdd ? (cp[i] + pp[i]) : (cp[i] - pp[i]);
+                if (std::abs(v) > kSampleSafetyLimit) {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr add overflow" : "TAK-X decorr sub overflow");
                 }
-                return;
+                cp[i] = v;
             }
-            int const nt = static_cast<int>(e.n_taps);
-            int const half_w = nt / 2;
-            int const d = static_cast<int>(e.delay);
-            int const lo_in = std::clamp(d + half_w, s0, s1);
-            int const hi_in = std::clamp(n + d - (nt - 1 - half_w), lo_in, s1);
-            for (int i = s0; i < lo_in; ++i) {
-                int64_t sum = 4096LL;
-                for (int t = 0; t < nt; ++t) {
-                    int const idx = i - d + (t - half_w);
-                    if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
-                }
-                int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+            return;
+        }
+        int const nt = static_cast<int>(e.n_taps);
+        int const half_w = nt / 2;
+        int const d = static_cast<int>(e.delay);
+        int const lo_in = std::clamp(d + half_w, s0, s1);
+        int const hi_in = std::clamp(n + d - (nt - 1 - half_w), lo_in, s1);
+        for (int i = s0; i < lo_in; ++i) {
+            int64_t sum = 4096LL;
+            for (int t = 0; t < nt; ++t) {
+                int const idx = i - d + (t - half_w);
+                if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
+            }
+            int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+            if (std::abs(v) > kSampleSafetyLimit) {
+                throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+            }
+            cp[i] = v;
+        }
+        if (nt == 1) {
+            int64_t const t0 = e.taps[0];
+            for (int i = lo_in; i < hi_in; ++i) {
+                int64_t const p = (4096LL + t0 * pp[i - d]) >> 13;
+                int64_t const v = IsAdd ? (cp[i] + p) : (cp[i] - p);
                 if (std::abs(v) > kSampleSafetyLimit) {
                     throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
                 }
                 cp[i] = v;
             }
-            if (nt == 1) {
-                int64_t const t0 = e.taps[0];
-                for (int i = lo_in; i < hi_in; ++i) {
-                    int64_t const p = (4096LL + t0 * pp[i - d]) >> 13;
-                    int64_t const v = IsAdd ? (cp[i] + p) : (cp[i] - p);
-                    if (std::abs(v) > kSampleSafetyLimit) {
-                        throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
-                    }
-                    cp[i] = v;
-                }
-            } else if (lo_in < hi_in) {
+        } else if (lo_in < hi_in) {
 #if TAK_X86_SIMD
-                if (takdecomp::simd::cpu_supports_avx2() && (hi_in - lo_in) >= 16) {
-                    apply_edge_fir_body_avx2<IsAdd>(pp, cp, lo_in, hi_in, d, half_w, nt, e.taps);
-                } else
+            if (takdecomp::simd::cpu_supports_avx2() && (hi_in - lo_in) >= 16) {
+                apply_edge_fir_body_avx2<IsAdd>(pp, cp, lo_in, hi_in, d, half_w, nt, e.taps);
+            } else
 #endif
-                {
-                    for (int i = lo_in; i < hi_in; ++i) {
-                        int64_t sum = 4096LL;
-                        const int64_t *pi = pp + (i - d - half_w);
-                        for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pi[t];
-                        int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
-                        if (std::abs(v) > kSampleSafetyLimit) {
-                            throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
-                        }
-                        cp[i] = v;
+            {
+                for (int i = lo_in; i < hi_in; ++i) {
+                    int64_t sum = 4096LL;
+                    const int64_t *pi = pp + (i - d - half_w);
+                    for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pi[t];
+                    int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+                    if (std::abs(v) > kSampleSafetyLimit) {
+                        throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow"
+                                                       : "TAK-X decorr FIR sub overflow");
                     }
+                    cp[i] = v;
                 }
-            }
-            for (int i = hi_in; i < s1; ++i) {
-                int64_t sum = 4096LL;
-                for (int t = 0; t < nt; ++t) {
-                    int const idx = i - d + (t - half_w);
-                    if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
-                }
-                int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
-                if (std::abs(v) > kSampleSafetyLimit) {
-                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
-                }
-                cp[i] = v;
             }
         }
+        for (int i = hi_in; i < s1; ++i) {
+            int64_t sum = 4096LL;
+            for (int t = 0; t < nt; ++t) {
+                int const idx = i - d + (t - half_w);
+                if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
+            }
+            int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+            if (std::abs(v) > kSampleSafetyLimit) {
+                throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+            }
+            cp[i] = v;
+        }
+    }
 
-    template void apply_edge_fir_range<false>(const int64_t *__restrict, int64_t *__restrict, int, int, int, const DecorrEdge &);
-    template void apply_edge_fir_range<true>(const int64_t *__restrict, int64_t *__restrict, int, int, int, const DecorrEdge &);
+    template void apply_edge_fir_range<false>(const int64_t *__restrict, int64_t *__restrict, int, int, int,
+                                              const DecorrEdge &);
+    template void apply_edge_fir_range<true>(const int64_t *__restrict, int64_t *__restrict, int, int, int,
+                                             const DecorrEdge &);
 
     void apply_edge_sub(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e) {
         int const n = static_cast<int>(child.size());
@@ -297,9 +311,8 @@ namespace takx::detail {
     }
 
     // Fits an optimal IRLS pre-whitened Q13 cross-channel FIR predicting `child` from `parent`.
-    bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
-                               int max_delay, int n_taps, DecorrEdge &edge_out,
-                               std::vector<int64_t> &residual_out, bool add_sign,
+    bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child, int max_delay,
+                               int n_taps, DecorrEdge &edge_out, std::vector<int64_t> &residual_out, bool add_sign,
                                const WhitenedPair *pre) {
         int const n = static_cast<int>(child.size());
         if (n < 64 || n_taps < 1 || n_taps > kMaxDecorrTaps) return false;
@@ -400,7 +413,8 @@ namespace takx::detail {
             }
             double tr_w = 0.0;
             for (int r = 0; r < n_taps; ++r) {
-                for (int c = 0; c < r; ++c) Gw[static_cast<size_t>(r * n_taps + c)] = Gw[static_cast<size_t>(c * n_taps + r)];
+                for (int c = 0; c < r; ++c)
+                    Gw[static_cast<size_t>(r * n_taps + c)] = Gw[static_cast<size_t>(c * n_taps + r)];
                 tr_w += Gw[static_cast<size_t>(r * n_taps + r)];
             }
             double const rw_ridge = 2e-4 * (tr_w / static_cast<double>(n_taps) + 1.0);
@@ -433,10 +447,8 @@ namespace takx::detail {
     }
 
     // Deterministic topological channel order & parent mapping shared by Encoder and Decoder.
-    void compute_channel_topology(int channels, uint8_t decorr_type,
-                                  const std::vector<DecorrEdge> &edges,
-                                  std::vector<int> &ch_order,
-                                  std::vector<int> &parent_of) {
+    void compute_channel_topology(int channels, uint8_t decorr_type, const std::vector<DecorrEdge> &edges,
+                                  std::vector<int> &ch_order, std::vector<int> &parent_of) {
         ch_order.clear();
         ch_order.reserve(static_cast<size_t>(channels));
         parent_of.assign(static_cast<size_t>(channels), -1);
@@ -482,18 +494,11 @@ namespace takx::detail {
     }
 
     // Encodes (or fast-screens when screen_bytes_out != nullptr) a candidate decorrelated frame topology.
-    std::vector<uint8_t> encode_candidate_topology(
-        uint8_t common_wb,
-        uint8_t frame_diff,
-        uint8_t decorr_type,
-        const std::vector<DecorrEdge> &edges,
-        std::vector<std::vector<int64_t>> work,
-        int n_samples,
-        const TakxConfig &cfg,
-        double decorr_macs,
-        bool used_delay_fir,
-        FrameStats &stats_out,
-        size_t *screen_bytes_out) {
+    std::vector<uint8_t> encode_candidate_topology(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
+                                                   const std::vector<DecorrEdge> &edges,
+                                                   std::vector<std::vector<int64_t>> work, int n_samples,
+                                                   const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
+                                                   FrameStats &stats_out, size_t *screen_bytes_out) {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
@@ -548,8 +553,7 @@ namespace takx::detail {
                     if (v > hi) hi = v;
                 }
                 int64_t const span = hi - lo;
-                if (span >= 8192LL &&
-                    lo >= std::numeric_limits<int32_t>::min() &&
+                if (span >= 8192LL && lo >= std::numeric_limits<int32_t>::min() &&
                     hi <= std::numeric_limits<int32_t>::max()) {
                     int exact_hits = 0;
                     for (int i = 0; i < n_samples; ++i) {
@@ -588,26 +592,26 @@ namespace takx::detail {
             }
 
             double best_ch_cost = std::numeric_limits<double>::infinity();
-            auto eval_channel_variant = [&](const std::vector<int64_t> &sig, bool is_diff,
-                                            const RangeClamp &rc,
+            auto eval_channel_variant = [&](const std::vector<int64_t> &sig, bool is_diff, const RangeClamp &rc,
                                             const std::vector<int> &sf_lens, bool screen_mode,
                                             double *cost_out = nullptr) {
                 std::vector<int64_t> res_buf(static_cast<size_t>(n_samples));
                 std::vector<uint8_t> hdr_buf;
-                double sum_hdr_pen =
-                    static_cast<double>((sf_lens.size() > 1 ? (1 + 2 * (sf_lens.size() - 1)) : 0) +
-                                        clamp_hdr_bytes(rc)) *
-                    8.0;
+                double sum_hdr_pen = static_cast<double>((sf_lens.size() > 1 ? (1 + 2 * (sf_lens.size() - 1)) : 0) +
+                                                         clamp_hdr_bytes(rc)) *
+                                     8.0;
                 double sum_macs = 0.0;
                 uint32_t sum_p = 0, sum_s = 0;
                 int pos = 0;
                 for (int sf_len : sf_lens) {
-                    SubframeModel m = fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode);
+                    SubframeModel m =
+                        fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode);
                     hdr_buf.insert(hdr_buf.end(), m.hdr_bytes.begin(), m.hdr_bytes.end());
                     sum_hdr_pen += static_cast<double>(m.hdr_bytes.size()) * 8.0 +
-                                   std::max(0.0, cfg.decode_complexity_lambda) *
-                                       static_cast<double>(m.total_taps) * (static_cast<double>(sf_len) / 1024.0);
-                    sum_macs += static_cast<double>(m.total_taps) * (static_cast<double>(sf_len) / static_cast<double>(n_samples));
+                                   std::max(0.0, cfg.decode_complexity_lambda) * static_cast<double>(m.total_taps) *
+                                       (static_cast<double>(sf_len) / 1024.0);
+                    sum_macs += static_cast<double>(m.total_taps) *
+                                (static_cast<double>(sf_len) / static_cast<double>(n_samples));
                     if (m.used_pitch) sum_p++;
                     if (m.used_sparse) sum_s++;
                     pos += sf_len;
@@ -673,11 +677,11 @@ namespace takx::detail {
                 }
                 std::sort(ch_specs.begin(), ch_specs.end(),
                           [](const ChCandSpec &a, const ChCandSpec &b) { return a.sc_cost < b.sc_cost; });
-                int const n_deep = (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
+                int const n_deep =
+                    (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
                 for (int k = 0; k < n_deep; ++k) {
                     eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig,
-                                         ch_specs[static_cast<size_t>(k)].is_diff,
-                                         no_clamp,
+                                         ch_specs[static_cast<size_t>(k)].is_diff, no_clamp,
                                          ch_specs[static_cast<size_t>(k)].sf_lens, false);
                 }
             }
@@ -723,12 +727,13 @@ namespace takx::detail {
                 }
                 est_bytes += 2u + (pl.sf_lens.size() > 1u ? (1u + (pl.sf_lens.size() - 1u) * 2u) : 0u);
                 est_bytes += pl.sf_headers.size() + 4u;
-                est_bytes += static_cast<size_t>((rans::estimate_residual_bits(pl.lpc_residuals.data(), n_samples) + 7.0) / 8.0);
+                est_bytes +=
+                    static_cast<size_t>((rans::estimate_residual_bits(pl.lpc_residuals.data(), n_samples) + 7.0) / 8.0);
                 sum_macs += pl.macs / static_cast<double>(channels);
             }
             if (cfg.decode_complexity_lambda > 0.0) {
-                est_bytes += static_cast<size_t>(std::llround(
-                    cfg.decode_complexity_lambda * sum_macs * (static_cast<double>(n_samples) / 8192.0)));
+                est_bytes += static_cast<size_t>(
+                    std::llround(cfg.decode_complexity_lambda * sum_macs * (static_cast<double>(n_samples) / 8192.0)));
             }
             *screen_bytes_out = est_bytes;
             return {};
@@ -737,25 +742,25 @@ namespace takx::detail {
         // 2. Optional Post-LPC Residual Cross-Channel Delay-FIR (monotonic exact-byte gated!).
         bool has_post_fir = false;
         DecorrEdge post_edge;
-        if (channels == 2 && preset >= 2 && n_samples >= 128 &&
-            !plans[0].all_zero && !plans[1].all_zero &&
+        if (channels == 2 && preset >= 2 && n_samples >= 128 && !plans[0].all_zero && !plans[1].all_zero &&
             (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
             int const p_ch = ch_order[0];
             int const c_ch = ch_order[1];
             int const post_taps = (preset >= 4) ? (cfg.max_compression ? 31 : 23) : ((preset == 3) ? 15 : 9);
             int const max_d = (preset >= 3) ? kMaxDecorrDelay : 8;
-            size_t const base_bytes = rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
+            size_t const base_bytes =
+                rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
             size_t const fir_hdr_bytes = static_cast<size_t>(4 + post_taps * 2) +
-                                         static_cast<size_t>(std::llround(
-                                             std::max(0.0, cfg.decode_complexity_lambda) *
-                                             static_cast<double>(post_taps) * (static_cast<double>(n_samples) / 8192.0)));
+                                         static_cast<size_t>(std::llround(std::max(0.0, cfg.decode_complexity_lambda) *
+                                                                          static_cast<double>(post_taps) *
+                                                                          (static_cast<double>(n_samples) / 8192.0)));
             DecorrEdge cand_e;
             cand_e.parent = static_cast<uint8_t>(p_ch);
             cand_e.child = static_cast<uint8_t>(c_ch);
             std::vector<int64_t> cand_r;
             if (fit_cross_channel_fir(plans[static_cast<size_t>(p_ch)].lpc_residuals,
-                                      plans[static_cast<size_t>(c_ch)].lpc_residuals,
-                                      max_d, post_taps, cand_e, cand_r, false)) {
+                                      plans[static_cast<size_t>(c_ch)].lpc_residuals, max_d, post_taps, cand_e, cand_r,
+                                      false)) {
                 size_t const new_bytes = rans::quick_ggd_bytes(cand_r.data(), n_samples);
                 if (new_bytes + fir_hdr_bytes + 2u < base_bytes) {
                     has_post_fir = true;
@@ -768,13 +773,9 @@ namespace takx::detail {
         }
 
         // 3. Stage 4 (v2.1): Per-Channel Monotonic Exact-Byte Gated Cascaded Block-Tiled Huber-NLMS.
-        auto fit_huber_cascade = [&](const std::vector<int64_t> &base_res,
-                                     const int64_t *par_ptr,
-                                     double base_macs,
-                                     std::vector<HuberNlmsStage> &stages_out,
-                                     std::vector<int64_t> &final_out,
-                                     double &added_macs_out,
-                                     size_t &final_ggd_bytes_out) {
+        auto fit_huber_cascade = [&](const std::vector<int64_t> &base_res, const int64_t *par_ptr, double base_macs,
+                                     std::vector<HuberNlmsStage> &stages_out, std::vector<int64_t> &final_out,
+                                     double &added_macs_out, size_t &final_ggd_bytes_out) {
             stages_out.clear();
             final_out = base_res;
             added_macs_out = 0.0;
@@ -794,11 +795,13 @@ namespace takx::detail {
                 for (const auto &st : cands) {
                     int const T = kHuberTaps[st.tap_code & 7u];
                     if (kHuberIsCross[st.tap_code & 7u] && par_ptr == nullptr) continue;
-                    if (cfg.max_decode_taps > 0 && static_cast<int>(base_macs + added_macs_out) + T > cfg.max_decode_taps) {
+                    if (cfg.max_decode_taps > 0 &&
+                        static_cast<int>(base_macs + added_macs_out) + T > cfg.max_decode_taps) {
                         continue;
                     }
                     run_huber_nlms(true, final_out.data(), cand_buf.data(), n_samples, st, par_ptr);
-                    double const pen_bits = 24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
+                    double const pen_bits =
+                        24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
                     double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
                     if (eb + 4.0 < best_est) {
                         best_est = eb;
@@ -812,8 +815,9 @@ namespace takx::detail {
                 // Monotonic exact-byte gate via quick_ggd_bytes (3-byte stage header + optional complexity penalty).
                 int const T = kHuberTaps[best_st.tap_code & 7u];
                 size_t const new_bytes = rans::quick_ggd_bytes(best_stage_buf.data(), n_samples);
-                size_t const pen_bytes = 3u + static_cast<size_t>(std::llround(
-                                                  lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 8192.0)));
+                size_t const pen_bytes =
+                    3u + static_cast<size_t>(
+                             std::llround(lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 8192.0)));
                 if (new_bytes + pen_bytes < final_ggd_bytes_out) {
                     stages_out.push_back(best_st);
                     final_out = best_stage_buf;
@@ -881,7 +885,8 @@ namespace takx::detail {
                 // Stage 2: Mid/long tracker (64t/128t B=8) + optional cross-channel (32c/64c B=8)
                 {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
+                    int8_t const sh_c =
+                        (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
                     std::vector<HuberNlmsStage> c2;
                     for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
                         for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
@@ -902,7 +907,8 @@ namespace takx::detail {
                 // Stage 3: Long harmonic tracker (256t B=8) or cross-channel if not yet used
                 {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
+                    int8_t const sh_c =
+                        (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
                     std::vector<HuberNlmsStage> c3;
                     for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
                         c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
@@ -961,7 +967,8 @@ namespace takx::detail {
                 // Stage 4: Cross-channel (32c/64c) on child, or fine residual polish (16t/64t) on root.
                 {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
+                    int8_t const sh_c =
+                        (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
                     std::vector<HuberNlmsStage> c4;
                     if (par_ptr != nullptr) {
                         for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
@@ -991,15 +998,14 @@ namespace takx::detail {
             if (pl.all_zero) continue;
 
             int const p_ch = parent_of[static_cast<size_t>(ch)];
-            const int64_t *par_ptr =
-                (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
-                    ? plans[static_cast<size_t>(p_ch)].lpc_residuals.data()
-                    : nullptr;
+            const int64_t *par_ptr = (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
+                                         ? plans[static_cast<size_t>(p_ch)].lpc_residuals.data()
+                                         : nullptr;
 
             double added_macs = 0.0;
             size_t primary_ggd = 0;
-            fit_huber_cascade(pl.lpc_residuals, par_ptr, pl.macs,
-                              pl.huber_stages, pl.final_residuals, added_macs, primary_ggd);
+            fit_huber_cascade(pl.lpc_residuals, par_ptr, pl.macs, pl.huber_stages, pl.final_residuals, added_macs,
+                              primary_ggd);
             pl.macs += added_macs;
 
             // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir).
@@ -1007,15 +1013,15 @@ namespace takx::detail {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
                 double sp_added = 0.0;
                 size_t sp_ggd = 0;
-                fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs,
-                                  sp.huber_stages, sp.final_residuals, sp_added, sp_ggd);
+                fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
+                                  sp_ggd);
                 sp.macs += sp_added;
 
                 size_t const pl_hdr = pl.sf_headers.size() +
                                       (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
                                       pl.huber_stages.size() * 3u + clamp_hdr_bytes(pl.range_clamp);
-                size_t const sp_hdr = sp.sf_headers.size() +
-                                      sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
+                size_t const sp_hdr =
+                    sp.sf_headers.size() + sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
                 if (sp_ggd + sp_hdr < primary_ggd + pl_hdr) {
                     pl = std::move(sp);
                 }
@@ -1066,19 +1072,16 @@ namespace takx::detail {
                 continue;
             }
             bool const multi = (pl.sf_lens.size() > 1u);
-            uint8_t const ch_hdr = static_cast<uint8_t>(
-                ((pl.extra_wb & 0x1Fu) << 1) |
-                (pl.pre_diff ? 0x40u : 0u) |
-                (multi ? 0x80u : 0u));
+            uint8_t const ch_hdr =
+                static_cast<uint8_t>(((pl.extra_wb & 0x1Fu) << 1) | (pl.pre_diff ? 0x40u : 0u) | (multi ? 0x80u : 0u));
             out.push_back(ch_hdr);
 
             if (pl.huber_stages.empty() && !pl.range_clamp.active) {
                 out.push_back(0x00u); // compact 1-byte v2-compatible header when neither is active.
             } else {
-                uint8_t const ext_hdr = static_cast<uint8_t>(
-                    0x80u |
-                    (static_cast<uint8_t>(pl.huber_stages.size()) & 0x07u) |
-                    (pl.range_clamp.active ? 0x08u : 0u));
+                uint8_t const ext_hdr =
+                    static_cast<uint8_t>(0x80u | (static_cast<uint8_t>(pl.huber_stages.size()) & 0x07u) |
+                                         (pl.range_clamp.active ? 0x08u : 0u));
                 out.push_back(ext_hdr);
                 for (const auto &st : pl.huber_stages) {
                     serialize_huber_stage(st, out);
@@ -1107,10 +1110,9 @@ namespace takx::detail {
             out.insert(out.end(), pl.sf_headers.begin(), pl.sf_headers.end());
 
             int const p_ch = parent_of[static_cast<size_t>(ch)];
-            const int64_t *par_final =
-                (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
-                    ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
-                    : nullptr;
+            const int64_t *par_final = (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
+                                           ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
+                                           : nullptr;
             std::vector<uint8_t> res_bytes =
                 rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final);
             rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));

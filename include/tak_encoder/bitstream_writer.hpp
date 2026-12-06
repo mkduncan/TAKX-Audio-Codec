@@ -6,13 +6,13 @@
 #define TAK_ENCODER_BITSTREAM_WRITER_HPP
 
 #include <cstdint>
-#include <vector>
 #include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace takenc {
     class BitStreamWriter {
-    public:
+      public:
         BitStreamWriter() = default;
 
         void init(std::vector<uint8_t> &buffer);
@@ -35,7 +35,7 @@ namespace takenc {
 
         [[nodiscard]] size_t get_pos() const;
 
-    private:
+      private:
         std::vector<uint8_t> buffer_;
         uint64_t bit_buf_{0};
         int bit_cnt_{0};

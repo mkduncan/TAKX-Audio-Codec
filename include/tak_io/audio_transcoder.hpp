@@ -11,40 +11,36 @@ namespace takio {
 
     enum class AudioFormat : uint8_t {
         Unknown = 0,
-        Wav,         // RIFF WAVE (.wav)
-        Rf64,        // EBU RF64 (.rf64)
-        Wave64,      // Sony Wave64 (.w64)
-        Aiff,        // Apple AIFF / AIFF-C (.aif, .aiff, .aifc)
-        Caf,         // Apple Core Audio Format (.caf)
-        Au,          // Sun / NeXT AU (.au, .snd)
-        Raw,         // Headerless PCM / Float (.raw, .pcm)
-        Flac,        // Free Lossless Audio Codec (.flac)
-        WavPack,     // WavPack lossless/float (.wv)
-        Alac,        // Apple Lossless raw/CAF/MP4 (.alac)
-        M4a,         // MP4 Audio container: ALAC lossless or AAC lossy (.m4a, .mp4)
-        Ape,         // Monkey's Audio lossless (.ape)
-        Tta,         // True Audio lossless (.tta)
-        Qoa,         // Quite OK Audio fast LMS lossy (.qoa)
-        Mp3,         // MPEG-1/2 Audio Layer III (.mp3)
-        Opus,        // Opus interactive/music lossy (.opus)
-        Vorbis,      // Ogg Vorbis lossy (.ogg, .oga)
-        Aac,         // Advanced Audio Coding ADTS (.aac)
-        Ac3,         // Dolby Digital AC-3 (.ac3)
-        Eac3,        // Dolby Digital Plus E-AC-3 (.eac3)
-        Mp2,         // MPEG-1/2 Audio Layer II (.mp2)
-        Wma,         // Windows Media Audio (.wma)
-        Ulaw,        // Raw ITU-T G.711 mu-law (.ulaw, .ul)
-        Alaw,        // Raw ITU-T G.711 A-law (.alaw, .al)
-        Tak,         // Original TAK 2.3.3 (.tak)
-        Takx,        // TAK-X lossless/hybrid codec (.takx)
-        OtherFFmpeg  // Other FFmpeg-supported formats (.shn, .mlp, .thd, .mpc, .amr, .webm, .mka, .dsf, .dff)
+        Wav,        // RIFF WAVE (.wav)
+        Rf64,       // EBU RF64 (.rf64)
+        Wave64,     // Sony Wave64 (.w64)
+        Aiff,       // Apple AIFF / AIFF-C (.aif, .aiff, .aifc)
+        Caf,        // Apple Core Audio Format (.caf)
+        Au,         // Sun / NeXT AU (.au, .snd)
+        Raw,        // Headerless PCM / Float (.raw, .pcm)
+        Flac,       // Free Lossless Audio Codec (.flac)
+        WavPack,    // WavPack lossless/float (.wv)
+        Alac,       // Apple Lossless raw/CAF/MP4 (.alac)
+        M4a,        // MP4 Audio container: ALAC lossless or AAC lossy (.m4a, .mp4)
+        Ape,        // Monkey's Audio lossless (.ape)
+        Tta,        // True Audio lossless (.tta)
+        Qoa,        // Quite OK Audio fast LMS lossy (.qoa)
+        Mp3,        // MPEG-1/2 Audio Layer III (.mp3)
+        Opus,       // Opus interactive/music lossy (.opus)
+        Vorbis,     // Ogg Vorbis lossy (.ogg, .oga)
+        Aac,        // Advanced Audio Coding ADTS (.aac)
+        Ac3,        // Dolby Digital AC-3 (.ac3)
+        Eac3,       // Dolby Digital Plus E-AC-3 (.eac3)
+        Mp2,        // MPEG-1/2 Audio Layer II (.mp2)
+        Wma,        // Windows Media Audio (.wma)
+        Ulaw,       // Raw ITU-T G.711 mu-law (.ulaw, .ul)
+        Alaw,       // Raw ITU-T G.711 A-law (.alaw, .al)
+        Tak,        // Original TAK 2.3.3 (.tak)
+        Takx,       // TAK-X lossless/hybrid codec (.takx)
+        OtherFFmpeg // Other FFmpeg-supported formats (.shn, .mlp, .thd, .mpc, .amr, .webm, .mka, .dsf, .dff)
     };
 
-    enum class BackendPref : uint8_t {
-        Auto = 0,
-        Native = 1,
-        FFmpeg = 2
-    };
+    enum class BackendPref : uint8_t { Auto = 0, Native = 1, FFmpeg = 2 };
 
     struct RawAudioSpec {
         bool valid = false;
@@ -95,20 +91,14 @@ namespace takio {
 
     // Converts any foreign lossless/lossy input file (or stdin '-') into a canonical
     // RIFF/RF64 WAV file suitable for TAK 2.3.3 or TAK-X encoding, and extracts tags.
-    void decode_foreign_to_wav(const std::string &input_path,
-                               const TranscodeOptions &opts,
-                               TempWavGuard &temp_wav_out,
-                               std::string &effective_wav_path_out,
-                               bool &is_original_wav_out,
+    void decode_foreign_to_wav(const std::string &input_path, const TranscodeOptions &opts, TempWavGuard &temp_wav_out,
+                               std::string &effective_wav_path_out, bool &is_original_wav_out,
                                std::map<std::string, std::string> &extracted_tags_out);
 
     // Encodes a canonical RIFF/RF64 WAV file into any foreign lossless or lossy output
     // format (or stdout '-'), propagating metadata tags when `opts.copy_tags` is true.
-    void encode_wav_to_foreign(const std::string &wav_in_path,
-                               const std::string &output_path,
-                               AudioFormat out_fmt,
-                               const TranscodeOptions &opts,
-                               const std::map<std::string, std::string> &tags);
+    void encode_wav_to_foreign(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,
+                               const TranscodeOptions &opts, const std::map<std::string, std::string> &tags);
 
 } // namespace takio
 

@@ -5,13 +5,13 @@
 #ifndef TAK_ENCODER_MD5_HPP
 #define TAK_ENCODER_MD5_HPP
 
+#include <array>
 #include <cstdint>
 #include <string>
-#include <array>
 
 namespace takenc {
     class MD5 {
-    public:
+      public:
         MD5();
 
         void update(const uint8_t *data, size_t length);
@@ -22,7 +22,7 @@ namespace takenc {
 
         [[nodiscard]] std::array<uint8_t, 16> digest() const;
 
-    private:
+      private:
         void transform(const uint8_t block[64]);
 
         uint32_t state[4];

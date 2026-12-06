@@ -4,8 +4,8 @@
 // Modified from Snesnopic/takdecomp src/core/tak_encoder_wav.cpp
 #include "tak_encoder/wav_reader.hpp"
 #include <cstring>
-#include <string>
 #include <stdexcept>
+#include <string>
 
 namespace takenc {
     namespace {
@@ -25,14 +25,12 @@ namespace takenc {
         }
 
         // KSDATAFORMAT_SUBTYPE_PCM
-        constexpr uint8_t kPcmSubformat[16] = {
-            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-            0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+        constexpr uint8_t kPcmSubformat[16] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                               0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
 
         // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
-        constexpr uint8_t kFloatSubformat[16] = {
-            0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-            0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+        constexpr uint8_t kFloatSubformat[16] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
 
         // Guard against gigabyte header allocations on non-seekable streams.
         constexpr size_t kMaxWavHeaderBytes = 64u * 1024u * 1024u;
@@ -112,9 +110,8 @@ namespace takenc {
             uint64_t eff_chunk_size = chunk_size;
             bool data_unknown_len = false;
             if (is_data_chunk && file_size < 0 && !ignore_header_size) {
-                bool const is_stream_sentinel =
-                    (chunk_size == 0xFFFFFFFFu || chunk_size == 0u ||
-                     chunk_size == 0x7FFFF000u || chunk_size == 0xFFFFFF00u);
+                bool const is_stream_sentinel = (chunk_size == 0xFFFFFFFFu || chunk_size == 0u ||
+                                                 chunk_size == 0x7FFFF000u || chunk_size == 0xFFFFFF00u);
                 if (is_stream_sentinel && (!is_rf64 || !has_ds64)) {
                     data_unknown_len = true;
                     eff_chunk_size = 0;
@@ -189,7 +186,8 @@ namespace takenc {
                     if (is_flt_sub && allow_float) {
                         info.is_float = true;
                     } else if (!is_pcm_sub) {
-                        throw std::runtime_error("Unsupported WAV subformat (only PCM is supported; use -lossy for 32-bit IEEE float)");
+                        throw std::runtime_error(
+                            "Unsupported WAV subformat (only PCM is supported; use -lossy for 32-bit IEEE float)");
                     }
                     uint16_t const valid_bits = le16(f + 18);
                     if (valid_bits > raw_bps) {
@@ -197,7 +195,8 @@ namespace takenc {
                     }
                 } else if (audio_format == 3) {
                     if (!allow_float) {
-                        throw std::runtime_error("Unsupported audio format (32-bit IEEE float requires -lossy mode; lossless TAK supports 8/16/24-bit integer PCM)");
+                        throw std::runtime_error("Unsupported audio format (32-bit IEEE float requires -lossy mode; "
+                                                 "lossless TAK supports 8/16/24-bit integer PCM)");
                     }
                     info.is_float = true;
                 } else if (audio_format != 1) {

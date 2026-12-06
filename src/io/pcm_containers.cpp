@@ -59,26 +59,19 @@ namespace takio::detail {
             int seg = 0;
             while (seg < 8 && sr > kSegEnd[seg]) ++seg;
             if (seg >= 8) return static_cast<uint8_t>(0x7F ^ mask);
-            uint8_t const aval = static_cast<uint8_t>((seg << 4) |
-                                                      ((seg < 2) ? ((pcm >> 4) & 0x0F) : ((pcm >> (seg + 3)) & 0x0F)));
+            uint8_t const aval =
+                static_cast<uint8_t>((seg << 4) | ((seg < 2) ? ((pcm >> 4) & 0x0F) : ((pcm >> (seg + 3)) & 0x0F)));
             return static_cast<uint8_t>(aval ^ mask);
         }
 
-        constexpr int kImaIndexTable[16] = {
-            -1, -1, -1, -1, 2, 4, 6, 8,
-            -1, -1, -1, -1, 2, 4, 6, 8
-        };
+        constexpr int kImaIndexTable[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
         constexpr int kImaStepTable[89] = {
-            7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
-            19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
-            50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
-            130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
-            337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
-            876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
-            2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
-            5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
-            15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
-        };
+            7,    8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,    25,   28,
+            31,   34,    37,    41,    45,    50,    55,    60,    66,    73,    80,    88,    97,    107,  118,
+            130,  143,   157,   173,   190,   209,   230,   253,   279,   307,   337,   371,   408,   449,  494,
+            544,  598,   658,   724,   796,   876,   963,   1060,  1166,  1282,  1411,  1552,  1707,  1878, 2066,
+            2272, 2499,  2749,  3024,  3327,  3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845, 8630,
+            9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
 
         int16_t ima_decode_nibble(uint8_t nib, int &pred, int &step_idx) noexcept {
             int const step = kImaStepTable[step_idx];
@@ -86,8 +79,10 @@ namespace takio::detail {
             if ((nib & 4u) != 0u) diff += step;
             if ((nib & 2u) != 0u) diff += (step >> 1);
             if ((nib & 1u) != 0u) diff += (step >> 2);
-            if ((nib & 8u) != 0u) pred -= diff;
-            else pred += diff;
+            if ((nib & 8u) != 0u)
+                pred -= diff;
+            else
+                pred += diff;
             pred = std::clamp(pred, -32768, 32767);
             step_idx = std::clamp(step_idx + kImaIndexTable[nib & 0x0Fu], 0, 88);
             return static_cast<int16_t>(pred);
@@ -102,11 +97,24 @@ namespace takio::detail {
                 diff = -diff;
             }
             int vpdiff = step >> 3;
-            if (diff >= step) { nib |= 4u; diff -= step; vpdiff += step; }
-            if (diff >= (step >> 1)) { nib |= 2u; diff -= (step >> 1); vpdiff += (step >> 1); }
-            if (diff >= (step >> 2)) { nib |= 1u; vpdiff += (step >> 2); }
-            if ((nib & 8u) != 0u) pred -= vpdiff;
-            else pred += vpdiff;
+            if (diff >= step) {
+                nib |= 4u;
+                diff -= step;
+                vpdiff += step;
+            }
+            if (diff >= (step >> 1)) {
+                nib |= 2u;
+                diff -= (step >> 1);
+                vpdiff += (step >> 1);
+            }
+            if (diff >= (step >> 2)) {
+                nib |= 1u;
+                vpdiff += (step >> 2);
+            }
+            if ((nib & 8u) != 0u)
+                pred -= vpdiff;
+            else
+                pred += vpdiff;
             pred = std::clamp(pred, -32768, 32767);
             step_idx = std::clamp(step_idx + kImaIndexTable[nib], 0, 88);
             return nib;
@@ -152,10 +160,14 @@ namespace takio::detail {
             return static_cast<int32_t>(std::clamp<int64_t>(q, lo, hi));
         }
         int64_t v = 0;
-        if (a.kind == PcmKind::Int8) v = static_cast<int64_t>(p[0]) - 128LL;
-        else if (a.kind == PcmKind::Int16) v = static_cast<int16_t>(rd_le16(p));
-        else if (a.kind == PcmKind::Int24) v = sign_extend24(rd_le24(p));
-        else v = static_cast<int32_t>(rd_le32(p));
+        if (a.kind == PcmKind::Int8)
+            v = static_cast<int64_t>(p[0]) - 128LL;
+        else if (a.kind == PcmKind::Int16)
+            v = static_cast<int16_t>(rd_le16(p));
+        else if (a.kind == PcmKind::Int24)
+            v = sign_extend24(rd_le24(p));
+        else
+            v = static_cast<int32_t>(rd_le32(p));
 
         if (target_bits == src_bits) return static_cast<int32_t>(v);
         if (target_bits > src_bits) {
@@ -172,9 +184,10 @@ namespace takio::detail {
         if (target_bits != 8 && target_bits != 16 && target_bits != 24 && target_bits != 32) {
             throw std::runtime_error("Invalid --pcm-bits target (expected 8, 16, 24, or 32)");
         }
-        PcmKind const dst_k = (target_bits == 8) ? PcmKind::Int8
-                              : ((target_bits == 16) ? PcmKind::Int16
-                                 : ((target_bits == 24) ? PcmKind::Int24 : PcmKind::Int32));
+        PcmKind const dst_k =
+            (target_bits == 8)
+                ? PcmKind::Int8
+                : ((target_bits == 16) ? PcmKind::Int16 : ((target_bits == 24) ? PcmKind::Int24 : PcmKind::Int32));
         if (a.kind == dst_k) return;
         size_t const dst_b = static_cast<size_t>(target_bits / 8);
         std::vector<uint8_t> out(static_cast<size_t>(a.num_frames) * a.channels * dst_b);
@@ -243,12 +256,10 @@ namespace takio::detail {
             push_le16(h, 22u);
             push_le16(h, bps);
             push_le32(h, a.channel_mask);
-            static constexpr uint8_t kGuidPcm[16] = {
-                0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
-            static constexpr uint8_t kGuidFloat[16] = {
-                0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+            static constexpr uint8_t kGuidPcm[16] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                     0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+            static constexpr uint8_t kGuidFloat[16] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                       0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
             const uint8_t *g = is_flt ? kGuidFloat : kGuidPcm;
             h.insert(h.end(), g, g + 16);
         }
@@ -256,8 +267,7 @@ namespace takio::detail {
         push_le32(h, rf64 ? 0xFFFFFFFFu : static_cast<uint32_t>(data_len));
         os.write(reinterpret_cast<const char *>(h.data()), static_cast<std::streamsize>(h.size()));
         if (!a.wav_pcm.empty()) {
-            os.write(reinterpret_cast<const char *>(a.wav_pcm.data()),
-                     static_cast<std::streamsize>(a.wav_pcm.size()));
+            os.write(reinterpret_cast<const char *>(a.wav_pcm.data()), static_cast<std::streamsize>(a.wav_pcm.size()));
             if ((data_len & 1ULL) != 0ULL) {
                 char const pad = 0;
                 os.write(&pad, 1);
@@ -294,8 +304,10 @@ namespace takio::detail {
             uint64_t csz = csz32;
             if (std::memcmp(cid, "data", 4) == 0) {
                 if (!got_fmt) throw std::runtime_error("WAV data chunk before fmt chunk");
-                if (is_rf64 && csz32 == 0xFFFFFFFFu && got_ds64) csz = ds64_data_sz;
-                else if (csz32 == 0xFFFFFFFFu || pos + csz > size) csz = size - pos;
+                if (is_rf64 && csz32 == 0xFFFFFFFFu && got_ds64)
+                    csz = ds64_data_sz;
+                else if (csz32 == 0xFFFFFFFFu || pos + csz > size)
+                    csz = size - pos;
 
                 const uint8_t *dptr = data + pos;
                 size_t const dlen = static_cast<size_t>(csz);
@@ -312,11 +324,16 @@ namespace takio::detail {
                     if (eff_tag == 3u) {
                         out.kind = (bps == 64u) ? PcmKind::Float64 : PcmKind::Float32;
                     } else {
-                        if (bps == 8u) out.kind = PcmKind::Int8;
-                        else if (bps == 16u) out.kind = PcmKind::Int16;
-                        else if (bps == 24u) out.kind = PcmKind::Int24;
-                        else if (bps == 32u) out.kind = PcmKind::Int32;
-                        else throw std::runtime_error("Unsupported WAV PCM bit depth");
+                        if (bps == 8u)
+                            out.kind = PcmKind::Int8;
+                        else if (bps == 16u)
+                            out.kind = PcmKind::Int16;
+                        else if (bps == 24u)
+                            out.kind = PcmKind::Int24;
+                        else if (bps == 32u)
+                            out.kind = PcmKind::Int32;
+                        else
+                            throw std::runtime_error("Unsupported WAV PCM bit depth");
                     }
                     if (ba == 0u) throw std::runtime_error("Invalid WAV block_align");
                     out.num_frames = dlen / ba;
@@ -379,9 +396,8 @@ namespace takio::detail {
                     if (ba < static_cast<uint16_t>(7u * ch) || ch == 0u || ch > 2u) {
                         throw std::runtime_error("Unsupported MS-ADPCM WAV layout");
                     }
-                    static constexpr int kAdaptTable[16] = {
-                        230, 230, 230, 230, 307, 409, 512, 614,
-                        768, 614, 512, 409, 307, 230, 230, 230};
+                    static constexpr int kAdaptTable[16] = {230, 230, 230, 230, 307, 409, 512, 614,
+                                                            768, 614, 512, 409, 307, 230, 230, 230};
                     int coeff1[16] = {256, 512, 0, 192, 240, 460, 392};
                     int coeff2[16] = {0, -256, 0, 64, 0, -208, -232};
                     int num_coeff = 7;
@@ -389,8 +405,10 @@ namespace takio::detail {
                         num_coeff = std::clamp<int>(rd_le16(fmt_extra.data() + 2u), 1, 16);
                         if (fmt_extra.size() >= static_cast<size_t>(4 + num_coeff * 4)) {
                             for (int k = 0; k < num_coeff; ++k) {
-                                coeff1[k] = static_cast<int16_t>(rd_le16(fmt_extra.data() + 4u + static_cast<size_t>(k * 4)));
-                                coeff2[k] = static_cast<int16_t>(rd_le16(fmt_extra.data() + 6u + static_cast<size_t>(k * 4)));
+                                coeff1[k] =
+                                    static_cast<int16_t>(rd_le16(fmt_extra.data() + 4u + static_cast<size_t>(k * 4)));
+                                coeff2[k] =
+                                    static_cast<int16_t>(rd_le16(fmt_extra.data() + 6u + static_cast<size_t>(k * 4)));
                             }
                         }
                     }
@@ -403,18 +421,30 @@ namespace takio::detail {
                         int bpred[2]{}, delta[2]{}, s1[2]{}, s2[2]{};
                         size_t o = 0;
                         for (uint16_t c = 0; c < ch; ++c) bpred[c] = std::clamp<int>(bp[o++], 0, num_coeff - 1);
-                        for (uint16_t c = 0; c < ch; ++c) { delta[c] = static_cast<int16_t>(rd_le16(bp + o)); o += 2u; }
-                        for (uint16_t c = 0; c < ch; ++c) { s1[c] = static_cast<int16_t>(rd_le16(bp + o)); o += 2u; }
-                        for (uint16_t c = 0; c < ch; ++c) { s2[c] = static_cast<int16_t>(rd_le16(bp + o)); o += 2u; }
-                        for (uint16_t c = 0; c < ch; ++c) push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(s2[c])));
-                        for (uint16_t c = 0; c < ch; ++c) push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(s1[c])));
+                        for (uint16_t c = 0; c < ch; ++c) {
+                            delta[c] = static_cast<int16_t>(rd_le16(bp + o));
+                            o += 2u;
+                        }
+                        for (uint16_t c = 0; c < ch; ++c) {
+                            s1[c] = static_cast<int16_t>(rd_le16(bp + o));
+                            o += 2u;
+                        }
+                        for (uint16_t c = 0; c < ch; ++c) {
+                            s2[c] = static_cast<int16_t>(rd_le16(bp + o));
+                            o += 2u;
+                        }
+                        for (uint16_t c = 0; c < ch; ++c)
+                            push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(s2[c])));
+                        for (uint16_t c = 0; c < ch; ++c)
+                            push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(s1[c])));
                         uint16_t cur_c = 0;
                         for (; o < ba; ++o) {
                             uint8_t const byte = bp[o];
                             for (int shift : {4, 0}) {
                                 uint8_t const u4 = (byte >> shift) & 0x0Fu;
                                 int const snib = (u4 >= 8u) ? (static_cast<int>(u4) - 16) : static_cast<int>(u4);
-                                int pred = ((s1[cur_c] * coeff1[bpred[cur_c]]) + (s2[cur_c] * coeff2[bpred[cur_c]])) / 256;
+                                int pred =
+                                    ((s1[cur_c] * coeff1[bpred[cur_c]]) + (s2[cur_c] * coeff2[bpred[cur_c]])) / 256;
                                 pred = std::clamp(pred + snib * delta[cur_c], -32768, 32767);
                                 s2[cur_c] = s1[cur_c];
                                 s1[cur_c] = pred;
@@ -476,8 +506,11 @@ namespace takio::detail {
             auto p4 = [&](const char *s) { h.insert(h.end(), s, s + 4); };
             uint32_t const dsz = static_cast<uint32_t>(enc.size());
             uint32_t const rsz = 4u + 26u + 12u + 8u + dsz + (dsz & 1u);
-            p4("RIFF"); push_le32(h, rsz); p4("WAVE");
-            p4("fmt "); push_le32(h, 18u);
+            p4("RIFF");
+            push_le32(h, rsz);
+            p4("WAVE");
+            p4("fmt ");
+            push_le32(h, 18u);
             push_le16(h, tag);
             push_le16(h, a.channels);
             push_le32(h, a.sample_rate);
@@ -485,12 +518,18 @@ namespace takio::detail {
             push_le16(h, a.channels);
             push_le16(h, 8u);
             push_le16(h, 0u); // cbSize = 0
-            p4("fact"); push_le32(h, 4u); push_le32(h, static_cast<uint32_t>(a.num_frames));
-            p4("data"); push_le32(h, dsz);
+            p4("fact");
+            push_le32(h, 4u);
+            push_le32(h, static_cast<uint32_t>(a.num_frames));
+            p4("data");
+            push_le32(h, dsz);
             os.write(reinterpret_cast<const char *>(h.data()), static_cast<std::streamsize>(h.size()));
             if (!enc.empty()) {
                 os.write(reinterpret_cast<const char *>(enc.data()), static_cast<std::streamsize>(enc.size()));
-                if ((dsz & 1u) != 0u) { char const pad = 0; os.write(&pad, 1); }
+                if ((dsz & 1u) != 0u) {
+                    char const pad = 0;
+                    os.write(&pad, 1);
+                }
             }
             return;
         }
@@ -520,8 +559,10 @@ namespace takio::detail {
                         for (int k = 0; k < 4; ++k) {
                             uint64_t const f0 = pos + static_cast<uint64_t>(g * 8 + k * 2);
                             uint64_t const f1 = f0 + 1ULL;
-                            int16_t const v0 = (f0 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f0, ch_i, 16)) : 0;
-                            int16_t const v1 = (f1 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f1, ch_i, 16)) : 0;
+                            int16_t const v0 =
+                                (f0 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f0, ch_i, 16)) : 0;
+                            int16_t const v1 =
+                                (f1 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f1, ch_i, 16)) : 0;
                             uint8_t const n0 = ima_encode_sample(v0, pred[ch_i], sidx[ch_i]);
                             uint8_t const n1 = ima_encode_sample(v1, pred[ch_i], sidx[ch_i]);
                             gp[ch_i * 4u + static_cast<size_t>(k)] = static_cast<uint8_t>(n0 | (n1 << 4));
@@ -535,8 +576,11 @@ namespace takio::detail {
             uint32_t const dsz = static_cast<uint32_t>(blocks.size());
             uint32_t const br = static_cast<uint32_t>((static_cast<uint64_t>(a.sample_rate) * ba) / spb);
             uint32_t const rsz = 4u + 28u + 12u + 8u + dsz;
-            p4("RIFF"); push_le32(h, rsz); p4("WAVE");
-            p4("fmt "); push_le32(h, 20u);
+            p4("RIFF");
+            push_le32(h, rsz);
+            p4("WAVE");
+            p4("fmt ");
+            push_le32(h, 20u);
             push_le16(h, 0x0011u);
             push_le16(h, ch);
             push_le32(h, a.sample_rate);
@@ -545,8 +589,11 @@ namespace takio::detail {
             push_le16(h, 4u);
             push_le16(h, 2u);
             push_le16(h, spb);
-            p4("fact"); push_le32(h, 4u); push_le32(h, static_cast<uint32_t>(a.num_frames));
-            p4("data"); push_le32(h, dsz);
+            p4("fact");
+            push_le32(h, 4u);
+            push_le32(h, static_cast<uint32_t>(a.num_frames));
+            p4("data");
+            push_le32(h, dsz);
             os.write(reinterpret_cast<const char *>(h.data()), static_cast<std::streamsize>(h.size()));
             if (!blocks.empty()) {
                 os.write(reinterpret_cast<const char *>(blocks.data()), static_cast<std::streamsize>(blocks.size()));
@@ -625,8 +672,10 @@ namespace takio::detail {
             out.wav_pcm.resize(static_cast<size_t>(out.num_frames) * ch * sb);
             size_t const tot = static_cast<size_t>(out.num_frames) * ch;
             for (size_t i = 0; i < tot; ++i) {
-                if (f64) wr_le64(out.wav_pcm.data() + i * 8u, rd_be64(ssnd_ptr + i * 8u));
-                else wr_le32(out.wav_pcm.data() + i * 4u, rd_be32(ssnd_ptr + i * 4u));
+                if (f64)
+                    wr_le64(out.wav_pcm.data() + i * 8u, rd_be64(ssnd_ptr + i * 8u));
+                else
+                    wr_le32(out.wav_pcm.data() + i * 4u, rd_be32(ssnd_ptr + i * 4u));
             }
             return out;
         }
@@ -638,7 +687,8 @@ namespace takio::detail {
         }
         uint16_t const sb = static_cast<uint16_t>((bps + 7u) / 8u);
         if (sb < 1u || sb > 4u) throw std::runtime_error("Unsupported AIFF sample width");
-        out.kind = (sb == 1u) ? PcmKind::Int8 : ((sb == 2u) ? PcmKind::Int16 : ((sb == 3u) ? PcmKind::Int24 : PcmKind::Int32));
+        out.kind =
+            (sb == 1u) ? PcmKind::Int8 : ((sb == 2u) ? PcmKind::Int16 : ((sb == 3u) ? PcmKind::Int24 : PcmKind::Int32));
         out.num_frames = std::min<uint64_t>(n_frames, ssnd_len / (ch * sb));
         size_t const tot = static_cast<size_t>(out.num_frames) * ch;
         out.wav_pcm.resize(tot * sb);
@@ -684,8 +734,10 @@ namespace takio::detail {
             size_t const tot = static_cast<size_t>(a.num_frames) * a.channels;
             ssnd_body.resize(tot * sb);
             for (size_t i = 0; i < tot; ++i) {
-                if (sb == 8u) wr_be64(ssnd_body.data() + i * 8u, rd_le64(a.wav_pcm.data() + i * 8u));
-                else wr_be32(ssnd_body.data() + i * 4u, rd_le32(a.wav_pcm.data() + i * 4u));
+                if (sb == 8u)
+                    wr_be64(ssnd_body.data() + i * 8u, rd_le64(a.wav_pcm.data() + i * 8u));
+                else
+                    wr_be32(ssnd_body.data() + i * 4u, rd_le32(a.wav_pcm.data() + i * 4u));
             }
         } else {
             size_t const sb = comm_bps / 8u;
@@ -694,8 +746,10 @@ namespace takio::detail {
             for (size_t i = 0; i < tot; ++i) {
                 const uint8_t *sp = a.wav_pcm.data() + i * sb;
                 uint8_t *dp = ssnd_body.data() + i * sb;
-                if (sb == 1u) dp[0] = static_cast<uint8_t>(sp[0] ^ 0x80u);
-                else for (size_t b = 0; b < sb; ++b) dp[b] = sp[sb - 1u - b];
+                if (sb == 1u)
+                    dp[0] = static_cast<uint8_t>(sp[0] ^ 0x80u);
+                else
+                    for (size_t b = 0; b < sb; ++b) dp[b] = sp[sb - 1u - b];
             }
         }
 
@@ -720,33 +774,45 @@ namespace takio::detail {
 
         std::vector<uint8_t> hdr;
         auto p4 = [&](const char *s) { hdr.insert(hdr.end(), s, s + 4); };
-        p4("FORM"); push_be32(hdr, form_sz); p4(aifc ? "AIFC" : "AIFF");
+        p4("FORM");
+        push_be32(hdr, form_sz);
+        p4(aifc ? "AIFC" : "AIFF");
         if (aifc) {
-            p4("FVER"); push_be32(hdr, 4u); push_be32(hdr, 0xA2805140u);
+            p4("FVER");
+            push_be32(hdr, 4u);
+            push_be32(hdr, 0xA2805140u);
         }
-        p4("COMM"); push_be32(hdr, static_cast<uint32_t>(comm.size()));
+        p4("COMM");
+        push_be32(hdr, static_cast<uint32_t>(comm.size()));
         hdr.insert(hdr.end(), comm.begin(), comm.end());
-        p4("SSND"); push_be32(hdr, ssnd_sz);
+        p4("SSND");
+        push_be32(hdr, ssnd_sz);
         push_be32(hdr, 0u); // offset
         push_be32(hdr, 0u); // blockSize
 
         os.write(reinterpret_cast<const char *>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
         if (!ssnd_body.empty()) {
             os.write(reinterpret_cast<const char *>(ssnd_body.data()), static_cast<std::streamsize>(ssnd_body.size()));
-            if ((ssnd_body.size() & 1u) != 0u) { char const pad = 0; os.write(&pad, 1); }
+            if ((ssnd_body.size() & 1u) != 0u) {
+                char const pad = 0;
+                os.write(&pad, 1);
+            }
         }
         if (!os) throw std::runtime_error("Failed writing AIFF/AIFC stream");
     }
 
     // Sony Wave64 (.w64) GUIDs
-    constexpr uint8_t kW64GuidRiff[16] = {'r','i','f','f', 0x2E,0x91, 0xCF,0x11, 0xA5,0xD6, 0x28,0xDB,0x04,0xC1,0x00,0x00};
-    constexpr uint8_t kW64GuidWave[16] = {'w','a','v','e', 0xF3,0xAC, 0xD3,0x11, 0x8C,0xD1, 0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
-    constexpr uint8_t kW64GuidFmt [16] = {'f','m','t',' ', 0xF3,0xAC, 0xD3,0x11, 0x8C,0xD1, 0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
-    constexpr uint8_t kW64GuidData[16] = {'d','a','t','a', 0xF3,0xAC, 0xD3,0x11, 0x8C,0xD1, 0x00,0xC0,0x4F,0x8E,0xDB,0x8A};
+    constexpr uint8_t kW64GuidRiff[16] = {'r',  'i',  'f',  'f',  0x2E, 0x91, 0xCF, 0x11,
+                                          0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00};
+    constexpr uint8_t kW64GuidWave[16] = {'w',  'a',  'v',  'e',  0xF3, 0xAC, 0xD3, 0x11,
+                                          0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
+    constexpr uint8_t kW64GuidFmt[16] = {'f',  'm',  't',  ' ',  0xF3, 0xAC, 0xD3, 0x11,
+                                         0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
+    constexpr uint8_t kW64GuidData[16] = {'d',  'a',  't',  'a',  0xF3, 0xAC, 0xD3, 0x11,
+                                          0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
 
     DecodedAudio decode_w64_bytes(const uint8_t *data, size_t size) {
-        if (size < 40u || std::memcmp(data, kW64GuidRiff, 16) != 0 ||
-            std::memcmp(data + 24u, kW64GuidWave, 16) != 0) {
+        if (size < 40u || std::memcmp(data, kW64GuidRiff, 16) != 0 || std::memcmp(data + 24u, kW64GuidWave, 16) != 0) {
             throw std::runtime_error("Invalid Sony Wave64 (.w64) header");
         }
         bool got_fmt = false;
@@ -777,8 +843,12 @@ namespace takio::detail {
                 out.sample_rate = sr;
                 out.channels = ch;
                 out.channel_mask = mask;
-                if (fmt_tag == 3u) out.kind = (bps == 64u) ? PcmKind::Float64 : PcmKind::Float32;
-                else out.kind = (bps == 8u) ? PcmKind::Int8 : ((bps == 16u) ? PcmKind::Int16 : ((bps == 24u) ? PcmKind::Int24 : PcmKind::Int32));
+                if (fmt_tag == 3u)
+                    out.kind = (bps == 64u) ? PcmKind::Float64 : PcmKind::Float32;
+                else
+                    out.kind = (bps == 8u)
+                                   ? PcmKind::Int8
+                                   : ((bps == 16u) ? PcmKind::Int16 : ((bps == 24u) ? PcmKind::Int24 : PcmKind::Int32));
                 out.num_frames = avail / ba;
                 out.wav_pcm.assign(data + pos + 24u, data + pos + 24u + static_cast<size_t>(out.num_frames) * ba);
                 return out;
@@ -800,7 +870,8 @@ namespace takio::detail {
         uint64_t const data_body = a.wav_pcm.size();
         uint64_t const data_chunk = 24ULL + data_body;
         uint64_t const data_pad = ((data_chunk + 7ULL) & ~7ULL) - data_chunk;
-        uint64_t const riff_total = 40ULL + fmt_chunk + data_chunk; // FFmpeg w64 convention: exact unpadded end on final chunk
+        uint64_t const riff_total =
+            40ULL + fmt_chunk + data_chunk; // FFmpeg w64 convention: exact unpadded end on final chunk
 
         std::vector<uint8_t> h;
         h.insert(h.end(), kW64GuidRiff, kW64GuidRiff + 16);
@@ -818,12 +889,10 @@ namespace takio::detail {
             push_le16(h, 22u);
             push_le16(h, bps);
             push_le32(h, a.channel_mask);
-            static constexpr uint8_t kGuidPcm[16] = {
-                0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
-            static constexpr uint8_t kGuidFloat[16] = {
-                0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+            static constexpr uint8_t kGuidPcm[16] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                     0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+            static constexpr uint8_t kGuidFloat[16] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                       0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
             const uint8_t *g = is_flt ? kGuidFloat : kGuidPcm;
             h.insert(h.end(), g, g + 16);
         }
@@ -875,7 +944,8 @@ namespace takio::detail {
                     out.num_frames = dlen / ch;
                     out.wav_pcm.resize(static_cast<size_t>(out.num_frames) * ch * 2u);
                     for (size_t i = 0; i < static_cast<size_t>(out.num_frames) * ch; ++i) {
-                        wr_le16(out.wav_pcm.data() + i * 2u, static_cast<uint16_t>(al ? alaw_to_s16(sp[i]) : ulaw_to_s16(sp[i])));
+                        wr_le16(out.wav_pcm.data() + i * 2u,
+                                static_cast<uint16_t>(al ? alaw_to_s16(sp[i]) : ulaw_to_s16(sp[i])));
                     }
                     return out;
                 }
@@ -885,16 +955,21 @@ namespace takio::detail {
                 size_t const sb = bpc / 8u;
                 if (sb == 0u || bpp == 0u) throw std::runtime_error("Invalid CAF lpcm sample size");
                 out.kind = is_flt ? ((bpc == 64u) ? PcmKind::Float64 : PcmKind::Float32)
-                                  : ((bpc == 8u) ? PcmKind::Int8 : ((bpc == 16u) ? PcmKind::Int16 : ((bpc == 24u) ? PcmKind::Int24 : PcmKind::Int32)));
+                                  : ((bpc == 8u) ? PcmKind::Int8
+                                                 : ((bpc == 16u) ? PcmKind::Int16
+                                                                 : ((bpc == 24u) ? PcmKind::Int24 : PcmKind::Int32)));
                 out.num_frames = dlen / (ch * sb);
                 size_t const tot = static_cast<size_t>(out.num_frames) * ch;
                 out.wav_pcm.resize(tot * sb);
                 for (size_t i = 0; i < tot; ++i) {
                     const uint8_t *src = sp + i * sb;
                     uint8_t *dst = out.wav_pcm.data() + i * sb;
-                    if (sb == 1u) dst[0] = static_cast<uint8_t>(src[0] ^ 0x80u); // CAF s8 -> WAV u8
-                    else if (is_le) std::memcpy(dst, src, sb);
-                    else for (size_t b = 0; b < sb; ++b) dst[b] = src[sb - 1u - b];
+                    if (sb == 1u)
+                        dst[0] = static_cast<uint8_t>(src[0] ^ 0x80u); // CAF s8 -> WAV u8
+                    else if (is_le)
+                        std::memcpy(dst, src, sb);
+                    else
+                        for (size_t b = 0; b < sb; ++b) dst[b] = src[sb - 1u - b];
                 }
                 return out;
             }
@@ -938,8 +1013,11 @@ namespace takio::detail {
         uint32_t const bpp = static_cast<uint32_t>(a.channels) * (bpc / 8u);
         std::vector<uint8_t> h;
         auto p4 = [&](const char *s) { h.insert(h.end(), s, s + 4); };
-        p4("caff"); push_be16(h, 1u); push_be16(h, 0u);
-        p4("desc"); push_be64(h, 32ULL);
+        p4("caff");
+        push_be16(h, 1u);
+        push_be16(h, 0u);
+        p4("desc");
+        push_be64(h, 32ULL);
         push_be64(h, std::bit_cast<uint64_t>(static_cast<double>(a.sample_rate)));
         p4(fid);
         push_be32(h, flags);
@@ -947,10 +1025,12 @@ namespace takio::detail {
         push_be32(h, 1u);
         push_be32(h, a.channels);
         push_be32(h, bpc);
-        p4("data"); push_be64(h, 4ULL + body.size());
+        p4("data");
+        push_be64(h, 4ULL + body.size());
         push_be32(h, 0u); // mEditCount
         os.write(reinterpret_cast<const char *>(h.data()), static_cast<std::streamsize>(h.size()));
-        if (!body.empty()) os.write(reinterpret_cast<const char *>(body.data()), static_cast<std::streamsize>(body.size()));
+        if (!body.empty())
+            os.write(reinterpret_cast<const char *>(body.data()), static_cast<std::streamsize>(body.size()));
     }
 
     // Sun / NeXT AU (.au / .snd)
@@ -975,18 +1055,32 @@ namespace takio::detail {
             out.num_frames = avail / ch;
             out.wav_pcm.resize(static_cast<size_t>(out.num_frames) * ch * 2u);
             for (size_t i = 0; i < static_cast<size_t>(out.num_frames) * ch; ++i) {
-                wr_le16(out.wav_pcm.data() + i * 2u, static_cast<uint16_t>(al ? alaw_to_s16(sp[i]) : ulaw_to_s16(sp[i])));
+                wr_le16(out.wav_pcm.data() + i * 2u,
+                        static_cast<uint16_t>(al ? alaw_to_s16(sp[i]) : ulaw_to_s16(sp[i])));
             }
             return out;
         }
         size_t sb = 0u;
-        if (enc == 2u) { sb = 1u; out.kind = PcmKind::Int8; }
-        else if (enc == 3u) { sb = 2u; out.kind = PcmKind::Int16; }
-        else if (enc == 4u) { sb = 3u; out.kind = PcmKind::Int24; }
-        else if (enc == 5u) { sb = 4u; out.kind = PcmKind::Int32; }
-        else if (enc == 6u) { sb = 4u; out.kind = PcmKind::Float32; }
-        else if (enc == 7u) { sb = 8u; out.kind = PcmKind::Float64; }
-        else throw std::runtime_error("Unsupported AU encoding code");
+        if (enc == 2u) {
+            sb = 1u;
+            out.kind = PcmKind::Int8;
+        } else if (enc == 3u) {
+            sb = 2u;
+            out.kind = PcmKind::Int16;
+        } else if (enc == 4u) {
+            sb = 3u;
+            out.kind = PcmKind::Int24;
+        } else if (enc == 5u) {
+            sb = 4u;
+            out.kind = PcmKind::Int32;
+        } else if (enc == 6u) {
+            sb = 4u;
+            out.kind = PcmKind::Float32;
+        } else if (enc == 7u) {
+            sb = 8u;
+            out.kind = PcmKind::Float64;
+        } else
+            throw std::runtime_error("Unsupported AU encoding code");
 
         out.num_frames = avail / (ch * sb);
         size_t const tot = static_cast<size_t>(out.num_frames) * ch;
@@ -994,8 +1088,10 @@ namespace takio::detail {
         for (size_t i = 0; i < tot; ++i) {
             const uint8_t *s = sp + i * sb;
             uint8_t *d = out.wav_pcm.data() + i * sb;
-            if (sb == 1u) d[0] = static_cast<uint8_t>(s[0] ^ 0x80u);
-            else for (size_t b = 0; b < sb; ++b) d[b] = s[sb - 1u - b];
+            if (sb == 1u)
+                d[0] = static_cast<uint8_t>(s[0] ^ 0x80u);
+            else
+                for (size_t b = 0; b < sb; ++b) d[b] = s[sb - 1u - b];
         }
         return out;
     }
@@ -1017,20 +1113,28 @@ namespace takio::detail {
                 }
             }
         } else {
-            if (a.kind == PcmKind::Int8) enc = 2u;
-            else if (a.kind == PcmKind::Int16) enc = 3u;
-            else if (a.kind == PcmKind::Int24) enc = 4u;
-            else if (a.kind == PcmKind::Int32) enc = 5u;
-            else if (a.kind == PcmKind::Float32) enc = 6u;
-            else enc = 7u;
+            if (a.kind == PcmKind::Int8)
+                enc = 2u;
+            else if (a.kind == PcmKind::Int16)
+                enc = 3u;
+            else if (a.kind == PcmKind::Int24)
+                enc = 4u;
+            else if (a.kind == PcmKind::Int32)
+                enc = 5u;
+            else if (a.kind == PcmKind::Float32)
+                enc = 6u;
+            else
+                enc = 7u;
             size_t const sb = pcm_kind_bits(a.kind) / 8u;
             size_t const tot = static_cast<size_t>(a.num_frames) * a.channels;
             body.resize(tot * sb);
             for (size_t i = 0; i < tot; ++i) {
                 const uint8_t *s = a.wav_pcm.data() + i * sb;
                 uint8_t *d = body.data() + i * sb;
-                if (sb == 1u) d[0] = static_cast<uint8_t>(s[0] ^ 0x80u);
-                else for (size_t b = 0; b < sb; ++b) d[b] = s[sb - 1u - b];
+                if (sb == 1u)
+                    d[0] = static_cast<uint8_t>(s[0] ^ 0x80u);
+                else
+                    for (size_t b = 0; b < sb; ++b) d[b] = s[sb - 1u - b];
             }
         }
         uint8_t h[24]{'.', 's', 'n', 'd'};
@@ -1040,7 +1144,8 @@ namespace takio::detail {
         wr_be32(h + 16u, a.sample_rate);
         wr_be32(h + 20u, a.channels);
         os.write(reinterpret_cast<const char *>(h), 24);
-        if (!body.empty()) os.write(reinterpret_cast<const char *>(body.data()), static_cast<std::streamsize>(body.size()));
+        if (!body.empty())
+            os.write(reinterpret_cast<const char *>(body.data()), static_cast<std::streamsize>(body.size()));
     }
 
     // Raw Headerless Audio (.raw / .pcm / .ulaw / .alaw)
@@ -1064,7 +1169,8 @@ namespace takio::detail {
         size_t const sb = spec.bits_per_sample / 8u;
         out.kind = spec.is_float
                        ? ((spec.bits_per_sample == 64u) ? PcmKind::Float64 : PcmKind::Float32)
-                       : ((sb == 1u) ? PcmKind::Int8 : ((sb == 2u) ? PcmKind::Int16 : ((sb == 3u) ? PcmKind::Int24 : PcmKind::Int32)));
+                       : ((sb == 1u) ? PcmKind::Int8
+                                     : ((sb == 2u) ? PcmKind::Int16 : ((sb == 3u) ? PcmKind::Int24 : PcmKind::Int32)));
         out.num_frames = size / (spec.channels * sb);
         size_t const tot = static_cast<size_t>(out.num_frames) * spec.channels;
         out.wav_pcm.resize(tot * sb);
@@ -1095,12 +1201,14 @@ namespace takio::detail {
                     buf[k++] = al ? s16_to_alaw(s16) : s16_to_ulaw(s16);
                 }
             }
-            if (!buf.empty()) os.write(reinterpret_cast<const char *>(buf.data()), static_cast<std::streamsize>(buf.size()));
+            if (!buf.empty())
+                os.write(reinterpret_cast<const char *>(buf.data()), static_cast<std::streamsize>(buf.size()));
             return;
         }
         if (!spec.valid) {
             if (!a.wav_pcm.empty()) {
-                os.write(reinterpret_cast<const char *>(a.wav_pcm.data()), static_cast<std::streamsize>(a.wav_pcm.size()));
+                os.write(reinterpret_cast<const char *>(a.wav_pcm.data()),
+                         static_cast<std::streamsize>(a.wav_pcm.size()));
             }
             return;
         }
@@ -1120,11 +1228,14 @@ namespace takio::detail {
                 uint8_t tmp[8]{};
                 std::memcpy(tmp, s, sb);
                 if (spec.is_unsigned && !spec.is_float) tmp[sb - 1u] ^= 0x80u;
-                if (!spec.big_endian) std::memcpy(d, tmp, sb);
-                else for (size_t b = 0; b < sb; ++b) d[b] = tmp[sb - 1u - b];
+                if (!spec.big_endian)
+                    std::memcpy(d, tmp, sb);
+                else
+                    for (size_t b = 0; b < sb; ++b) d[b] = tmp[sb - 1u - b];
             }
         }
-        if (!out.empty()) os.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
+        if (!out.empty())
+            os.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
     }
 
 } // namespace takio::detail

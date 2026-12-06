@@ -3,9 +3,9 @@
 // Copyright (c) 2026 Snesnopic
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/tak_encoder_subframe.cpp
-#include "tak_encoder/subframe.hpp"
-#include "tak_encoder/encoder.hpp"
 #include "tak_decoder/constants.hpp"
+#include "tak_encoder/encoder.hpp"
+#include "tak_encoder/subframe.hpp"
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -121,7 +121,8 @@ namespace takenc {
                     int arg = 0;
                     for (int a = k - 1; a < b; a++) {
                         if (prev_row[a] >= kInf64) continue;
-                        int64_t const ic = icost[static_cast<size_t>(a) * static_cast<size_t>(npos) + static_cast<size_t>(b)];
+                        int64_t const ic =
+                            icost[static_cast<size_t>(a) * static_cast<size_t>(npos) + static_cast<size_t>(b)];
                         if (ic >= kInf64) continue;
                         int64_t const c = prev_row[a] + kSplitPointBits + per_block + ic;
                         if (c < best) {
@@ -137,7 +138,8 @@ namespace takenc {
             int best_k = 1;
             int64_t best_total = dp[static_cast<size_t>(npos) + static_cast<size_t>(npos - 1)];
             for (int k = 2; k <= kmax; k++) {
-                int64_t const c = dp[static_cast<size_t>(k) * static_cast<size_t>(npos) + static_cast<size_t>(npos - 1)];
+                int64_t const c =
+                    dp[static_cast<size_t>(k) * static_cast<size_t>(npos) + static_cast<size_t>(npos - 1)];
                 if (c < best_total) {
                     best_total = c;
                     best_k = k;
@@ -165,9 +167,8 @@ namespace takenc {
         // blocks and finds the globally optimal k-segment partition for every
         // k = 2..max_segments, explicitly modeling zero warmup cost on reuse (a > 0)
         // vs full warmup cost on the leading subframe (a == 0).
-        std::vector<std::vector<int>> plan_spectral_dp(const int32_t *data, int subframe_size,
-                                                       int subframe_scale, int max_order,
-                                                       int max_segments) {
+        std::vector<std::vector<int>> plan_spectral_dp(const int32_t *data, int subframe_size, int subframe_scale,
+                                                       int max_order, int max_segments) {
             std::vector<std::vector<int>> proposals;
             if (max_segments < 2 || subframe_size < 2 * subframe_scale) return proposals;
 
@@ -195,9 +196,7 @@ namespace takenc {
             constexpr int P = 16;
             std::vector<std::array<double, P + 1>> pref(static_cast<size_t>(B + 1));
             pref[0].fill(0.0);
-            auto block_start = [&](int b) {
-                return (b >= B) ? subframe_size : (b * subframe_scale);
-            };
+            auto block_start = [&](int b) { return (b >= B) ? subframe_size : (b * subframe_scale); };
 
             for (int b = 0; b < B; b++) {
                 int const s0 = block_start(b);
@@ -251,7 +250,10 @@ namespace takenc {
                         for (int j = 0; j < i; j++) ac[j] = ap[j] + k * ap[i - 1 - j];
                         ac[i] = k;
                         E *= (1.0 - k * k);
-                        if (E <= 1e-9) { E = 1e-9; break; }
+                        if (E <= 1e-9) {
+                            E = 1e-9;
+                            break;
+                        }
                         for (int j = 0; j <= i; j++) ap[j] = ac[j];
 
                         int const ord = i + 1;
@@ -310,11 +312,10 @@ namespace takenc {
                     k_rank.push_back({c, k});
                 }
             }
-            std::sort(k_rank.begin(), k_rank.end(),
-                      [](const auto &a, const auto &b) { return a.first < b.first; });
+            std::sort(k_rank.begin(), k_rank.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
 
-            int const keep = std::min(static_cast<int>(k_rank.size()),
-                                      (max_segments <= 5) ? 1 : ((max_segments <= 6) ? 2 : 3));
+            int const keep =
+                std::min(static_cast<int>(k_rank.size()), (max_segments <= 5) ? 1 : ((max_segments <= 6) ? 2 : 3));
             for (int idx = 0; idx < keep; idx++) {
                 int const k = k_rank[static_cast<size_t>(idx)].second;
                 std::vector<int> cuts;
@@ -322,7 +323,10 @@ namespace takenc {
                 int cur = B;
                 for (int s = k; s >= 2; s--) {
                     cur = parent[static_cast<size_t>(s * npos + cur)];
-                    if (cur <= 0) { cuts.clear(); break; }
+                    if (cur <= 0) {
+                        cuts.clear();
+                        break;
+                    }
                     cuts.push_back(cur * subframe_scale);
                 }
                 if (!cuts.empty()) {
@@ -334,8 +338,8 @@ namespace takenc {
         }
     } // namespace
 
-    SubframeChoice evaluate_subframe(const int32_t *subframe_data, int subframe_size,
-                                     int prev_subframe_size, int uval, const EncoderConfig &cfg) {
+    SubframeChoice evaluate_subframe(const int32_t *subframe_data, int subframe_size, int prev_subframe_size, int uval,
+                                     const EncoderConfig &cfg) {
         SubframeChoice choice{};
         choice.use_filter = false;
 
@@ -348,10 +352,9 @@ namespace takenc {
             FilterConfig best_filter;
             if (find_best_filter(subframe_data, subframe_size, prev_subframe_size, uval, cfg, best_filter)) {
                 int const cpen = (cfg.decode_complexity_lambda > 0.0 && best_filter.filter_order > 0)
-                                     ? static_cast<int>(std::llround(
-                                           cfg.decode_complexity_lambda *
-                                           static_cast<double>(best_filter.filter_order) *
-                                           (static_cast<double>(subframe_size) / 1024.0)))
+                                     ? static_cast<int>(std::llround(cfg.decode_complexity_lambda *
+                                                                     static_cast<double>(best_filter.filter_order) *
+                                                                     (static_cast<double>(subframe_size) / 1024.0)))
                                      : 0;
                 if (best_filter.total_bits + cpen < choice.nofilter_cost) {
                     choice.use_filter = true;
@@ -364,8 +367,8 @@ namespace takenc {
         return choice;
     }
 
-    void write_subframe(const SubframeChoice &choice, const int32_t *subframe_data,
-                        int subframe_size, int prev_subframe_size, int uval, BitStreamWriter &fw) {
+    void write_subframe(const SubframeChoice &choice, const int32_t *subframe_data, int subframe_size,
+                        int prev_subframe_size, int uval, BitStreamWriter &fw) {
         if (choice.use_filter) {
             auto const &f = choice.filter;
             // filter flag
@@ -426,8 +429,7 @@ namespace takenc {
             }
 
             // Filter residuals
-            Encoder::write_residues(f.filter_residuals.data(),
-                                    static_cast<int>(f.filter_residuals.size()), uval, fw);
+            Encoder::write_residues(f.filter_residuals.data(), static_cast<int>(f.filter_residuals.size()), uval, fw);
         } else {
             fw.write_bit(0); // no filter for this subframe
             Encoder::write_residues(subframe_data, subframe_size, uval, fw);
@@ -438,8 +440,8 @@ namespace takenc {
     // Encoder: write one channel
     // ============================================================================
 
-    void encode_channel(const int32_t *samples, int nb_samples, int bps, int sample_shift,
-                        int lpc_mode, int sample_rate, const EncoderConfig &cfg, BitStreamWriter &fw) {
+    void encode_channel(const int32_t *samples, int nb_samples, int bps, int sample_shift, int lpc_mode,
+                        int sample_rate, const EncoderConfig &cfg, BitStreamWriter &fw) {
         int const subframe_size = nb_samples - 1;
         const int32_t *subframe_data = samples + 1;
 
@@ -464,11 +466,11 @@ namespace takenc {
         analyses.reserve(48);
         auto analyse = [&](int offset, int len, int prev_len) -> const SubframeChoice & {
             int const prev_cap = std::min(prev_len, 256);
-            for (auto const &a: analyses) {
+            for (auto const &a : analyses) {
                 if (a.offset == offset && a.len == len && a.prev_cap == prev_cap) return a.choice;
             }
-            analyses.push_back({offset, len, prev_cap,
-                                evaluate_subframe(subframe_data + offset, len, prev_len, uval, cfg)});
+            analyses.push_back(
+                {offset, len, prev_cap, evaluate_subframe(subframe_data + offset, len, prev_len, uval, cfg)});
             return analyses.back().choice;
         };
 
@@ -507,7 +509,7 @@ namespace takenc {
             }
 
             // Skip duplicate partitions.
-            for (auto const &prev: tried_cuts) {
+            for (auto const &prev : tried_cuts) {
                 if (prev == vs) return;
             }
             tried_cuts.push_back(vs);
@@ -573,8 +575,7 @@ namespace takenc {
                 // candidate (lpc_mode, decorr) pairs without multiplying all
                 // exhaustive partitions and cut-slides across losing modes.
                 int const max_order = predictor_sizes[static_cast<size_t>(std::min(cfg.max_filter_order_idx, 14))];
-                auto dp_plans = plan_spectral_dp(subframe_data, subframe_size, subframe_scale,
-                                                 max_order, 5);
+                auto dp_plans = plan_spectral_dp(subframe_data, subframe_size, subframe_scale, max_order, 5);
                 add_uniform(2);
                 if (best_choices[0].use_filter || !dp_plans.empty()) {
                     add_uniform(4);
@@ -589,15 +590,13 @@ namespace takenc {
                 // Run exact global Spectral-MDL DP first (~0.5 ms) so uniform white noise
                 // and near-exact stationary tones avoid testing dozens of redundant grids.
                 int const max_spec_segs = (cfg.preset == 0) ? 4 : ((cfg.preset == 1) ? 5 : ((cfg.preset == 2) ? 6 : 8));
-                auto dp_plans = plan_spectral_dp(subframe_data, subframe_size, subframe_scale,
-                                                 max_order, max_spec_segs);
+                auto dp_plans =
+                    plan_spectral_dp(subframe_data, subframe_size, subframe_scale, max_order, max_spec_segs);
 
                 bool const whole_unfiltered = !best_choices[0].use_filter;
                 bool const whole_near_exact_stationary =
-                    best_choices[0].use_filter &&
-                    best_choices[0].filter.filter_order <= 16 &&
-                    best_choices[0].total_bits < subframe_size * 2 &&
-                    dp_plans.empty();
+                    best_choices[0].use_filter && best_choices[0].filter.filter_order <= 16 &&
+                    best_choices[0].total_bits < subframe_size * 2 && dp_plans.empty();
 
                 if (whole_unfiltered && dp_plans.empty()) {
                     // Uniform noise: only check 2-way split and raw amplitude DP (catches
@@ -640,7 +639,7 @@ namespace takenc {
                             if (need_prefix2) add_prefix_uniform(2, 2);
                         }
                     } else {
-                        for (int n: {2, 3, 4}) add_uniform(n);
+                        for (int n : {2, 3, 4}) add_uniform(n);
                         add_prefix_uniform(1, 1);
                         add_prefix_uniform(1, 2);
                         add_prefix_uniform(1, 3);
@@ -656,10 +655,9 @@ namespace takenc {
                     }
 
                     // Evaluate global Spectral-MDL DP proposals (+ warmup-prefixed variants).
-                    for (const auto &cuts: dp_plans) {
+                    for (const auto &cuts : dp_plans) {
                         consider(cuts);
-                        if (cfg.preset >= 2 && cuts[0] > subframe_scale &&
-                            cuts.size() + 1 < kMaxSubframes) {
+                        if (cfg.preset >= 2 && cuts[0] > subframe_scale && cuts.size() + 1 < kMaxSubframes) {
                             std::vector<int> with_prefix;
                             with_prefix.push_back(subframe_scale);
                             with_prefix.insert(with_prefix.end(), cuts.begin(), cuts.end());
@@ -705,7 +703,7 @@ namespace takenc {
                                 (best_vs.empty() || best_vs[0] > 1)) {
                                 std::vector<int> trial;
                                 trial.push_back(subframe_scale);
-                                for (int v: best_vs) trial.push_back(v * subframe_scale);
+                                for (int v : best_vs) trial.push_back(v * subframe_scale);
                                 consider(trial);
                             }
 
@@ -763,7 +761,8 @@ namespace takenc {
                                 if (worst_bits > 0) {
                                     int const mid_v = (worst_off + best_lens[worst_s] / 2) / subframe_scale;
                                     int const prev_u = (worst_s == 0) ? 0 : best_vs[worst_s - 1];
-                                    int const next_u = (worst_s < best_vs.size()) ? best_vs[worst_s] : (max_cut_unit + 1);
+                                    int const next_u =
+                                        (worst_s < best_vs.size()) ? best_vs[worst_s] : (max_cut_unit + 1);
                                     if (mid_v > prev_u && mid_v < next_u && mid_v <= max_cut_unit) {
                                         std::vector<int> split_cuts;
                                         split_cuts.reserve(best_vs.size() + 1);
@@ -825,7 +824,7 @@ namespace takenc {
 
         // Write split points
         if (best_splits > 1) {
-            for (int v: best_vs) {
+            for (int v : best_vs) {
                 fw.write_bits(static_cast<uint32_t>(v), 6);
             }
         }

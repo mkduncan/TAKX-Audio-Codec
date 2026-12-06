@@ -10,11 +10,21 @@
 
 namespace takenc {
     namespace {
-        inline uint32_t md5_f(uint32_t x, uint32_t y, uint32_t z) { return (x & y) | (~x & z); }
-        inline uint32_t md5_g(uint32_t x, uint32_t y, uint32_t z) { return (x & z) | (y & ~z); }
-        inline uint32_t md5_h(uint32_t x, uint32_t y, uint32_t z) { return x ^ y ^ z; }
-        inline uint32_t md5_i(uint32_t x, uint32_t y, uint32_t z) { return y ^ (x | ~z); }
-        inline uint32_t rotl32(uint32_t x, uint32_t n) { return (x << n) | (x >> (32u - n)); }
+        inline uint32_t md5_f(uint32_t x, uint32_t y, uint32_t z) {
+            return (x & y) | (~x & z);
+        }
+        inline uint32_t md5_g(uint32_t x, uint32_t y, uint32_t z) {
+            return (x & z) | (y & ~z);
+        }
+        inline uint32_t md5_h(uint32_t x, uint32_t y, uint32_t z) {
+            return x ^ y ^ z;
+        }
+        inline uint32_t md5_i(uint32_t x, uint32_t y, uint32_t z) {
+            return y ^ (x | ~z);
+        }
+        inline uint32_t rotl32(uint32_t x, uint32_t n) {
+            return (x << n) | (x >> (32u - n));
+        }
 
         inline void step_ff(uint32_t &a, uint32_t b, uint32_t c, uint32_t d, uint32_t x, uint32_t s, uint32_t ac) {
             a = rotl32(a + md5_f(b, c, d) + x + ac, s) + b;
@@ -30,16 +40,14 @@ namespace takenc {
         }
 
         inline void decode(uint32_t output[16], const uint8_t input[64]) {
-#if (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) || defined(_WIN32) || \
-    defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || defined(__aarch64__) || \
+#if (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) || defined(_WIN32) ||                       \
+    defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || defined(__aarch64__) ||         \
     defined(_M_ARM64)
             std::memcpy(output, input, 64);
 #else
             for (uint32_t i = 0, j = 0; j < 64; i++, j += 4) {
-                output[i] = static_cast<uint32_t>(input[j]) |
-                            (static_cast<uint32_t>(input[j + 1]) << 8) |
-                            (static_cast<uint32_t>(input[j + 2]) << 16) |
-                            (static_cast<uint32_t>(input[j + 3]) << 24);
+                output[i] = static_cast<uint32_t>(input[j]) | (static_cast<uint32_t>(input[j + 1]) << 8) |
+                            (static_cast<uint32_t>(input[j + 2]) << 16) | (static_cast<uint32_t>(input[j + 3]) << 24);
             }
 #endif
         }
@@ -163,8 +171,7 @@ namespace takenc {
         if (length >= partLen) {
             std::memcpy(&buffer[index], input, partLen);
             transform(buffer);
-            for (i = partLen; length - i >= 64; i += 64)
-                transform(&input[i]);
+            for (i = partLen; length - i >= 64; i += 64) transform(&input[i]);
             index = 0;
         }
         std::memcpy(&buffer[index], &input[i], length - i);
@@ -172,12 +179,9 @@ namespace takenc {
 
     void MD5::finalize() {
         if (finalized) return;
-        static constexpr uint8_t padding[64] = {
-            0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-        };
+        static constexpr uint8_t padding[64] = {0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                0,    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                0,    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         uint8_t bits[8];
         encode(bits, count, 8);
         uint32_t const index = (count[0] >> 3) & 0x3fu;

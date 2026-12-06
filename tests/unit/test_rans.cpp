@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#include "test_harness.hpp"
 #include "takx/takx_rans.hpp"
+#include "test_harness.hpp"
 
 #include <array>
 #include <cmath>
@@ -12,18 +12,18 @@
 
 namespace {
 
-std::vector<int64_t> make_laplacian_residuals(int len, double scale, uint32_t seed) {
-    std::mt19937 rng(seed);
-    std::uniform_real_distribution<double> u(1e-9, 1.0 - 1e-9);
-    std::vector<int64_t> out(static_cast<size_t>(len));
-    for (int i = 0; i < len; ++i) {
-        double const p = u(rng) - 0.5;
-        double const sgn = (p < 0.0) ? -1.0 : 1.0;
-        double const mag = -scale * std::log(1.0 - 2.0 * std::abs(p));
-        out[static_cast<size_t>(i)] = static_cast<int64_t>(std::llround(sgn * mag));
+    std::vector<int64_t> make_laplacian_residuals(int len, double scale, uint32_t seed) {
+        std::mt19937 rng(seed);
+        std::uniform_real_distribution<double> u(1e-9, 1.0 - 1e-9);
+        std::vector<int64_t> out(static_cast<size_t>(len));
+        for (int i = 0; i < len; ++i) {
+            double const p = u(rng) - 0.5;
+            double const sgn = (p < 0.0) ? -1.0 : 1.0;
+            double const mag = -scale * std::log(1.0 - 2.0 * std::abs(p));
+            out[static_cast<size_t>(i)] = static_cast<int64_t>(std::llround(sgn * mag));
+        }
+        return out;
     }
-    return out;
-}
 
 } // namespace
 
@@ -67,7 +67,8 @@ TEST_CASE("rans_table_invariants_fast_ggd_and_param_ggd") {
         for (int li = 0; li < 16; ++li) {
             uint32_t sum = 0;
             for (int s = 0; s < kParamSyms; ++s) {
-                uint16_t const f = param_bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].freqs[static_cast<size_t>(s)];
+                uint16_t const f =
+                    param_bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].freqs[static_cast<size_t>(s)];
                 CHECK(f >= 1u);
                 CHECK_EQ(param_bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cdfs[static_cast<size_t>(s)],
                          static_cast<uint16_t>(sum));
@@ -81,7 +82,8 @@ TEST_CASE("rans_table_invariants_fast_ggd_and_param_ggd") {
                 uint32_t const freq = ((packed >> 8) & 0xFFFu) + 1u;
                 uint32_t const bias = packed >> 20;
                 CHECK(sym < static_cast<uint32_t>(kParamSyms));
-                CHECK_EQ(freq, static_cast<uint32_t>(param_bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].freqs[sym]));
+                CHECK_EQ(freq, static_cast<uint32_t>(
+                                   param_bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].freqs[sym]));
                 CHECK_EQ(param_bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cdfs[sym] + bias, slot);
             }
             for (uint32_t slot = sum; slot < kParamProbScale; ++slot) {
@@ -180,7 +182,8 @@ TEST_CASE("rans_roundtrip_all_modes_and_edge_lengths") {
             // Also verify int32_t fast decoder overload matches identically
             std::vector<int32_t> dec32(static_cast<size_t>(len), 0);
             std::vector<int32_t> par32(static_cast<size_t>(len));
-            for (int i = 0; i < len; ++i) par32[static_cast<size_t>(i)] = static_cast<int32_t>(parent[static_cast<size_t>(i)]);
+            for (int i = 0; i < len; ++i)
+                par32[static_cast<size_t>(i)] = static_cast<int32_t>(parent[static_cast<size_t>(i)]);
             decode_residuals_i32(f5, dec32.data(), len, (mm == 2u) ? par32.data() : nullptr);
             for (int i = 0; i < len; ++i) {
                 CHECK_EQ(static_cast<int64_t>(dec32[static_cast<size_t>(i)]), sig[static_cast<size_t>(i)]);
@@ -193,12 +196,38 @@ TEST_CASE("rans_extreme_escape_magnitudes") {
     using namespace takx::rans;
 
     // Exercise 64-bit escape paths in Mode 3, Mode 4, and Mode 5
-    std::vector<int64_t> extreme = {
-        0, 1, -1, 15, -15, 16, -16, 255, -255, 256, -256,
-        32767, -32768, 8388607, -8388608, (1LL << 28), -(1LL << 28),
-        (1LL << 31) - 1, -(1LL << 31), (1LL << 35), -(1LL << 35),
-        0, 0, 7, -9, 1000000000LL, -1000000000LL, 42, -42, 0, 1, -1
-    };
+    std::vector<int64_t> extreme = {0,
+                                    1,
+                                    -1,
+                                    15,
+                                    -15,
+                                    16,
+                                    -16,
+                                    255,
+                                    -255,
+                                    256,
+                                    -256,
+                                    32767,
+                                    -32768,
+                                    8388607,
+                                    -8388608,
+                                    (1LL << 28),
+                                    -(1LL << 28),
+                                    (1LL << 31) - 1,
+                                    -(1LL << 31),
+                                    (1LL << 35),
+                                    -(1LL << 35),
+                                    0,
+                                    0,
+                                    7,
+                                    -9,
+                                    1000000000LL,
+                                    -1000000000LL,
+                                    42,
+                                    -42,
+                                    0,
+                                    1,
+                                    -1};
     int const len = static_cast<int>(extreme.size());
     std::vector<uint64_t> abs_r(static_cast<size_t>(len));
     std::vector<uint64_t> us(static_cast<size_t>(len));
@@ -250,8 +279,8 @@ TEST_CASE("rans_malformed_and_truncated_rejection") {
     // Truncated FastRans16 at header and mid-payload
     for (size_t cut : {size_t{1}, size_t{2}, size_t{5}, size_t{16}, f5_cross.size() / 2u}) {
         if (cut < f5_cross.size()) {
-            CHECK_THROWS(decode_residuals(std::span<const uint8_t>(f5_cross.data(), cut),
-                                          out128.data(), 128, par.data()));
+            CHECK_THROWS(
+                decode_residuals(std::span<const uint8_t>(f5_cross.data(), cut), out128.data(), 128, par.data()));
         }
     }
 }

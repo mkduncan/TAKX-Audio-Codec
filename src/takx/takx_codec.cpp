@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "takx/takx_codec.hpp"
-#include "takx/takx_rans.hpp"
 #include "tak_encoder/md5.hpp"
 #include "tak_encoder/psycho.hpp"
 #include "tak_encoder/worker_pool.hpp"
+#include "takx/takx_rans.hpp"
 
 #include <algorithm>
 #include <array>
@@ -121,12 +121,10 @@ namespace takx {
             bool got_ds64 = false;
             uint64_t ds64_data_size = 0;
 
-            static constexpr uint8_t kGuidPcm[16] = {
-                0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
-            static constexpr uint8_t kGuidFloat[16] = {
-                0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+            static constexpr uint8_t kGuidPcm[16] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                     0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+            static constexpr uint8_t kGuidFloat[16] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                       0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
 
             while (true) {
                 size_t const hdr_off = read_append(8u);
@@ -212,22 +210,32 @@ namespace takx {
                             throw std::runtime_error("TAK-X: unsupported WAVE_FORMAT_EXTENSIBLE SubFormat GUID");
                         }
                         if (valid_bps != bps) {
-                            throw std::runtime_error("TAK-X: padded valid_bits_per_sample != container bits_per_sample unsupported");
+                            throw std::runtime_error(
+                                "TAK-X: padded valid_bits_per_sample != container bits_per_sample unsupported");
                         }
                     } else {
-                        throw std::runtime_error("TAK-X: unsupported WAV format tag (only PCM int 8/16/24/32 and IEEE float 32/64 supported)");
+                        throw std::runtime_error("TAK-X: unsupported WAV format tag (only PCM int 8/16/24/32 and IEEE "
+                                                 "float 32/64 supported)");
                     }
 
                     if (is_float) {
-                        if (bps == 32u) info.format = SampleFormat::Float32;
-                        else if (bps == 64u) info.format = SampleFormat::Float64;
-                        else throw std::runtime_error("TAK-X: IEEE float bit depth must be 32 or 64");
+                        if (bps == 32u)
+                            info.format = SampleFormat::Float32;
+                        else if (bps == 64u)
+                            info.format = SampleFormat::Float64;
+                        else
+                            throw std::runtime_error("TAK-X: IEEE float bit depth must be 32 or 64");
                     } else {
-                        if (bps == 8u) info.format = SampleFormat::Int8;
-                        else if (bps == 16u) info.format = SampleFormat::Int16;
-                        else if (bps == 24u) info.format = SampleFormat::Int24;
-                        else if (bps == 32u) info.format = SampleFormat::Int32;
-                        else throw std::runtime_error("TAK-X: integer bit depth must be 8, 16, 24, or 32");
+                        if (bps == 8u)
+                            info.format = SampleFormat::Int8;
+                        else if (bps == 16u)
+                            info.format = SampleFormat::Int16;
+                        else if (bps == 24u)
+                            info.format = SampleFormat::Int24;
+                        else if (bps == 32u)
+                            info.format = SampleFormat::Int32;
+                        else
+                            throw std::runtime_error("TAK-X: integer bit depth must be 8, 16, 24, or 32");
                     }
 
                     uint32_t const expected_ba = static_cast<uint32_t>(ch) * (static_cast<uint32_t>(bps) / 8u);
@@ -292,12 +300,10 @@ namespace takx {
                 rans::push_u16_le(h, 22u);
                 rans::push_u16_le(h, info.bits_per_sample);
                 rans::push_u32_le(h, info.channel_mask);
-                static constexpr uint8_t kGuidPcm[16] = {
-                    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                    0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
-                static constexpr uint8_t kGuidFloat[16] = {
-                    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-                    0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+                static constexpr uint8_t kGuidPcm[16] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                         0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+                static constexpr uint8_t kGuidFloat[16] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                                                           0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
                 const uint8_t *g = is_float ? kGuidFloat : kGuidPcm;
                 h.insert(h.end(), g, g + 16);
             }
@@ -549,8 +555,8 @@ namespace takx {
             ci.total_samples = read_u64(h.data() + 14u);
             std::memcpy(ci.lossy_md5.data(), h.data() + 22u, 16u);
             std::memcpy(ci.orig_md5.data(), h.data() + 38u, 16u);
-            if (ci.orig_bps != static_cast<uint8_t>(format_bits_per_sample(ci.orig_format)) ||
-                ci.channels < 1u || ci.channels > 32u || ci.sample_rate < 1u || ci.sample_rate > 768000u) {
+            if (ci.orig_bps != static_cast<uint8_t>(format_bits_per_sample(ci.orig_format)) || ci.channels < 1u ||
+                ci.channels > 32u || ci.sample_rate < 1u || ci.sample_rate > 768000u) {
                 throw std::runtime_error("TAK-X: invalid correction header audio parameters");
             }
             return ci;
@@ -609,8 +615,7 @@ namespace takx {
             } else if (fmt == SampleFormat::Int24) {
                 for (int i = 0; i < n_samples; ++i) {
                     for (int ch = 0; ch < channels; ++ch) {
-                        uint32_t u = static_cast<uint32_t>(p[0]) |
-                                     (static_cast<uint32_t>(p[1]) << 8) |
+                        uint32_t u = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
                                      (static_cast<uint32_t>(p[2]) << 16);
                         p += 3;
                         if ((u & 0x800000u) != 0u) u |= 0xFF000000u;
@@ -653,8 +658,8 @@ namespace takx {
             }
         }
 
-        void pack_pcm_int(const std::vector<std::vector<int64_t>> &planar, SampleFormat fmt,
-                          int channels, int start, int count, std::vector<uint8_t> &out) {
+        void pack_pcm_int(const std::vector<std::vector<int64_t>> &planar, SampleFormat fmt, int channels, int start,
+                          int count, std::vector<uint8_t> &out) {
             size_t const bps_bytes = static_cast<size_t>(format_bits_per_sample(fmt) / 8);
             out.resize(static_cast<size_t>(count) * static_cast<size_t>(channels) * bps_bytes);
             uint8_t *p = out.data();
@@ -663,7 +668,8 @@ namespace takx {
                 for (int i = start; i < start + count; ++i) {
                     for (int ch = 0; ch < channels; ++ch) {
                         int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
-                        if (v < -128LL || v > 127LL) throw std::runtime_error("TAK-X: decoded 8-bit sample out of range");
+                        if (v < -128LL || v > 127LL)
+                            throw std::runtime_error("TAK-X: decoded 8-bit sample out of range");
                         *p++ = static_cast<uint8_t>(v + 128LL);
                     }
                 }
@@ -713,7 +719,8 @@ namespace takx {
                     for (int i = start; i < start + count; ++i) {
                         for (int ch = 0; ch < channels; ++ch) {
                             int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
-                            if (v < -32768LL || v > 32767LL) throw std::runtime_error("TAK-X: decoded 16-bit sample out of range");
+                            if (v < -32768LL || v > 32767LL)
+                                throw std::runtime_error("TAK-X: decoded 16-bit sample out of range");
                             write_u16(p, static_cast<uint16_t>(static_cast<int16_t>(v)));
                             p += 2;
                         }
@@ -744,7 +751,8 @@ namespace takx {
                     for (int i = start; i < start + count; ++i) {
                         for (int ch = 0; ch < channels; ++ch) {
                             int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
-                            if (v < -8388608LL || v > 8388607LL) throw std::runtime_error("TAK-X: decoded 24-bit sample out of range");
+                            if (v < -8388608LL || v > 8388607LL)
+                                throw std::runtime_error("TAK-X: decoded 24-bit sample out of range");
                             uint32_t const u = static_cast<uint32_t>(static_cast<int32_t>(v));
                             p[0] = static_cast<uint8_t>(u & 0xFFu);
                             p[1] = static_cast<uint8_t>((u >> 8) & 0xFFu);
@@ -768,8 +776,8 @@ namespace takx {
             }
         }
 
-        void pack_pcm_float32(const std::vector<std::vector<uint32_t>> &bits,
-                              int channels, int start, int count, std::vector<uint8_t> &out) {
+        void pack_pcm_float32(const std::vector<std::vector<uint32_t>> &bits, int channels, int start, int count,
+                              std::vector<uint8_t> &out) {
             out.resize(static_cast<size_t>(count) * static_cast<size_t>(channels) * 4u);
             uint8_t *p = out.data();
             for (int i = start; i < start + count; ++i) {
@@ -780,8 +788,8 @@ namespace takx {
             }
         }
 
-        void pack_pcm_float64(const std::vector<std::vector<uint64_t>> &bits,
-                              int channels, int start, int count, std::vector<uint8_t> &out) {
+        void pack_pcm_float64(const std::vector<std::vector<uint64_t>> &bits, int channels, int start, int count,
+                              std::vector<uint8_t> &out) {
             out.resize(static_cast<size_t>(count) * static_cast<size_t>(channels) * 8u);
             uint8_t *p = out.data();
             for (int i = start; i < start + count; ++i) {
@@ -869,7 +877,8 @@ namespace takx {
                 if (off + 4u > corr_payload.size()) throw std::runtime_error("TAK-X: truncated float32 correction");
                 uint32_t const rlen = read_u32(corr_payload.data() + off);
                 off += 4u;
-                if (off + rlen > corr_payload.size()) throw std::runtime_error("TAK-X: truncated float32 correction body");
+                if (off + rlen > corr_payload.size())
+                    throw std::runtime_error("TAK-X: truncated float32 correction body");
                 rans::decode_residuals(corr_payload.subspan(off, rlen), diff.data(), n_samples);
                 off += rlen;
                 for (int i = 0; i < n_samples; ++i) {
@@ -887,7 +896,8 @@ namespace takx {
                 if (off + 4u > corr_payload.size()) throw std::runtime_error("TAK-X: truncated float64 correction");
                 uint32_t const rlen = read_u32(corr_payload.data() + off);
                 off += 4u;
-                if (off + rlen > corr_payload.size()) throw std::runtime_error("TAK-X: truncated float64 correction body");
+                if (off + rlen > corr_payload.size())
+                    throw std::runtime_error("TAK-X: truncated float64 correction body");
                 rans::decode_residuals(corr_payload.subspan(off, rlen), diff.data(), n_samples);
                 off += rlen;
                 for (int i = 0; i < n_samples; ++i) {
@@ -918,7 +928,8 @@ namespace takx {
                     if (fmt == SampleFormat::Int16) {
                         v = static_cast<double>(static_cast<int16_t>(read_u16(sp))) / 32768.0;
                     } else if (fmt == SampleFormat::Int24) {
-                        uint32_t u = static_cast<uint32_t>(sp[0]) | (static_cast<uint32_t>(sp[1]) << 8) | (static_cast<uint32_t>(sp[2]) << 16);
+                        uint32_t u = static_cast<uint32_t>(sp[0]) | (static_cast<uint32_t>(sp[1]) << 8) |
+                                     (static_cast<uint32_t>(sp[2]) << 16);
                         if ((u & 0x800000u) != 0u) u |= 0xFF000000u;
                         v = static_cast<double>(static_cast<int32_t>(u)) / 8388608.0;
                     } else if (fmt == SampleFormat::Int32) {
@@ -941,7 +952,8 @@ namespace takx {
             double prev_e = block_energy(0);
             for (int b = 1; b < n_blocks; ++b) {
                 double const cur_e = block_energy(b);
-                if (b >= 12) { // split outer frame only on true digital-silence <-> blast transitions; internal DP subframes handle musical transients.
+                if (b >= 12) { // split outer frame only on true digital-silence <-> blast transitions; internal DP
+                               // subframes handle musical transients.
                     double const hi = std::max(cur_e, prev_e);
                     double const lo = std::min(cur_e, prev_e);
                     if (hi > 1e-4 && lo < 1e-9) {
@@ -954,8 +966,7 @@ namespace takx {
         }
 
         // Psychoacoustic quantization helper converting raw PCM chunk -> perceptual raw PCM chunk.
-        void apply_psycho_to_raw_chunk(takenc::PsychoacousticProcessor &psycho,
-                                       const std::vector<uint8_t> &orig_raw,
+        void apply_psycho_to_raw_chunk(takenc::PsychoacousticProcessor &psycho, const std::vector<uint8_t> &orig_raw,
                                        SampleFormat fmt, int channels, int n_samples,
                                        std::vector<uint8_t> &lossy_raw_out) {
             std::vector<std::vector<int32_t>> pbuf(static_cast<size_t>(channels),
@@ -982,8 +993,8 @@ namespace takx {
                 unpack_pcm_int(orig_raw.data(), fmt, channels, n_samples, pl);
                 for (int ch = 0; ch < channels; ++ch) {
                     for (int i = 0; i < n_samples; ++i) {
-                        int64_t const s24 = std::clamp<int64_t>((pl[static_cast<size_t>(ch)][static_cast<size_t>(i)] + 128LL) >> 8,
-                                                                -8388608LL, 8388607LL);
+                        int64_t const s24 = std::clamp<int64_t>(
+                            (pl[static_cast<size_t>(ch)][static_cast<size_t>(i)] + 128LL) >> 8, -8388608LL, 8388607LL);
                         pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)] = static_cast<int32_t>(s24);
                     }
                 }
@@ -991,7 +1002,9 @@ namespace takx {
                 for (int ch = 0; ch < channels; ++ch) {
                     for (int i = 0; i < n_samples; ++i) {
                         pl[static_cast<size_t>(ch)][static_cast<size_t>(i)] =
-                            static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)])) << 8);
+                            static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(
+                                                     pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)]))
+                                                 << 8);
                     }
                 }
                 pack_pcm_int(pl, fmt, channels, 0, n_samples, lossy_raw_out);
@@ -1001,15 +1014,17 @@ namespace takx {
                 for (int ch = 0; ch < channels; ++ch) {
                     for (int i = 0; i < n_samples; ++i) {
                         float const f = std::bit_cast<float>(fb[static_cast<size_t>(ch)][static_cast<size_t>(i)]);
-                        double const c = std::isfinite(f) ? std::clamp(static_cast<double>(f), -1.0, 8388607.0 / 8388608.0) : 0.0;
-                        pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)] =
-                            static_cast<int32_t>(std::clamp<long long>(std::llround(c * 8388608.0), -8388608LL, 8388607LL));
+                        double const c =
+                            std::isfinite(f) ? std::clamp(static_cast<double>(f), -1.0, 8388607.0 / 8388608.0) : 0.0;
+                        pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)] = static_cast<int32_t>(
+                            std::clamp<long long>(std::llround(c * 8388608.0), -8388608LL, 8388607LL));
                     }
                 }
                 psycho.process_frame(pbuf, nullptr, 0);
                 for (int ch = 0; ch < channels; ++ch) {
                     for (int i = 0; i < n_samples; ++i) {
-                        float const qf = static_cast<float>(static_cast<double>(pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)]) / 8388608.0);
+                        float const qf = static_cast<float>(
+                            static_cast<double>(pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)]) / 8388608.0);
                         fb[static_cast<size_t>(ch)][static_cast<size_t>(i)] = std::bit_cast<uint32_t>(qf);
                     }
                 }
@@ -1021,14 +1036,15 @@ namespace takx {
                     for (int i = 0; i < n_samples; ++i) {
                         double const d = std::bit_cast<double>(fb[static_cast<size_t>(ch)][static_cast<size_t>(i)]);
                         double const c = std::isfinite(d) ? std::clamp(d, -1.0, 8388607.0 / 8388608.0) : 0.0;
-                        pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)] =
-                            static_cast<int32_t>(std::clamp<long long>(std::llround(c * 8388608.0), -8388608LL, 8388607LL));
+                        pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)] = static_cast<int32_t>(
+                            std::clamp<long long>(std::llround(c * 8388608.0), -8388608LL, 8388607LL));
                     }
                 }
                 psycho.process_frame(pbuf, nullptr, 0);
                 for (int ch = 0; ch < channels; ++ch) {
                     for (int i = 0; i < n_samples; ++i) {
-                        double const qd = static_cast<double>(pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)]) / 8388608.0;
+                        double const qd =
+                            static_cast<double>(pbuf[static_cast<size_t>(ch)][static_cast<size_t>(i)]) / 8388608.0;
                         fb[static_cast<size_t>(ch)][static_cast<size_t>(i)] = std::bit_cast<uint64_t>(qd);
                     }
                 }
@@ -1110,9 +1126,8 @@ namespace takx {
         return enc_res;
     }
 
-    TakxEncodeResult TakxCodec::encode_stream(std::istream &wav_in, std::ostream &takx_out,
-                                              const TakxConfig &cfg, uint64_t input_file_size,
-                                              std::ostream *corr_out) {
+    TakxEncodeResult TakxCodec::encode_stream(std::istream &wav_in, std::ostream &takx_out, const TakxConfig &cfg,
+                                              uint64_t input_file_size, std::ostream *corr_out) {
         bool const is_stdin = (&wav_in == &std::cin);
         bool const is_stdout = (&takx_out == &std::cout);
         bool const is_lossy = (cfg.lossy_quality >= 0);
@@ -1137,8 +1152,8 @@ namespace takx {
             }
         }
 
-        bool const exact_file = (cfg.wave_metadata_mode != 0 && !is_stdin && !wav.unknown_length &&
-                                 (!is_lossy || write_corr));
+        bool const exact_file =
+            (cfg.wave_metadata_mode != 0 && !is_stdin && !wav.unknown_length && (!is_lossy || write_corr));
         if (cfg.require_exact_file && !exact_file) {
             throw std::runtime_error(
                 "TAK-X: --strict-archival failed: exact whole-file WAV/RF64 roundtrip requires "
@@ -1166,7 +1181,8 @@ namespace takx {
 
         uint64_t bytes_written = 0;
         auto hdr_bytes = serialize_header(hdr_info);
-        takx_out.write(reinterpret_cast<const char *>(hdr_bytes.data()), static_cast<std::streamsize>(hdr_bytes.size()));
+        takx_out.write(reinterpret_cast<const char *>(hdr_bytes.data()),
+                       static_cast<std::streamsize>(hdr_bytes.size()));
         if (!takx_out) throw std::runtime_error("TAK-X: failed to write header");
         bytes_written += hdr_bytes.size();
 
@@ -1200,7 +1216,8 @@ namespace takx {
             corr_hdr.channels = wav.channels;
             corr_hdr.total_samples = wav.total_samples;
             auto ch_bytes = serialize_corr_header(corr_hdr);
-            corr_out->write(reinterpret_cast<const char *>(ch_bytes.data()), static_cast<std::streamsize>(ch_bytes.size()));
+            corr_out->write(reinterpret_cast<const char *>(ch_bytes.data()),
+                            static_cast<std::streamsize>(ch_bytes.size()));
             if (!(*corr_out)) throw std::runtime_error("TAK-X: failed to write correction header");
             corr_bytes_written += ch_bytes.size();
             if (cfg.wave_metadata_mode != 0) {
@@ -1209,13 +1226,16 @@ namespace takx {
         }
 
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int base_frame_samples = (preset == 0) ? 8192
-                                               : ((preset == 1) ? 12288
-                                                                : ((preset == 2) ? 16384
-                                                                                 : ((preset == 3) ? 24576
-                                                                                                  : (cfg.max_compression ? 49152 : 32768))));
-        if (wav.sample_rate > 96000u) base_frame_samples = std::min(65536, (base_frame_samples * 3) / 2);
-        else if (wav.sample_rate > 48000u) base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
+        int base_frame_samples =
+            (preset == 0)
+                ? 8192
+                : ((preset == 1)
+                       ? 12288
+                       : ((preset == 2) ? 16384 : ((preset == 3) ? 24576 : (cfg.max_compression ? 49152 : 32768))));
+        if (wav.sample_rate > 96000u)
+            base_frame_samples = std::min(65536, (base_frame_samples * 3) / 2);
+        else if (wav.sample_rate > 48000u)
+            base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
 
         int num_threads = cfg.threads;
         if (num_threads <= 0) {
@@ -1230,12 +1250,11 @@ namespace takx {
 
         std::unique_ptr<takenc::PsychoacousticProcessor> psycho;
         if (is_lossy) {
-            int const eff_psy_bps = (wav.bits_per_sample == 8u || wav.bits_per_sample == 16u)
-                                        ? static_cast<int>(wav.bits_per_sample)
-                                        : 24;
-            psycho = std::make_unique<takenc::PsychoacousticProcessor>(
-                static_cast<int>(wav.sample_rate), static_cast<int>(wav.channels),
-                eff_psy_bps, std::clamp(cfg.lossy_quality, 0, 5));
+            int const eff_psy_bps =
+                (wav.bits_per_sample == 8u || wav.bits_per_sample == 16u) ? static_cast<int>(wav.bits_per_sample) : 24;
+            psycho = std::make_unique<takenc::PsychoacousticProcessor>(static_cast<int>(wav.sample_rate),
+                                                                       static_cast<int>(wav.channels), eff_psy_bps,
+                                                                       std::clamp(cfg.lossy_quality, 0, 5));
         }
 
         takenc::MD5 main_md5_ctx;
@@ -1288,8 +1307,8 @@ namespace takx {
         auto refill_pcm = [&]() {
             if (eof_reached) return;
             while (pending_pcm.size() < max_buf_bytes && bytes_remaining > 0) {
-                size_t const want = static_cast<size_t>(
-                    std::min<uint64_t>(max_buf_bytes - pending_pcm.size(), bytes_remaining));
+                size_t const want =
+                    static_cast<size_t>(std::min<uint64_t>(max_buf_bytes - pending_pcm.size(), bytes_remaining));
                 size_t const old_sz = pending_pcm.size();
                 pending_pcm.resize(old_sz + want);
                 wav_in.read(reinterpret_cast<char *>(pending_pcm.data() + old_sz), static_cast<std::streamsize>(want));
@@ -1316,12 +1335,13 @@ namespace takx {
 
             int frame_n = std::min(avail_samples, base_frame_samples);
             if (cfg.enable_adaptive_frames && preset >= 1 && avail_samples >= 2048) {
-                frame_n = choose_adaptive_frame_len(pending_pcm.data(), avail_samples, base_frame_samples,
-                                                    wav.format, wav.channels, wav.block_align);
+                frame_n = choose_adaptive_frame_len(pending_pcm.data(), avail_samples, base_frame_samples, wav.format,
+                                                    wav.channels, wav.block_align);
             }
 
             size_t const frame_bytes = static_cast<size_t>(frame_n) * wav.block_align;
-            std::vector<uint8_t> orig_chunk(pending_pcm.begin(), pending_pcm.begin() + static_cast<std::ptrdiff_t>(frame_bytes));
+            std::vector<uint8_t> orig_chunk(pending_pcm.begin(),
+                                            pending_pcm.begin() + static_cast<std::ptrdiff_t>(frame_bytes));
             pending_pcm.erase(pending_pcm.begin(), pending_pcm.begin() + static_cast<std::ptrdiff_t>(frame_bytes));
             total_pcm_bytes += orig_chunk.size();
 
@@ -1348,10 +1368,9 @@ namespace takx {
             uint64_t const start_s = samples_dispatched;
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
-            auto encode_job = [raw = std::move(main_chunk),
-                               orig = std::move(corr_orig_chunk),
-                               write_corr, fmt = wav.format, ch = wav.channels,
-                               n = frame_n, start_s, cfg]() -> EncodedFrameJobResult {
+            auto encode_job = [raw = std::move(main_chunk), orig = std::move(corr_orig_chunk), write_corr,
+                               fmt = wav.format, ch = wav.channels, n = frame_n, start_s,
+                               cfg]() -> EncodedFrameJobResult {
                 EncodedFrameJobResult job;
                 job.start_sample = start_s;
                 job.n_samples = static_cast<uint32_t>(n);
@@ -1443,7 +1462,8 @@ namespace takx {
             if (takx_out) {
                 hdr_info.total_samples = samples_dispatched;
                 auto patched = serialize_header(hdr_info);
-                takx_out.write(reinterpret_cast<const char *>(patched.data()), static_cast<std::streamsize>(patched.size()));
+                takx_out.write(reinterpret_cast<const char *>(patched.data()),
+                               static_cast<std::streamsize>(patched.size()));
                 takx_out.seekp(0, std::ios::end);
             }
             takx_out.clear();
@@ -1471,7 +1491,8 @@ namespace takx {
                 corr_out->seekp(0, std::ios::beg);
                 if (*corr_out) {
                     auto ch_patched = serialize_corr_header(corr_hdr);
-                    corr_out->write(reinterpret_cast<const char *>(ch_patched.data()), static_cast<std::streamsize>(ch_patched.size()));
+                    corr_out->write(reinterpret_cast<const char *>(ch_patched.data()),
+                                    static_cast<std::streamsize>(ch_patched.size()));
                     corr_out->seekp(0, std::ios::end);
                 }
                 corr_out->clear();
@@ -1698,9 +1719,8 @@ namespace takx {
             parse_footer_bytes(fbytes, info);
 
             uint64_t const range_start = std::min(opts.start_sample, info.total_samples);
-            uint64_t const range_end = opts.has_end_sample
-                                           ? std::min(opts.end_sample, info.total_samples)
-                                           : info.total_samples;
+            uint64_t const range_end =
+                opts.has_end_sample ? std::min(opts.end_sample, info.total_samples) : info.total_samples;
             if (range_end < range_start) {
                 throw std::runtime_error("TAK-X: --seek end sample is before start sample");
             }
@@ -1720,11 +1740,10 @@ namespace takx {
                             detail::crc32_chunk(kChunkSeekTable, plen, st_buf.data()) == read_u32(crc_b)) {
                             parse_seek_table_payload(st_buf, info.seek_table);
                             if (!info.seek_table.empty()) {
-                                auto it = std::upper_bound(
-                                    info.seek_table.begin(), info.seek_table.end(), range_start,
-                                    [](uint64_t target, const SeekEntry &se) {
-                                        return target < se.start_sample + se.n_samples;
-                                    });
+                                auto it = std::upper_bound(info.seek_table.begin(), info.seek_table.end(), range_start,
+                                                           [](uint64_t target, const SeekEntry &se) {
+                                                               return target < se.start_sample + se.n_samples;
+                                                           });
                                 if (it != info.seek_table.end()) {
                                     takx_in.seekg(static_cast<std::streamoff>(it->file_offset), std::ios::beg);
                                     jumped = true;
@@ -1767,15 +1786,15 @@ namespace takx {
                         if (cplen <= kMaxFrameChunkBytes) {
                             std::vector<uint8_t> cst_buf(static_cast<size_t>(cplen));
                             uint8_t ccrc[4]{};
-                            if (read_exact(*corr_in, cst_buf.data(), cst_buf.size()) && read_exact(*corr_in, ccrc, 4u) &&
+                            if (read_exact(*corr_in, cst_buf.data(), cst_buf.size()) &&
+                                read_exact(*corr_in, ccrc, 4u) &&
                                 detail::crc32_chunk(kChunkSeekTable, cplen, cst_buf.data()) == read_u32(ccrc)) {
                                 std::vector<SeekEntry> ctable;
                                 parse_seek_table_payload(cst_buf, ctable);
-                                auto cit = std::upper_bound(
-                                    ctable.begin(), ctable.end(), range_start,
-                                    [](uint64_t target, const SeekEntry &se) {
-                                        return target < se.start_sample + se.n_samples;
-                                    });
+                                auto cit = std::upper_bound(ctable.begin(), ctable.end(), range_start,
+                                                            [](uint64_t target, const SeekEntry &se) {
+                                                                return target < se.start_sample + se.n_samples;
+                                                            });
                                 if (cit != ctable.end()) {
                                     corr_in->seekg(static_cast<std::streamoff>(cit->file_offset), std::ios::beg);
                                     cjumped = true;
@@ -1881,22 +1900,22 @@ namespace takx {
                 if (info.format == SampleFormat::Float32) {
                     detail::decode_float32_frame(fspan, info.channels, static_cast<int>(f_n), f32_bits);
                     if (use_corr) {
-                        apply_correction_float32(std::span<const uint8_t>(corr_payload).subspan(12u),
-                                                 info.channels, static_cast<int>(f_n), f32_bits);
+                        apply_correction_float32(std::span<const uint8_t>(corr_payload).subspan(12u), info.channels,
+                                                 static_cast<int>(f_n), f32_bits);
                     }
                     pack_pcm_float32(f32_bits, info.channels, slice_lo, slice_n, pcm_buf);
                 } else if (info.format == SampleFormat::Float64) {
                     detail::decode_float64_frame(fspan, info.channels, static_cast<int>(f_n), f64_bits);
                     if (use_corr) {
-                        apply_correction_float64(std::span<const uint8_t>(corr_payload).subspan(12u),
-                                                 info.channels, static_cast<int>(f_n), f64_bits);
+                        apply_correction_float64(std::span<const uint8_t>(corr_payload).subspan(12u), info.channels,
+                                                 static_cast<int>(f_n), f64_bits);
                     }
                     pack_pcm_float64(f64_bits, info.channels, slice_lo, slice_n, pcm_buf);
                 } else {
                     detail::decode_int_frame(fspan, info.channels, static_cast<int>(f_n), int_planar);
                     if (use_corr) {
-                        apply_correction_int(std::span<const uint8_t>(corr_payload).subspan(12u),
-                                             info.channels, static_cast<int>(f_n), int_planar);
+                        apply_correction_int(std::span<const uint8_t>(corr_payload).subspan(12u), info.channels,
+                                             static_cast<int>(f_n), int_planar);
                     }
                     pack_pcm_int(int_planar, info.format, info.channels, slice_lo, slice_n, pcm_buf);
                 }
@@ -1924,7 +1943,8 @@ namespace takx {
                 uint8_t clen_b[8]{};
                 if (!read_exact(*corr_in, clen_b, 8u)) throw std::runtime_error("TAK-X: truncated .takxc WaveMeta");
                 uint64_t const cplen = read_u64(clen_b);
-                if (cplen < 16ULL || cplen > kMaxMetaChunkBytes) throw std::runtime_error("TAK-X: invalid .takxc WaveMeta");
+                if (cplen < 16ULL || cplen > kMaxMetaChunkBytes)
+                    throw std::runtime_error("TAK-X: invalid .takxc WaveMeta");
                 std::vector<uint8_t> cp(static_cast<size_t>(cplen));
                 uint8_t ccrc[4]{};
                 if (!read_exact(*corr_in, cp.data(), cp.size()) || !read_exact(*corr_in, ccrc, 4u)) {
@@ -1963,8 +1983,8 @@ namespace takx {
 
         auto ensure_output_header = [&]() {
             if (opts.verify_only || wav_out == nullptr || wrote_wav_header) return;
-            if (use_corr && opts.restore_wave_meta && (corr_info.flags & kFlagExactFile) != 0u &&
-                !opts.has_range && !corr_wave_head.empty()) {
+            if (use_corr && opts.restore_wave_meta && (corr_info.flags & kFlagExactFile) != 0u && !opts.has_range &&
+                !corr_wave_head.empty()) {
                 wav_out->write(reinterpret_cast<const char *>(corr_wave_head.data()),
                                static_cast<std::streamsize>(corr_wave_head.size()));
                 if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV header");
@@ -2018,7 +2038,8 @@ namespace takx {
                     if (f_end > opts.start_sample && dj.f_start < r_end) {
                         uint64_t const lo = std::max(dj.f_start, opts.start_sample) - dj.f_start;
                         uint64_t const hi = std::min(f_end, r_end) - dj.f_start;
-                        size_t const ba = static_cast<size_t>(info.channels) * static_cast<size_t>(info.bits_per_sample / 8u);
+                        size_t const ba =
+                            static_cast<size_t>(info.channels) * static_cast<size_t>(info.bits_per_sample / 8u);
                         wav_out->write(reinterpret_cast<const char *>(dj.final_pcm.data() + lo * ba),
                                        static_cast<std::streamsize>((hi - lo) * ba));
                     }
@@ -2032,8 +2053,8 @@ namespace takx {
             res.decoded_frames++;
         };
 
-        auto read_seq_corr_frame = [&](uint64_t exp_start, uint32_t exp_n,
-                                       std::vector<uint8_t> &cpayload, uint32_t &ccrc_out) {
+        auto read_seq_corr_frame = [&](uint64_t exp_start, uint32_t exp_n, std::vector<uint8_t> &cpayload,
+                                       uint32_t &ccrc_out) {
             while (true) {
                 int const ct = corr_in->get();
                 if (ct == EOF || static_cast<uint8_t>(ct) == kChunkFooter) {
@@ -2142,10 +2163,10 @@ namespace takx {
                 read_seq_corr_frame(f_start, f_n, corr_payload, corr_crc);
             }
 
-            auto decode_job = [pay = std::move(payload), stored_crc,
-                               cpay = std::move(corr_payload), corr_crc, use_corr,
+            auto decode_job = [pay = std::move(payload), stored_crc, cpay = std::move(corr_payload), corr_crc, use_corr,
                                fmt = info.format, ch = info.channels, f_start, f_n]() -> DecodedFrameJobResult {
-                if (detail::crc32_chunk(kChunkAudioFrame, static_cast<uint64_t>(pay.size()), pay.data()) != stored_crc) {
+                if (detail::crc32_chunk(kChunkAudioFrame, static_cast<uint64_t>(pay.size()), pay.data()) !=
+                    stored_crc) {
                     throw std::runtime_error("TAK-X: audio frame CRC-32 mismatch");
                 }
                 if (use_corr &&
@@ -2163,8 +2184,8 @@ namespace takx {
                     detail::decode_float32_frame(fspan, ch, static_cast<int>(f_n), f32_bits);
                     if (use_corr) {
                         pack_pcm_float32(f32_bits, ch, 0, static_cast<int>(f_n), dj.lossy_pcm);
-                        apply_correction_float32(std::span<const uint8_t>(cpay).subspan(12u),
-                                                 ch, static_cast<int>(f_n), f32_bits);
+                        apply_correction_float32(std::span<const uint8_t>(cpay).subspan(12u), ch, static_cast<int>(f_n),
+                                                 f32_bits);
                     }
                     pack_pcm_float32(f32_bits, ch, 0, static_cast<int>(f_n), dj.final_pcm);
                 } else if (fmt == SampleFormat::Float64) {
@@ -2172,8 +2193,8 @@ namespace takx {
                     detail::decode_float64_frame(fspan, ch, static_cast<int>(f_n), f64_bits);
                     if (use_corr) {
                         pack_pcm_float64(f64_bits, ch, 0, static_cast<int>(f_n), dj.lossy_pcm);
-                        apply_correction_float64(std::span<const uint8_t>(cpay).subspan(12u),
-                                                 ch, static_cast<int>(f_n), f64_bits);
+                        apply_correction_float64(std::span<const uint8_t>(cpay).subspan(12u), ch, static_cast<int>(f_n),
+                                                 f64_bits);
                     }
                     pack_pcm_float64(f64_bits, ch, 0, static_cast<int>(f_n), dj.final_pcm);
                 } else {
@@ -2181,8 +2202,8 @@ namespace takx {
                     detail::decode_int_frame(fspan, ch, static_cast<int>(f_n), tl_int_planar);
                     if (use_corr) {
                         pack_pcm_int(tl_int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.lossy_pcm);
-                        apply_correction_int(std::span<const uint8_t>(cpay).subspan(12u),
-                                             ch, static_cast<int>(f_n), tl_int_planar);
+                        apply_correction_int(std::span<const uint8_t>(cpay).subspan(12u), ch, static_cast<int>(f_n),
+                                             tl_int_planar);
                     }
                     pack_pcm_int(tl_int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.final_pcm);
                 }
@@ -2234,7 +2255,8 @@ namespace takx {
                     break;
                 }
                 uint8_t clen_b[8]{};
-                if (!read_exact(*corr_in, clen_b, 8u)) throw std::runtime_error("TAK-X: truncated .takxc trailing chunk");
+                if (!read_exact(*corr_in, clen_b, 8u))
+                    throw std::runtime_error("TAK-X: truncated .takxc trailing chunk");
                 uint64_t const cplen = read_u64(clen_b);
                 if (cplen > kMaxFrameChunkBytes) throw std::runtime_error("TAK-X: oversized .takxc trailing chunk");
                 std::vector<uint8_t> body(static_cast<size_t>(cplen));

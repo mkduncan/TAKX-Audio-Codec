@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#include "test_harness.hpp"
 #include "takx_predictor_internal.hpp"
+#include "test_harness.hpp"
 
 #include <bit>
 #include <cmath>
@@ -11,17 +11,17 @@
 
 namespace {
 
-std::vector<int64_t> make_harmonic_signal(int len, double f0, double sr, double amp) {
-    constexpr double kTwoPi = 6.28318530717958647692;
-    std::vector<int64_t> x(static_cast<size_t>(len));
-    for (int i = 0; i < len; ++i) {
-        double const t = kTwoPi * static_cast<double>(i) / sr;
-        double const s = 0.55 * std::sin(f0 * t) + 0.28 * std::sin(2.0 * f0 * t + 0.3) +
-                         0.12 * std::sin(3.0 * f0 * t + 0.9);
-        x[static_cast<size_t>(i)] = static_cast<int64_t>(std::llround(amp * s));
+    std::vector<int64_t> make_harmonic_signal(int len, double f0, double sr, double amp) {
+        constexpr double kTwoPi = 6.28318530717958647692;
+        std::vector<int64_t> x(static_cast<size_t>(len));
+        for (int i = 0; i < len; ++i) {
+            double const t = kTwoPi * static_cast<double>(i) / sr;
+            double const s =
+                0.55 * std::sin(f0 * t) + 0.28 * std::sin(2.0 * f0 * t + 0.3) + 0.12 * std::sin(3.0 * f0 * t + 0.9);
+            x[static_cast<size_t>(i)] = static_cast<int64_t>(std::llround(amp * s));
+        }
+        return x;
     }
-    return x;
-}
 
 } // namespace
 
@@ -83,8 +83,8 @@ TEST_CASE("lpc_parcor_forward_and_inverse_exact_reconstruction") {
                 clamp.hi = 32767LL;
 
                 std::vector<int64_t> res(sig.size(), 0);
-                CHECK(apply_expanded_lpc_fwd_at(sig.data(), 0, static_cast<int>(sig.size()),
-                                                lpc, dshift, clamp, res.data()));
+                CHECK(apply_expanded_lpc_fwd_at(sig.data(), 0, static_cast<int>(sig.size()), lpc, dshift, clamp,
+                                                res.data()));
 
                 // Inverse reconstruct via subframe decoder path
                 DecodedSubframeParams p;
@@ -107,7 +107,8 @@ TEST_CASE("ltp_pitch_and_sparse_lpc_subframe_inversion") {
     std::vector<int64_t> sig(kLen, 0);
     for (int i = 0; i < kLen; ++i) {
         double const t = 6.28318530717958647692 * static_cast<double>(i) / 100.0;
-        sig[static_cast<size_t>(i)] = static_cast<int64_t>(std::llround(12000.0 * std::sin(t) + 4000.0 * std::cos(3.0 * t)));
+        sig[static_cast<size_t>(i)] =
+            static_cast<int64_t>(std::llround(12000.0 * std::sin(t) + 4000.0 * std::cos(3.0 * t)));
         if (i >= 210) sig[static_cast<size_t>(i)] += sig[static_cast<size_t>(i - 210)] / 4;
     }
 

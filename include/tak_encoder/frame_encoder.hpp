@@ -18,9 +18,9 @@ namespace takenc {
      * with no WAV container or filesystem dependency.
      */
     class FrameEncoder {
-    public:
-        FrameEncoder(int sample_rate, int channels, int bps, const EncoderConfig &cfg,
-                     uint64_t total_samples = 0, uint32_t channel_mask = 0);
+      public:
+        FrameEncoder(int sample_rate, int channels, int bps, const EncoderConfig &cfg, uint64_t total_samples = 0,
+                     uint32_t channel_mask = 0);
 
         [[nodiscard]] int sample_rate() const noexcept { return sample_rate_; }
         [[nodiscard]] int channels() const noexcept { return channels_; }
@@ -34,18 +34,16 @@ namespace takenc {
         // Encodes one planar frame: planar[ch] must contain at least n_samples values
         // in signed bps-bit range ([-128..127] for 8-bit, [-32768..32767] for 16-bit,
         // [-8388608..8388607] for 24-bit). Thread-safe across independent calls.
-        [[nodiscard]] std::vector<uint8_t> encode_planar_frame(
-            const std::vector<std::vector<int32_t>> &planar,
-            int n_samples, uint32_t frame_num, bool is_last,
-            bool embed_info = false) const;
+        [[nodiscard]] std::vector<uint8_t> encode_planar_frame(const std::vector<std::vector<int32_t>> &planar,
+                                                               int n_samples, uint32_t frame_num, bool is_last,
+                                                               bool embed_info = false) const;
 
         // Convenience overload for interleaved signed int32_t PCM (length = n_samples * channels).
-        [[nodiscard]] std::vector<uint8_t> encode_interleaved_frame(
-            std::span<const int32_t> interleaved,
-            int n_samples, uint32_t frame_num, bool is_last,
-            bool embed_info = false) const;
+        [[nodiscard]] std::vector<uint8_t> encode_interleaved_frame(std::span<const int32_t> interleaved, int n_samples,
+                                                                    uint32_t frame_num, bool is_last,
+                                                                    bool embed_info = false) const;
 
-    private:
+      private:
         int sample_rate_ = 44100;
         int channels_ = 2;
         int bps_ = 16;

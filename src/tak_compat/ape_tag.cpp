@@ -33,7 +33,7 @@ namespace takenc {
 
         std::vector<uint8_t> items_data;
 
-        for (const auto &pair: items) {
+        for (const auto &pair : items) {
             if (pair.second.size() > std::numeric_limits<uint32_t>::max()) {
                 throw std::runtime_error("APE tag item exceeds 32-bit size limit");
             }
@@ -45,10 +45,10 @@ namespace takenc {
             // Write Flags
             write_le32(items_data, flags);
             // Write Key (ASCII + \0)
-            for (const char c: pair.first) items_data.push_back(static_cast<uint8_t>(c));
+            for (const char c : pair.first) items_data.push_back(static_cast<uint8_t>(c));
             items_data.push_back(0);
             // Write Value
-            for (const char c: pair.second) items_data.push_back(static_cast<uint8_t>(c));
+            for (const char c : pair.second) items_data.push_back(static_cast<uint8_t>(c));
         }
 
         if (items_data.size() > std::numeric_limits<uint32_t>::max() - 32u) {
@@ -83,7 +83,7 @@ namespace takenc {
         return out;
     }
 
-    ApeTag ApeTagReader::read_from_stream(std::istream& is) {
+    ApeTag ApeTagReader::read_from_stream(std::istream &is) {
         ApeTag tag;
         is.clear();
         is.seekg(0, std::ios::end);
@@ -92,7 +92,7 @@ namespace takenc {
 
         is.seekg(-32, std::ios::end);
         uint8_t footer[32];
-        is.read(reinterpret_cast<char*>(footer), 32);
+        is.read(reinterpret_cast<char *>(footer), 32);
         if (!is || is.gcount() != 32) return tag;
 
         if (std::memcmp(footer, "APETAGEX", 8) != 0) return tag;
@@ -114,7 +114,7 @@ namespace takenc {
 
         is.seekg(-static_cast<std::streamoff>(size), std::ios::end);
         std::vector<uint8_t> payload(payload_size);
-        is.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload_size));
+        is.read(reinterpret_cast<char *>(payload.data()), static_cast<std::streamsize>(payload_size));
         if (!is || static_cast<uint32_t>(is.gcount()) != payload_size) return tag;
 
         size_t pos = 0;

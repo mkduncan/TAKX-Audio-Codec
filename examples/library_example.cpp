@@ -93,8 +93,7 @@ int main() {
     auto const orig_bytes = make_sample_wav_bytes();
     {
         std::ofstream ofs(wav_path, std::ios::binary);
-        ofs.write(reinterpret_cast<const char *>(orig_bytes.data()),
-                  static_cast<std::streamsize>(orig_bytes.size()));
+        ofs.write(reinterpret_cast<const char *>(orig_bytes.data()), static_cast<std::streamsize>(orig_bytes.size()));
     }
 
     if (takio::detect_format_from_path(takx_path) != takio::AudioFormat::Takx) {
@@ -122,8 +121,7 @@ int main() {
         return 1;
     }
 
-    std::cout << "TAKX Audio Codec " << takx::kVersionString
-              << " library example OK: " << enc.output_bytes << " B / "
+    std::cout << "TAKX Audio Codec " << takx::kVersionString << " library example OK: " << enc.output_bytes << " B / "
               << enc.input_pcm_bytes << " B PCM (MD5 verified, byte-exact WAV)\n";
     return 0;
 }

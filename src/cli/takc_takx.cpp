@@ -6,319 +6,318 @@
 
 namespace takc_cli {
 
-bool has_takx_ext(const std::string &path) {
-    if (path.size() < 5) return false;
-    std::string ext = path.substr(path.size() - 5);
-    for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return ext == ".takx";
-}
-
-static std::string takx_hex16(const std::array<uint8_t, 16> &digest) {
-    static constexpr char kHex[] = "0123456789abcdef";
-    std::string s(32, '0');
-    for (size_t i = 0; i < 16; ++i) {
-        s[2 * i] = kHex[(digest[i] >> 4) & 0xFu];
-        s[2 * i + 1] = kHex[digest[i] & 0xFu];
+    bool has_takx_ext(const std::string &path) {
+        if (path.size() < 5) return false;
+        std::string ext = path.substr(path.size() - 5);
+        for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return ext == ".takx";
     }
-    return s;
-}
 
-int do_takx_file_info(const std::string &input_file, bool no_correction, const std::string &explicit_corr) {
-    try {
-        bool const from_stdin = (input_file == "-");
-        takx::TakxStreamInfo info;
-        uint64_t fsize = 0;
-        uint64_t csize = 0;
-        bool has_corr = false;
-        std::string corr_path;
-        if (from_stdin) {
-            set_binary_mode(stdin);
-            info = takx::TakxCodec::inspect_stream(std::cin);
-        } else {
-            info = takx::TakxCodec::inspect_file(input_file);
-            std::error_code ec;
-            fsize = std::filesystem::file_size(input_file, ec);
-            if (!no_correction) {
-                corr_path = explicit_corr.empty() ? (input_file + "c") : explicit_corr;
-                if (std::filesystem::exists(corr_path, ec)) {
-                    has_corr = true;
-                    csize = std::filesystem::file_size(corr_path, ec);
-                }
-            }
+    static std::string takx_hex16(const std::array<uint8_t, 16> &digest) {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string s(32, '0');
+        for (size_t i = 0; i < 16; ++i) {
+            s[2 * i] = kHex[(digest[i] >> 4) & 0xFu];
+            s[2 * i + 1] = kHex[digest[i] & 0xFu];
         }
-        double const dur = info.sample_rate > 0
-                               ? static_cast<double>(info.total_samples) / static_cast<double>(info.sample_rate)
-                               : 0.0;
-        uint64_t const pcm_bytes = info.total_samples * static_cast<uint64_t>(info.channels) *
-                                   static_cast<uint64_t>(info.bits_per_sample / 8u);
-        double const pct = (pcm_bytes > 0 && fsize > 0)
-                               ? (100.0 * static_cast<double>(fsize) / static_cast<double>(pcm_bytes))
-                               : 0.0;
-        std::cout << "Format:               TAK-X " << takx::kFormatVersionString
-                  << " (TKX2 container v" << static_cast<int>(info.version) << ")\n"
-                  << "Mode:                 "
-                  << (info.is_lossy
-                          ? (has_corr ? ("Hybrid Lossless (-lossy" + std::to_string(info.lossy_quality) + " + .takxc)")
-                                      : ("Psychoacoustic Lossy (-lossy" + std::to_string(info.lossy_quality) + ")"))
-                          : "Bit-Exact Lossless")
-                  << "\n"
-                  << "Sample format:        " << takx::format_name(info.format) << "\n"
-                  << "Audio:                " << info.sample_rate << " Hz, " << info.channels << " ch, "
-                  << static_cast<int>(info.bits_per_sample) << "-bit\n"
-                  << "Samples:              " << info.total_samples << " (" << std::fixed << std::setprecision(3)
-                  << dur << " s)\n"
-                  << "Frames:               " << info.total_frames << "\n"
-                  << "Seek table:           " << (info.has_seek_table ? "Yes" : "No");
-        if (!info.seek_table.empty()) std::cout << " (" << info.seek_table.size() << " entries, 64-bit O(1))";
-        std::cout << "\n"
-                  << "Wave metadata:        " << (info.has_wave_meta ? "Yes" : "No")
-                  << " (exact WAV/RF64: " << ((info.exact_file_reconstructible || has_corr) ? "guaranteed" : "PCM only") << ")\n";
-        if (fsize > 0) {
-            std::cout << "File size:            " << fsize << " bytes (" << std::fixed << std::setprecision(2)
-                      << pct << " % of raw PCM)\n";
-            if (has_corr) {
-                double const tot_pct = pcm_bytes > 0
-                                           ? (100.0 * static_cast<double>(fsize + csize) / static_cast<double>(pcm_bytes))
-                                           : 0.0;
-                std::cout << "Correction (.takxc):  " << csize << " bytes (total hybrid: "
-                          << (fsize + csize) << " bytes, " << std::fixed << std::setprecision(2) << tot_pct << " %)\n";
-            }
-        }
-        if (info.has_md5) {
-            std::cout << "PCM MD5:              " << takx_hex16(info.md5) << "\n";
-        }
-        if (!info.tags.empty()) {
-            std::cout << "Tags:                 " << info.tags.size() << " item(s)\n";
-            for (const auto &[k, v] : info.tags) {
-                std::cout << "  " << k << " = " << v << "\n";
-            }
-        }
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << "Error: " << e.what() << "\n";
-        return 1;
+        return s;
     }
-}
 
-int do_takx_encode(const std::string &input_file, const std::string &output_file,
-                          const takenc::EncoderConfig &cfg,
-                          bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet) {
-    try {
-        bool const from_stdin = (input_file == "-");
-        bool const to_stdout = (output_file == "-");
-        if (from_stdin) set_binary_mode(stdin);
-        if (to_stdout) {
-            set_binary_mode(stdout);
-            quiet = true;
-        }
-
-        takx::TakxConfig xcfg;
-        xcfg.preset = std::clamp(cfg.preset, 0, 4);
-        xcfg.extra_search = (cfg.eval_level >= 1) || cfg.max_compression;
-        xcfg.max_compression = (cfg.eval_level >= 2) || cfg.max_compression;
-        xcfg.threads = cfg.threads;
-        xcfg.decode_complexity_lambda = cfg.decode_complexity_lambda;
-        xcfg.max_decode_taps = cfg.max_decode_taps;
-        xcfg.write_seek_table = true;
-        xcfg.write_md5 = true;
-        xcfg.wave_metadata_mode = (cfg.wave_metadata_mode == 0) ? 0 : 1;
-        xcfg.require_exact_file = cfg.require_exact_file;
-        xcfg.enable_pitch = !no_pitch;
-        xcfg.enable_sparse = !no_sparse;
-        xcfg.enable_nlms = !no_nlms;
-        xcfg.enable_adaptive_frames = !no_adaptive;
-        xcfg.ignore_header_size = cfg.ignore_header_size;
-        xcfg.lossy_quality = cfg.lossy_quality;
-        xcfg.write_correction = cfg.write_correction;
-        xcfg.correction_file = cfg.correction_file;
-        xcfg.tags = cfg.ape_tags;
-
-        std::string const corr_path =
-            (xcfg.lossy_quality >= 0 && xcfg.write_correction)
-                ? (xcfg.correction_file.empty() ? (output_file + "c") : xcfg.correction_file)
-                : std::string{};
-
-        auto const t0 = std::chrono::steady_clock::now();
-        takx::TakxEncodeResult res;
-        if (from_stdin || to_stdout) {
-            std::ifstream ifs;
-            std::ofstream ofs;
-            std::ofstream corr_ofs;
+    int do_takx_file_info(const std::string &input_file, bool no_correction, const std::string &explicit_corr) {
+        try {
+            bool const from_stdin = (input_file == "-");
+            takx::TakxStreamInfo info;
             uint64_t fsize = 0;
-            std::istream *in_ptr = &std::cin;
-            std::ostream *out_ptr = &std::cout;
-            std::ostream *corr_ptr = nullptr;
-            if (!from_stdin) {
-                ifs.open(input_file, std::ios::binary);
-                if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
-                ifs.seekg(0, std::ios::end);
-                fsize = static_cast<uint64_t>(ifs.tellg());
-                ifs.seekg(0, std::ios::beg);
-                in_ptr = &ifs;
-            }
-            if (!to_stdout) {
-                ofs.open(output_file, std::ios::binary | std::ios::trunc);
-                if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
-                out_ptr = &ofs;
-            }
-            if (xcfg.lossy_quality >= 0 && xcfg.write_correction) {
-                if (corr_path.empty() || corr_path == "-") {
-                    throw std::runtime_error("Specify -c=<path> when writing a hybrid .takxc correction file with stdout");
-                }
-                corr_ofs.open(corr_path, std::ios::binary | std::ios::trunc);
-                if (!corr_ofs) throw std::runtime_error("cannot create .takxc correction file: " + corr_path);
-                corr_ptr = &corr_ofs;
-            }
-            res = takx::TakxCodec::encode_stream(*in_ptr, *out_ptr, xcfg, fsize, corr_ptr);
-        } else {
-            res = takx::TakxCodec::encode_file(input_file, output_file, xcfg);
-        }
-        auto const t1 = std::chrono::steady_clock::now();
-        double const sec = std::chrono::duration<double>(t1 - t0).count();
-
-        if (!quiet) {
-            double const ratio = res.input_pcm_bytes > 0
-                                     ? (100.0 * static_cast<double>(res.output_bytes) /
-                                        static_cast<double>(res.input_pcm_bytes))
-                                     : 0.0;
-            std::cout << "TAK-X encoded: " << res.output_bytes << " bytes ("
-                      << std::fixed << std::setprecision(2) << ratio << " % of PCM) in "
-                      << std::setprecision(3) << sec << " s\n"
-                      << "  Frames: " << res.total_frames
-                      << " | Avg decode MACs/sample: " << std::setprecision(1) << res.avg_decode_macs
-                      << " | NLMS ch: " << res.nlms_channels
-                      << " | LTP pitch sf: " << res.pitch_subframes
-                      << " | Sparse sf: " << res.sparse_subframes
-                      << " | Delay-FIR fr: " << res.delay_fir_frames << "\n";
-            if (res.lossy) {
-                std::cout << "  Psychoacoustic (-lossy" << xcfg.lossy_quality << "): avg shift "
-                          << std::setprecision(2) << res.avg_shift_bits << " b/s, SNR "
-                          << std::setprecision(1) << res.snr_db << " dB | Lossy MD5: " << takx_hex16(res.md5) << "\n";
-                if (res.has_correction) {
-                    std::cout << "  Hybrid correction (.takxc): " << corr_path << " (" << res.correction_bytes
-                              << " B) | Lossless MD5: " << takx_hex16(res.orig_md5) << "\n";
-                }
-            } else {
-                std::cout << "  PCM MD5: " << takx_hex16(res.md5)
-                          << " | Exact WAV/RF64: " << (res.exact_file_reconstructible ? "guaranteed" : "PCM only") << "\n";
-            }
-        }
-
-        if (cfg.verify) {
-            if (!quiet) std::cout << "Verifying TAK-X encode...\n";
-            takx::TakxDecodeOptions vopts;
-            vopts.verify_only = true;
-            vopts.verify_md5 = true;
-            vopts.threads = cfg.threads;
-            if (res.has_correction) {
-                vopts.require_correction = true;
-                vopts.correction_file = corr_path;
-            } else {
-                vopts.ignore_correction = true;
-            }
-            takx::TakxCodec::decode_file(output_file, {}, vopts);
-            if (!quiet) std::cout << "Verification OK (CRC-32 + MD5 verified).\n";
-        }
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << "Error: " << e.what() << "\n";
-        return 1;
-    }
-}
-
-int do_takx_decode(const std::string &input_file, const std::string &output_file,
-                          bool test_only, bool check_md5, bool quiet,
-                          bool no_correction, const std::string &explicit_corr_file,
-                          bool require_correction, int threads, const std::string &seek_spec) {
-    try {
-        bool const from_stdin = (input_file == "-");
-        bool const to_stdout = (!test_only && output_file == "-");
-        if (from_stdin) set_binary_mode(stdin);
-        if (to_stdout) {
-            set_binary_mode(stdout);
-            quiet = true;
-        }
-
-        takx::TakxDecodeOptions opts;
-        opts.verify_only = test_only;
-        opts.verify_md5 = check_md5 || test_only;
-        opts.restore_wave_meta = seek_spec.empty();
-        opts.threads = threads;
-        opts.ignore_correction = no_correction;
-        opts.require_correction = require_correction;
-        opts.correction_file = explicit_corr_file;
-
-        if (!seek_spec.empty()) {
+            uint64_t csize = 0;
+            bool has_corr = false;
+            std::string corr_path;
             if (from_stdin) {
-                std::cerr << "Error: --seek requires a seekable .takx file input.\n";
-                return 1;
-            }
-            takx::TakxStreamInfo info = takx::TakxCodec::inspect_file(input_file);
-            uint64_t s_start = 0, s_end = 0;
-            if (!parse_seek_range(seek_spec, static_cast<int>(info.sample_rate), info.total_samples, s_start, s_end)) {
-                std::cerr << "Error: invalid --seek range '" << seek_spec << "'.\n";
-                return 1;
-            }
-            opts.has_range = true;
-            opts.start_sample = s_start;
-            opts.has_end_sample = true;
-            opts.end_sample = s_end;
-            opts.verify_md5 = false;
-        }
-
-        auto const t0 = std::chrono::steady_clock::now();
-        takx::TakxDecodeResult res;
-        if (from_stdin || to_stdout) {
-            std::ifstream ifs;
-            std::ofstream ofs;
-            std::ifstream corr_ifs;
-            std::istream *in_ptr = &std::cin;
-            std::ostream *out_ptr = test_only ? nullptr : &std::cout;
-            std::istream *corr_ptr = nullptr;
-            if (!from_stdin) {
-                ifs.open(input_file, std::ios::binary);
-                if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
-                in_ptr = &ifs;
-            }
-            if (!test_only && !to_stdout) {
-                ofs.open(output_file, std::ios::binary | std::ios::trunc);
-                if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
-                out_ptr = &ofs;
-            }
-            if (!no_correction) {
-                std::string const cand = !explicit_corr_file.empty()
-                                             ? explicit_corr_file
-                                             : (!from_stdin ? (input_file + "c") : std::string{});
-                if (!cand.empty()) {
-                    corr_ifs.open(cand, std::ios::binary);
-                    if (corr_ifs) corr_ptr = &corr_ifs;
-                    else if (require_correction || !explicit_corr_file.empty()) {
-                        throw std::runtime_error("TAK-X: required .takxc correction file not found: " + cand);
+                set_binary_mode(stdin);
+                info = takx::TakxCodec::inspect_stream(std::cin);
+            } else {
+                info = takx::TakxCodec::inspect_file(input_file);
+                std::error_code ec;
+                fsize = std::filesystem::file_size(input_file, ec);
+                if (!no_correction) {
+                    corr_path = explicit_corr.empty() ? (input_file + "c") : explicit_corr;
+                    if (std::filesystem::exists(corr_path, ec)) {
+                        has_corr = true;
+                        csize = std::filesystem::file_size(corr_path, ec);
                     }
-                } else if (require_correction) {
-                    throw std::runtime_error("TAK-X: specify -c=<path> when decoding hybrid .takx from stdin");
                 }
             }
-            res = takx::TakxCodec::decode_stream(*in_ptr, out_ptr, opts, corr_ptr);
-        } else {
-            res = takx::TakxCodec::decode_file(input_file, output_file, opts);
+            double const dur = info.sample_rate > 0
+                                   ? static_cast<double>(info.total_samples) / static_cast<double>(info.sample_rate)
+                                   : 0.0;
+            uint64_t const pcm_bytes = info.total_samples * static_cast<uint64_t>(info.channels) *
+                                       static_cast<uint64_t>(info.bits_per_sample / 8u);
+            double const pct = (pcm_bytes > 0 && fsize > 0)
+                                   ? (100.0 * static_cast<double>(fsize) / static_cast<double>(pcm_bytes))
+                                   : 0.0;
+            std::cout << "Format:               TAK-X " << takx::kFormatVersionString << " (TKX2 container v"
+                      << static_cast<int>(info.version) << ")\n"
+                      << "Mode:                 "
+                      << (info.is_lossy
+                              ? (has_corr
+                                     ? ("Hybrid Lossless (-lossy" + std::to_string(info.lossy_quality) + " + .takxc)")
+                                     : ("Psychoacoustic Lossy (-lossy" + std::to_string(info.lossy_quality) + ")"))
+                              : "Bit-Exact Lossless")
+                      << "\n"
+                      << "Sample format:        " << takx::format_name(info.format) << "\n"
+                      << "Audio:                " << info.sample_rate << " Hz, " << info.channels << " ch, "
+                      << static_cast<int>(info.bits_per_sample) << "-bit\n"
+                      << "Samples:              " << info.total_samples << " (" << std::fixed << std::setprecision(3)
+                      << dur << " s)\n"
+                      << "Frames:               " << info.total_frames << "\n"
+                      << "Seek table:           " << (info.has_seek_table ? "Yes" : "No");
+            if (!info.seek_table.empty()) std::cout << " (" << info.seek_table.size() << " entries, 64-bit O(1))";
+            std::cout << "\n"
+                      << "Wave metadata:        " << (info.has_wave_meta ? "Yes" : "No") << " (exact WAV/RF64: "
+                      << ((info.exact_file_reconstructible || has_corr) ? "guaranteed" : "PCM only") << ")\n";
+            if (fsize > 0) {
+                std::cout << "File size:            " << fsize << " bytes (" << std::fixed << std::setprecision(2)
+                          << pct << " % of raw PCM)\n";
+                if (has_corr) {
+                    double const tot_pct =
+                        pcm_bytes > 0 ? (100.0 * static_cast<double>(fsize + csize) / static_cast<double>(pcm_bytes))
+                                      : 0.0;
+                    std::cout << "Correction (.takxc):  " << csize << " bytes (total hybrid: " << (fsize + csize)
+                              << " bytes, " << std::fixed << std::setprecision(2) << tot_pct << " %)\n";
+                }
+            }
+            if (info.has_md5) {
+                std::cout << "PCM MD5:              " << takx_hex16(info.md5) << "\n";
+            }
+            if (!info.tags.empty()) {
+                std::cout << "Tags:                 " << info.tags.size() << " item(s)\n";
+                for (const auto &[k, v] : info.tags) {
+                    std::cout << "  " << k << " = " << v << "\n";
+                }
+            }
+            return 0;
+        } catch (const std::exception &e) {
+            std::cerr << "Error: " << e.what() << "\n";
+            return 1;
         }
-        auto const t1 = std::chrono::steady_clock::now();
-        double const sec = std::chrono::duration<double>(t1 - t0).count();
-
-        if (!quiet) {
-            std::cout << (test_only ? "TAK-X test OK: " : "TAK-X decoded: ")
-                      << res.decoded_samples << " samples (" << res.decoded_frames << " frames) in "
-                      << std::fixed << std::setprecision(3) << sec << " s";
-            if (res.used_correction) std::cout << " [Hybrid .takxc lossless restored]";
-            if (res.md5_verified) std::cout << " [CRC-32 + MD5 OK]";
-            std::cout << "\n";
-        }
-        return 0;
-    } catch (const std::exception &e) {
-        std::cerr << "Error: " << e.what() << "\n";
-        return 1;
     }
-}
+
+    int do_takx_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
+                       bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet) {
+        try {
+            bool const from_stdin = (input_file == "-");
+            bool const to_stdout = (output_file == "-");
+            if (from_stdin) set_binary_mode(stdin);
+            if (to_stdout) {
+                set_binary_mode(stdout);
+                quiet = true;
+            }
+
+            takx::TakxConfig xcfg;
+            xcfg.preset = std::clamp(cfg.preset, 0, 4);
+            xcfg.extra_search = (cfg.eval_level >= 1) || cfg.max_compression;
+            xcfg.max_compression = (cfg.eval_level >= 2) || cfg.max_compression;
+            xcfg.threads = cfg.threads;
+            xcfg.decode_complexity_lambda = cfg.decode_complexity_lambda;
+            xcfg.max_decode_taps = cfg.max_decode_taps;
+            xcfg.write_seek_table = true;
+            xcfg.write_md5 = true;
+            xcfg.wave_metadata_mode = (cfg.wave_metadata_mode == 0) ? 0 : 1;
+            xcfg.require_exact_file = cfg.require_exact_file;
+            xcfg.enable_pitch = !no_pitch;
+            xcfg.enable_sparse = !no_sparse;
+            xcfg.enable_nlms = !no_nlms;
+            xcfg.enable_adaptive_frames = !no_adaptive;
+            xcfg.ignore_header_size = cfg.ignore_header_size;
+            xcfg.lossy_quality = cfg.lossy_quality;
+            xcfg.write_correction = cfg.write_correction;
+            xcfg.correction_file = cfg.correction_file;
+            xcfg.tags = cfg.ape_tags;
+
+            std::string const corr_path =
+                (xcfg.lossy_quality >= 0 && xcfg.write_correction)
+                    ? (xcfg.correction_file.empty() ? (output_file + "c") : xcfg.correction_file)
+                    : std::string{};
+
+            auto const t0 = std::chrono::steady_clock::now();
+            takx::TakxEncodeResult res;
+            if (from_stdin || to_stdout) {
+                std::ifstream ifs;
+                std::ofstream ofs;
+                std::ofstream corr_ofs;
+                uint64_t fsize = 0;
+                std::istream *in_ptr = &std::cin;
+                std::ostream *out_ptr = &std::cout;
+                std::ostream *corr_ptr = nullptr;
+                if (!from_stdin) {
+                    ifs.open(input_file, std::ios::binary);
+                    if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
+                    ifs.seekg(0, std::ios::end);
+                    fsize = static_cast<uint64_t>(ifs.tellg());
+                    ifs.seekg(0, std::ios::beg);
+                    in_ptr = &ifs;
+                }
+                if (!to_stdout) {
+                    ofs.open(output_file, std::ios::binary | std::ios::trunc);
+                    if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
+                    out_ptr = &ofs;
+                }
+                if (xcfg.lossy_quality >= 0 && xcfg.write_correction) {
+                    if (corr_path.empty() || corr_path == "-") {
+                        throw std::runtime_error(
+                            "Specify -c=<path> when writing a hybrid .takxc correction file with stdout");
+                    }
+                    corr_ofs.open(corr_path, std::ios::binary | std::ios::trunc);
+                    if (!corr_ofs) throw std::runtime_error("cannot create .takxc correction file: " + corr_path);
+                    corr_ptr = &corr_ofs;
+                }
+                res = takx::TakxCodec::encode_stream(*in_ptr, *out_ptr, xcfg, fsize, corr_ptr);
+            } else {
+                res = takx::TakxCodec::encode_file(input_file, output_file, xcfg);
+            }
+            auto const t1 = std::chrono::steady_clock::now();
+            double const sec = std::chrono::duration<double>(t1 - t0).count();
+
+            if (!quiet) {
+                double const ratio =
+                    res.input_pcm_bytes > 0
+                        ? (100.0 * static_cast<double>(res.output_bytes) / static_cast<double>(res.input_pcm_bytes))
+                        : 0.0;
+                std::cout << "TAK-X encoded: " << res.output_bytes << " bytes (" << std::fixed << std::setprecision(2)
+                          << ratio << " % of PCM) in " << std::setprecision(3) << sec << " s\n"
+                          << "  Frames: " << res.total_frames << " | Avg decode MACs/sample: " << std::setprecision(1)
+                          << res.avg_decode_macs << " | NLMS ch: " << res.nlms_channels
+                          << " | LTP pitch sf: " << res.pitch_subframes << " | Sparse sf: " << res.sparse_subframes
+                          << " | Delay-FIR fr: " << res.delay_fir_frames << "\n";
+                if (res.lossy) {
+                    std::cout << "  Psychoacoustic (-lossy" << xcfg.lossy_quality << "): avg shift "
+                              << std::setprecision(2) << res.avg_shift_bits << " b/s, SNR " << std::setprecision(1)
+                              << res.snr_db << " dB | Lossy MD5: " << takx_hex16(res.md5) << "\n";
+                    if (res.has_correction) {
+                        std::cout << "  Hybrid correction (.takxc): " << corr_path << " (" << res.correction_bytes
+                                  << " B) | Lossless MD5: " << takx_hex16(res.orig_md5) << "\n";
+                    }
+                } else {
+                    std::cout << "  PCM MD5: " << takx_hex16(res.md5)
+                              << " | Exact WAV/RF64: " << (res.exact_file_reconstructible ? "guaranteed" : "PCM only")
+                              << "\n";
+                }
+            }
+
+            if (cfg.verify) {
+                if (!quiet) std::cout << "Verifying TAK-X encode...\n";
+                takx::TakxDecodeOptions vopts;
+                vopts.verify_only = true;
+                vopts.verify_md5 = true;
+                vopts.threads = cfg.threads;
+                if (res.has_correction) {
+                    vopts.require_correction = true;
+                    vopts.correction_file = corr_path;
+                } else {
+                    vopts.ignore_correction = true;
+                }
+                takx::TakxCodec::decode_file(output_file, {}, vopts);
+                if (!quiet) std::cout << "Verification OK (CRC-32 + MD5 verified).\n";
+            }
+            return 0;
+        } catch (const std::exception &e) {
+            std::cerr << "Error: " << e.what() << "\n";
+            return 1;
+        }
+    }
+
+    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
+                       bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
+                       int threads, const std::string &seek_spec) {
+        try {
+            bool const from_stdin = (input_file == "-");
+            bool const to_stdout = (!test_only && output_file == "-");
+            if (from_stdin) set_binary_mode(stdin);
+            if (to_stdout) {
+                set_binary_mode(stdout);
+                quiet = true;
+            }
+
+            takx::TakxDecodeOptions opts;
+            opts.verify_only = test_only;
+            opts.verify_md5 = check_md5 || test_only;
+            opts.restore_wave_meta = seek_spec.empty();
+            opts.threads = threads;
+            opts.ignore_correction = no_correction;
+            opts.require_correction = require_correction;
+            opts.correction_file = explicit_corr_file;
+
+            if (!seek_spec.empty()) {
+                if (from_stdin) {
+                    std::cerr << "Error: --seek requires a seekable .takx file input.\n";
+                    return 1;
+                }
+                takx::TakxStreamInfo info = takx::TakxCodec::inspect_file(input_file);
+                uint64_t s_start = 0, s_end = 0;
+                if (!parse_seek_range(seek_spec, static_cast<int>(info.sample_rate), info.total_samples, s_start,
+                                      s_end)) {
+                    std::cerr << "Error: invalid --seek range '" << seek_spec << "'.\n";
+                    return 1;
+                }
+                opts.has_range = true;
+                opts.start_sample = s_start;
+                opts.has_end_sample = true;
+                opts.end_sample = s_end;
+                opts.verify_md5 = false;
+            }
+
+            auto const t0 = std::chrono::steady_clock::now();
+            takx::TakxDecodeResult res;
+            if (from_stdin || to_stdout) {
+                std::ifstream ifs;
+                std::ofstream ofs;
+                std::ifstream corr_ifs;
+                std::istream *in_ptr = &std::cin;
+                std::ostream *out_ptr = test_only ? nullptr : &std::cout;
+                std::istream *corr_ptr = nullptr;
+                if (!from_stdin) {
+                    ifs.open(input_file, std::ios::binary);
+                    if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
+                    in_ptr = &ifs;
+                }
+                if (!test_only && !to_stdout) {
+                    ofs.open(output_file, std::ios::binary | std::ios::trunc);
+                    if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
+                    out_ptr = &ofs;
+                }
+                if (!no_correction) {
+                    std::string const cand = !explicit_corr_file.empty()
+                                                 ? explicit_corr_file
+                                                 : (!from_stdin ? (input_file + "c") : std::string{});
+                    if (!cand.empty()) {
+                        corr_ifs.open(cand, std::ios::binary);
+                        if (corr_ifs)
+                            corr_ptr = &corr_ifs;
+                        else if (require_correction || !explicit_corr_file.empty()) {
+                            throw std::runtime_error("TAK-X: required .takxc correction file not found: " + cand);
+                        }
+                    } else if (require_correction) {
+                        throw std::runtime_error("TAK-X: specify -c=<path> when decoding hybrid .takx from stdin");
+                    }
+                }
+                res = takx::TakxCodec::decode_stream(*in_ptr, out_ptr, opts, corr_ptr);
+            } else {
+                res = takx::TakxCodec::decode_file(input_file, output_file, opts);
+            }
+            auto const t1 = std::chrono::steady_clock::now();
+            double const sec = std::chrono::duration<double>(t1 - t0).count();
+
+            if (!quiet) {
+                std::cout << (test_only ? "TAK-X test OK: " : "TAK-X decoded: ") << res.decoded_samples << " samples ("
+                          << res.decoded_frames << " frames) in " << std::fixed << std::setprecision(3) << sec << " s";
+                if (res.used_correction) std::cout << " [Hybrid .takxc lossless restored]";
+                if (res.md5_verified) std::cout << " [CRC-32 + MD5 OK]";
+                std::cout << "\n";
+            }
+            return 0;
+        } catch (const std::exception &e) {
+            std::cerr << "Error: " << e.what() << "\n";
+            return 1;
+        }
+    }
 
 } // namespace takc_cli

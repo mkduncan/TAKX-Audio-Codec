@@ -24,25 +24,39 @@ namespace takx {
 
     [[nodiscard]] inline int format_bits_per_sample(SampleFormat fmt) noexcept {
         switch (fmt) {
-            case SampleFormat::Int8: return 8;
-            case SampleFormat::Int16: return 16;
-            case SampleFormat::Int24: return 24;
-            case SampleFormat::Int32: return 32;
-            case SampleFormat::Float32: return 32;
-            case SampleFormat::Float64: return 64;
-            default: return 16;
+        case SampleFormat::Int8:
+            return 8;
+        case SampleFormat::Int16:
+            return 16;
+        case SampleFormat::Int24:
+            return 24;
+        case SampleFormat::Int32:
+            return 32;
+        case SampleFormat::Float32:
+            return 32;
+        case SampleFormat::Float64:
+            return 64;
+        default:
+            return 16;
         }
     }
 
     [[nodiscard]] inline const char *format_name(SampleFormat fmt) noexcept {
         switch (fmt) {
-            case SampleFormat::Int8: return "8-bit integer PCM";
-            case SampleFormat::Int16: return "16-bit integer PCM";
-            case SampleFormat::Int24: return "24-bit integer PCM";
-            case SampleFormat::Int32: return "32-bit integer PCM";
-            case SampleFormat::Float32: return "32-bit IEEE-754 float PCM";
-            case SampleFormat::Float64: return "64-bit IEEE-754 float PCM";
-            default: return "unknown";
+        case SampleFormat::Int8:
+            return "8-bit integer PCM";
+        case SampleFormat::Int16:
+            return "16-bit integer PCM";
+        case SampleFormat::Int24:
+            return "24-bit integer PCM";
+        case SampleFormat::Int32:
+            return "32-bit integer PCM";
+        case SampleFormat::Float32:
+            return "32-bit IEEE-754 float PCM";
+        case SampleFormat::Float64:
+            return "64-bit IEEE-754 float PCM";
+        default:
+            return "unknown";
         }
     }
 
@@ -118,17 +132,17 @@ namespace takx {
     };
 
     struct TakxDecodeOptions {
-        bool verify_only = false;              // -t mode: decode & verify CRCs + MD5 without writing output
-        bool verify_md5 = true;                // validate footer MD5 on full-stream decode
-        bool restore_wave_meta = true;         // reconstruct exact original WAV/RF64 head+tail when available
-        bool has_range = false;                // --seek sample-accurate slice
+        bool verify_only = false;      // -t mode: decode & verify CRCs + MD5 without writing output
+        bool verify_md5 = true;        // validate footer MD5 on full-stream decode
+        bool restore_wave_meta = true; // reconstruct exact original WAV/RF64 head+tail when available
+        bool has_range = false;        // --seek sample-accurate slice
         uint64_t start_sample = 0;
         bool has_end_sample = false;
-        uint64_t end_sample = 0;               // exclusive
-        int threads = 0;                       // 0 = auto parallel frame decode, 1 = single-thread, >1 = explicit
-        bool ignore_correction = false;        // -noc: ignore adjacent .takxc correction sidecar
-        bool require_correction = false;       // -c: require .takxc correction sidecar
-        std::string correction_file;           // explicit .takxc path from -c=<path>
+        uint64_t end_sample = 0;         // exclusive
+        int threads = 0;                 // 0 = auto parallel frame decode, 1 = single-thread, >1 = explicit
+        bool ignore_correction = false;  // -noc: ignore adjacent .takxc correction sidecar
+        bool require_correction = false; // -c: require .takxc correction sidecar
+        std::string correction_file;     // explicit .takxc path from -c=<path>
     };
 
     struct TakxDecodeResult {
@@ -154,80 +168,54 @@ namespace takx {
         [[nodiscard]] uint32_t crc32_chunk(uint8_t type, uint64_t payload_len, const uint8_t *payload) noexcept;
 
         // Encodes one integer PCM frame (channels x n_samples planar int64_t values).
-        [[nodiscard]] std::vector<uint8_t> encode_int_frame(
-            const std::vector<std::vector<int64_t>> &planar,
-            int n_samples,
-            const TakxConfig &cfg,
-            FrameStats *stats_out = nullptr);
+        [[nodiscard]] std::vector<uint8_t> encode_int_frame(const std::vector<std::vector<int64_t>> &planar,
+                                                            int n_samples, const TakxConfig &cfg,
+                                                            FrameStats *stats_out = nullptr);
 
         // Decodes one integer PCM frame into channels x n_samples planar int64_t buffers.
-        void decode_int_frame(
-            std::span<const uint8_t> payload,
-            int channels,
-            int n_samples,
-            std::vector<std::vector<int64_t>> &planar_out);
+        void decode_int_frame(std::span<const uint8_t> payload, int channels, int n_samples,
+                              std::vector<std::vector<int64_t>> &planar_out);
 
         // Encodes one bit-exact 32-bit IEEE-754 float frame (channels x n_samples raw uint32_t bits).
-        [[nodiscard]] std::vector<uint8_t> encode_float32_frame(
-            const std::vector<std::vector<uint32_t>> &raw_bits,
-            int n_samples,
-            const TakxConfig &cfg,
-            FrameStats *stats_out = nullptr);
+        [[nodiscard]] std::vector<uint8_t> encode_float32_frame(const std::vector<std::vector<uint32_t>> &raw_bits,
+                                                                int n_samples, const TakxConfig &cfg,
+                                                                FrameStats *stats_out = nullptr);
 
         // Decodes one bit-exact 32-bit IEEE-754 float frame back to exact uint32_t bit patterns.
-        void decode_float32_frame(
-            std::span<const uint8_t> payload,
-            int channels,
-            int n_samples,
-            std::vector<std::vector<uint32_t>> &raw_bits_out);
+        void decode_float32_frame(std::span<const uint8_t> payload, int channels, int n_samples,
+                                  std::vector<std::vector<uint32_t>> &raw_bits_out);
 
         // Encodes one bit-exact 64-bit IEEE-754 double frame (channels x n_samples raw uint64_t bits).
-        [[nodiscard]] std::vector<uint8_t> encode_float64_frame(
-            const std::vector<std::vector<uint64_t>> &raw_bits,
-            int n_samples,
-            const TakxConfig &cfg,
-            FrameStats *stats_out = nullptr);
+        [[nodiscard]] std::vector<uint8_t> encode_float64_frame(const std::vector<std::vector<uint64_t>> &raw_bits,
+                                                                int n_samples, const TakxConfig &cfg,
+                                                                FrameStats *stats_out = nullptr);
 
         // Decodes one bit-exact 64-bit IEEE-754 double frame back to exact uint64_t bit patterns.
-        void decode_float64_frame(
-            std::span<const uint8_t> payload,
-            int channels,
-            int n_samples,
-            std::vector<std::vector<uint64_t>> &raw_bits_out);
+        void decode_float64_frame(std::span<const uint8_t> payload, int channels, int n_samples,
+                                  std::vector<std::vector<uint64_t>> &raw_bits_out);
     } // namespace detail
 
     class TakxCodec {
-    public:
+      public:
         // Detects whether a file or 4-byte magic buffer starts with a TAKX container magic ("TKX2" / "TKX1").
         [[nodiscard]] static bool is_takx_magic(const char magic[4]) noexcept;
         [[nodiscard]] static bool is_takx_file(const std::string &path);
 
         // Encodes WAV/RF64 file (8/16/24/32-bit int PCM or 32/64-bit IEEE float, 1..32 ch, 1..768 kHz).
-        static TakxEncodeResult encode_file(
-            const std::string &wav_path,
-            const std::string &takx_path,
-            const TakxConfig &cfg);
+        static TakxEncodeResult encode_file(const std::string &wav_path, const std::string &takx_path,
+                                            const TakxConfig &cfg);
 
         // Stream-based encoder (supports non-seekable stdin/stdout pipes and optional .takxc correction stream).
-        static TakxEncodeResult encode_stream(
-            std::istream &wav_in,
-            std::ostream &takx_out,
-            const TakxConfig &cfg,
-            uint64_t input_file_size = 0,
-            std::ostream *corr_out = nullptr);
+        static TakxEncodeResult encode_stream(std::istream &wav_in, std::ostream &takx_out, const TakxConfig &cfg,
+                                              uint64_t input_file_size = 0, std::ostream *corr_out = nullptr);
 
         // Decodes or verifies a .takx file (supports O(1) --seek via 64-bit SeekTable and .takxc restoration).
-        static TakxDecodeResult decode_file(
-            const std::string &takx_path,
-            const std::string &wav_out_path,
-            const TakxDecodeOptions &opts = {});
+        static TakxDecodeResult decode_file(const std::string &takx_path, const std::string &wav_out_path,
+                                            const TakxDecodeOptions &opts = {});
 
         // Stream-based decoder (O(frame) RAM; parallel WorkerPool frame decode; optional .takxc restoration).
-        static TakxDecodeResult decode_stream(
-            std::istream &takx_in,
-            std::ostream *wav_out,
-            const TakxDecodeOptions &opts = {},
-            std::istream *corr_in = nullptr);
+        static TakxDecodeResult decode_stream(std::istream &takx_in, std::ostream *wav_out,
+                                              const TakxDecodeOptions &opts = {}, std::istream *corr_in = nullptr);
 
         // Reads container header + footer + optional tags & seek table metadata (-fi).
         static TakxStreamInfo inspect_file(const std::string &takx_path);

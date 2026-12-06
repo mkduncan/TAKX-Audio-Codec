@@ -5,17 +5,17 @@
 #ifndef TAK_ENCODER_ENCODER_HPP
 #define TAK_ENCODER_ENCODER_HPP
 
-#include <iostream>
-#include <fstream>
-#include <istream>
-#include <ostream>
-#include <string>
-#include <cstdint>
-#include <vector>
-#include <span>
 #include "tak_encoder/bitstream_writer.hpp"
-#include <map>
+#include <cstdint>
+#include <fstream>
 #include <functional>
+#include <iostream>
+#include <istream>
+#include <map>
+#include <ostream>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace takenc {
     struct CParam {
@@ -33,23 +33,23 @@ namespace takenc {
      * contains parameters for compression ratio, speed, multithreading, and CLI behaviors.
      */
     struct EncoderConfig {
-        int max_lpc_mode = 50; // max entropy mode to evaluate (1..50)
-        int max_filter_order_idx = 6; // max filter order index to test (0..14)
-        bool test_filters = true; // whether to test predictors at all
-        bool max_compression = false; // whether to perform quantized PARCOR refinement
+        int max_lpc_mode = 50;            // max entropy mode to evaluate (1..50)
+        int max_filter_order_idx = 6;     // max filter order index to test (0..14)
+        bool test_filters = true;         // whether to test predictors at all
+        bool max_compression = false;     // whether to perform quantized PARCOR refinement
         bool test_subframe_splits = true; // whether to search subframe splits
-        int max_frame_lpc_mode = 3; // max frame-level differencing mode (0..3)
-        int preset = 2; // base preset 0..4 (or 5 for legacy -p5)
-        int eval_level = 0; // evaluation level: 0=normal, 1=extra (-p#e), 2=max (-p#m/-pMax)
-        int refinement_passes = 0; // quantized PARCOR coordinate-descent passes (0..2)
-        int refinement_taps = 0; // number of leading PARCOR taps to refine
-        bool try_burg = true; // also evaluate Burg PARCOR estimator
-        bool try_tukey = false; // also evaluate Tukey-windowed autocorrelation
-        bool try_size7 = true; // evaluate 7-bit predictor quantization in addition to 6-bit
-        bool try_mc_decorr = true; // evaluate multichannel decorrelation for >2 channels
-        bool fast_split_screen = false; // internal: use minimal split set while ranking frame modes
-        bool deep_polish = true; // internal: run cut refinement, extra estimators, and tap/RD polish
-        int exact_frame_candidates = 2; // top (lpc_mode, decorr) candidates to price exactly
+        int max_frame_lpc_mode = 3;       // max frame-level differencing mode (0..3)
+        int preset = 2;                   // base preset 0..4 (or 5 for legacy -p5)
+        int eval_level = 0;               // evaluation level: 0=normal, 1=extra (-p#e), 2=max (-p#m/-pMax)
+        int refinement_passes = 0;        // quantized PARCOR coordinate-descent passes (0..2)
+        int refinement_taps = 0;          // number of leading PARCOR taps to refine
+        bool try_burg = true;             // also evaluate Burg PARCOR estimator
+        bool try_tukey = false;           // also evaluate Tukey-windowed autocorrelation
+        bool try_size7 = true;            // evaluate 7-bit predictor quantization in addition to 6-bit
+        bool try_mc_decorr = true;        // evaluate multichannel decorrelation for >2 channels
+        bool fast_split_screen = false;   // internal: use minimal split set while ranking frame modes
+        bool deep_polish = true;          // internal: run cut refinement, extra estimators, and tap/RD polish
+        int exact_frame_candidates = 2;   // top (lpc_mode, decorr) candidates to price exactly
         bool write_ape_tag = true;
         std::map<std::string, std::string> ape_tags;
 
@@ -72,13 +72,13 @@ namespace takenc {
         int max_decode_taps = 0;
 
         // Random access & archival guarantees:
-        bool write_seek_table = false;      // Emit CRC-24-protected SeekTable (0x02) metadata block
-        int seek_interval_frames = 4;       // Seek entry spacing in frames (~1s at 250ms/frame)
-        bool require_exact_file = false;    // Strict archival: fail if full WAV byte-identity cannot be preserved
+        bool write_seek_table = false;   // Emit CRC-24-protected SeekTable (0x02) metadata block
+        int seek_interval_frames = 4;    // Seek entry spacing in frames (~1s at 250ms/frame)
+        bool require_exact_file = false; // Strict archival: fail if full WAV byte-identity cannot be preserved
 
         // CLI parity options
-        int threads = 0; // 0 = auto (up to 8 CPU cores on multi-frame streams; 1 = single-threaded)
-        int frame_size_limit = 0; // 0 means default
+        int threads = 0;            // 0 = auto (up to 8 CPU cores on multi-frame streams; 1 = single-threaded)
+        int frame_size_limit = 0;   // 0 means default
         int wave_metadata_mode = 1; // 0=disable, 1=default max size (1 MiB), 46..1048576=custom max size
         bool write_md5 = false;
         bool ignore_header_size = false;
@@ -110,7 +110,7 @@ namespace takenc {
      * compresses PCM audio samples into TAK bitstreams.
      */
     class Encoder {
-    public:
+      public:
         Encoder() = default;
 
         // Thread-local RAII guard configuring entropy search bounds (max_lpc_mode, exhaustive).
@@ -146,8 +146,8 @@ namespace takenc {
 
         static void write_residues(const int32_t *data, int length, int uval, BitStreamWriter &bw);
 
-        static EncodeResult encode_file(const char* in_file, const char* out_file, const EncoderConfig& cfg,
-                                 const ProgressCallback& progress = nullptr);
+        static EncodeResult encode_file(const char *in_file, const char *out_file, const EncoderConfig &cfg,
+                                        const ProgressCallback &progress = nullptr);
 
         /**
          * @brief encodes WAV PCM data from an input stream into a TAK output stream.
@@ -157,9 +157,8 @@ namespace takenc {
          * @param progress optional callback function for reporting progress.
          * @return struct containing the final MD5 hash.
          */
-        static EncodeResult encode_stream(std::istream& is, std::ostream& os, const EncoderConfig& cfg,
-                                   const ProgressCallback& progress = nullptr,
-                                   std::ostream* corr_os = nullptr);
+        static EncodeResult encode_stream(std::istream &is, std::ostream &os, const EncoderConfig &cfg,
+                                          const ProgressCallback &progress = nullptr, std::ostream *corr_os = nullptr);
     };
 } // namespace takenc
 

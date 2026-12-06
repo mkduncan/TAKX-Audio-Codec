@@ -4,9 +4,8 @@
 
 namespace takx::detail {
 
-    std::vector<uint8_t> encode_int_frame(const std::vector<std::vector<int64_t>> &planar,
-                                          int n_samples, const TakxConfig &cfg,
-                                          FrameStats *stats_out) {
+    std::vector<uint8_t> encode_int_frame(const std::vector<std::vector<int64_t>> &planar, int n_samples,
+                                          const TakxConfig &cfg, FrameStats *stats_out) {
         int const channels = static_cast<int>(planar.size());
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid frame dimensions");
@@ -19,9 +18,8 @@ namespace takx::detail {
                 global_or |= static_cast<uint64_t>(planar[static_cast<size_t>(ch)][static_cast<size_t>(i)]);
             }
         }
-        uint8_t const common_wb = (global_or == 0ULL)
-                                      ? 0u
-                                      : static_cast<uint8_t>(std::min<int>(31, std::countr_zero(global_or)));
+        uint8_t const common_wb =
+            (global_or == 0ULL) ? 0u : static_cast<uint8_t>(std::min<int>(31, std::countr_zero(global_or)));
 
         std::vector<std::vector<int64_t>> base_work(static_cast<size_t>(channels),
                                                     std::vector<int64_t>(static_cast<size_t>(n_samples)));
@@ -63,7 +61,8 @@ namespace takx::detail {
             if (preset >= 1 && n_samples >= 64) fd_list.push_back(1u);
             if (preset >= 2 && n_samples >= 128) fd_list.push_back(2u);
 
-            int const per_fd_keep = (preset == 0) ? 1 : ((preset == 1) ? 2 : ((preset <= 3) ? 3 : (cfg.max_compression ? 4 : 3)));
+            int const per_fd_keep =
+                (preset == 0) ? 1 : ((preset == 1) ? 2 : ((preset <= 3) ? 3 : (cfg.max_compression ? 4 : 3)));
             int const max_per_mode = (preset >= 4 && cfg.max_compression) ? 2 : 1;
 
             std::vector<StereoCand> top_cands;
@@ -84,19 +83,22 @@ namespace takx::detail {
 
                 // Mode 1: L, R - L
                 std::vector<int64_t> diff_rl(static_cast<size_t>(n_samples));
-                for (int i = 0; i < n_samples; ++i) diff_rl[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] - L[static_cast<size_t>(i)];
+                for (int i = 0; i < n_samples; ++i)
+                    diff_rl[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] - L[static_cast<size_t>(i)];
                 double const c_rl = quick_channel_cost(diff_rl.data(), n_samples);
                 cands.push_back({cL + c_rl, 0u, fd, 1u, {}, {L, diff_rl}, 0.0, false});
 
                 // Mode 2: L - R, R
                 std::vector<int64_t> diff_lr(static_cast<size_t>(n_samples));
-                for (int i = 0; i < n_samples; ++i) diff_lr[static_cast<size_t>(i)] = L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)];
+                for (int i = 0; i < n_samples; ++i)
+                    diff_lr[static_cast<size_t>(i)] = L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)];
                 double const c_lr = quick_channel_cost(diff_lr.data(), n_samples);
                 cands.push_back({c_lr + cR, 0u, fd, 2u, {}, {diff_lr, R}, 0.0, false});
 
                 // Mode 3: Standard M-S Lifting (S = L - R, M = R + (S >> 1))
                 std::vector<int64_t> M(static_cast<size_t>(n_samples));
-                for (int i = 0; i < n_samples; ++i) M[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] + (diff_lr[static_cast<size_t>(i)] >> 1);
+                for (int i = 0; i < n_samples; ++i)
+                    M[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] + (diff_lr[static_cast<size_t>(i)] >> 1);
                 double const cM = quick_channel_cost(M.data(), n_samples);
                 cands.push_back({cM + c_lr, 0u, fd, 3u, {}, {M, diff_lr}, 0.0, false});
 
@@ -116,10 +118,14 @@ namespace takx::detail {
                 if (preset >= 1 && (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 6)) {
                     int const max_d = (preset >= 3) ? kMaxDecorrDelay : ((preset == 2) ? 8 : 4);
                     std::vector<int> tap_list;
-                    if (preset == 1) tap_list = {1, 5};
-                    else if (preset == 2) tap_list = {1, 5, 9, 15};
-                    else if (preset == 3) tap_list = {1, 5, 9, 15, 23};
-                    else tap_list = {1, 5, 9, 15, 23, 31};
+                    if (preset == 1)
+                        tap_list = {1, 5};
+                    else if (preset == 2)
+                        tap_list = {1, 5, 9, 15};
+                    else if (preset == 3)
+                        tap_list = {1, 5, 9, 15, 23};
+                    else
+                        tap_list = {1, 5, 9, 15, 23, 31};
                     std::vector<std::vector<int64_t>> ms_pair = {M, diff_lr};
 
                     // Hoist Burg-10 whitening ONCE per direction instead of repeating for every tap count.
@@ -134,9 +140,10 @@ namespace takx::detail {
                     for (int fir_taps : tap_list) {
                         if (cfg.max_decode_taps > 0 && fir_taps > cfg.max_decode_taps / 2) continue;
                         int const eff_d = (fir_taps == 1) ? std::min(max_d, 2) : max_d;
-                        double const fir_pen = static_cast<double>(32 + fir_taps * 16) +
-                                               std::max(0.0, cfg.decode_complexity_lambda) *
-                                                   static_cast<double>(fir_taps) * (static_cast<double>(n_samples) / 1024.0);
+                        double const fir_pen =
+                            static_cast<double>(32 + fir_taps * 16) + std::max(0.0, cfg.decode_complexity_lambda) *
+                                                                          static_cast<double>(fir_taps) *
+                                                                          (static_cast<double>(n_samples) / 1024.0);
 
                         // Mode 4: Direct L->R or R->L FIR
                         for (int dir = 0; dir < 2; ++dir) {
@@ -151,8 +158,14 @@ namespace takx::detail {
                                 double const c_res = quick_channel_cost(res_c.data(), n_samples);
                                 std::vector<std::vector<int64_t>> w = fd_work;
                                 w[c] = std::move(res_c);
-                                cands.push_back({(p == 0 ? cL : cR) + c_res + fir_pen, 0u, fd,
-                                                 4u, {e}, std::move(w), static_cast<double>(fir_taps) / 2.0, true});
+                                cands.push_back({(p == 0 ? cL : cR) + c_res + fir_pen,
+                                                 0u,
+                                                 fd,
+                                                 4u,
+                                                 {e},
+                                                 std::move(w),
+                                                 static_cast<double>(fir_taps) / 2.0,
+                                                 true});
                             }
                         }
 
@@ -169,8 +182,14 @@ namespace takx::detail {
                                 double const c_res = quick_channel_cost(res_c.data(), n_samples);
                                 std::vector<std::vector<int64_t>> w = ms_pair;
                                 w[c] = std::move(res_c);
-                                cands.push_back({(p == 0 ? cM : c_lr) + c_res + fir_pen, 0u, fd,
-                                                 5u, {e}, std::move(w), static_cast<double>(fir_taps) / 2.0, true});
+                                cands.push_back({(p == 0 ? cM : c_lr) + c_res + fir_pen,
+                                                 0u,
+                                                 fd,
+                                                 5u,
+                                                 {e},
+                                                 std::move(w),
+                                                 static_cast<double>(fir_taps) / 2.0,
+                                                 true});
                             }
                         }
                     }
@@ -184,7 +203,8 @@ namespace takx::detail {
                             e1.child = 0;
                             std::vector<int64_t> S1;
                             if (!fit_cross_channel_fir(R, L, md, t1, e1, S1, false,
-                                                       n_samples >= 64 ? &wp_dir[1] : nullptr)) return;
+                                                       n_samples >= 64 ? &wp_dir[1] : nullptr))
+                                return;
                             e2.parent = 1;
                             e2.child = 0;
                             std::vector<int64_t> M2;
@@ -200,12 +220,18 @@ namespace takx::detail {
                             }
                             double const tot_taps = static_cast<double>(t1 + t2 + e3.n_taps);
                             double const pen3 = 96.0 + tot_taps * 16.0 +
-                                                std::max(0.0, cfg.decode_complexity_lambda) *
-                                                    (tot_taps / 2.0) * (static_cast<double>(n_samples) / 1024.0);
+                                                std::max(0.0, cfg.decode_complexity_lambda) * (tot_taps / 2.0) *
+                                                    (static_cast<double>(n_samples) / 1024.0);
                             double const c_m2 = quick_channel_cost(M2.data(), n_samples);
                             double const c_s3 = quick_channel_cost(S3.data(), n_samples);
-                            cands.push_back({c_m2 + c_s3 + pen3, 0u, fd, 6u, {e1, e2, e3},
-                                             {std::move(M2), std::move(S3)}, tot_taps / 2.0, true});
+                            cands.push_back({c_m2 + c_s3 + pen3,
+                                             0u,
+                                             fd,
+                                             6u,
+                                             {e1, e2, e3},
+                                             {std::move(M2), std::move(S3)},
+                                             tot_taps / 2.0,
+                                             true});
                         };
                         try_lifting(1, 1, 1, 1);
                         int const t_wide = (preset >= 4) ? 15 : ((preset == 3) ? 9 : 5);
@@ -249,7 +275,8 @@ namespace takx::detail {
                                         for (int t = 0; t < btaps; ++t) {
                                             int const idx = i - d + (t - hw);
                                             if (idx >= 0 && idx < n_samples) {
-                                                sum += static_cast<int64_t>(eb.taps[static_cast<size_t>(t)]) * M[static_cast<size_t>(idx)];
+                                                sum += static_cast<int64_t>(eb.taps[static_cast<size_t>(t)]) *
+                                                       M[static_cast<size_t>(idx)];
                                             }
                                         }
                                         int64_t const v = diff_lr[static_cast<size_t>(i)] - (sum >> 13);
@@ -262,7 +289,8 @@ namespace takx::detail {
                                     if (!safe) continue;
                                     double const pen = static_cast<double>(32 + btaps * 16) +
                                                        std::max(0.0, cfg.decode_complexity_lambda) *
-                                                           (static_cast<double>(btaps) / 2.0) * (static_cast<double>(sl) / 1024.0);
+                                                           (static_cast<double>(btaps) / 2.0) *
+                                                           (static_cast<double>(sl) / 1024.0);
                                     double const sc = quick_channel_cost(seg.data(), sl) + pen;
                                     if (sc + 8.0 < best_bc) {
                                         best_bc = sc;
@@ -274,15 +302,22 @@ namespace takx::detail {
                                 pw_hdr_bits += static_cast<double>(32 + best_eb.n_taps * 16);
                                 if (best_eb.n_taps > 0) {
                                     any_pw = true;
-                                    std::memcpy(S_pw.data() + s0, best_seg.data(), static_cast<size_t>(sl) * sizeof(int64_t));
+                                    std::memcpy(S_pw.data() + s0, best_seg.data(),
+                                                static_cast<size_t>(sl) * sizeof(int64_t));
                                     pw_macs += (static_cast<double>(best_eb.n_taps) * static_cast<double>(sl)) /
                                                (2.0 * static_cast<double>(n_samples));
                                 }
                             }
                             if (any_pw) {
                                 double const c_spw = quick_channel_cost(S_pw.data(), n_samples);
-                                cands.push_back({cM + c_spw + pw_hdr_bits, 0u, fd, 7u, std::move(pw_edges),
-                                                 {M, std::move(S_pw)}, pw_macs, true});
+                                cands.push_back({cM + c_spw + pw_hdr_bits,
+                                                 0u,
+                                                 fd,
+                                                 7u,
+                                                 std::move(pw_edges),
+                                                 {M, std::move(S_pw)},
+                                                 pw_macs,
+                                                 true});
                             }
                         }
                     }
@@ -305,13 +340,20 @@ namespace takx::detail {
                 if (!cands.empty()) take_idx(0);
                 if (preset >= 2) {
                     for (size_t idx = 0; idx < cands.size(); ++idx) {
-                        if (cands[idx].decorr_type <= 3u) { take_idx(idx); break; }
+                        if (cands[idx].decorr_type <= 3u) {
+                            take_idx(idx);
+                            break;
+                        }
                     }
                     for (size_t idx = 0; idx < cands.size(); ++idx) {
                         if (!taken[idx] && cands[idx].decorr_type >= 4u && cands[idx].decorr_type <= 6u) {
                             bool all_1tap = !cands[idx].edges.empty();
-                            for (const auto &e : cands[idx].edges) if (e.n_taps > 1u) all_1tap = false;
-                            if (all_1tap) { take_idx(idx); break; }
+                            for (const auto &e : cands[idx].edges)
+                                if (e.n_taps > 1u) all_1tap = false;
+                            if (all_1tap) {
+                                take_idx(idx);
+                                break;
+                            }
                         }
                     }
                 }
@@ -328,17 +370,15 @@ namespace takx::detail {
             if (top_cands.size() > 1u) {
                 for (auto &sc : top_cands) {
                     FrameStats dummy_st{};
-                    (void)encode_candidate_topology(common_wb, sc.frame_diff, sc.decorr_type, sc.edges,
-                                                    sc.work, n_samples, cfg, sc.decorr_macs, sc.used_fir,
-                                                    dummy_st, &sc.screen_bytes);
+                    (void)encode_candidate_topology(common_wb, sc.frame_diff, sc.decorr_type, sc.edges, sc.work,
+                                                    n_samples, cfg, sc.decorr_macs, sc.used_fir, dummy_st,
+                                                    &sc.screen_bytes);
                 }
                 std::sort(top_cands.begin(), top_cands.end(),
                           [](const StereoCand &a, const StereoCand &b) { return a.screen_bytes < b.screen_bytes; });
             }
 
-            int const n_finalists =
-                (preset <= 1) ? 1
-                              : ((preset == 2) ? (cfg.extra_search ? 2 : 1) : 2);
+            int const n_finalists = (preset <= 1) ? 1 : ((preset == 2) ? (cfg.extra_search ? 2 : 1) : 2);
             std::vector<size_t> final_indices;
             for (size_t i = 0; i < top_cands.size() && static_cast<int>(final_indices.size()) < n_finalists; ++i) {
                 final_indices.push_back(i);
@@ -351,7 +391,8 @@ namespace takx::detail {
                 if (!has_simple) {
                     for (size_t i = final_indices.size(); i < top_cands.size(); ++i) {
                         if (top_cands[i].decorr_type <= 3u &&
-                            top_cands[i].screen_bytes <= top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + 32u) {
+                            top_cands[i].screen_bytes <=
+                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + 32u) {
                             final_indices.push_back(i);
                             break;
                         }
@@ -364,9 +405,9 @@ namespace takx::detail {
             for (size_t idx : final_indices) {
                 auto &sc = top_cands[idx];
                 FrameStats st{};
-                std::vector<uint8_t> cand_bytes = encode_candidate_topology(
-                    common_wb, sc.frame_diff, sc.decorr_type, sc.edges, std::move(sc.work),
-                    n_samples, cfg, sc.decorr_macs, sc.used_fir, st, nullptr);
+                std::vector<uint8_t> cand_bytes =
+                    encode_candidate_topology(common_wb, sc.frame_diff, sc.decorr_type, sc.edges, std::move(sc.work),
+                                              n_samples, cfg, sc.decorr_macs, sc.used_fir, st, nullptr);
                 if (best_bytes.empty() || cand_bytes.size() < best_bytes.size()) {
                     best_bytes = std::move(cand_bytes);
                     best_stats = st;
@@ -395,7 +436,8 @@ namespace takx::detail {
             if (channels >= 3 && n_samples >= 32) {
                 std::vector<double> base_cost(static_cast<size_t>(channels));
                 for (int ch = 0; ch < channels; ++ch) {
-                    base_cost[static_cast<size_t>(ch)] = quick_channel_cost(out_c.work[static_cast<size_t>(ch)].data(), n_samples);
+                    base_cost[static_cast<size_t>(ch)] =
+                        quick_channel_cost(out_c.work[static_cast<size_t>(ch)].data(), n_samples);
                 }
 
                 int const max_d = (preset >= 2) ? 6 : 2;
@@ -426,8 +468,9 @@ namespace takx::detail {
                             fe.parent = static_cast<uint8_t>(u);
                             fe.child = static_cast<uint8_t>(v);
                             std::vector<int64_t> fres;
-                            if (fit_cross_channel_fir(out_c.work[static_cast<size_t>(u)], out_c.work[static_cast<size_t>(v)],
-                                                      max_d, fir_taps, fe, fres, false)) {
+                            if (fit_cross_channel_fir(out_c.work[static_cast<size_t>(u)],
+                                                      out_c.work[static_cast<size_t>(v)], max_d, fir_taps, fe, fres,
+                                                      false)) {
                                 double const c_f = quick_channel_cost(fres.data(), n_samples);
                                 double const g_f = base_cost[static_cast<size_t>(v)] - c_f - 80.0;
                                 if (g_f > best_g) {
@@ -472,10 +515,9 @@ namespace takx::detail {
                         }
                         depth[static_cast<size_t>(ch)] = d;
                     }
-                    std::sort(chosen_edges.begin(), chosen_edges.end(),
-                              [&](const DecorrEdge &a, const DecorrEdge &b) {
-                                  return depth[a.child] < depth[b.child];
-                              });
+                    std::sort(chosen_edges.begin(), chosen_edges.end(), [&](const DecorrEdge &a, const DecorrEdge &b) {
+                        return depth[a.child] < depth[b.child];
+                    });
                     for (auto it = chosen_edges.rbegin(); it != chosen_edges.rend(); ++it) {
                         apply_edge_sub(out_c.work[it->parent], out_c.work[it->child], *it);
                         if (it->n_taps > 0) {
@@ -502,23 +544,24 @@ namespace takx::detail {
         if (nd_cands.size() > 1u) {
             for (auto &nc : nd_cands) {
                 FrameStats dummy_st{};
-                (void)encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges,
-                                                nc.work, n_samples, cfg, nc.decorr_macs, nc.used_delay_fir,
-                                                dummy_st, &nc.screen_bytes);
+                (void)encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges, nc.work,
+                                                n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, dummy_st,
+                                                &nc.screen_bytes);
             }
             std::sort(nd_cands.begin(), nd_cands.end(),
                       [](const NdCand &a, const NdCand &b) { return a.screen_bytes < b.screen_bytes; });
         }
 
-        int const nd_eval = (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(nd_cands.size())) : 1;
+        int const nd_eval =
+            (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(nd_cands.size())) : 1;
         std::vector<uint8_t> best_bytes;
         FrameStats best_stats{};
         for (int i = 0; i < nd_eval; ++i) {
             auto &nc = nd_cands[static_cast<size_t>(i)];
             FrameStats st{};
-            auto cb = encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges,
-                                                std::move(nc.work), n_samples, cfg,
-                                                nc.decorr_macs, nc.used_delay_fir, st, nullptr);
+            auto cb =
+                encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges, std::move(nc.work),
+                                          n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, st, nullptr);
             if (best_bytes.empty() || cb.size() < best_bytes.size()) {
                 best_bytes = std::move(cb);
                 best_stats = st;
@@ -543,8 +586,8 @@ namespace takx::detail {
         if (frame_diff > 2u) throw std::runtime_error("TAK-X invalid frame_diff order");
         uint8_t const decorr_type = payload[off++];
         if (decorr_type > 7u) throw std::runtime_error("TAK-X unknown decorrelation type");
-        if (channels != 2 && (decorr_type == 1u || decorr_type == 2u || decorr_type == 3u ||
-                              decorr_type == 5u || decorr_type == 6u || decorr_type == 7u)) {
+        if (channels != 2 && (decorr_type == 1u || decorr_type == 2u || decorr_type == 3u || decorr_type == 5u ||
+                              decorr_type == 6u || decorr_type == 7u)) {
             throw std::runtime_error("TAK-X stereo decorrelation on non-stereo stream");
         }
 
@@ -560,8 +603,7 @@ namespace takx::detail {
             if (e.delay < -kMaxDecorrDelay || e.delay > kMaxDecorrDelay) {
                 throw std::runtime_error("TAK-X invalid decorrelation delay");
             }
-            if (e.n_taps != 0 && e.n_taps != 1 && e.n_taps != 3 &&
-                e.n_taps != 5 && e.n_taps != 9 && e.n_taps != 15 &&
+            if (e.n_taps != 0 && e.n_taps != 1 && e.n_taps != 3 && e.n_taps != 5 && e.n_taps != 9 && e.n_taps != 15 &&
                 e.n_taps != 23 && e.n_taps != 31) {
                 throw std::runtime_error("TAK-X invalid decorrelation tap count");
             }
@@ -711,8 +753,10 @@ namespace takx::detail {
                         off += 4u;
                     } else if (ctype == 2u) {
                         if (off + 8u > payload.size()) throw std::runtime_error("TAK-X truncated RangeClamp i32");
-                        cm.range_clamp.lo = static_cast<int64_t>(static_cast<int32_t>(rans::read_u32_le(payload.data() + off)));
-                        cm.range_clamp.hi = static_cast<int64_t>(static_cast<int32_t>(rans::read_u32_le(payload.data() + off + 4u)));
+                        cm.range_clamp.lo =
+                            static_cast<int64_t>(static_cast<int32_t>(rans::read_u32_le(payload.data() + off)));
+                        cm.range_clamp.hi =
+                            static_cast<int64_t>(static_cast<int32_t>(rans::read_u32_le(payload.data() + off + 4u)));
                         off += 8u;
                     } else {
                         throw std::runtime_error("TAK-X invalid RangeClamp type");
@@ -759,10 +803,9 @@ namespace takx::detail {
             if (off + res_len > payload.size()) throw std::runtime_error("TAK-X truncated channel residual payload");
 
             int const p_ch = parent_of[static_cast<size_t>(ch)];
-            const int64_t *par_final =
-                (p_ch >= 0 && !ch_meta[static_cast<size_t>(p_ch)].all_zero)
-                    ? planar_out[static_cast<size_t>(p_ch)].data()
-                    : nullptr;
+            const int64_t *par_final = (p_ch >= 0 && !ch_meta[static_cast<size_t>(p_ch)].all_zero)
+                                           ? planar_out[static_cast<size_t>(p_ch)].data()
+                                           : nullptr;
             rans::decode_residuals(payload.subspan(off, res_len), dst.data(), n_samples, par_final);
             off += res_len;
 
@@ -779,10 +822,9 @@ namespace takx::detail {
             const auto &cm = ch_meta[static_cast<size_t>(ch)];
             if (cm.all_zero) continue;
             int const p_ch = parent_of[static_cast<size_t>(ch)];
-            const int64_t *par_lpc =
-                (p_ch >= 0 && !ch_meta[static_cast<size_t>(p_ch)].all_zero)
-                    ? planar_out[static_cast<size_t>(p_ch)].data()
-                    : nullptr;
+            const int64_t *par_lpc = (p_ch >= 0 && !ch_meta[static_cast<size_t>(p_ch)].all_zero)
+                                         ? planar_out[static_cast<size_t>(p_ch)].data()
+                                         : nullptr;
 
             if (!cm.ext_v21) {
                 if (cm.nlms_mode == 0u) continue;
@@ -792,8 +834,8 @@ namespace takx::detail {
                 if (tl_nlms_inv_buf.size() < static_cast<size_t>(n_samples)) {
                     tl_nlms_inv_buf.resize(static_cast<size_t>(n_samples));
                 }
-                run_nlms(false, planar_out[static_cast<size_t>(ch)].data(), tl_nlms_inv_buf.data(),
-                         n_samples, cm.nlms_mode, static_cast<int>(cm.nlms_shift), par_lpc);
+                run_nlms(false, planar_out[static_cast<size_t>(ch)].data(), tl_nlms_inv_buf.data(), n_samples,
+                         cm.nlms_mode, static_cast<int>(cm.nlms_shift), par_lpc);
                 std::memcpy(planar_out[static_cast<size_t>(ch)].data(), tl_nlms_inv_buf.data(),
                             static_cast<size_t>(n_samples) * sizeof(int64_t));
             } else if (!cm.huber_stages.empty()) {
@@ -828,7 +870,8 @@ namespace takx::detail {
             if (cm.pre_diff) {
                 for (int i = 1; i < n_samples; ++i) {
                     int64_t const v = dst[static_cast<size_t>(i - 1)] + dst[static_cast<size_t>(i)];
-                    if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X pre-diff prefix sum overflow");
+                    if (std::abs(v) > kSampleSafetyLimit)
+                        throw std::runtime_error("TAK-X pre-diff prefix sum overflow");
                     dst[static_cast<size_t>(i)] = v;
                 }
             }
@@ -895,9 +938,9 @@ namespace takx::detail {
             std::vector<int64_t> S1 = std::move(planar_out[1]);
             apply_edge_add(M2, S1, forest_edges[2]); // S1 = S3 + P3(M2)
             std::vector<int64_t> R = std::move(M2);
-            apply_edge_sub(S1, R, forest_edges[1]);  // R  = M2 - U2(S1)
+            apply_edge_sub(S1, R, forest_edges[1]); // R  = M2 - U2(S1)
             std::vector<int64_t> L = std::move(S1);
-            apply_edge_add(R, L, forest_edges[0]);   // L  = S1 + P1(R)
+            apply_edge_add(R, L, forest_edges[0]); // L  = S1 + P1(R)
             planar_out[0] = std::move(L);
             planar_out[1] = std::move(R);
         } else if (decorr_type == 7u) {
@@ -948,7 +991,8 @@ namespace takx::detail {
                     if (std::abs(dst[static_cast<size_t>(i)]) > (kSampleSafetyLimit >> common_wb)) {
                         throw std::runtime_error("TAK-X common wasted-bit shift overflow");
                     }
-                    dst[static_cast<size_t>(i)] = static_cast<int64_t>(static_cast<uint64_t>(dst[static_cast<size_t>(i)]) << common_wb);
+                    dst[static_cast<size_t>(i)] =
+                        static_cast<int64_t>(static_cast<uint64_t>(dst[static_cast<size_t>(i)]) << common_wb);
                 }
             }
         }

@@ -26,17 +26,13 @@ namespace takdecomp {
      * the full compressed stream in memory.
      */
     class BufferedTakReader {
-    public:
+      public:
         static constexpr size_t kDefaultReadChunk = 256u * 1024u;
         static constexpr size_t kDefaultMinUnread = 1024u * 1024u; // Exceeds any valid TAK 2.3.3 frame
 
-        explicit BufferedTakReader(std::istream &is,
-                                   uint64_t byte_limit = std::numeric_limits<uint64_t>::max(),
-                                   size_t min_unread = kDefaultMinUnread,
-                                   size_t read_chunk = kDefaultReadChunk)
-            : is_(is),
-              remaining_limit_(byte_limit),
-              min_unread_(std::max<size_t>(min_unread, 65536u)),
+        explicit BufferedTakReader(std::istream &is, uint64_t byte_limit = std::numeric_limits<uint64_t>::max(),
+                                   size_t min_unread = kDefaultMinUnread, size_t read_chunk = kDefaultReadChunk)
+            : is_(is), remaining_limit_(byte_limit), min_unread_(std::max<size_t>(min_unread, 65536u)),
               read_chunk_(std::max<size_t>(read_chunk, 16384u)) {
             buf_.reserve(min_unread_ + read_chunk_);
         }
@@ -59,9 +55,8 @@ namespace takdecomp {
             }
 
             while (unread < target && !eof_ && remaining_limit_ > 0) {
-                size_t const want = static_cast<size_t>(
-                    std::min<uint64_t>(static_cast<uint64_t>(std::max(read_chunk_, target - unread)),
-                                       remaining_limit_));
+                size_t const want = static_cast<size_t>(std::min<uint64_t>(
+                    static_cast<uint64_t>(std::max(read_chunk_, target - unread)), remaining_limit_));
                 size_t const old_sz = buf_.size();
                 buf_.resize(old_sz + want);
                 is_.read(reinterpret_cast<char *>(buf_.data() + old_sz), static_cast<std::streamsize>(want));
@@ -109,23 +104,15 @@ namespace takdecomp {
             return true;
         }
 
-        [[nodiscard]] bool at_end() const noexcept {
-            return (buf_.size() == pos_) && (eof_ || remaining_limit_ == 0);
-        }
+        [[nodiscard]] bool at_end() const noexcept { return (buf_.size() == pos_) && (eof_ || remaining_limit_ == 0); }
 
-        [[nodiscard]] bool eof_reached() const noexcept {
-            return eof_ || remaining_limit_ == 0;
-        }
+        [[nodiscard]] bool eof_reached() const noexcept { return eof_ || remaining_limit_ == 0; }
 
-        [[nodiscard]] uint64_t total_consumed() const noexcept {
-            return total_consumed_;
-        }
+        [[nodiscard]] uint64_t total_consumed() const noexcept { return total_consumed_; }
 
-        [[nodiscard]] size_t buffer_capacity() const noexcept {
-            return buf_.capacity();
-        }
+        [[nodiscard]] size_t buffer_capacity() const noexcept { return buf_.capacity(); }
 
-    private:
+      private:
         std::istream &is_;
         std::vector<uint8_t> buf_;
         size_t pos_ = 0;
@@ -142,17 +129,17 @@ namespace takdecomp {
      * O(log N) bounded-memory binary-search seeking on any TAK 2.3.3 stream.
      */
     class SeekIndex {
-    public:
+      public:
         struct Entry {
             uint32_t frame_num = 0;
             uint64_t rel_offset = 0; // byte offset relative to audio_start
         };
 
         struct SeekTarget {
-            uint64_t abs_offset = 0;     // file byte offset of a validated frame header <= target_frame
-            uint32_t start_frame = 0;    // frame index at abs_offset
-            uint32_t target_frame = 0;   // frame containing the requested sample
-            uint32_t skip_samples = 0;   // samples to discard inside target_frame
+            uint64_t abs_offset = 0;   // file byte offset of a validated frame header <= target_frame
+            uint32_t start_frame = 0;  // frame index at abs_offset
+            uint32_t target_frame = 0; // frame containing the requested sample
+            uint32_t skip_samples = 0; // samples to discard inside target_frame
         };
 
         static constexpr char kMagic[4] = {'T', 'K', 'S', 'T'};
@@ -179,8 +166,7 @@ namespace takdecomp {
                 out[off + 2] = static_cast<uint8_t>((e.frame_num >> 16) & 0xFFu);
                 out[off + 3] = static_cast<uint8_t>((e.frame_num >> 24) & 0xFFu);
                 for (int b = 0; b < 8; ++b) {
-                    out[off + 4 + static_cast<size_t>(b)] =
-                        static_cast<uint8_t>((e.rel_offset >> (8 * b)) & 0xFFu);
+                    out[off + 4 + static_cast<size_t>(b)] = static_cast<uint8_t>((e.rel_offset >> (8 * b)) & 0xFFu);
                 }
                 off += 12u;
             }
@@ -210,18 +196,15 @@ namespace takdecomp {
 
             uint16_t const iv = static_cast<uint16_t>(static_cast<uint16_t>(data[6]) |
                                                       static_cast<uint16_t>(static_cast<uint16_t>(data[7]) << 8));
-            uint32_t const cnt = static_cast<uint32_t>(data[8]) |
-                                 (static_cast<uint32_t>(data[9]) << 8) |
-                                 (static_cast<uint32_t>(data[10]) << 16) |
-                                 (static_cast<uint32_t>(data[11]) << 24);
+            uint32_t const cnt = static_cast<uint32_t>(data[8]) | (static_cast<uint32_t>(data[9]) << 8) |
+                                 (static_cast<uint32_t>(data[10]) << 16) | (static_cast<uint32_t>(data[11]) << 24);
             if (12u + static_cast<size_t>(cnt) * 12u != body_len) return false;
 
             entries_.reserve(cnt);
             size_t off = 12u;
             for (uint32_t i = 0; i < cnt; ++i) {
                 Entry e;
-                e.frame_num = static_cast<uint32_t>(data[off]) |
-                              (static_cast<uint32_t>(data[off + 1]) << 8) |
+                e.frame_num = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
                               (static_cast<uint32_t>(data[off + 2]) << 16) |
                               (static_cast<uint32_t>(data[off + 3]) << 24);
                 e.rel_offset = 0;
@@ -246,13 +229,15 @@ namespace takdecomp {
 
         // Resolves a sample-accurate seek target on a seekable stream.
         // Uses O(1) TKST lookup when available, otherwise O(log N) CRC-24-verified sync binary search.
-        bool resolve_sample(std::istream &is, uint64_t audio_start, uint64_t audio_size,
-                            const StreamInfo &si, uint64_t target_sample, SeekTarget &out) const {
+        bool resolve_sample(std::istream &is, uint64_t audio_start, uint64_t audio_size, const StreamInfo &si,
+                            uint64_t target_sample, SeekTarget &out) const {
             if (si.frame_samples <= 0 || audio_size == 0) return false;
             if (si.samples > 0 && target_sample >= static_cast<uint64_t>(si.samples)) return false;
 
-            uint32_t const target_frame = static_cast<uint32_t>(target_sample / static_cast<uint64_t>(si.frame_samples));
-            uint32_t const skip_samples = static_cast<uint32_t>(target_sample % static_cast<uint64_t>(si.frame_samples));
+            uint32_t const target_frame =
+                static_cast<uint32_t>(target_sample / static_cast<uint64_t>(si.frame_samples));
+            uint32_t const skip_samples =
+                static_cast<uint32_t>(target_sample % static_cast<uint64_t>(si.frame_samples));
             out.target_frame = target_frame;
             out.skip_samples = skip_samples;
 
@@ -293,8 +278,7 @@ namespace takdecomp {
                 uint64_t const mid = lo + (hi - lo) / 2u;
                 uint64_t found_rel = 0;
                 uint32_t found_fno = 0;
-                if (!find_next_valid_frame(is, audio_start, audio_size, mid, hi, si, probe_buf,
-                                           found_rel, found_fno)) {
+                if (!find_next_valid_frame(is, audio_start, audio_size, mid, hi, si, probe_buf, found_rel, found_fno)) {
                     hi = mid;
                     continue;
                 }
@@ -315,9 +299,9 @@ namespace takdecomp {
             return true;
         }
 
-    private:
-        static bool validate_frame_at(std::istream &is, uint64_t abs_pos, uint64_t abs_end,
-                                      const StreamInfo &base_si, uint32_t &frame_num_out) {
+      private:
+        static bool validate_frame_at(std::istream &is, uint64_t abs_pos, uint64_t abs_end, const StreamInfo &base_si,
+                                      uint32_t &frame_num_out) {
             if (abs_pos + 8u > abs_end) return false;
             uint8_t hdr[128]{};
             size_t const to_read = static_cast<size_t>(std::min<uint64_t>(sizeof(hdr), abs_end - abs_pos));
@@ -343,8 +327,7 @@ namespace takdecomp {
 
         static bool find_next_valid_frame(std::istream &is, uint64_t audio_start, uint64_t audio_size,
                                           uint64_t start_rel, uint64_t end_rel, const StreamInfo &base_si,
-                                          std::vector<uint8_t> &buf,
-                                          uint64_t &out_rel, uint32_t &out_fno) {
+                                          std::vector<uint8_t> &buf, uint64_t &out_rel, uint32_t &out_fno) {
             if (start_rel >= end_rel || end_rel > audio_size) return false;
             constexpr size_t kProbeWindow = 256u * 1024u;
             size_t const win = static_cast<size_t>(std::min<uint64_t>(kProbeWindow, end_rel - start_rel));

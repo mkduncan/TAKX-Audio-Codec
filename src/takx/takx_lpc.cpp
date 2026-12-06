@@ -31,14 +31,10 @@ namespace takx::detail {
         size_t i = 0;
         for (; i + 8u <= len; i += 8u) {
             uint64_t const w = rans::read_u64_le(data + i) ^ static_cast<uint64_t>(crc);
-            crc = kCrc32Slice[7][(w >> 0) & 0xFFu] ^
-                  kCrc32Slice[6][(w >> 8) & 0xFFu] ^
-                  kCrc32Slice[5][(w >> 16) & 0xFFu] ^
-                  kCrc32Slice[4][(w >> 24) & 0xFFu] ^
-                  kCrc32Slice[3][(w >> 32) & 0xFFu] ^
-                  kCrc32Slice[2][(w >> 40) & 0xFFu] ^
-                  kCrc32Slice[1][(w >> 48) & 0xFFu] ^
-                  kCrc32Slice[0][(w >> 56) & 0xFFu];
+            crc = kCrc32Slice[7][(w >> 0) & 0xFFu] ^ kCrc32Slice[6][(w >> 8) & 0xFFu] ^
+                  kCrc32Slice[5][(w >> 16) & 0xFFu] ^ kCrc32Slice[4][(w >> 24) & 0xFFu] ^
+                  kCrc32Slice[3][(w >> 32) & 0xFFu] ^ kCrc32Slice[2][(w >> 40) & 0xFFu] ^
+                  kCrc32Slice[1][(w >> 48) & 0xFFu] ^ kCrc32Slice[0][(w >> 56) & 0xFFu];
         }
         for (; i < len; ++i) {
             crc = kCrc32Slice[0][(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
@@ -53,7 +49,8 @@ namespace takx::detail {
     uint32_t crc32_chunk(uint8_t type, uint64_t payload_len, const uint8_t *payload) noexcept {
         std::array<uint8_t, 9> hdr{};
         hdr[0] = type;
-        for (int i = 0; i < 8; ++i) hdr[static_cast<size_t>(1 + i)] = static_cast<uint8_t>((payload_len >> (8 * i)) & 0xFFu);
+        for (int i = 0; i < 8; ++i)
+            hdr[static_cast<size_t>(1 + i)] = static_cast<uint8_t>((payload_len >> (8 * i)) & 0xFFu);
         uint32_t crc = crc32_update(0xFFFFFFFFu, hdr.data(), hdr.size());
         crc = crc32_update(crc, payload, static_cast<size_t>(payload_len));
         return crc ^ 0xFFFFFFFFu;
@@ -202,7 +199,8 @@ namespace takx::detail {
             if (off >= data.size()) throw std::runtime_error("TAK-X truncated direct LPC length hi");
             nbytes = (nbytes & 0x7Fu) | (static_cast<size_t>(data[off++]) << 7);
         }
-        if (nbytes > 1024u || off + nbytes > data.size()) throw std::runtime_error("TAK-X truncated direct LPC payload");
+        if (nbytes > 1024u || off + nbytes > data.size())
+            throw std::runtime_error("TAK-X truncated direct LPC payload");
         rans::FastBitReader br(data.subspan(off, nbytes));
         for (int g = 0; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
@@ -260,8 +258,8 @@ namespace takx::detail {
     }
 
     // Exact 64-bit integer Levinson-Durbin expansion (Q15 K_m -> Q20 internal -> Q13 or Q15 direct taps).
-    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode,
-                                bool need_progressive, ExpandedLpc &out, int qbits) {
+    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                ExpandedLpc &out, int qbits) {
         int P = static_cast<int>(q.size());
         while (P > 0 && q[static_cast<size_t>(P - 1)] == 0) --P;
         out.order = P;
@@ -273,7 +271,7 @@ namespace takx::detail {
         out.prog_rev.clear();
         if (P == 0) return;
 
-        int const q_shift = 20 - qbits; // 7 for Q13, 5 for Q15
+        int const q_shift = 20 - qbits;               // 7 for Q13, 5 for Q15
         int64_t const q_round = 1LL << (q_shift - 1); // 64 for Q13, 16 for Q15
 
         if (need_progressive && P > 1) {
@@ -362,8 +360,7 @@ namespace takx::detail {
     __attribute__((target("avx2")))
 #endif
     void lpc_fwd_i16_avx2(const int16_t *__restrict hist_x16, const int64_t *__restrict raw_x, int count,
-                          const ExpandedLpc &lpc, int dshift,
-                          const RangeClamp &clamp, int64_t *__restrict e_out) {
+                          const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp, int64_t *__restrict e_out) {
         int const P = lpc.order;
         int const qbits = lpc.qbits;
         int const n_ovf = lpc.n_ovf;
@@ -393,10 +390,14 @@ namespace takx::detail {
                 __m256i a3 = _mm256_setzero_si256();
                 for (int j = 0; j < p_pad; j += 16) {
                     __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + j));
-                    a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j)), vf));
-                    a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1 + j)), vf));
-                    a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2 + j)), vf));
-                    a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3 + j)), vf));
+                    a0 = _mm256_add_epi32(
+                        a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j)), vf));
+                    a1 = _mm256_add_epi32(
+                        a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1 + j)), vf));
+                    a2 = _mm256_add_epi32(
+                        a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2 + j)), vf));
+                    a3 = _mm256_add_epi32(
+                        a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3 + j)), vf));
                 }
                 __m128i const s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
                 __m128i const s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
@@ -444,10 +445,18 @@ namespace takx::detail {
                         __m256i a3 = _mm256_setzero_si256();
                         for (int j = chunks[c].j0; j < chunks[c].j1; j += 16) {
                             __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + j));
-                            a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j)), vf));
-                            a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1 + j)), vf));
-                            a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2 + j)), vf));
-                            a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3 + j)), vf));
+                            a0 = _mm256_add_epi32(
+                                a0,
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j)), vf));
+                            a1 = _mm256_add_epi32(
+                                a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1 + j)),
+                                                      vf));
+                            a2 = _mm256_add_epi32(
+                                a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2 + j)),
+                                                      vf));
+                            a3 = _mm256_add_epi32(
+                                a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3 + j)),
+                                                      vf));
                         }
                         __m128i const s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
                         __m128i const s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
@@ -490,8 +499,8 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    bool lpc_inv_i16_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi,
-                          const ExpandedLpc &lpc, int qbits, int dshift, const RangeClamp &clamp) {
+    bool lpc_inv_i16_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
+                          int dshift, const RangeClamp &clamp) {
         int const P = lpc.order;
         if (P < 5 || P > 256 || !lpc.fits_i16) return false;
         const int16_t *c_rev16 = lpc.c_rev16.data();
@@ -567,14 +576,30 @@ namespace takx::detail {
                     __m256i a7 = _mm256_setzero_si256();
                     for (int j = 0; j < p_pad; j += 16) {
                         __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + j));
-                        a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)), vf));
-                        a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)), vf));
-                        a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)), vf));
-                        a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)), vf));
-                        a4 = _mm256_add_epi32(a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)), vf));
-                        a5 = _mm256_add_epi32(a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)), vf));
-                        a6 = _mm256_add_epi32(a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)), vf));
-                        a7 = _mm256_add_epi32(a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)), vf));
+                        a0 = _mm256_add_epi32(
+                            a0,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)), vf));
+                        a1 = _mm256_add_epi32(
+                            a1,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)), vf));
+                        a2 = _mm256_add_epi32(
+                            a2,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)), vf));
+                        a3 = _mm256_add_epi32(
+                            a3,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)), vf));
+                        a4 = _mm256_add_epi32(
+                            a4,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)), vf));
+                        a5 = _mm256_add_epi32(
+                            a5,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)), vf));
+                        a6 = _mm256_add_epi32(
+                            a6,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)), vf));
+                        a7 = _mm256_add_epi32(
+                            a7,
+                            _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)), vf));
                     }
                     __m128i const s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
                     __m128i const s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
@@ -585,8 +610,10 @@ namespace takx::detail {
                     __m128i const s6 = _mm_add_epi32(_mm256_castsi256_si128(a6), _mm256_extracti128_si256(a6, 1));
                     __m128i const s7 = _mm_add_epi32(_mm256_castsi256_si128(a7), _mm256_extracti128_si256(a7, 1));
                     alignas(16) int32_t v32[8];
-                    _mm_store_si128(reinterpret_cast<__m128i *>(v32), _mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3)));
-                    _mm_store_si128(reinterpret_cast<__m128i *>(v32 + 4), _mm_hadd_epi32(_mm_hadd_epi32(s4, s5), _mm_hadd_epi32(s6, s7)));
+                    _mm_store_si128(reinterpret_cast<__m128i *>(v32),
+                                    _mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3)));
+                    _mm_store_si128(reinterpret_cast<__m128i *>(v32 + 4),
+                                    _mm_hadd_epi32(_mm_hadd_epi32(s4, s5), _mm_hadd_epi32(s6, s7)));
                     for (int k = 0; k < 8; ++k) p[k] += static_cast<int64_t>(v32[k]);
                 } else {
                     for (int c = 0; c < n_chunks; ++c) {
@@ -594,16 +621,24 @@ namespace takx::detail {
                             int const j = chunks[c].j0;
                             __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + j));
                             hsum4_madd_i64_add_avx2(
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)), vf),
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)), vf),
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)), vf),
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)), vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)),
+                                                  vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)),
+                                                  vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)),
+                                                  vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)),
+                                                  vf),
                                 p);
                             hsum4_madd_i64_add_avx2(
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)), vf),
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)), vf),
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)), vf),
-                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)), vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)),
+                                                  vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)),
+                                                  vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)),
+                                                  vf),
+                                _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)),
+                                                  vf),
                                 p + 4);
                         } else {
                             __m256i a0 = _mm256_setzero_si256();
@@ -616,26 +651,52 @@ namespace takx::detail {
                             __m256i a7 = _mm256_setzero_si256();
                             for (int j = chunks[c].j0; j < chunks[c].j1; j += 16) {
                                 __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + j));
-                                a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)), vf));
-                                a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)), vf));
-                                a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)), vf));
-                                a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)), vf));
-                                a4 = _mm256_add_epi32(a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)), vf));
-                                a5 = _mm256_add_epi32(a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)), vf));
-                                a6 = _mm256_add_epi32(a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)), vf));
-                                a7 = _mm256_add_epi32(a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)), vf));
+                                a0 = _mm256_add_epi32(
+                                    a0, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)), vf));
+                                a1 = _mm256_add_epi32(
+                                    a1, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)), vf));
+                                a2 = _mm256_add_epi32(
+                                    a2, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)), vf));
+                                a3 = _mm256_add_epi32(
+                                    a3, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)), vf));
+                                a4 = _mm256_add_epi32(
+                                    a4, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)), vf));
+                                a5 = _mm256_add_epi32(
+                                    a5, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)), vf));
+                                a6 = _mm256_add_epi32(
+                                    a6, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)), vf));
+                                a7 = _mm256_add_epi32(
+                                    a7, _mm256_madd_epi16(
+                                            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)), vf));
                             }
-                            __m128i const s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
-                            __m128i const s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
-                            __m128i const s2 = _mm_add_epi32(_mm256_castsi256_si128(a2), _mm256_extracti128_si256(a2, 1));
-                            __m128i const s3 = _mm_add_epi32(_mm256_castsi256_si128(a3), _mm256_extracti128_si256(a3, 1));
-                            __m128i const s4 = _mm_add_epi32(_mm256_castsi256_si128(a4), _mm256_extracti128_si256(a4, 1));
-                            __m128i const s5 = _mm_add_epi32(_mm256_castsi256_si128(a5), _mm256_extracti128_si256(a5, 1));
-                            __m128i const s6 = _mm_add_epi32(_mm256_castsi256_si128(a6), _mm256_extracti128_si256(a6, 1));
-                            __m128i const s7 = _mm_add_epi32(_mm256_castsi256_si128(a7), _mm256_extracti128_si256(a7, 1));
+                            __m128i const s0 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
+                            __m128i const s1 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
+                            __m128i const s2 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a2), _mm256_extracti128_si256(a2, 1));
+                            __m128i const s3 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a3), _mm256_extracti128_si256(a3, 1));
+                            __m128i const s4 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a4), _mm256_extracti128_si256(a4, 1));
+                            __m128i const s5 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a5), _mm256_extracti128_si256(a5, 1));
+                            __m128i const s6 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a6), _mm256_extracti128_si256(a6, 1));
+                            __m128i const s7 =
+                                _mm_add_epi32(_mm256_castsi256_si128(a7), _mm256_extracti128_si256(a7, 1));
                             alignas(16) int32_t v32[8];
-                            _mm_store_si128(reinterpret_cast<__m128i *>(v32), _mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3)));
-                            _mm_store_si128(reinterpret_cast<__m128i *>(v32 + 4), _mm_hadd_epi32(_mm_hadd_epi32(s4, s5), _mm_hadd_epi32(s6, s7)));
+                            _mm_store_si128(reinterpret_cast<__m128i *>(v32),
+                                            _mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3)));
+                            _mm_store_si128(reinterpret_cast<__m128i *>(v32 + 4),
+                                            _mm_hadd_epi32(_mm_hadd_epi32(s4, s5), _mm_hadd_epi32(s6, s7)));
                             for (int k = 0; k < 8; ++k) p[k] += static_cast<int64_t>(v32[k]);
                         }
                     }
@@ -662,7 +723,8 @@ namespace takx::detail {
                     int64_t const sample = full_dst[gi + k] + pred;
                     int64_t const s_sh = sample >> dshift;
                     if (static_cast<uint64_t>(s_sh + 32768LL) > 65535ULL) [[unlikely]] {
-                        if (std::abs(sample) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                        if (std::abs(sample) > kSampleSafetyLimit)
+                            throw std::runtime_error("TAK-X dense LPC IIR overflow");
                         full_dst[gi + k] = sample;
                         finish_scalar_fallback(gi + k + 1);
                         return false;
@@ -675,25 +737,43 @@ namespace takx::detail {
 
                 int64_t nr = 0;
                 if (!step_k(0, nr)) return true;
-                p[1] += nr * f1; p[2] += nr * f2; p[3] += nr * f3; p[4] += nr * f4;
-                p[5] += nr * f5; p[6] += nr * f6; p[7] += nr * f7;
+                p[1] += nr * f1;
+                p[2] += nr * f2;
+                p[3] += nr * f3;
+                p[4] += nr * f4;
+                p[5] += nr * f5;
+                p[6] += nr * f6;
+                p[7] += nr * f7;
 
                 if (!step_k(1, nr)) return true;
-                p[2] += nr * f1; p[3] += nr * f2; p[4] += nr * f3;
-                p[5] += nr * f4; p[6] += nr * f5; p[7] += nr * f6;
+                p[2] += nr * f1;
+                p[3] += nr * f2;
+                p[4] += nr * f3;
+                p[5] += nr * f4;
+                p[6] += nr * f5;
+                p[7] += nr * f6;
 
                 if (!step_k(2, nr)) return true;
-                p[3] += nr * f1; p[4] += nr * f2; p[5] += nr * f3;
-                p[6] += nr * f4; p[7] += nr * f5;
+                p[3] += nr * f1;
+                p[4] += nr * f2;
+                p[5] += nr * f3;
+                p[6] += nr * f4;
+                p[7] += nr * f5;
 
                 if (!step_k(3, nr)) return true;
-                p[4] += nr * f1; p[5] += nr * f2; p[6] += nr * f3; p[7] += nr * f4;
+                p[4] += nr * f1;
+                p[5] += nr * f2;
+                p[6] += nr * f3;
+                p[7] += nr * f4;
 
                 if (!step_k(4, nr)) return true;
-                p[5] += nr * f1; p[6] += nr * f2; p[7] += nr * f3;
+                p[5] += nr * f1;
+                p[6] += nr * f2;
+                p[7] += nr * f3;
 
                 if (!step_k(5, nr)) return true;
-                p[6] += nr * f1; p[7] += nr * f2;
+                p[6] += nr * f1;
+                p[7] += nr * f2;
 
                 if (!step_k(6, nr)) return true;
                 p[7] += nr * f1;
@@ -731,8 +811,8 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi,
-                          const ExpandedLpc &lpc, int qbits, int dshift, const RangeClamp &clamp) {
+    bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
+                          int dshift, const RangeClamp &clamp) {
         int const P = lpc.order;
         if (P < 5 || P > 256) return false;
         const int32_t *cr = lpc.c_rev32.data();
@@ -824,9 +904,12 @@ namespace takx::detail {
 
                 int64_t nr = 0;
                 if (!step_k(0, p0, nr)) return true;
-                p1 += nr * f1; p2 += nr * f2; p3 += nr * f3;
+                p1 += nr * f1;
+                p2 += nr * f2;
+                p3 += nr * f3;
                 if (!step_k(1, p1, nr)) return true;
-                p2 += nr * f1; p3 += nr * f2;
+                p2 += nr * f1;
+                p3 += nr * f2;
                 if (!step_k(2, p2, nr)) return true;
                 p3 += nr * f1;
                 if (!step_k(3, p3, nr)) return true;
@@ -857,14 +940,17 @@ namespace takx::detail {
         return true;
     }
 
-    template bool lpc_inv_i16_avx2<true>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int, const RangeClamp &);
-    template bool lpc_inv_i16_avx2<false>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int, const RangeClamp &);
-    template bool lpc_inv_i32_avx2<true>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int, const RangeClamp &);
-    template bool lpc_inv_i32_avx2<false>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int, const RangeClamp &);
+    template bool lpc_inv_i16_avx2<true>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int,
+                                         const RangeClamp &);
+    template bool lpc_inv_i16_avx2<false>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int,
+                                          const RangeClamp &);
+    template bool lpc_inv_i32_avx2<true>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int,
+                                         const RangeClamp &);
+    template bool lpc_inv_i32_avx2<false>(int64_t *__restrict, int, int, const ExpandedLpc &, int, int,
+                                          const RangeClamp &);
 #endif
 
-    bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len,
-                                   const ExpandedLpc &lpc, int dshift,
+    bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
                                    const RangeClamp &clamp, int64_t *e1_out) {
         int const P = lpc.order;
         if (sf_len <= 0) return true;
@@ -952,9 +1038,8 @@ namespace takx::detail {
     // =====================================================================
     // Closed-Loop Quantized Burg + IRLS + Windowed Levinson Estimators
     // =====================================================================
-    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode,
-                                  const double *weights, std::vector<int32_t> &q_out,
-                                  std::vector<double> &E_by_order,
+    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
+                                  std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
                                   std::vector<double> *guide_err_out) {
         q_out.assign(static_cast<size_t>(max_order), 0);
         E_by_order.assign(static_cast<size_t>(max_order + 1), 1e30);
@@ -980,19 +1065,18 @@ namespace takx::detail {
             if (n <= 2) break;
             double num = 0.0, den = 0.0;
             takdecomp::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m,
-                                             weights != nullptr ? (weights + start) : nullptr,
-                                             n, num, den);
+                                             weights != nullptr ? (weights + start) : nullptr, n, num, den);
             if (den <= 1e-18 || !std::isfinite(den)) break;
             double k = std::clamp(-2.0 * num / den, -0.99985, 0.99985);
             if (!std::isfinite(k)) break;
 
             int32_t const qc = quant_parcor_code(m, k, grid_mode);
             q_out[static_cast<size_t>(m)] = qc;
-            double const k_q = std::clamp(static_cast<double>(dequant_parcor_q15(m, qc, grid_mode)) / 32768.0,
-                                          -0.9995, 0.9995);
+            double const k_q =
+                std::clamp(static_cast<double>(dequant_parcor_q15(m, qc, grid_mode)) / 32768.0, -0.9995, 0.9995);
 
-            double const f_sq = takdecomp::simd::burg_update_d_simd(
-                f.data() + start, b_cur.data() + m, b_next.data() + start, n, k_q);
+            double const f_sq =
+                takdecomp::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k_q);
             b_cur.swap(b_next);
             if (guide_err_out != nullptr && m == snap_m) {
                 *guide_err_out = f;
@@ -1005,8 +1089,8 @@ namespace takx::detail {
 
     // Autocorrelation + Levinson-Durbin producing PARCOR reflection coefficients.
     // win_mode: 0 = Unwindowed Yule-Walker, 1 = Tukey(0.2), 2 = Hann.
-    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode,
-                                 uint8_t grid_mode, std::vector<int32_t> &q_out) {
+    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
+                                 std::vector<int32_t> &q_out) {
         q_out.assign(static_cast<size_t>(max_order), 0);
         if (len < 8 || max_order <= 0) return;
 
@@ -1017,15 +1101,18 @@ namespace takx::detail {
         } else if (win_mode == 2) {
             double const inv_n = 2.0 * kPi / static_cast<double>(len - 1);
             for (int i = 0; i < len; ++i) {
-                w[static_cast<size_t>(i)] = static_cast<double>(x[i]) * (0.5 - 0.5 * std::cos(inv_n * static_cast<double>(i)));
+                w[static_cast<size_t>(i)] =
+                    static_cast<double>(x[i]) * (0.5 - 0.5 * std::cos(inv_n * static_cast<double>(i)));
             }
         } else {
             int const edge = std::max(2, len / 10);
             double const inv_e = kPi / static_cast<double>(edge);
             for (int i = 0; i < len; ++i) {
                 double tap = 1.0;
-                if (i < edge) tap = 0.5 * (1.0 - std::cos(inv_e * static_cast<double>(i)));
-                else if (i >= len - edge) tap = 0.5 * (1.0 - std::cos(inv_e * static_cast<double>(len - 1 - i)));
+                if (i < edge)
+                    tap = 0.5 * (1.0 - std::cos(inv_e * static_cast<double>(i)));
+                else if (i >= len - edge)
+                    tap = 0.5 * (1.0 - std::cos(inv_e * static_cast<double>(len - 1 - i)));
                 w[static_cast<size_t>(i)] = static_cast<double>(x[i]) * tap;
             }
         }
@@ -1101,8 +1188,7 @@ namespace takx::detail {
     }
 
     // Fast symmetric positive-definite Cholesky L L^T solver (2x faster & more stable than GE).
-    bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b,
-                            int n, std::vector<double> &x) {
+    bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n, std::vector<double> &x) {
         x.assign(static_cast<size_t>(n), 0.0);
         if (n <= 0) return true;
         std::vector<double> L(static_cast<size_t>(n * n), 0.0);
@@ -1163,8 +1249,7 @@ namespace takx::detail {
 
     // Exact Covariance Cholesky + IRLS-L1 LPC Estimator (returns lag-order float taps c_lag[0..P-1]).
     // Unweighted stage uses exact O(N*P + P^2) shift-invariance; IRLS stage uses contiguous AVX2-friendly loops.
-    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters,
-                              std::vector<double> &c_lag_out) {
+    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out) {
         c_lag_out.clear();
         if (P <= 0 || len <= P + 16) return false;
         std::vector<double> xf(static_cast<size_t>(len));
@@ -1260,18 +1345,15 @@ namespace takx::detail {
     }
 
     // Coordinate-descent PARCOR polish (leading + dominant tail taps) + RD 4-tap group-width squeezing.
-    void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len,
-                             std::vector<int32_t> &q, uint8_t grid_mode, int qbits, int dshift,
-                             const RangeClamp &clamp,
-                             int max_polish_taps, int passes, bool use_ggd_cost,
-                             std::vector<int64_t> &best_e1, double &best_rd, double tap_weight) {
+    void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
+                             int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
+                             bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight) {
         int const P = static_cast<int>(q.size());
         if (P == 0 || sf_len < 64) return;
 
         auto res_cost_bits = [&](const int64_t *r) -> double {
-            return use_ggd_cost
-                       ? (static_cast<double>(rans::quick_ggd_bytes(r, sf_len)) * 8.0)
-                       : rans::estimate_residual_bits(r, sf_len);
+            return use_ggd_cost ? (static_cast<double>(rans::quick_ggd_bytes(r, sf_len)) * 8.0)
+                                : rans::estimate_residual_bits(r, sf_len);
         };
 
         std::vector<int64_t> tmp_e1(static_cast<size_t>(sf_len));
@@ -1289,8 +1371,7 @@ namespace takx::detail {
                     int32_t const mag = std::abs(q[static_cast<size_t>(m)]);
                     if (mag > 0) tail.push_back({mag, m});
                 }
-                std::sort(tail.begin(), tail.end(),
-                          [](const auto &a, const auto &b) { return a.first > b.first; });
+                std::sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
                 int const take = std::min<int>(std::min(24, max_polish_taps), static_cast<int>(tail.size()));
                 for (int k = 0; k < take; ++k) tap_order.push_back(tail[static_cast<size_t>(k)].second);
             }
@@ -1309,10 +1390,9 @@ namespace takx::detail {
                             q[static_cast<size_t>(m)] = orig;
                             continue;
                         }
-                        double const cand_rd =
-                            res_cost_bits(tmp_e1.data()) +
-                            static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) + dsh_hdr_bits +
-                            tap_weight * static_cast<double>(exp_lpc.order);
+                        double const cand_rd = res_cost_bits(tmp_e1.data()) +
+                                               static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) +
+                                               dsh_hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
                         if (cand_rd + 0.5 < best_rd) {
                             best_rd = cand_rd;
                             best_e1 = tmp_e1;
@@ -1355,10 +1435,9 @@ namespace takx::detail {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g + j)] = saved[j];
                 continue;
             }
-            double const cand_rd =
-                res_cost_bits(tmp_e1.data()) +
-                static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) + dsh_hdr_bits +
-                tap_weight * static_cast<double>(exp_lpc.order);
+            double const cand_rd = res_cost_bits(tmp_e1.data()) +
+                                   static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) + dsh_hdr_bits +
+                                   tap_weight * static_cast<double>(exp_lpc.order);
             if (cand_rd < best_rd) {
                 best_rd = cand_rd;
                 best_e1 = tmp_e1;

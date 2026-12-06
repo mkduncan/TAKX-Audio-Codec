@@ -8,8 +8,8 @@ using namespace takdecomp;
 using namespace takc_cli;
 
 static void print_version() {
-    std::cout << "TAKC 2.3.3 / TAK-X " << takx::kFormatVersionString
-              << " (TAKX Audio Codec " << takx::kVersionString << ")\n"
+    std::cout << "TAKC 2.3.3 / TAK-X " << takx::kFormatVersionString << " (TAKX Audio Codec " << takx::kVersionString
+              << ")\n"
               << "TAKX Audio Codec " << takx::kVersionString << ", " << (sizeof(void *) * 8) << " bit\n";
 }
 
@@ -18,8 +18,8 @@ static void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tag
     auto ieq = [](const std::string &a, const std::string &b) {
         if (a.size() != b.size()) return false;
         for (size_t i = 0; i < a.size(); ++i) {
-            if (std::tolower(static_cast<unsigned char>(a[i])) !=
-                std::tolower(static_cast<unsigned char>(b[i]))) return false;
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+                return false;
         }
         return true;
     };
@@ -27,71 +27,79 @@ static void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tag
         bool exists = false;
         for (const auto &[dk, dv] : dst_cli_tags) {
             (void)dv;
-            if (ieq(dk, k)) { exists = true; break; }
+            if (ieq(dk, k)) {
+                exists = true;
+                break;
+            }
         }
         if (!exists) dst_cli_tags[k] = v;
     }
 }
 
 static void print_help(const char *prog_name) {
-    std::cout << "TAKX Audio Codec " << takx::kVersionString
-              << " (TAKC 2.3.3 Compat + TAK-X " << takx::kFormatVersionString << " & Multi-Format Transcoder)\n"
-            << "\n"
-            << "Usage: " << prog_name << " [options] <input|-> [output|-]\n"
-            << "\n"
-            << "Core Mode & Codec Options:\n"
-            << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.)\n"
-            << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc)\n"
-            << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
-            << "  -t                Test mode: decode and verify, write no audio\n"
-            << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
-            << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
-            << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
-            << "                    & 32/64-bit IEEE float, 1..32 ch, 1..768 kHz, companded PARCOR + AVX2 NLMS + LTP + OMP,\n"
-            << "                    3-step stereo lifting, causal/cross-channel 8-ctx rANS, parallel decode, 64-bit seek\n"
-            << "  --no-pitch / --no-sparse / --no-nlms / --no-adaptive-frames   Disable individual TAK-X stages\n"
-            << "\n"
-            << "Multi-Format Lossless & Lossy Codec Options:\n"
-            << "  --formats         List all supported lossless and lossy audio formats & containers\n"
-            << "  -f=FMT, --out-format=FMT   Explicit output format (wav, rf64, w64, aiff, aifc, caf, au, raw,\n"
-            << "                             flac, wv, alac, m4a, tta, qoa, mp3, opus, ogg, aac, ac3, eac3, mp2, wma, ulaw, alaw)\n"
-            << "  --in-format=FMT            Explicit input format hint (useful for stdin '-' or extensionless files)\n"
-            << "  -oc=CODEC, --out-codec=C   Explicit output sub-codec (e.g. aac or alac for .m4a; ulaw/alaw/adpcm for .wav)\n"
-            << "  -b=RATE, --bitrate=RATE    Target lossy output bitrate (e.g. 128k, 192k, 256k, 320k)\n"
-            << "  -V=Q, --vbr=Q              Target lossy VBR quality (0..9 for MP3 LAME, 0..10 for Vorbis)\n"
-            << "  --raw=SR:CH:FMT            Headerless raw PCM/float spec (e.g. 44100:2:s16le, 48000:2:f32be)\n"
-            << "  --pcm-bits=N               Convert decoded/encoded integer PCM width (8, 16, 24, or 32)\n"
-            << "  --backend=MODE             Transcode backend: auto (default: built-in native first, FFmpeg fallback),\n"
-            << "                             native (100% built-in C++20 only), or ffmpeg\n"
-            << "  --no-tags                  Do not copy metadata tags across formats\n"
-            << "\n"
-            << "Compression, Verification & Archival Options:\n"
-            << "  -md5              Encode: store and print the PCM MD5. Decode: verify stored MD5\n"
-            << "  -overwrite        Silently overwrite destination file(s)\n"
-            << "  -q, -silent       Suppress progress output\n"
-            << "  -p#               Compression preset (0-4 with optional e/m, -pMax, or -p5; default -p2)\n"
-            << "  -lossy[#]         Optional psychoacoustic lossy mode (0=Compact .. 5=Audiophile, default 3)\n"
-            << "                    Supported in both TAK 2.3.3 (.tak) and TAK-X (.takx); off (lossless) unless specified\n"
-            << "  -c[=path]         Hybrid mode: with -lossy, write .takc/.takxc correction file for bit-exact\n"
-            << "                    lossless restoration; on decode/test/fi, require or specify correction file\n"
-            << "  -noc              Ignore adjacent .takc/.takxc correction file on decode/test/fi (standalone lossy)\n"
-            << "  -st[=N]           Write CRC-24 SeekTable (0x02) + 2s periodic frame info (every N frames, def 4)\n"
-            << "  --seek=S[:E]      Sample-accurate seek decode (samples, or seconds with 's' suffix, e.g. 1.5s:3s)\n"
-            << "  -ex, --exhaustive-entropy  Use globally exhaustive entropy-mode DP search (1..max_lpc_mode)\n"
-            << "  --max-entropy-mode=M       Limit maximum entropy mode index (1..50, default 50)\n"
-            << "  -dcl=W, --decode-cost=W    Decoder-complexity penalty weight (bits per tap per 1024 samples)\n"
-            << "  --max-decode-taps=N        Hard ceiling on predictor order (4..256)\n"
-            << "  --strict-archival          Fail encode if whole-file byte-identical WAV recovery cannot be guaranteed\n"
-            << "  -fsl#             Frame size limit (512, 1024, 2048, 4096, 8192, 16384)\n"
-            << "  -wm#              Wave metadata: 0=disable, 1=default (1 MiB), 46..1048576=max bytes\n"
-            << "  -tt k=v           Add metadata tag item (APEv2 for .tak, native CRC-32 TagMeta for .takx)\n"
-            << "  -tn#              Number of threads (0/Auto/Max = auto [default], 1..256; also parallelizes TAK-X decode)\n"
-            << "  -ihs              Ignore header size (for streaming unknown lengths)\n"
-            << "  -v                Verify the encode: decode it and compare the PCM\n"
-            << "  -fi               Show file information for a .tak/.takx (and adjacent .takc/.takxc) without decoding\n"
-            << "  -version          Print the program version\n"
-            << "\n"
-            << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n\n";
+    std::cout
+        << "TAKX Audio Codec " << takx::kVersionString << " (TAKC 2.3.3 Compat + TAK-X " << takx::kFormatVersionString
+        << " & Multi-Format Transcoder)\n"
+        << "\n"
+        << "Usage: " << prog_name << " [options] <input|-> [output|-]\n"
+        << "\n"
+        << "Core Mode & Codec Options:\n"
+        << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.)\n"
+        << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc)\n"
+        << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
+        << "  -t                Test mode: decode and verify, write no audio\n"
+        << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
+        << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
+        << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
+        << "                    & 32/64-bit IEEE float, 1..32 ch, 1..768 kHz, companded PARCOR + AVX2 NLMS + LTP + "
+           "OMP,\n"
+        << "                    3-step stereo lifting, causal/cross-channel 8-ctx rANS, parallel decode, 64-bit seek\n"
+        << "  --no-pitch / --no-sparse / --no-nlms / --no-adaptive-frames   Disable individual TAK-X stages\n"
+        << "\n"
+        << "Multi-Format Lossless & Lossy Codec Options:\n"
+        << "  --formats         List all supported lossless and lossy audio formats & containers\n"
+        << "  -f=FMT, --out-format=FMT   Explicit output format (wav, rf64, w64, aiff, aifc, caf, au, raw,\n"
+        << "                             flac, wv, alac, m4a, tta, qoa, mp3, opus, ogg, aac, ac3, eac3, mp2, wma, "
+           "ulaw, alaw)\n"
+        << "  --in-format=FMT            Explicit input format hint (useful for stdin '-' or extensionless files)\n"
+        << "  -oc=CODEC, --out-codec=C   Explicit output sub-codec (e.g. aac or alac for .m4a; ulaw/alaw/adpcm for "
+           ".wav)\n"
+        << "  -b=RATE, --bitrate=RATE    Target lossy output bitrate (e.g. 128k, 192k, 256k, 320k)\n"
+        << "  -V=Q, --vbr=Q              Target lossy VBR quality (0..9 for MP3 LAME, 0..10 for Vorbis)\n"
+        << "  --raw=SR:CH:FMT            Headerless raw PCM/float spec (e.g. 44100:2:s16le, 48000:2:f32be)\n"
+        << "  --pcm-bits=N               Convert decoded/encoded integer PCM width (8, 16, 24, or 32)\n"
+        << "  --backend=MODE             Transcode backend: auto (default: built-in native first, FFmpeg fallback),\n"
+        << "                             native (100% built-in C++20 only), or ffmpeg\n"
+        << "  --no-tags                  Do not copy metadata tags across formats\n"
+        << "\n"
+        << "Compression, Verification & Archival Options:\n"
+        << "  -md5              Encode: store and print the PCM MD5. Decode: verify stored MD5\n"
+        << "  -overwrite        Silently overwrite destination file(s)\n"
+        << "  -q, -silent       Suppress progress output\n"
+        << "  -p#               Compression preset (0-4 with optional e/m, -pMax, or -p5; default -p2)\n"
+        << "  -lossy[#]         Optional psychoacoustic lossy mode (0=Compact .. 5=Audiophile, default 3)\n"
+        << "                    Supported in both TAK 2.3.3 (.tak) and TAK-X (.takx); off (lossless) unless specified\n"
+        << "  -c[=path]         Hybrid mode: with -lossy, write .takc/.takxc correction file for bit-exact\n"
+        << "                    lossless restoration; on decode/test/fi, require or specify correction file\n"
+        << "  -noc              Ignore adjacent .takc/.takxc correction file on decode/test/fi (standalone lossy)\n"
+        << "  -st[=N]           Write CRC-24 SeekTable (0x02) + 2s periodic frame info (every N frames, def 4)\n"
+        << "  --seek=S[:E]      Sample-accurate seek decode (samples, or seconds with 's' suffix, e.g. 1.5s:3s)\n"
+        << "  -ex, --exhaustive-entropy  Use globally exhaustive entropy-mode DP search (1..max_lpc_mode)\n"
+        << "  --max-entropy-mode=M       Limit maximum entropy mode index (1..50, default 50)\n"
+        << "  -dcl=W, --decode-cost=W    Decoder-complexity penalty weight (bits per tap per 1024 samples)\n"
+        << "  --max-decode-taps=N        Hard ceiling on predictor order (4..256)\n"
+        << "  --strict-archival          Fail encode if whole-file byte-identical WAV recovery cannot be guaranteed\n"
+        << "  -fsl#             Frame size limit (512, 1024, 2048, 4096, 8192, 16384)\n"
+        << "  -wm#              Wave metadata: 0=disable, 1=default (1 MiB), 46..1048576=max bytes\n"
+        << "  -tt k=v           Add metadata tag item (APEv2 for .tak, native CRC-32 TagMeta for .takx)\n"
+        << "  -tn#              Number of threads (0/Auto/Max = auto [default], 1..256; also parallelizes TAK-X "
+           "decode)\n"
+        << "  -ihs              Ignore header size (for streaming unknown lengths)\n"
+        << "  -v                Verify the encode: decode it and compare the PCM\n"
+        << "  -fi               Show file information for a .tak/.takx (and adjacent .takc/.takxc) without decoding\n"
+        << "  -version          Print the program version\n"
+        << "\n"
+        << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n\n";
 }
 
 int main(int argc, char **argv) {
@@ -158,7 +166,8 @@ int main(int argc, char **argv) {
         } else if (arg.starts_with("--in-format=")) {
             std::string const val = arg.substr(12);
             if (takio::parse_format_name(val) == takio::AudioFormat::Unknown) {
-                std::cerr << "Error: unknown input audio format '" << val << "' (run --formats to list supported formats).\n";
+                std::cerr << "Error: unknown input audio format '" << val
+                          << "' (run --formats to list supported formats).\n";
                 return 1;
             }
             topts.in_format_hint = val;
@@ -198,11 +207,15 @@ int main(int argc, char **argv) {
         } else if (arg.starts_with("--backend=")) {
             std::string bval = arg.substr(10);
             for (char &c : bval) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (bval == "auto") topts.backend = takio::BackendPref::Auto;
-            else if (bval == "native") topts.backend = takio::BackendPref::Native;
-            else if (bval == "ffmpeg") topts.backend = takio::BackendPref::FFmpeg;
+            if (bval == "auto")
+                topts.backend = takio::BackendPref::Auto;
+            else if (bval == "native")
+                topts.backend = takio::BackendPref::Native;
+            else if (bval == "ffmpeg")
+                topts.backend = takio::BackendPref::FFmpeg;
             else {
-                std::cerr << "Error: invalid --backend '" << arg.substr(10) << "' (expected auto, native, or ffmpeg).\n";
+                std::cerr << "Error: invalid --backend '" << arg.substr(10)
+                          << "' (expected auto, native, or ffmpeg).\n";
                 return 1;
             }
         } else if (arg == "--no-tags") {
@@ -320,8 +333,8 @@ int main(int argc, char **argv) {
         } else if (arg.starts_with("-fsl")) {
             int limit = 0;
             if (!parse_flag_int(arg.substr(4), 0, 16384, limit) ||
-                (limit != 0 && limit != 512 && limit != 1024 && limit != 2048 &&
-                 limit != 4096 && limit != 8192 && limit != 16384)) {
+                (limit != 0 && limit != 512 && limit != 1024 && limit != 2048 && limit != 4096 && limit != 8192 &&
+                 limit != 16384)) {
                 std::cerr << "Error: invalid frame size limit '" << arg.substr(4)
                           << "' (512, 1024, 2048, 4096, 8192, or 16384).\n";
                 return 1;
@@ -330,8 +343,7 @@ int main(int argc, char **argv) {
         } else if (arg.starts_with("-wm")) {
             int wm = 0;
             if (!parse_flag_int(arg.substr(3), 0, 1048576, wm) || (wm > 1 && wm < 46)) {
-                std::cerr << "Error: invalid wave metadata mode '" << arg.substr(3)
-                          << "' (0, 1, or 46..1048576).\n";
+                std::cerr << "Error: invalid wave metadata mode '" << arg.substr(3) << "' (0, 1, or 46..1048576).\n";
                 return 1;
             }
             cfg.wave_metadata_mode = wm;
@@ -421,11 +433,11 @@ int main(int argc, char **argv) {
         std::streamsize const got = std::cin.rdbuf()->sgetn(peek36, 36);
         if (got >= 4) {
             if (takx::TakxCodec::is_takx_magic(peek36)) stdin_is_takx = true;
-            stdin_magic_fmt = takio::detect_format_from_magic(
-                reinterpret_cast<const uint8_t *>(peek36), static_cast<size_t>(got));
+            stdin_magic_fmt =
+                takio::detect_format_from_magic(reinterpret_cast<const uint8_t *>(peek36), static_cast<size_t>(got));
         }
-        stdin_pref_buf = std::make_unique<PrefixedStreambuf>(
-            std::cin.rdbuf(), peek36, static_cast<size_t>(std::max<std::streamsize>(0, got)));
+        stdin_pref_buf = std::make_unique<PrefixedStreambuf>(std::cin.rdbuf(), peek36,
+                                                             static_cast<size_t>(std::max<std::streamsize>(0, got)));
         stdin_guard = std::make_unique<CinRdbufGuard>(stdin_pref_buf.get());
     }
 
@@ -460,19 +472,17 @@ int main(int argc, char **argv) {
     }
 
     if (want_file_info) {
-        if (!force_tak && !force_takx && !from_stdin &&
-            in_fmt != takio::AudioFormat::Unknown &&
-            in_fmt != takio::AudioFormat::Tak &&
-            in_fmt != takio::AudioFormat::Takx) {
+        if (!force_tak && !force_takx && !from_stdin && in_fmt != takio::AudioFormat::Unknown &&
+            in_fmt != takio::AudioFormat::Tak && in_fmt != takio::AudioFormat::Takx) {
             int const ret = takio::print_foreign_file_info(input_file, in_fmt, std::cout);
             pause_if_requested(false);
             return ret;
         }
-        bool const info_takx = !force_tak &&
-                               (force_takx ||
-                                (from_stdin ? stdin_is_takx
-                                            : (in_fmt == takio::AudioFormat::Takx || has_takx_ext(input_file) ||
-                                               takx::TakxCodec::is_takx_file(input_file))));
+        bool const info_takx =
+            !force_tak &&
+            (force_takx || (from_stdin ? stdin_is_takx
+                                       : (in_fmt == takio::AudioFormat::Takx || has_takx_ext(input_file) ||
+                                          takx::TakxCodec::is_takx_file(input_file))));
         int const ret = info_takx ? do_takx_file_info(input_file, no_correction, explicit_corr_file)
                                   : do_file_info(input_file, no_correction, explicit_corr_file);
         pause_if_requested(false);
@@ -480,9 +490,8 @@ int main(int argc, char **argv) {
     }
 
     takio::AudioFormat const out_ext_fmt = takio::detect_format_from_path(output_file);
-    takio::AudioFormat const out_hint_fmt = topts.out_format_hint.empty()
-                                                ? takio::AudioFormat::Unknown
-                                                : takio::parse_format_name(topts.out_format_hint);
+    takio::AudioFormat const out_hint_fmt =
+        topts.out_format_hint.empty() ? takio::AudioFormat::Unknown : takio::parse_format_name(topts.out_format_hint);
 
     // Detect direct .tak <-> .takx cross-codec transcoding.
     bool const cross_tak_to_takx =
@@ -505,15 +514,14 @@ int main(int argc, char **argv) {
         is_encode = false;
     }
 
-    bool const use_takx = is_cross_tak
-                              ? cross_tak_to_takx
-                              : (!force_tak &&
-                                 (force_takx ||
-                                  (is_encode
-                                       ? (has_takx_ext(output_file) || out_hint_fmt == takio::AudioFormat::Takx)
-                                       : (from_stdin ? stdin_is_takx
-                                                     : (in_fmt == takio::AudioFormat::Takx || has_takx_ext(input_file) ||
-                                                        takx::TakxCodec::is_takx_file(input_file))))));
+    bool const use_takx =
+        is_cross_tak ? cross_tak_to_takx
+                     : (!force_tak &&
+                        (force_takx ||
+                         (is_encode ? (has_takx_ext(output_file) || out_hint_fmt == takio::AudioFormat::Takx)
+                                    : (from_stdin ? stdin_is_takx
+                                                  : (in_fmt == takio::AudioFormat::Takx || has_takx_ext(input_file) ||
+                                                     takx::TakxCodec::is_takx_file(input_file))))));
 
     if (is_encode && !is_cross_tak && cfg.write_correction && cfg.lossy_quality < 0) {
         std::cerr << "Error: hybrid correction (-c) requires -lossy mode.\n";
@@ -591,8 +599,7 @@ int main(int argc, char **argv) {
         } else if (is_cross_tak) {
             std::cout << "Transcoding: " << input_file << " -> " << output_file << "\n";
         } else {
-            std::cout << (is_encode ? "Encoding: " : "Decoding: ") << input_file
-                      << " -> " << output_file << "\n";
+            std::cout << (is_encode ? "Encoding: " : "Decoding: ") << input_file << " -> " << output_file << "\n";
         }
     }
 
@@ -622,8 +629,8 @@ int main(int argc, char **argv) {
                         merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(input_file));
                     }
                 }
-                int const drc = do_decode(input_file, mid_wav.path, false, true, true,
-                                          no_correction, dec_corr_file, dec_req_corr, seek_spec, cfg.threads);
+                int const drc = do_decode(input_file, mid_wav.path, false, true, true, no_correction, dec_corr_file,
+                                          dec_req_corr, seek_spec, cfg.threads);
                 if (drc != 0) return drc;
                 if (!had_wave_meta && !eff_cfg.require_exact_file) {
                     eff_cfg.wave_metadata_mode = 0;
@@ -636,8 +643,8 @@ int main(int argc, char **argv) {
                     takio::decode_foreign_to_wav(mid_wav.path, topts, conv_wav, enc_in, is_orig, dummy_tags);
                     eff_cfg.wave_metadata_mode = 0;
                 }
-                ret = do_takx_encode(enc_in, output_file, eff_cfg, takx_no_pitch, takx_no_sparse,
-                                     takx_no_nlms, takx_no_adaptive, quiet);
+                ret = do_takx_encode(enc_in, output_file, eff_cfg, takx_no_pitch, takx_no_sparse, takx_no_nlms,
+                                     takx_no_adaptive, quiet);
             } else {
                 bool had_wave_meta = false;
                 bool src_f64 = false;
@@ -649,21 +656,19 @@ int main(int argc, char **argv) {
                         merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
                     }
                     if (xinfo.channels > 16u || xinfo.sample_rate < 8000u || xinfo.sample_rate > 192000u) {
-                        throw std::runtime_error(
-                            "TAK 2.3.3 supports 1..16 channels and 8000..192000 Hz; source TAK-X stream exceeds TAK 2.3.3 limits");
+                        throw std::runtime_error("TAK 2.3.3 supports 1..16 channels and 8000..192000 Hz; source TAK-X "
+                                                 "stream exceeds TAK 2.3.3 limits");
                     }
                     if (topts.target_pcm_bits == 0 && eff_cfg.lossy_quality < 0 &&
-                        (xinfo.format == takx::SampleFormat::Int32 ||
-                         xinfo.format == takx::SampleFormat::Float32 ||
+                        (xinfo.format == takx::SampleFormat::Int32 || xinfo.format == takx::SampleFormat::Float32 ||
                          xinfo.format == takx::SampleFormat::Float64)) {
-                        throw std::runtime_error(
-                            "TAK-X source uses 32/64-bit precision, while TAK 2.3.3 lossless supports 8/16/24-bit integer PCM; "
-                            "specify --pcm-bits=24 or -lossy");
+                        throw std::runtime_error("TAK-X source uses 32/64-bit precision, while TAK 2.3.3 lossless "
+                                                 "supports 8/16/24-bit integer PCM; "
+                                                 "specify --pcm-bits=24 or -lossy");
                     }
                 }
-                int const drc = do_takx_decode(input_file, mid_wav.path, false, true, true,
-                                               no_correction, dec_corr_file, dec_req_corr,
-                                               cfg.threads, seek_spec);
+                int const drc = do_takx_decode(input_file, mid_wav.path, false, true, true, no_correction,
+                                               dec_corr_file, dec_req_corr, cfg.threads, seek_spec);
                 if (drc != 0) return drc;
                 if (!had_wave_meta && !eff_cfg.require_exact_file) {
                     eff_cfg.wave_metadata_mode = 0;
@@ -679,25 +684,24 @@ int main(int argc, char **argv) {
                 ret = do_encode(enc_in, output_file, eff_cfg, quiet);
             }
         } else if (is_encode) {
-            bool const direct_stdin_wav =
-                from_stdin && topts.in_format_hint.empty() && !topts.raw_spec.valid && topts.target_pcm_bits == 0 &&
-                (in_fmt == takio::AudioFormat::Wav || in_fmt == takio::AudioFormat::Rf64 ||
-                 in_fmt == takio::AudioFormat::Unknown);
-            bool const direct_file_wav =
-                !from_stdin && topts.in_format_hint.empty() && !topts.raw_spec.valid && topts.target_pcm_bits == 0 &&
-                takio::is_standard_uncompressed_wav_file(input_file);
+            bool const direct_stdin_wav = from_stdin && topts.in_format_hint.empty() && !topts.raw_spec.valid &&
+                                          topts.target_pcm_bits == 0 &&
+                                          (in_fmt == takio::AudioFormat::Wav || in_fmt == takio::AudioFormat::Rf64 ||
+                                           in_fmt == takio::AudioFormat::Unknown);
+            bool const direct_file_wav = !from_stdin && topts.in_format_hint.empty() && !topts.raw_spec.valid &&
+                                         topts.target_pcm_bits == 0 &&
+                                         takio::is_standard_uncompressed_wav_file(input_file);
 
             if (direct_stdin_wav || direct_file_wav) {
                 if (use_takx) {
-                    ret = do_takx_encode(input_file, output_file, cfg, takx_no_pitch, takx_no_sparse,
-                                         takx_no_nlms, takx_no_adaptive, quiet);
+                    ret = do_takx_encode(input_file, output_file, cfg, takx_no_pitch, takx_no_sparse, takx_no_nlms,
+                                         takx_no_adaptive, quiet);
                 } else {
                     ret = do_encode(input_file, output_file, cfg, quiet);
                 }
             } else {
                 if (cfg.require_exact_file) {
-                    throw std::runtime_error(
-                        "--strict-archival requires an uncompressed RIFF/RF64 WAV source file");
+                    throw std::runtime_error("--strict-archival requires an uncompressed RIFF/RF64 WAV source file");
                 }
                 takio::TempWavGuard temp_in;
                 std::string eff_in_wav;
@@ -710,8 +714,8 @@ int main(int argc, char **argv) {
                 if (topts.copy_tags) merge_extracted_tags(eff_cfg.ape_tags, ext_tags);
 
                 if (use_takx) {
-                    ret = do_takx_encode(eff_in_wav, output_file, eff_cfg, takx_no_pitch, takx_no_sparse,
-                                         takx_no_nlms, takx_no_adaptive, quiet);
+                    ret = do_takx_encode(eff_in_wav, output_file, eff_cfg, takx_no_pitch, takx_no_sparse, takx_no_nlms,
+                                         takx_no_adaptive, quiet);
                 } else {
                     ret = do_encode(eff_in_wav, output_file, eff_cfg, quiet);
                 }
@@ -720,18 +724,16 @@ int main(int argc, char **argv) {
             takio::AudioFormat const out_fmt =
                 (out_hint_fmt != takio::AudioFormat::Unknown) ? out_hint_fmt : out_ext_fmt;
             bool const direct_wav_decode =
-                test_only ||
-                ((out_fmt == takio::AudioFormat::Wav || out_fmt == takio::AudioFormat::Unknown) &&
-                 topts.out_codec.empty() && topts.target_pcm_bits == 0 && !topts.raw_spec.valid);
+                test_only || ((out_fmt == takio::AudioFormat::Wav || out_fmt == takio::AudioFormat::Unknown) &&
+                              topts.out_codec.empty() && topts.target_pcm_bits == 0 && !topts.raw_spec.valid);
 
             if (direct_wav_decode) {
                 if (use_takx) {
-                    ret = do_takx_decode(input_file, output_file, test_only, check_md5, quiet,
-                                         no_correction, explicit_corr_file, require_correction,
-                                         cfg.threads, seek_spec);
+                    ret = do_takx_decode(input_file, output_file, test_only, check_md5, quiet, no_correction,
+                                         explicit_corr_file, require_correction, cfg.threads, seek_spec);
                 } else {
-                    ret = do_decode(input_file, output_file, test_only, check_md5, quiet,
-                                    no_correction, explicit_corr_file, require_correction, seek_spec, cfg.threads);
+                    ret = do_decode(input_file, output_file, test_only, check_md5, quiet, no_correction,
+                                    explicit_corr_file, require_correction, seek_spec, cfg.threads);
                 }
             } else {
                 takio::TempWavGuard dec_wav;
@@ -748,12 +750,10 @@ int main(int argc, char **argv) {
                 for (const auto &[k, v] : cfg.ape_tags) out_tags[k] = v;
 
                 int const drc = use_takx
-                                    ? do_takx_decode(input_file, dec_wav.path, false, check_md5, quiet,
-                                                     no_correction, explicit_corr_file, require_correction,
-                                                     cfg.threads, seek_spec)
-                                    : do_decode(input_file, dec_wav.path, false, check_md5, quiet,
-                                                no_correction, explicit_corr_file, require_correction, seek_spec,
-                                                cfg.threads);
+                                    ? do_takx_decode(input_file, dec_wav.path, false, check_md5, quiet, no_correction,
+                                                     explicit_corr_file, require_correction, cfg.threads, seek_spec)
+                                    : do_decode(input_file, dec_wav.path, false, check_md5, quiet, no_correction,
+                                                explicit_corr_file, require_correction, seek_spec, cfg.threads);
                 if (drc != 0) return drc;
 
                 takio::encode_wav_to_foreign(dec_wav.path, output_file, out_fmt, topts, out_tags);

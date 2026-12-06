@@ -21,24 +21,18 @@ namespace takdecomp {
 #if defined(__GNUC__) || defined(__clang__)
             raw = __builtin_bswap64(raw);
 #else
-            raw = ((raw & 0x00000000000000FFULL) << 56) |
-                  ((raw & 0x000000000000FF00ULL) << 40) |
-                  ((raw & 0x0000000000FF0000ULL) << 24) |
-                  ((raw & 0x00000000FF000000ULL) << 8)  |
-                  ((raw & 0x000000FF00000000ULL) >> 8)  |
-                  ((raw & 0x0000FF0000000000ULL) >> 24) |
-                  ((raw & 0x00FF000000000000ULL) >> 40) |
-                  ((raw & 0xFF00000000000000ULL) >> 56);
+            raw = ((raw & 0x00000000000000FFULL) << 56) | ((raw & 0x000000000000FF00ULL) << 40) |
+                  ((raw & 0x0000000000FF0000ULL) << 24) | ((raw & 0x00000000FF000000ULL) << 8) |
+                  ((raw & 0x000000FF00000000ULL) >> 8) | ((raw & 0x0000FF0000000000ULL) >> 24) |
+                  ((raw & 0x00FF000000000000ULL) >> 40) | ((raw & 0xFF00000000000000ULL) >> 56);
 #endif
         }
         return raw;
     }
 
     class BitStreamReader {
-    public:
-        explicit BitStreamReader(const std::span<const uint8_t> data)
-            : data_(data) {
-        }
+      public:
+        explicit BitStreamReader(const std::span<const uint8_t> data) : data_(data) {}
 
         uint32_t get_bits(const int n) {
             if (n <= 0) {
@@ -177,7 +171,7 @@ namespace takdecomp {
             bit_idx_ = static_cast<int>(bit_offset & 7u);
         }
 
-    private:
+      private:
         std::span<const uint8_t> data_;
         size_t byte_idx_{0};
         int bit_idx_{0};

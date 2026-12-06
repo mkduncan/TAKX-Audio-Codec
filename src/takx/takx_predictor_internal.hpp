@@ -3,9 +3,9 @@
 #ifndef TAKX_PREDICTOR_INTERNAL_HPP
 #define TAKX_PREDICTOR_INTERNAL_HPP
 
+#include "tak_decoder/simd_dot.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
-#include "tak_decoder/simd_dot.hpp"
 
 #include <algorithm>
 #include <array>
@@ -92,9 +92,12 @@ namespace takx::detail {
         if (grid_mode == 3u) {
             if (m < 2) {
                 int32_t const ac = std::min<int32_t>(a, 511);
-                if (ac <= 256) mag = ac * 96;
-                else if (ac <= 384) mag = 24576 + (ac - 256) * 48;
-                else mag = 30720 + (ac - 384) * 16;
+                if (ac <= 256)
+                    mag = ac * 96;
+                else if (ac <= 384)
+                    mag = 24576 + (ac - 256) * 48;
+                else
+                    mag = 30720 + (ac - 384) * 16;
             } else if (m < 4) {
                 mag = std::min<int32_t>(a, 63) * 512;
             } else {
@@ -103,9 +106,12 @@ namespace takx::detail {
         } else if (grid_mode == 0u) {
             if (m < 2) {
                 int32_t const ac = std::min<int32_t>(a, 511);
-                if (ac <= 256) mag = ac * 96;
-                else if (ac <= 384) mag = 24576 + (ac - 256) * 48;
-                else mag = 30720 + (ac - 384) * 16;
+                if (ac <= 256)
+                    mag = ac * 96;
+                else if (ac <= 384)
+                    mag = 24576 + (ac - 256) * 48;
+                else
+                    mag = 30720 + (ac - 384) * 16;
             } else if (m < 4) {
                 mag = std::min<int32_t>(a, 127) * 256;
             } else {
@@ -114,9 +120,12 @@ namespace takx::detail {
         } else if (grid_mode == 1u) {
             if (m < 2) {
                 int32_t const ac = std::min<int32_t>(a, 1023);
-                if (ac <= 512) mag = ac * 48;
-                else if (ac <= 768) mag = 24576 + (ac - 512) * 24;
-                else mag = 30720 + (ac - 768) * 8;
+                if (ac <= 512)
+                    mag = ac * 48;
+                else if (ac <= 768)
+                    mag = 24576 + (ac - 512) * 24;
+                else
+                    mag = 30720 + (ac - 768) * 8;
             } else if (m < 8) {
                 mag = std::min<int32_t>(a, 255) * 128;
             } else {
@@ -125,13 +134,18 @@ namespace takx::detail {
         } else {
             if (m < 2) {
                 int32_t const ac = std::min<int32_t>(a, 2047);
-                if (ac <= 1024) mag = ac * 24;
-                else if (ac <= 1536) mag = 24576 + (ac - 1024) * 12;
-                else mag = 30720 + (ac - 1536) * 4;
+                if (ac <= 1024)
+                    mag = ac * 24;
+                else if (ac <= 1536)
+                    mag = 24576 + (ac - 1024) * 12;
+                else
+                    mag = 30720 + (ac - 1536) * 4;
             } else if (m < 8) {
                 int32_t const ac = std::min<int32_t>(a, 2047);
-                if (ac <= 1536) mag = ac * 18;
-                else mag = 27648 + (ac - 1536) * 10;
+                if (ac <= 1536)
+                    mag = ac * 18;
+                else
+                    mag = 27648 + (ac - 1536) * 10;
             } else if (m < 32) {
                 mag = std::min<int32_t>(a, 2047) * 16;
             } else {
@@ -148,9 +162,12 @@ namespace takx::detail {
         int32_t a = 0;
         if (grid_mode == 3u) {
             if (m < 2) {
-                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 96.0));
-                else if (target <= 30720.0) a = 256 + static_cast<int32_t>(std::llround((target - 24576.0) / 48.0));
-                else a = 384 + static_cast<int32_t>(std::llround((target - 30720.0) / 16.0));
+                if (target <= 24576.0)
+                    a = static_cast<int32_t>(std::llround(target / 96.0));
+                else if (target <= 30720.0)
+                    a = 256 + static_cast<int32_t>(std::llround((target - 24576.0) / 48.0));
+                else
+                    a = 384 + static_cast<int32_t>(std::llround((target - 30720.0) / 16.0));
                 a = std::clamp<int32_t>(a, 0, 511);
             } else if (m < 4) {
                 a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 512.0)), 0, 63);
@@ -159,9 +176,12 @@ namespace takx::detail {
             }
         } else if (grid_mode == 0u) {
             if (m < 2) {
-                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 96.0));
-                else if (target <= 30720.0) a = 256 + static_cast<int32_t>(std::llround((target - 24576.0) / 48.0));
-                else a = 384 + static_cast<int32_t>(std::llround((target - 30720.0) / 16.0));
+                if (target <= 24576.0)
+                    a = static_cast<int32_t>(std::llround(target / 96.0));
+                else if (target <= 30720.0)
+                    a = 256 + static_cast<int32_t>(std::llround((target - 24576.0) / 48.0));
+                else
+                    a = 384 + static_cast<int32_t>(std::llround((target - 30720.0) / 16.0));
                 a = std::clamp<int32_t>(a, 0, 511);
             } else if (m < 4) {
                 a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 256.0)), 0, 127);
@@ -170,9 +190,12 @@ namespace takx::detail {
             }
         } else if (grid_mode == 1u) {
             if (m < 2) {
-                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 48.0));
-                else if (target <= 30720.0) a = 512 + static_cast<int32_t>(std::llround((target - 24576.0) / 24.0));
-                else a = 768 + static_cast<int32_t>(std::llround((target - 30720.0) / 8.0));
+                if (target <= 24576.0)
+                    a = static_cast<int32_t>(std::llround(target / 48.0));
+                else if (target <= 30720.0)
+                    a = 512 + static_cast<int32_t>(std::llround((target - 24576.0) / 24.0));
+                else
+                    a = 768 + static_cast<int32_t>(std::llround((target - 30720.0) / 8.0));
                 a = std::clamp<int32_t>(a, 0, 1023);
             } else if (m < 8) {
                 a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 128.0)), 0, 255);
@@ -181,13 +204,18 @@ namespace takx::detail {
             }
         } else {
             if (m < 2) {
-                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 24.0));
-                else if (target <= 30720.0) a = 1024 + static_cast<int32_t>(std::llround((target - 24576.0) / 12.0));
-                else a = 1536 + static_cast<int32_t>(std::llround((target - 30720.0) / 4.0));
+                if (target <= 24576.0)
+                    a = static_cast<int32_t>(std::llround(target / 24.0));
+                else if (target <= 30720.0)
+                    a = 1024 + static_cast<int32_t>(std::llround((target - 24576.0) / 12.0));
+                else
+                    a = 1536 + static_cast<int32_t>(std::llround((target - 30720.0) / 4.0));
                 a = std::clamp<int32_t>(a, 0, 2047);
             } else if (m < 8) {
-                if (target <= 27648.0) a = static_cast<int32_t>(std::llround(target / 18.0));
-                else a = 1536 + static_cast<int32_t>(std::llround((target - 27648.0) / 10.0));
+                if (target <= 27648.0)
+                    a = static_cast<int32_t>(std::llround(target / 18.0));
+                else
+                    a = 1536 + static_cast<int32_t>(std::llround((target - 27648.0) / 10.0));
                 a = std::clamp<int32_t>(a, 0, 2047);
             } else if (m < 32) {
                 a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 16.0)), 0, 2047);
@@ -252,9 +280,8 @@ namespace takx::detail {
 
     // Fast register-only inverse LPC for tiny orders P = 1..4 (zero store-forwarding stalls).
     template <bool HasClamp>
-    inline void lpc_inv_small_ord(int64_t *__restrict full_dst, int start_gi, int end_gi,
-                                  const int32_t *__restrict cr, int P, int qbits, int dshift,
-                                  const RangeClamp &clamp) {
+    inline void lpc_inv_small_ord(int64_t *__restrict full_dst, int start_gi, int end_gi, const int32_t *__restrict cr,
+                                  int P, int qbits, int dshift, const RangeClamp &clamp) {
         int const rshift = qbits - dshift;
         int64_t const bias = lpc_round_bias(qbits, dshift);
         auto apply_pred = [&](int64_t raw_pred) noexcept -> int64_t {
@@ -294,7 +321,9 @@ namespace takx::detail {
                 int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1) + c2 * h2) >> rshift);
                 if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
                 full_dst[gi] = v;
-                h0 = h1; h1 = h2; h2 = v >> dshift;
+                h0 = h1;
+                h1 = h2;
+                h2 = v >> dshift;
             }
             return;
         }
@@ -308,7 +337,10 @@ namespace takx::detail {
             int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1 + c2 * h2) + c3 * h3) >> rshift);
             if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
             full_dst[gi] = v;
-            h0 = h1; h1 = h2; h2 = h3; h3 = v >> dshift;
+            h0 = h1;
+            h1 = h2;
+            h2 = h3;
+            h3 = v >> dshift;
         }
     }
 
@@ -344,8 +376,8 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    inline void hsum4_madd_i64_regs_avx2(__m256i a0, __m256i a1, __m256i a2, __m256i a3,
-                                         int64_t &p0, int64_t &p1, int64_t &p2, int64_t &p3) noexcept {
+    inline void hsum4_madd_i64_regs_avx2(__m256i a0, __m256i a1, __m256i a2, __m256i a3, int64_t &p0, int64_t &p1,
+                                         int64_t &p2, int64_t &p3) noexcept {
         __m256i const s0 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(a0)),
                                             _mm256_cvtepi32_epi64(_mm256_extracti128_si256(a0, 1)));
         __m256i const s1 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(a1)),
@@ -409,10 +441,8 @@ namespace takx::detail {
     inline constexpr bool kHuberIsCross[8] = {false, false, false, false, false, false, true, true};
     inline constexpr int64_t kHuberMu[8] = {16, 28, 48, 80, 128, 192, 288, 416};
     // Exact Q15 reciprocal LUT: round(524288.0 / (16.5 + idx)) for idx in 0..15.
-    inline constexpr uint16_t kRecipQ15[16] = {
-        31775, 29959, 28340, 26887, 25575, 24385, 23302, 22310,
-        21400, 20560, 19784, 19065, 18396, 17772, 17190, 16644
-    };
+    inline constexpr uint16_t kRecipQ15[16] = {31775, 29959, 28340, 26887, 25575, 24385, 23302, 22310,
+                                               21400, 20560, 19784, 19065, 18396, 17772, 17190, 16644};
 
     inline int16_t scale_reg16_bi(int64_t v, int shift_s) noexcept {
         int64_t sv = 0;
@@ -453,10 +483,8 @@ namespace takx::detail {
     }
 
     inline void serialize_huber_stage(const HuberNlmsStage &st, std::vector<uint8_t> &out) {
-        uint8_t const b0 = static_cast<uint8_t>((st.tap_code & 0x07u) |
-                                                ((st.mu_code & 0x07u) << 3) |
-                                                ((st.batch_code & 0x01u) << 6) |
-                                                (st.leak ? 0x80u : 0u));
+        uint8_t const b0 = static_cast<uint8_t>((st.tap_code & 0x07u) | ((st.mu_code & 0x07u) << 3) |
+                                                ((st.batch_code & 0x01u) << 6) | (st.leak ? 0x80u : 0u));
         uint8_t const b1 = static_cast<uint8_t>(st.shift_s);
         uint8_t const b2 = static_cast<uint8_t>((st.huber_code & 0x0Fu) | ((st.init_reg_code & 0x0Fu) << 4));
         out.push_back(b0);
@@ -545,89 +573,70 @@ namespace takx::detail {
     size_t unpack_direct_lpc_q15(std::span<const uint8_t> data, size_t off, std::vector<int32_t> &c_lag_out);
     int estimate_direct_lpc_pack_bits(const std::vector<int32_t> &c_lag) noexcept;
     void expand_direct_lpc_q15(const std::vector<int32_t> &c_lag, ExpandedLpc &out);
-    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode,
-                                bool need_progressive, ExpandedLpc &out, int qbits = 13);
+    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                ExpandedLpc &out, int qbits = 13);
 #if TAK_X86_SIMD
     template <bool HasClamp>
-    bool lpc_inv_i16_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi,
-                          const ExpandedLpc &lpc, int qbits, int dshift, const RangeClamp &clamp);
+    bool lpc_inv_i16_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
+                          int dshift, const RangeClamp &clamp);
     template <bool HasClamp>
-    bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi,
-                          const ExpandedLpc &lpc, int qbits, int dshift, const RangeClamp &clamp);
+    bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
+                          int dshift, const RangeClamp &clamp);
 #endif
-    bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len,
-                                   const ExpandedLpc &lpc, int dshift,
+    bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
                                    const RangeClamp &clamp, int64_t *e1_out);
-    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode,
-                                  const double *weights, std::vector<int32_t> &q_out,
-                                  std::vector<double> &E_by_order,
+    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
+                                  std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
                                   std::vector<double> *guide_err_out = nullptr);
-    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode,
-                                 uint8_t grid_mode, std::vector<int32_t> &q_out);
+    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
+                                 std::vector<int32_t> &q_out);
     bool solve_linear_system(std::vector<double> A, std::vector<double> b, int n, std::vector<double> &x);
-    bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b,
-                            int n, std::vector<double> &x);
+    bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n, std::vector<double> &x);
     bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);
-    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters,
-                              std::vector<double> &c_lag_out);
-    void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len,
-                             std::vector<int32_t> &q, uint8_t grid_mode, int qbits, int dshift,
-                             const RangeClamp &clamp, int max_polish_taps, int passes,
-                             bool use_ggd_cost, std::vector<int64_t> &best_e1,
-                             double &best_rd, double tap_weight);
+    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out);
+    void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
+                             int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
+                             bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);
 
     // --- takx_nlms.cpp ---
-    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p,
-                       std::vector<int64_t> &e2);
-    bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k,
-                        const PitchParams &ltp, SparseParams &out_s, std::vector<int64_t> &e3);
-    void run_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len,
-                  uint8_t mode, int nlms_shift, const int64_t *parent_e);
-    void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len,
-                        const HuberNlmsStage &st, const int64_t *parent_e);
+    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2);
+    bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
+                        SparseParams &out_s, std::vector<int64_t> &e3);
+    void run_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                  const int64_t *parent_e);
+    void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
+                        const int64_t *parent_e);
 
     // --- takx_subframe.cpp ---
-    SubframeModel fit_subframe_model(const int64_t *full_x, int pos, int len,
-                                     const TakxConfig &cfg, const RangeClamp &clamp,
-                                     int64_t *res_out, bool fast_screen = false,
+    SubframeModel fit_subframe_model(const int64_t *full_x, int pos, int len, const TakxConfig &cfg,
+                                     const RangeClamp &clamp, int64_t *res_out, bool fast_screen = false,
                                      int max_order_override = 0);
-    size_t parse_subframe_params(std::span<const uint8_t> data, size_t off, int pos, int len,
-                                 DecodedSubframeParams &p);
-    void invert_subframe_predictor(int64_t *full_dst, int pos, int len,
-                                   const DecodedSubframeParams &p, const RangeClamp &clamp);
-    std::vector<std::vector<int>> dp_choose_subframe_candidates(const int64_t *x, int n_samples,
-                                                                int max_sf, bool fast_mode = false);
+    size_t parse_subframe_params(std::span<const uint8_t> data, size_t off, int pos, int len, DecodedSubframeParams &p);
+    void invert_subframe_predictor(int64_t *full_dst, int pos, int len, const DecodedSubframeParams &p,
+                                   const RangeClamp &clamp);
+    std::vector<std::vector<int>> dp_choose_subframe_candidates(const int64_t *x, int n_samples, int max_sf,
+                                                                bool fast_mode = false);
     double quick_channel_cost(const int64_t *x, int len);
 
     // --- takx_decorrelate.cpp ---
     template <bool IsAdd>
-    void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp,
-                              int n, int s0, int s1, const DecorrEdge &e);
+    void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp, int n, int s0, int s1,
+                              const DecorrEdge &e);
     void apply_edge_sub(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e);
     void apply_edge_add(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e);
     void prewhiten_stereo_pair(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
                                WhitenedPair &out);
-    bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
-                               int max_delay, int n_taps, DecorrEdge &edge_out,
-                               std::vector<int64_t> &residual_out, bool add_sign = false,
-                               const WhitenedPair *pre = nullptr);
-    void compute_channel_topology(int channels, uint8_t decorr_type,
-                                  const std::vector<DecorrEdge> &edges,
-                                  std::vector<int> &ch_order,
-                                  std::vector<int> &parent_of);
+    bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child, int max_delay,
+                               int n_taps, DecorrEdge &edge_out, std::vector<int64_t> &residual_out,
+                               bool add_sign = false, const WhitenedPair *pre = nullptr);
+    void compute_channel_topology(int channels, uint8_t decorr_type, const std::vector<DecorrEdge> &edges,
+                                  std::vector<int> &ch_order, std::vector<int> &parent_of);
     uint8_t count_trailing_zeros_channel(const std::vector<int64_t> &ch, bool &all_zero);
-    std::vector<uint8_t> encode_candidate_topology(
-        uint8_t common_wb,
-        uint8_t frame_diff,
-        uint8_t decorr_type,
-        const std::vector<DecorrEdge> &edges,
-        std::vector<std::vector<int64_t>> work,
-        int n_samples,
-        const TakxConfig &cfg,
-        double decorr_macs,
-        bool used_delay_fir,
-        FrameStats &stats_out,
-        size_t *screen_bytes_out = nullptr);
+    std::vector<uint8_t> encode_candidate_topology(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
+                                                   const std::vector<DecorrEdge> &edges,
+                                                   std::vector<std::vector<int64_t>> work, int n_samples,
+                                                   const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
+                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr);
 
 } // namespace takx::detail
 

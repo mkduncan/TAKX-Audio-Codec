@@ -31,9 +31,8 @@ namespace takio::detail {
         }
 
         class FlacBitReader {
-        public:
-            FlacBitReader(const uint8_t *data, size_t size) noexcept
-                : data_(data), size_(size) {}
+          public:
+            FlacBitReader(const uint8_t *data, size_t size) noexcept : data_(data), size_(size) {}
 
             size_t byte_pos() const noexcept { return byte_pos_; }
             void reset_at_byte(size_t p) noexcept {
@@ -108,13 +107,26 @@ namespace takio::detail {
                 if ((b0 & 0x80u) == 0u) return b0;
                 int n_cont = 0;
                 uint64_t val = 0ULL;
-                if ((b0 & 0xE0u) == 0xC0u) { n_cont = 1; val = b0 & 0x1Fu; }
-                else if ((b0 & 0xF0u) == 0xE0u) { n_cont = 2; val = b0 & 0x0Fu; }
-                else if ((b0 & 0xF8u) == 0xF0u) { n_cont = 3; val = b0 & 0x07u; }
-                else if ((b0 & 0xFCu) == 0xF8u) { n_cont = 4; val = b0 & 0x03u; }
-                else if ((b0 & 0xFEu) == 0xFCu) { n_cont = 5; val = b0 & 0x01u; }
-                else if (b0 == 0xFEu) { n_cont = 6; val = 0ULL; }
-                else throw std::runtime_error("Invalid FLAC UTF-8 frame/sample number");
+                if ((b0 & 0xE0u) == 0xC0u) {
+                    n_cont = 1;
+                    val = b0 & 0x1Fu;
+                } else if ((b0 & 0xF0u) == 0xE0u) {
+                    n_cont = 2;
+                    val = b0 & 0x0Fu;
+                } else if ((b0 & 0xF8u) == 0xF0u) {
+                    n_cont = 3;
+                    val = b0 & 0x07u;
+                } else if ((b0 & 0xFCu) == 0xF8u) {
+                    n_cont = 4;
+                    val = b0 & 0x03u;
+                } else if ((b0 & 0xFEu) == 0xFCu) {
+                    n_cont = 5;
+                    val = b0 & 0x01u;
+                } else if (b0 == 0xFEu) {
+                    n_cont = 6;
+                    val = 0ULL;
+                } else
+                    throw std::runtime_error("Invalid FLAC UTF-8 frame/sample number");
                 for (int i = 0; i < n_cont; ++i) {
                     if (byte_pos_ >= size_) throw std::runtime_error("Truncated FLAC UTF-8 integer");
                     uint8_t const bc = data_[byte_pos_++];
@@ -124,7 +136,7 @@ namespace takio::detail {
                 return val;
             }
 
-        private:
+          private:
             const uint8_t *data_ = nullptr;
             size_t size_ = 0;
             size_t byte_pos_ = 0;
@@ -132,7 +144,7 @@ namespace takio::detail {
         };
 
         class FlacBitWriter {
-        public:
+          public:
             void reserve(size_t n) { buf_.reserve(n); }
             const std::vector<uint8_t> &bytes() const noexcept { return buf_; }
             size_t bit_size() const noexcept { return buf_.size() * 8u + static_cast<size_t>(bit_cnt_); }
@@ -199,7 +211,7 @@ namespace takio::detail {
                 }
             }
 
-        private:
+          private:
             std::vector<uint8_t> buf_;
             uint8_t cur_ = 0u;
             int bit_cnt_ = 0;
@@ -260,20 +272,26 @@ namespace takio::detail {
                 }
             } else if (stype >= 8 && stype <= 12) {
                 int const order = stype - 8;
-                if (block_size < static_cast<uint32_t>(order)) throw std::runtime_error("FLAC FIXED order exceeds block size");
+                if (block_size < static_cast<uint32_t>(order))
+                    throw std::runtime_error("FLAC FIXED order exceeds block size");
                 for (int i = 0; i < order; ++i) s[static_cast<size_t>(i)] = br.read_sint(eff_bps);
                 flac_decode_residuals(br, block_size, order, s);
                 for (uint32_t i = static_cast<uint32_t>(order); i < block_size; ++i) {
                     int64_t pred = 0LL;
-                    if (order == 1) pred = s[i - 1u];
-                    else if (order == 2) pred = 2LL * s[i - 1u] - s[i - 2u];
-                    else if (order == 3) pred = 3LL * s[i - 1u] - 3LL * s[i - 2u] + s[i - 3u];
-                    else if (order == 4) pred = 4LL * s[i - 1u] - 6LL * s[i - 2u] + 4LL * s[i - 3u] - s[i - 4u];
+                    if (order == 1)
+                        pred = s[i - 1u];
+                    else if (order == 2)
+                        pred = 2LL * s[i - 1u] - s[i - 2u];
+                    else if (order == 3)
+                        pred = 3LL * s[i - 1u] - 3LL * s[i - 2u] + s[i - 3u];
+                    else if (order == 4)
+                        pred = 4LL * s[i - 1u] - 6LL * s[i - 2u] + 4LL * s[i - 3u] - s[i - 4u];
                     s[i] += pred;
                 }
             } else if (stype >= 32 && stype <= 63) {
                 int const order = (stype & 31) + 1;
-                if (block_size < static_cast<uint32_t>(order)) throw std::runtime_error("FLAC LPC order exceeds block size");
+                if (block_size < static_cast<uint32_t>(order))
+                    throw std::runtime_error("FLAC LPC order exceeds block size");
                 for (int i = 0; i < order; ++i) s[static_cast<size_t>(i)] = br.read_sint(eff_bps);
                 int const qlp_prec = static_cast<int>(br.read_uint(4)) + 1;
                 if (qlp_prec == 16) throw std::runtime_error("Invalid FLAC QLP precision 0b1111");
@@ -306,11 +324,10 @@ namespace takio::detail {
         size_t off = 0u;
         // Skip optional prepended ID3v2 header present in some wild FLAC files.
         if (size >= 10u && std::memcmp(data, "ID3", 3) == 0) {
-            uint32_t const id3_sz = ((static_cast<uint32_t>(data[6] & 0x7Fu) << 21) |
-                                     (static_cast<uint32_t>(data[7] & 0x7Fu) << 14) |
-                                     (static_cast<uint32_t>(data[8] & 0x7Fu) << 7) |
-                                     static_cast<uint32_t>(data[9] & 0x7Fu)) +
-                                    10u + (((data[5] & 0x10u) != 0u) ? 10u : 0u);
+            uint32_t const id3_sz =
+                ((static_cast<uint32_t>(data[6] & 0x7Fu) << 21) | (static_cast<uint32_t>(data[7] & 0x7Fu) << 14) |
+                 (static_cast<uint32_t>(data[8] & 0x7Fu) << 7) | static_cast<uint32_t>(data[9] & 0x7Fu)) +
+                10u + (((data[5] & 0x10u) != 0u) ? 10u : 0u);
             if (id3_sz < size) off = id3_sz;
         }
         if (off + 4u > size || std::memcmp(data + off, "fLaC", 4) != 0) {
@@ -376,8 +393,9 @@ namespace takio::detail {
         int const wav_shift = static_cast<int>(wav_bytes * 8u) - static_cast<int>(si_bps);
         out.sample_rate = si_sr;
         out.channels = si_ch;
-        out.kind = (wav_bytes == 1u) ? PcmKind::Int8
-                   : ((wav_bytes == 2u) ? PcmKind::Int16 : ((wav_bytes == 3u) ? PcmKind::Int24 : PcmKind::Int32));
+        out.kind = (wav_bytes == 1u)
+                       ? PcmKind::Int8
+                       : ((wav_bytes == 2u) ? PcmKind::Int16 : ((wav_bytes == 3u) ? PcmKind::Int24 : PcmKind::Int32));
         if (si_total_samples > 0ULL) {
             out.wav_pcm.reserve(static_cast<size_t>(si_total_samples) * si_ch * wav_bytes);
         }
@@ -412,26 +430,40 @@ namespace takio::detail {
             if (f_ch != si_ch) throw std::runtime_error("FLAC frame channel count mismatch");
 
             uint16_t f_bps = si_bps;
-            if (bps_code == 1u) f_bps = 8u;
-            else if (bps_code == 2u) f_bps = 12u;
-            else if (bps_code == 4u) f_bps = 16u;
-            else if (bps_code == 5u) f_bps = 20u;
-            else if (bps_code == 6u) f_bps = 24u;
-            else if (bps_code == 7u) f_bps = 32u;
-            else if (bps_code != 0u) throw std::runtime_error("Reserved FLAC sample size code");
+            if (bps_code == 1u)
+                f_bps = 8u;
+            else if (bps_code == 2u)
+                f_bps = 12u;
+            else if (bps_code == 4u)
+                f_bps = 16u;
+            else if (bps_code == 5u)
+                f_bps = 20u;
+            else if (bps_code == 6u)
+                f_bps = 24u;
+            else if (bps_code == 7u)
+                f_bps = 32u;
+            else if (bps_code != 0u)
+                throw std::runtime_error("Reserved FLAC sample size code");
 
             br.reset_at_byte(frame_start + 4u);
             (void)br.read_utf8_uint();
 
             uint32_t block_size = 0u;
-            if (bs_code == 1u) block_size = 192u;
-            else if (bs_code >= 2u && bs_code <= 5u) block_size = 576u << (bs_code - 2u);
-            else if (bs_code == 6u) block_size = static_cast<uint32_t>(br.read_uint(8)) + 1u;
-            else if (bs_code == 7u) block_size = static_cast<uint32_t>(br.read_uint(16)) + 1u;
-            else block_size = 256u << (bs_code - 8u);
+            if (bs_code == 1u)
+                block_size = 192u;
+            else if (bs_code >= 2u && bs_code <= 5u)
+                block_size = 576u << (bs_code - 2u);
+            else if (bs_code == 6u)
+                block_size = static_cast<uint32_t>(br.read_uint(8)) + 1u;
+            else if (bs_code == 7u)
+                block_size = static_cast<uint32_t>(br.read_uint(16)) + 1u;
+            else
+                block_size = 256u << (bs_code - 8u);
 
-            if (sr_code == 12u) (void)br.read_uint(8);
-            else if (sr_code == 13u || sr_code == 14u) (void)br.read_uint(16);
+            if (sr_code == 12u)
+                (void)br.read_uint(8);
+            else if (sr_code == 13u || sr_code == 14u)
+                (void)br.read_uint(16);
 
             size_t const hdr_len = br.byte_pos() - frame_start;
             uint8_t const expected_crc8 = static_cast<uint8_t>(br.read_uint(8));
@@ -505,7 +537,10 @@ namespace takio::detail {
         md5.finalize();
         bool md5_nonzero = false;
         for (uint8_t b : si_md5) {
-            if (b != 0u) { md5_nonzero = true; break; }
+            if (b != 0u) {
+                md5_nonzero = true;
+                break;
+            }
         }
         if (md5_nonzero && md5.digest() != si_md5) {
             throw std::runtime_error("FLAC STREAMINFO MD5 verification failed");
@@ -516,10 +551,7 @@ namespace takio::detail {
 
     namespace {
 
-        void flac_encode_rice_partitioned(FlacBitWriter &bw,
-                                          const int64_t *res,
-                                          uint32_t block_size,
-                                          int pred_order,
+        void flac_encode_rice_partitioned(FlacBitWriter &bw, const int64_t *res, uint32_t block_size, int pred_order,
                                           int max_porder) {
             int best_po = 0;
             int best_method = 0;
@@ -571,7 +603,10 @@ namespace takio::detail {
                             best_k = cand;
                         }
                     }
-                    if (best_pbits == UINT64_MAX) { ok = false; break; }
+                    if (best_pbits == UINT64_MAX) {
+                        ok = false;
+                        break;
+                    }
                     if (best_k >= 15) need_method = 1;
                     params[p] = best_k;
                     tot_bits += best_pbits;
@@ -632,7 +667,10 @@ namespace takio::detail {
             uint32_t const n = static_cast<uint32_t>(raw_s.size());
             bool all_eq = true;
             for (uint32_t i = 1; i < n; ++i) {
-                if (raw_s[i] != raw_s[0]) { all_eq = false; break; }
+                if (raw_s[i] != raw_s[0]) {
+                    all_eq = false;
+                    break;
+                }
             }
             if (all_eq) {
                 FlacBitWriter bw;
@@ -680,13 +718,20 @@ namespace takio::detail {
                 bool ovf = false;
                 for (uint32_t i = static_cast<uint32_t>(ord); i < n; ++i) {
                     int64_t pred = 0LL;
-                    if (ord == 1) pred = s[i - 1u];
-                    else if (ord == 2) pred = 2LL * s[i - 1u] - s[i - 2u];
-                    else if (ord == 3) pred = 3LL * s[i - 1u] - 3LL * s[i - 2u] + s[i - 3u];
-                    else if (ord == 4) pred = 4LL * s[i - 1u] - 6LL * s[i - 2u] + 4LL * s[i - 3u] - s[i - 4u];
+                    if (ord == 1)
+                        pred = s[i - 1u];
+                    else if (ord == 2)
+                        pred = 2LL * s[i - 1u] - s[i - 2u];
+                    else if (ord == 3)
+                        pred = 3LL * s[i - 1u] - 3LL * s[i - 2u] + s[i - 3u];
+                    else if (ord == 4)
+                        pred = 4LL * s[i - 1u] - 6LL * s[i - 2u] + 4LL * s[i - 3u] - s[i - 4u];
                     int64_t const r = s[i] - pred;
                     uint64_t const a = (r < 0LL) ? static_cast<uint64_t>(-r) : static_cast<uint64_t>(r);
-                    if (a >= (1ULL << 31)) { ovf = true; break; }
+                    if (a >= (1ULL << 31)) {
+                        ovf = true;
+                        break;
+                    }
                     l1 += a;
                 }
                 if (!ovf && l1 < best_fixed_l1) {
@@ -700,10 +745,14 @@ namespace takio::detail {
                 for (uint32_t i = 0; i < cnt; ++i) {
                     uint32_t const idx = i + static_cast<uint32_t>(ord);
                     int64_t pred = 0LL;
-                    if (ord == 1) pred = s[idx - 1u];
-                    else if (ord == 2) pred = 2LL * s[idx - 1u] - s[idx - 2u];
-                    else if (ord == 3) pred = 3LL * s[idx - 1u] - 3LL * s[idx - 2u] + s[idx - 3u];
-                    else if (ord == 4) pred = 4LL * s[idx - 1u] - 6LL * s[idx - 2u] + 4LL * s[idx - 3u] - s[idx - 4u];
+                    if (ord == 1)
+                        pred = s[idx - 1u];
+                    else if (ord == 2)
+                        pred = 2LL * s[idx - 1u] - s[idx - 2u];
+                    else if (ord == 3)
+                        pred = 3LL * s[idx - 1u] - 3LL * s[idx - 2u] + s[idx - 3u];
+                    else if (ord == 4)
+                        pred = 4LL * s[idx - 1u] - 6LL * s[idx - 2u] + 4LL * s[idx - 3u] - s[idx - 4u];
                     res[i] = s[idx] - pred;
                 }
                 FlacBitWriter fbw;
@@ -733,7 +782,10 @@ namespace takio::detail {
                         double num = r_ac[m];
                         for (int j = 1; j < m; ++j) num -= lpc[m - 1][j] * r_ac[m - j];
                         double const k_ref = num / err;
-                        if (!std::isfinite(k_ref) || std::abs(k_ref) >= 0.999999) { lpc_ok = false; break; }
+                        if (!std::isfinite(k_ref) || std::abs(k_ref) >= 0.999999) {
+                            lpc_ok = false;
+                            break;
+                        }
                         lpc[m][m] = k_ref;
                         for (int j = 1; j < m; ++j) lpc[m][j] = lpc[m - 1][j] - k_ref * lpc[m - 1][m - j];
                         err *= (1.0 - k_ref * k_ref);
@@ -762,7 +814,10 @@ namespace takio::detail {
                             for (int k = 0; k < ord; ++k) sum += qcoeff[k] * s[idx - 1u - static_cast<uint32_t>(k)];
                             int64_t const rv = s[idx] - (sum >> qlp_shift);
                             uint64_t const a = (rv < 0LL) ? static_cast<uint64_t>(-rv) : static_cast<uint64_t>(rv);
-                            if (a >= (1ULL << 31)) { ovf = true; break; }
+                            if (a >= (1ULL << 31)) {
+                                ovf = true;
+                                break;
+                            }
                             res[i] = rv;
                         }
                         if (ovf) continue;
@@ -782,9 +837,7 @@ namespace takio::detail {
 
     } // namespace
 
-    void write_flac_stream(std::ostream &os,
-                           const DecodedAudio &src_a,
-                           int preset,
+    void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags) {
         if (src_a.channels == 0u || src_a.channels > 8u || src_a.sample_rate == 0u || src_a.sample_rate > 655350u) {
             throw std::runtime_error("FLAC supports 1..8 channels and sample rates up to 655350 Hz");
@@ -813,9 +866,8 @@ namespace takio::detail {
         auto const md5_dig = md5.digest();
 
         constexpr uint32_t kBlockSize = 4096u;
-        uint16_t const min_bs = (a.num_frames > 0ULL && a.num_frames < kBlockSize)
-                                    ? static_cast<uint16_t>(a.num_frames)
-                                    : static_cast<uint16_t>(kBlockSize);
+        uint16_t const min_bs = (a.num_frames > 0ULL && a.num_frames < kBlockSize) ? static_cast<uint16_t>(a.num_frames)
+                                                                                   : static_cast<uint16_t>(kBlockSize);
         uint16_t const max_bs = static_cast<uint16_t>(kBlockSize);
 
         std::vector<uint8_t> hdr;
@@ -832,8 +884,7 @@ namespace takio::detail {
         push_be24(hdr, 0u);
         uint64_t const si_x = (static_cast<uint64_t>(a.sample_rate & 0xFFFFFu) << 44) |
                               (static_cast<uint64_t>((a.channels - 1u) & 0x7u) << 41) |
-                              (static_cast<uint64_t>((bps - 1u) & 0x1Fu) << 36) |
-                              (a.num_frames & 0xFFFFFFFFFULL);
+                              (static_cast<uint64_t>((bps - 1u) & 0x1Fu) << 36) | (a.num_frames & 0xFFFFFFFFFULL);
         push_be64(hdr, si_x);
         hdr.insert(hdr.end(), md5_dig.begin(), md5_dig.end());
 
@@ -865,22 +916,36 @@ namespace takio::detail {
         os.write(reinterpret_cast<const char *>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
 
         uint8_t sr_code = 0u;
-        if (a.sample_rate == 88200u) sr_code = 1u;
-        else if (a.sample_rate == 176400u) sr_code = 2u;
-        else if (a.sample_rate == 192000u) sr_code = 3u;
-        else if (a.sample_rate == 8000u) sr_code = 4u;
-        else if (a.sample_rate == 16000u) sr_code = 5u;
-        else if (a.sample_rate == 22050u) sr_code = 6u;
-        else if (a.sample_rate == 24000u) sr_code = 7u;
-        else if (a.sample_rate == 32000u) sr_code = 8u;
-        else if (a.sample_rate == 44100u) sr_code = 9u;
-        else if (a.sample_rate == 48000u) sr_code = 10u;
-        else if (a.sample_rate == 96000u) sr_code = 11u;
+        if (a.sample_rate == 88200u)
+            sr_code = 1u;
+        else if (a.sample_rate == 176400u)
+            sr_code = 2u;
+        else if (a.sample_rate == 192000u)
+            sr_code = 3u;
+        else if (a.sample_rate == 8000u)
+            sr_code = 4u;
+        else if (a.sample_rate == 16000u)
+            sr_code = 5u;
+        else if (a.sample_rate == 22050u)
+            sr_code = 6u;
+        else if (a.sample_rate == 24000u)
+            sr_code = 7u;
+        else if (a.sample_rate == 32000u)
+            sr_code = 8u;
+        else if (a.sample_rate == 44100u)
+            sr_code = 9u;
+        else if (a.sample_rate == 48000u)
+            sr_code = 10u;
+        else if (a.sample_rate == 96000u)
+            sr_code = 11u;
 
         uint8_t bps_code = 0u;
-        if (bps == 8u) bps_code = 1u;
-        else if (bps == 16u) bps_code = 4u;
-        else if (bps == 24u) bps_code = 6u;
+        if (bps == 8u)
+            bps_code = 1u;
+        else if (bps == 16u)
+            bps_code = 4u;
+        else if (bps == 24u)
+            bps_code = 6u;
         // For 32-bit, bps_code = 0 (use STREAMINFO) maximizes compatibility across FLAC decoders.
 
         std::vector<std::vector<int64_t>> ch_s(a.channels);
@@ -894,10 +959,14 @@ namespace takio::detail {
                 for (uint32_t i = 0; i < n; ++i) {
                     size_t const idx = (static_cast<size_t>(pos + i) * a.channels + c) * sb;
                     const uint8_t *p = a.wav_pcm.data() + idx;
-                    if (bps == 8u) ch_s[c][i] = static_cast<int64_t>(p[0]) - 128LL;
-                    else if (bps == 16u) ch_s[c][i] = static_cast<int16_t>(rd_le16(p));
-                    else if (bps == 24u) ch_s[c][i] = sign_extend24(rd_le24(p));
-                    else ch_s[c][i] = static_cast<int32_t>(rd_le32(p));
+                    if (bps == 8u)
+                        ch_s[c][i] = static_cast<int64_t>(p[0]) - 128LL;
+                    else if (bps == 16u)
+                        ch_s[c][i] = static_cast<int16_t>(rd_le16(p));
+                    else if (bps == 24u)
+                        ch_s[c][i] = sign_extend24(rd_le24(p));
+                    else
+                        ch_s[c][i] = static_cast<int32_t>(rd_le32(p));
                 }
             }
 

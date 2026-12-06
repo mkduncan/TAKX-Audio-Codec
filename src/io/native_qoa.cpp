@@ -9,27 +9,24 @@ namespace takio::detail {
         // Native Pure-C++20 QOA ("Quite OK Audio" .qoa) Lossy Encoder & Decoder
         // =====================================================================
         constexpr int kQoaQuantTab[17] = {7, 7, 7, 5, 5, 3, 3, 1, 0, 0, 2, 2, 4, 4, 6, 6, 6};
-        constexpr int kQoaReciprocalTab[16] = {
-            65536, 9363, 3121, 1457, 781, 475, 311, 216, 156, 117, 90, 71, 57, 47, 39, 32
-        };
-        constexpr int kQoaDequantTab[16][8] = {
-            {   1,    -1,    3,    -3,    5,    -5,     7,     -7},
-            {   5,    -5,   18,   -18,   32,   -32,    49,    -49},
-            {  16,   -16,   53,   -53,   95,   -95,   147,   -147},
-            {  34,   -34,  113,  -113,  203,  -203,   315,   -315},
-            {  63,   -63,  210,  -210,  378,  -378,   588,   -588},
-            { 104,  -104,  345,  -345,  621,  -621,   966,   -966},
-            { 158,  -158,  528,  -528,  950,  -950,  1477,  -1477},
-            { 228,  -228,  760,  -760, 1368, -1368,  2128,  -2128},
-            { 316,  -316, 1053, -1053, 1895, -1895,  2947,  -2947},
-            { 422,  -422, 1405, -1405, 2529, -2529,  3934,  -3934},
-            { 548,  -548, 1828, -1828, 3290, -3290,  5117,  -5117},
-            { 696,  -696, 2320, -2320, 4176, -4176,  6496,  -6496},
-            { 868,  -868, 2893, -2893, 5207, -5207,  8099,  -8099},
-            {1064, -1064, 3548, -3548, 6386, -6386,  9933,  -9933},
-            {1286, -1286, 4288, -4288, 7718, -7718, 12005, -12005},
-            {1536, -1536, 5120, -5120, 9216, -9216, 14336, -14336}
-        };
+        constexpr int kQoaReciprocalTab[16] = {65536, 9363, 3121, 1457, 781, 475, 311, 216,
+                                               156,   117,  90,   71,   57,  47,  39,  32};
+        constexpr int kQoaDequantTab[16][8] = {{1, -1, 3, -3, 5, -5, 7, -7},
+                                               {5, -5, 18, -18, 32, -32, 49, -49},
+                                               {16, -16, 53, -53, 95, -95, 147, -147},
+                                               {34, -34, 113, -113, 203, -203, 315, -315},
+                                               {63, -63, 210, -210, 378, -378, 588, -588},
+                                               {104, -104, 345, -345, 621, -621, 966, -966},
+                                               {158, -158, 528, -528, 950, -950, 1477, -1477},
+                                               {228, -228, 760, -760, 1368, -1368, 2128, -2128},
+                                               {316, -316, 1053, -1053, 1895, -1895, 2947, -2947},
+                                               {422, -422, 1405, -1405, 2529, -2529, 3934, -3934},
+                                               {548, -548, 1828, -1828, 3290, -3290, 5117, -5117},
+                                               {696, -696, 2320, -2320, 4176, -4176, 6496, -6496},
+                                               {868, -868, 2893, -2893, 5207, -5207, 8099, -8099},
+                                               {1064, -1064, 3548, -3548, 6386, -6386, 9933, -9933},
+                                               {1286, -1286, 4288, -4288, 7718, -7718, 12005, -12005},
+                                               {1536, -1536, 5120, -5120, 9216, -9216, 14336, -14336}};
 
         struct QoaLms {
             int history[4]{};
@@ -80,8 +77,14 @@ namespace takio::detail {
             size_t p = pos + 8u;
             std::array<QoaLms, 8> lms{};
             for (uint8_t c = 0; c < ch; ++c) {
-                for (int i = 0; i < 4; ++i) { lms[c].history[i] = static_cast<int16_t>(rd_be16(data + p)); p += 2u; }
-                for (int i = 0; i < 4; ++i) { lms[c].weights[i] = static_cast<int16_t>(rd_be16(data + p)); p += 2u; }
+                for (int i = 0; i < 4; ++i) {
+                    lms[c].history[i] = static_cast<int16_t>(rd_be16(data + p));
+                    p += 2u;
+                }
+                for (int i = 0; i < 4; ++i) {
+                    lms[c].weights[i] = static_cast<int16_t>(rd_be16(data + p));
+                    p += 2u;
+                }
             }
             size_t const frame_base = out.wav_pcm.size();
             out.wav_pcm.resize(frame_base + static_cast<size_t>(fsamples) * ch * 2u, 0u);
@@ -141,8 +144,10 @@ namespace takio::detail {
             push_be16(fbuf, fsamples);
             push_be16(fbuf, fsize);
             for (uint16_t c = 0; c < a.channels; ++c) {
-                for (int i = 0; i < 4; ++i) push_be16(fbuf, static_cast<uint16_t>(static_cast<int16_t>(lms[c].history[i])));
-                for (int i = 0; i < 4; ++i) push_be16(fbuf, static_cast<uint16_t>(static_cast<int16_t>(lms[c].weights[i])));
+                for (int i = 0; i < 4; ++i)
+                    push_be16(fbuf, static_cast<uint16_t>(static_cast<int16_t>(lms[c].history[i])));
+                for (int i = 0; i < 4; ++i)
+                    push_be16(fbuf, static_cast<uint16_t>(static_cast<int16_t>(lms[c].weights[i])));
             }
 
             for (uint16_t s_off = 0; s_off < fsamples; s_off += 20u) {

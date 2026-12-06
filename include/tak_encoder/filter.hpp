@@ -5,9 +5,9 @@
 #ifndef TAK_ENCODER_FILTER_HPP
 #define TAK_ENCODER_FILTER_HPP
 
-#include <vector>
-#include <cstdint>
 #include <array>
+#include <cstdint>
+#include <vector>
 
 namespace takenc {
     constexpr std::array<uint16_t, 16> predictor_sizes = {
@@ -33,9 +33,9 @@ namespace takenc {
 
     // Packing descriptor for filter predictors[4..order-1] matching decoder syntax.
     struct PredictorPacking {
-        int esc1 = 0; // 0 -> tmp = size, 1 -> tmp = size - 1
+        int esc1 = 0;                     // 0 -> tmp = size, 1 -> tmp = size - 1
         std::array<int, 64> group_bits{}; // bit width x for each 4-tap group starting at index 4
-        int total_bits = 0; // bits for predictors[0..order-1] + group headers
+        int total_bits = 0;               // bits for predictors[0..order-1] + group headers
     };
 
     PredictorPacking compute_predictor_packing(const int *predictors, int filter_order, int size);
@@ -46,16 +46,13 @@ namespace takenc {
     // prev_subframe_size samples before subframe_data are readable for reuse.
     // When deep_estimators == true, also evaluates IRLS L1-weighted Burg,
     // closed-loop size=6 Burg, standard Burg, Tukey, and Hann estimators.
-    bool find_best_filter(const int32_t *subframe_data, int subframe_size,
-                          int prev_subframe_size, int uval,
-                          const EncoderConfig &cfg, FilterConfig &best_out,
-                          bool deep_estimators = false);
+    bool find_best_filter(const int32_t *subframe_data, int subframe_size, int prev_subframe_size, int uval,
+                          const EncoderConfig &cfg, FilterConfig &best_out, bool deep_estimators = false);
 
     // Run quantized PARCOR coordinate-descent refinement on an already selected
     // FilterConfig. Called only on the final winning subframes of a frame so
     // losing partitions and losing stereo/LPC candidates pay zero refinement cost.
-    void refine_filter(const int32_t *subframe_data, int subframe_size,
-                       int prev_subframe_size, int uval,
+    void refine_filter(const int32_t *subframe_data, int subframe_size, int prev_subframe_size, int uval,
                        const EncoderConfig &cfg, FilterConfig &fc);
 
     // Compute a fast order-24 LPC prediction bit-cost estimate for ranking

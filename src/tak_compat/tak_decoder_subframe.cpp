@@ -3,8 +3,8 @@
 // Copyright (c) 2026 Snesnopic
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/tak_decoder_subframe.cpp
-#include "tak_decoder/decoder.hpp"
 #include "tak_decoder/bitstream.hpp"
+#include "tak_decoder/decoder.hpp"
 #include "tak_decoder/simd_dot.hpp"
 #include "tak_decoder/trace.hpp"
 #include <algorithm>
@@ -29,9 +29,9 @@ namespace takdecomp {
         if (gb.get_bits1() == 0u) {
             decode_residues(decoded, subframe_size, gb);
             if (trace::on()) {
-                std::fprintf(stderr, "SF f=%d c=%d s=%d len=%d filt=0 ord=0 dshift=0 size=0 fq=0 warm=0 desc=0 resid=%d\n",
-                             tr.frame, tr.chan, tr.sub, size_in,
-                             trace::bits(gb) - t_start);
+                std::fprintf(stderr,
+                             "SF f=%d c=%d s=%d len=%d filt=0 ord=0 dshift=0 size=0 fq=0 warm=0 desc=0 resid=%d\n",
+                             tr.frame, tr.chan, tr.sub, size_in, trace::bits(gb) - t_start);
             }
             return;
         }
@@ -125,15 +125,15 @@ namespace takdecomp {
                 tfilter[static_cast<size_t>(j)] = x;
             }
 
-            tfilter[static_cast<size_t>(i)] = static_cast<uint32_t>(static_cast<int32_t>(predictors_[static_cast<size_t>(i)]) * 64);
+            tfilter[static_cast<size_t>(i)] =
+                static_cast<uint32_t>(static_cast<int32_t>(predictors_[static_cast<size_t>(i)]) * 64);
         }
 
         uint32_t const tap_bias = 1u << (32 - (15 - filter_quant));
         uint32_t const tap_round = 1u << ((15 - filter_quant) - 1);
         auto const make_tap = [&](const uint32_t t) -> int16_t {
             int32_t const quantized = static_cast<int32_t>(t + tap_round) >> (15 - filter_quant);
-            return static_cast<int16_t>(static_cast<int32_t>(tap_bias -
-                                                             static_cast<uint32_t>(quantized)));
+            return static_cast<int16_t>(static_cast<int32_t>(tap_bias - static_cast<uint32_t>(quantized)));
         };
         for (int i = 0, j = filter_order - 1; i < filter_order / 2; i++, j--) {
             filter_[static_cast<size_t>(j)] = make_tap(tfilter[static_cast<size_t>(i)]);
@@ -147,19 +147,16 @@ namespace takdecomp {
             int const t_end = trace::bits(gb);
             std::fprintf(stderr,
                          "SF f=%d c=%d s=%d len=%d filt=1 ord=%d dshift=%d size=%d fq=%d warm=%d desc=%d resid=%d\n",
-                         tr.frame, tr.chan, tr.sub, size_in, filter_order,
-                         dshift, size, filter_quant, t_after_warmup - t_start, t_after_desc - t_after_warmup,
-                         t_end - t_after_desc);
+                         tr.frame, tr.chan, tr.sub, size_in, filter_order, dshift, size, filter_quant,
+                         t_after_warmup - t_start, t_after_desc - t_after_warmup, t_end - t_after_desc);
         }
 
         for (int i = 0; i < filter_order; i++) {
             residues_[static_cast<size_t>(i)] = static_cast<int16_t>(decoded[i] >> dshift);
         }
 
-        simd::reconstruct_subframe(decoded + filter_order, residues_.data(),
-                                   static_cast<int>(residues_.size()), filter_.data(),
-                                   filter_order, filter_quant, dshift,
-                                   subframe_size - filter_order);
+        simd::reconstruct_subframe(decoded + filter_order, residues_.data(), static_cast<int>(residues_.size()),
+                                   filter_.data(), filter_order, filter_quant, dshift, subframe_size - filter_order);
     }
 
     void Decoder::decode_channel(int chan, BitStreamReader &gb) {
@@ -171,8 +168,7 @@ namespace takdecomp {
         int const t_start = trace::on() ? trace::bits(gb) : 0;
         tr.chan = chan;
 
-        sample_shift_[static_cast<size_t>(chan)] =
-            static_cast<int8_t>((gb.get_bits1() != 0u) ? gb.get_bits(4) + 1 : 0);
+        sample_shift_[static_cast<size_t>(chan)] = static_cast<int8_t>((gb.get_bits1() != 0u) ? gb.get_bits(4) + 1 : 0);
         if (sample_shift_[static_cast<size_t>(chan)] >= bps_) {
             throw std::runtime_error("Invalid sample shift");
         }
@@ -218,8 +214,8 @@ namespace takdecomp {
         if (trace::on()) {
             std::fprintf(stderr, "CHN f=%d c=%d lpc=%d shift=%d nsub=%d bits=%d lens=", tr.frame, chan,
                          static_cast<int>(lpc_mode_[static_cast<size_t>(chan)]),
-                         static_cast<int>(sample_shift_[static_cast<size_t>(chan)]),
-                         nb_subframes_, trace::bits(gb) - t_start);
+                         static_cast<int>(sample_shift_[static_cast<size_t>(chan)]), nb_subframes_,
+                         trace::bits(gb) - t_start);
             for (int k = 0; k < nb_subframes_; k++) {
                 std::fprintf(stderr, "%s%d", k == 0 ? "" : ",", subframe_len_[static_cast<size_t>(k)]);
             }

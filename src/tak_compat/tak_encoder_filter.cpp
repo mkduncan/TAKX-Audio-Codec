@@ -3,9 +3,9 @@
 // Copyright (c) 2026 Snesnopic
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/tak_encoder_filter.cpp
-#include "tak_encoder/filter.hpp"
-#include "tak_encoder/encoder.hpp"
 #include "tak_decoder/simd_dot.hpp"
+#include "tak_encoder/encoder.hpp"
+#include "tak_encoder/filter.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -57,7 +57,8 @@ namespace takenc {
                 parcor[i] = k;
 
                 for (int j = 0; j < i; j++) {
-                    a[static_cast<size_t>(j)] = a_prev[static_cast<size_t>(j)] + k * a_prev[static_cast<size_t>(i - 1 - j)];
+                    a[static_cast<size_t>(j)] =
+                        a_prev[static_cast<size_t>(j)] + k * a_prev[static_cast<size_t>(i - 1 - j)];
                 }
                 a[static_cast<size_t>(i)] = k;
 
@@ -132,8 +133,8 @@ namespace takenc {
         // Quantizes each reflection coefficient k_m to TAK's exact bitstream grid
         // BEFORE updating the lattice residuals f/b, so higher stages directly
         // compensate for the coarse 6-bit/7-bit quantization error of earlier stages.
-        int quantized_burg_parcor(const double *x, int len, int order, int size_val,
-                                  const double *weights, double *parcor, double *E_out) {
+        int quantized_burg_parcor(const double *x, int len, int order, int size_val, const double *weights,
+                                  double *parcor, double *E_out) {
             if (len <= 2 || order <= 0) return 0;
             std::vector<double> f(x, x + len);
             std::vector<double> b_cur(x, x + len);
@@ -154,7 +155,8 @@ namespace takenc {
 
                 double num = 0.0;
                 double den = 0.0;
-                takdecomp::simd::burg_dot_d_simd(fp, bp, (weights != nullptr) ? (weights + start) : nullptr, n, num, den);
+                takdecomp::simd::burg_dot_d_simd(fp, bp, (weights != nullptr) ? (weights + start) : nullptr, n, num,
+                                                 den);
                 if (den <= 1e-12 || !std::isfinite(den)) break;
 
                 double k = -2.0 * num / den;
@@ -189,8 +191,8 @@ namespace takenc {
         }
 
         // Exact Cholesky SPD linear solver A * x = b (for Covariance IRLS-L1 LPC).
-        bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b,
-                                int n, std::vector<double> &x) {
+        bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n,
+                                std::vector<double> &x) {
             std::vector<double> L(static_cast<size_t>(n * n), 0.0);
             for (int i = 0; i < n; ++i) {
                 for (int j = 0; j <= i; ++j) {
@@ -451,17 +453,17 @@ namespace takenc {
         // Because every TAK filter_order is a multiple of 4, 4-way independent
         // uint32_t accumulation vectorizes cleanly and produces bit-identical wraps.
         uint64_t compute_filter_residuals(const int32_t *__restrict decoded, int eff_size,
-                                          const int16_t *__restrict filter, int filter_order,
-                                          int filter_quant, int dshift,
-                                          int32_t *__restrict residuals_out) {
-            return takdecomp::simd::compute_filter_residuals_simd(
-                decoded, eff_size, filter, filter_order, filter_quant, dshift, residuals_out);
+                                          const int16_t *__restrict filter, int filter_order, int filter_quant,
+                                          int dshift, int32_t *__restrict residuals_out) {
+            return takdecomp::simd::compute_filter_residuals_simd(decoded, eff_size, filter, filter_order, filter_quant,
+                                                                  dshift, residuals_out);
         }
 
         // Fast 1-pass single-mode entropy bit cost given precomputed sum_zz.
         int fast_single_mode_bits(const int32_t *data, int n, uint64_t sum_zz) {
             if (n <= 0 || sum_zz == 0u) return 7;
-            uint64_t const mean = std::max<uint64_t>(1u, (sum_zz + static_cast<uint64_t>(n) / 2u) / static_cast<uint64_t>(n));
+            uint64_t const mean =
+                std::max<uint64_t>(1u, (sum_zz + static_cast<uint64_t>(n) / 2u) / static_cast<uint64_t>(n));
             int const bw = static_cast<int>(std::bit_width(mean));
             int m0 = (bw <= 1) ? 1 : (2 * (bw - 1));
             if (bw >= 2 && ((mean >> (bw - 2)) & 1u) != 0u) m0 += 1;
@@ -499,8 +501,7 @@ namespace takenc {
             for (int i = filter_order; i < 4; i++) predictors[static_cast<size_t>(i)] = 0;
         }
 
-        int filter_header_and_desc_bits(int dshift, int filter_quant,
-                                        bool has_prev_subframe, bool reuse_warmup,
+        int filter_header_and_desc_bits(int dshift, int filter_quant, bool has_prev_subframe, bool reuse_warmup,
                                         const PredictorPacking &pack) {
             // filter_flag(1) + order_idx(4) + [reuse_flag(1)] + [warmup_lpc_mode(2) if !reuse]
             // + dshift_flag(1) + [dshift(4)] + size(1) + fq_flag(1) + [fq(3)] + predictors
@@ -515,9 +516,8 @@ namespace takenc {
         }
 
         // Choose optimal warmup_lpc_mode in {0, 1, 2} for warmup samples.
-        int best_warmup_bits(const int32_t *samples, int filter_order, int uval,
-                             bool exact_partition, int &best_lpc_mode_out,
-                             std::vector<int32_t> &warmup_res_out) {
+        int best_warmup_bits(const int32_t *samples, int filter_order, int uval, bool exact_partition,
+                             int &best_lpc_mode_out, std::vector<int32_t> &warmup_res_out) {
             int best_bits = INT_MAX;
             int best_mode = 0;
             std::vector<int32_t> buf(static_cast<size_t>(filter_order));
@@ -608,19 +608,17 @@ namespace takenc {
                 data[i] = static_cast<int32_t>(static_cast<uint32_t>(data[i]) - static_cast<uint32_t>(data[i - 1]));
         } else if (mode == 2) {
             for (int i = length - 1; i >= 2; i--)
-                data[i] = static_cast<int32_t>(static_cast<uint32_t>(data[i]) -
-                                               2u * static_cast<uint32_t>(data[i - 1]) +
-                                               static_cast<uint32_t>(data[i - 2]));
+                data[i] =
+                    static_cast<int32_t>(static_cast<uint32_t>(data[i]) - 2u * static_cast<uint32_t>(data[i - 1]) +
+                                         static_cast<uint32_t>(data[i - 2]));
             data[1] = static_cast<int32_t>(static_cast<uint32_t>(data[1]) - static_cast<uint32_t>(data[0]));
         } else if (mode == 3) {
             for (int i = length - 1; i >= 3; i--)
-                data[i] = static_cast<int32_t>(static_cast<uint32_t>(data[i]) -
-                                               3u * static_cast<uint32_t>(data[i - 1]) +
-                                               3u * static_cast<uint32_t>(data[i - 2]) -
-                                               static_cast<uint32_t>(data[i - 3]));
+                data[i] =
+                    static_cast<int32_t>(static_cast<uint32_t>(data[i]) - 3u * static_cast<uint32_t>(data[i - 1]) +
+                                         3u * static_cast<uint32_t>(data[i - 2]) - static_cast<uint32_t>(data[i - 3]));
             if (length > 2) {
-                data[2] = static_cast<int32_t>(static_cast<uint32_t>(data[2]) -
-                                               2u * static_cast<uint32_t>(data[1]) +
+                data[2] = static_cast<int32_t>(static_cast<uint32_t>(data[2]) - 2u * static_cast<uint32_t>(data[1]) +
                                                static_cast<uint32_t>(data[0]));
             }
             data[1] = static_cast<int32_t>(static_cast<uint32_t>(data[1]) - static_cast<uint32_t>(data[0]));
@@ -717,14 +715,12 @@ namespace takenc {
 
     static inline int decode_complexity_penalty(int filter_order, int subframe_size, double lambda) {
         if (lambda <= 0.0 || filter_order <= 0) return 0;
-        return static_cast<int>(std::llround(
-            lambda * static_cast<double>(filter_order) * (static_cast<double>(subframe_size) / 1024.0)));
+        return static_cast<int>(
+            std::llround(lambda * static_cast<double>(filter_order) * (static_cast<double>(subframe_size) / 1024.0)));
     }
 
-    bool find_best_filter(const int32_t *subframe_data, int subframe_size,
-                          int prev_subframe_size, int uval,
-                          const EncoderConfig &cfg, FilterConfig &best_out,
-                          bool deep_estimators) {
+    bool find_best_filter(const int32_t *subframe_data, int subframe_size, int prev_subframe_size, int uval,
+                          const EncoderConfig &cfg, FilterConfig &best_out, bool deep_estimators) {
         if (subframe_size <= 0) return false;
         int const max_idx = std::min(cfg.max_filter_order_idx, 14);
         int const tap_cap = (cfg.max_decode_taps > 0) ? cfg.max_decode_taps : 256;
@@ -785,13 +781,11 @@ namespace takenc {
             int const stage1_ord = std::min(ac_ord, 32);
             compute_autocorrelation_range_d(x_ac.data(), ac_n, r.data(), 0, stage1_ord);
             double const raw_var = std::max(1e-12, r[0] / static_cast<double>(std::max(1, ac_n)));
-            est.max_valid = levinson_durbin(r.data(), stage1_ord, ac_n,
-                                            est.parcor.data(), est.E.data());
+            est.max_valid = levinson_durbin(r.data(), stage1_ord, ac_n, est.parcor.data(), est.E.data());
             if (ac_ord > stage1_ord && est.max_valid == stage1_ord &&
                 est.E[static_cast<size_t>(stage1_ord - 1)] > raw_var * 1e-6) {
                 compute_autocorrelation_range_d(x_ac.data(), ac_n, r.data(), stage1_ord + 1, ac_ord);
-                est.max_valid = levinson_durbin(r.data(), ac_ord, ac_n,
-                                                est.parcor.data(), est.E.data());
+                est.max_valid = levinson_durbin(r.data(), ac_ord, ac_n, est.parcor.data(), est.E.data());
             }
             if (est.max_valid >= 4) {
                 double const raw_mdl = 0.5 * static_cast<double>(subframe_size) * std::log2(raw_var);
@@ -802,9 +796,10 @@ namespace takenc {
                     int const ord = predictor_sizes[static_cast<size_t>(idx)];
                     if (ord == 0 || ord > est.max_valid || ord > tap_cap) continue;
                     double const v = std::max(1e-12, est.E[static_cast<size_t>(ord - 1)]);
-                    double const cpen = static_cast<double>(decode_complexity_penalty(ord, subframe_size, cfg.decode_complexity_lambda));
-                    double const mdl = 0.5 * static_cast<double>(subframe_size) * std::log2(v) +
-                                       25.0 + 4.5 * static_cast<double>(ord) + cpen;
+                    double const cpen = static_cast<double>(
+                        decode_complexity_penalty(ord, subframe_size, cfg.decode_complexity_lambda));
+                    double const mdl = 0.5 * static_cast<double>(subframe_size) * std::log2(v) + 25.0 +
+                                       4.5 * static_cast<double>(ord) + cpen;
                     if (mdl < best_mdl) {
                         best_mdl = mdl;
                         best_var = v;
@@ -817,8 +812,7 @@ namespace takenc {
                 if (best_mdl >= raw_mdl + 24.0) return false;
 
                 best_ac_ord = chosen_ord;
-                ac_gain_bits = 0.5 * static_cast<double>(subframe_size) *
-                               std::log2(std::max(1.0, raw_var / best_var));
+                ac_gain_bits = 0.5 * static_cast<double>(subframe_size) * std::log2(std::max(1.0, raw_var / best_var));
                 ac_near_exact = (best_var <= raw_var * 1e-6);
                 estimators.push_back(est);
             }
@@ -828,19 +822,18 @@ namespace takenc {
         // prediction gain across the whole subframe, unfiltered mode 0..50 wins
         // and running Burg/IRLS/Tukey/Hann cannot help.
         bool const worthwhile_filter = (ac_gain_bits >= 20.0);
-        int const burg_cap = ac_near_exact
-                                 ? std::min(max_order, std::max(16, best_ac_ord * 2))
-                                 : (deep_estimators
-                                        ? std::min(max_order, std::max(48, best_ac_ord * 2))
-                                        : std::min(max_order, std::max(32, best_ac_ord * 2)));
+        int const burg_cap = ac_near_exact ? std::min(max_order, std::max(16, best_ac_ord * 2))
+                                           : (deep_estimators ? std::min(max_order, std::max(48, best_ac_ord * 2))
+                                                              : std::min(max_order, std::max(32, best_ac_ord * 2)));
         int const burg_ord = std::min(burg_cap, ac_n - 2);
 
         // Estimator 1: Closed-loop quantized Burg (size=7 grid) — compensates for TAK's
         // coarse PARCOR quantization inside the lattice recursion itself.
-        if (worthwhile_filter && !cfg.fast_split_screen && cfg.try_burg && cfg.preset >= 1 && ac_n >= 32 && burg_ord >= 4) {
+        if (worthwhile_filter && !cfg.fast_split_screen && cfg.try_burg && cfg.preset >= 1 && ac_n >= 32 &&
+            burg_ord >= 4) {
             Estimator est;
-            est.max_valid = quantized_burg_parcor(x_ac.data(), ac_n, burg_ord,
-                                                  7, nullptr, est.parcor.data(), est.E.data());
+            est.max_valid =
+                quantized_burg_parcor(x_ac.data(), ac_n, burg_ord, 7, nullptr, est.parcor.data(), est.E.data());
             if (est.max_valid >= 4) estimators.push_back(est);
         }
 
@@ -852,8 +845,7 @@ namespace takenc {
             bool const want_irls = (cfg.try_burg && cfg.preset >= 2 && ac_n >= 48);
             if (cfg.try_burg) {
                 Estimator est;
-                est.max_valid = burg_parcor(x_ac.data(), ac_n, burg_ord,
-                                            est.parcor.data(), est.E.data(),
+                est.max_valid = burg_parcor(x_ac.data(), ac_n, burg_ord, est.parcor.data(), est.E.data(),
                                             want_irls ? &burg_guide_err : nullptr, 16);
                 if (est.max_valid >= 4) estimators.push_back(est);
             }
@@ -868,11 +860,12 @@ namespace takenc {
                     double const eps = 0.25 * mean_abs;
                     std::vector<double> weights(static_cast<size_t>(ac_n), 1.0);
                     for (int i = 0; i < ac_n; i++) {
-                        weights[static_cast<size_t>(i)] = 1.0 / (eps + std::abs(burg_guide_err[static_cast<size_t>(i)]));
+                        weights[static_cast<size_t>(i)] =
+                            1.0 / (eps + std::abs(burg_guide_err[static_cast<size_t>(i)]));
                     }
                     Estimator est;
-                    est.max_valid = quantized_burg_parcor(x_ac.data(), ac_n, burg_ord,
-                                                          7, weights.data(), est.parcor.data(), est.E.data());
+                    est.max_valid = quantized_burg_parcor(x_ac.data(), ac_n, burg_ord, 7, weights.data(),
+                                                          est.parcor.data(), est.E.data());
                     if (est.max_valid >= 4) estimators.push_back(est);
                 }
             }
@@ -881,8 +874,8 @@ namespace takenc {
             // size=6 filters often beat size=7 due to lower predictor descriptor overhead).
             if (cfg.try_burg && cfg.preset >= 2 && ac_n >= 64) {
                 Estimator est;
-                est.max_valid = quantized_burg_parcor(x_ac.data(), ac_n, burg_ord,
-                                                      6, nullptr, est.parcor.data(), est.E.data());
+                est.max_valid =
+                    quantized_burg_parcor(x_ac.data(), ac_n, burg_ord, 6, nullptr, est.parcor.data(), est.E.data());
                 if (est.max_valid >= 4) estimators.push_back(est);
             }
 
@@ -891,7 +884,8 @@ namespace takenc {
                 std::vector<double> x_win = x_ac;
                 int const taper = std::max(4, ac_n / 10);
                 for (int i = 0; i < taper; i++) {
-                    double const w = 0.5 * (1.0 - std::cos(kPi * static_cast<double>(i + 1) / static_cast<double>(taper + 1)));
+                    double const w =
+                        0.5 * (1.0 - std::cos(kPi * static_cast<double>(i + 1) / static_cast<double>(taper + 1)));
                     x_win[static_cast<size_t>(i)] *= w;
                     x_win[static_cast<size_t>(ac_n - 1 - i)] *= w;
                 }
@@ -899,8 +893,7 @@ namespace takenc {
                 std::array<double, 257> r{};
                 int const win_ord = std::min(burg_cap, ac_n - 1);
                 compute_autocorrelation_d(x_win.data(), ac_n, r.data(), win_ord);
-                est.max_valid = levinson_durbin(r.data(), win_ord, ac_n,
-                                                est.parcor.data(), est.E.data());
+                est.max_valid = levinson_durbin(r.data(), win_ord, ac_n, est.parcor.data(), est.E.data());
                 if (est.max_valid >= 4) estimators.push_back(est);
             }
 
@@ -909,14 +902,14 @@ namespace takenc {
                 std::vector<double> x_win(static_cast<size_t>(ac_n));
                 double const inv_n = 2.0 * kPi / static_cast<double>(ac_n - 1);
                 for (int i = 0; i < ac_n; i++) {
-                    x_win[static_cast<size_t>(i)] = x_ac[static_cast<size_t>(i)] * (0.5 - 0.5 * std::cos(inv_n * static_cast<double>(i)));
+                    x_win[static_cast<size_t>(i)] =
+                        x_ac[static_cast<size_t>(i)] * (0.5 - 0.5 * std::cos(inv_n * static_cast<double>(i)));
                 }
                 Estimator est;
                 std::array<double, 257> r{};
                 int const win_ord = std::min(burg_cap, ac_n - 1);
                 compute_autocorrelation_d(x_win.data(), ac_n, r.data(), win_ord);
-                est.max_valid = levinson_durbin(r.data(), win_ord, ac_n,
-                                                est.parcor.data(), est.E.data());
+                est.max_valid = levinson_durbin(r.data(), win_ord, ac_n, est.parcor.data(), est.E.data());
                 if (est.max_valid >= 4) estimators.push_back(est);
             }
         }
@@ -941,7 +934,8 @@ namespace takenc {
             bool const can_noreuse = (subframe_size > ord);
             if (!can_reuse && !can_noreuse) continue;
 
-            double const cpen = static_cast<double>(decode_complexity_penalty(ord, subframe_size, cfg.decode_complexity_lambda));
+            double const cpen =
+                static_cast<double>(decode_complexity_penalty(ord, subframe_size, cfg.decode_complexity_lambda));
             for (int e = 0; e < static_cast<int>(estimators.size()); e++) {
                 if (estimators[static_cast<size_t>(e)].max_valid < ord) continue;
                 double const var = std::max(1e-6, estimators[static_cast<size_t>(e)].E[static_cast<size_t>(ord - 1)]);
@@ -952,23 +946,24 @@ namespace takenc {
                 }
                 // Non-reuse only needs to compete when reuse is unavailable, or for small orders / high presets.
                 if (can_noreuse && (!can_reuse || (ord <= 32 && cfg.preset >= 2))) {
-                    double const warm_pen = static_cast<double>(ord) * (0.5 * std::log2(std::max(2.0, static_cast<double>(sub_peak))) + 1.0);
-                    double const sc = 0.5 * static_cast<double>(subframe_size - ord) * std::log2(var) + est_desc + warm_pen;
+                    double const warm_pen = static_cast<double>(ord) *
+                                            (0.5 * std::log2(std::max(2.0, static_cast<double>(sub_peak))) + 1.0);
+                    double const sc =
+                        0.5 * static_cast<double>(subframe_size - ord) * std::log2(var) + est_desc + warm_pen;
                     order_cands.push_back({idx, e, false, sc});
                 }
             }
         }
         if (order_cands.empty()) return false;
 
-        std::sort(order_cands.begin(), order_cands.end(), [](const OrderCand &a, const OrderCand &b) {
-            return a.score < b.score;
-        });
+        std::sort(order_cands.begin(), order_cands.end(),
+                  [](const OrderCand &a, const OrderCand &b) { return a.score < b.score; });
 
-        int const max_screen = cfg.fast_split_screen
-                                   ? 3
-                                   : (deep_estimators
-                                          ? ((cfg.preset <= 1) ? 6 : ((cfg.preset == 2) ? 10 : ((cfg.preset == 3) ? 14 : 18)))
-                                          : ((cfg.preset == 0) ? 3 : ((cfg.preset == 1) ? 4 : ((cfg.preset == 2) ? 5 : 6))));
+        int const max_screen =
+            cfg.fast_split_screen
+                ? 3
+                : (deep_estimators ? ((cfg.preset <= 1) ? 6 : ((cfg.preset == 2) ? 10 : ((cfg.preset == 3) ? 14 : 18)))
+                                   : ((cfg.preset == 0) ? 3 : ((cfg.preset == 1) ? 4 : ((cfg.preset == 2) ? 5 : 6))));
         if (static_cast<int>(order_cands.size()) > max_screen) {
             order_cands.resize(static_cast<size_t>(max_screen));
         }
@@ -982,9 +977,8 @@ namespace takenc {
         // Keep top K candidates by fast screening score, then re-score with exact plan_residues.
         int const top_k = cfg.fast_split_screen
                               ? 1
-                              : (deep_estimators
-                                     ? ((cfg.preset <= 1) ? 3 : ((cfg.preset == 2) ? 4 : 6))
-                                     : ((cfg.preset <= 2) ? 2 : 3));
+                              : (deep_estimators ? ((cfg.preset <= 1) ? 3 : ((cfg.preset == 2) ? 4 : 6))
+                                                 : ((cfg.preset <= 2) ? 2 : 3));
         struct ScreenedCand {
             FilterConfig fc;
             int est_idx = 0;
@@ -998,7 +992,8 @@ namespace takenc {
         int16_t filter[256]{};
 
         auto cand_obj = [&](const FilterConfig &fc) -> int {
-            return fc.total_bits + decode_complexity_penalty(fc.filter_order, subframe_size, cfg.decode_complexity_lambda);
+            return fc.total_bits +
+                   decode_complexity_penalty(fc.filter_order, subframe_size, cfg.decode_complexity_lambda);
         };
 
         auto push_top = [&](ScreenedCand &&sc) {
@@ -1039,9 +1034,8 @@ namespace takenc {
             int dshift_lo = 0;
             int dshift_hi = 0;
             if (anchor_dshift < 0) {
-                dshift_lo = (cfg.preset == 0 || cfg.fast_split_screen)
-                                ? std::max(min_dshift, pred_dshift - 1)
-                                : min_dshift;
+                dshift_lo =
+                    (cfg.preset == 0 || cfg.fast_split_screen) ? std::max(min_dshift, pred_dshift - 1) : min_dshift;
                 dshift_hi = std::min(16, pred_dshift + 1);
             } else {
                 dshift_lo = std::clamp(anchor_dshift, min_dshift, 16);
@@ -1052,10 +1046,9 @@ namespace takenc {
             int warm_lpc = 0;
             if (!oc.reuse) {
                 if (cached_warm_bits[static_cast<size_t>(oc.order_idx)] < 0) {
-                    cached_warm_bits[static_cast<size_t>(oc.order_idx)] =
-                        best_warmup_bits(subframe_data, ord, uval, false,
-                                         cached_warm_lpc[static_cast<size_t>(oc.order_idx)],
-                                         cached_warm_res[static_cast<size_t>(oc.order_idx)]);
+                    cached_warm_bits[static_cast<size_t>(oc.order_idx)] = best_warmup_bits(
+                        subframe_data, ord, uval, false, cached_warm_lpc[static_cast<size_t>(oc.order_idx)],
+                        cached_warm_res[static_cast<size_t>(oc.order_idx)]);
                 }
                 warm_bits = cached_warm_bits[static_cast<size_t>(oc.order_idx)];
                 warm_lpc = cached_warm_lpc[static_cast<size_t>(oc.order_idx)];
@@ -1075,7 +1068,8 @@ namespace takenc {
             int best_sh = -1;
             int best_bits_p = INT_MAX;
             for (int dshift = dshift_lo; dshift <= dshift_hi; dshift++) {
-                uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq_p, dshift, resid_buf.data());
+                uint64_t const sum_zz =
+                    compute_filter_residuals(eff_data, eff_size, filter, ord, fq_p, dshift, resid_buf.data());
                 int const res_bits = fast_single_mode_bits(resid_buf.data(), n_res, sum_zz);
                 int const hdr_bits = filter_header_and_desc_bits(dshift, fq_p, has_prev, oc.reuse, pack_p);
                 int const tot = hdr_bits + warm_bits + res_bits;
@@ -1116,20 +1110,23 @@ namespace takenc {
                 const int32_t *eff_data = seed.fc.reuse_warmup ? (subframe_data - ord) : subframe_data;
                 int const eff_size = seed.fc.reuse_warmup ? (subframe_size + ord) : subframe_size;
                 int const n_res = eff_size - ord;
-                int const warm_bits = seed.fc.reuse_warmup ? 0 : cached_warm_bits[static_cast<size_t>(seed.fc.order_index)];
+                int const warm_bits =
+                    seed.fc.reuse_warmup ? 0 : cached_warm_bits[static_cast<size_t>(seed.fc.order_index)];
 
                 // Check neighboring dshift +-1 on #1 winner when preset >= 2.
                 if (ti == 0 && cfg.preset >= 2) {
                     build_tfilter_and_taps(seed.fc.predictors.data(), ord, seed.fc.filter_quant, tfilter, filter);
-                    PredictorPacking const pack = compute_predictor_packing(seed.fc.predictors.data(), ord, seed.fc.size);
-                    for (int delta: {-1, 1}) {
+                    PredictorPacking const pack =
+                        compute_predictor_packing(seed.fc.predictors.data(), ord, seed.fc.size);
+                    for (int delta : {-1, 1}) {
                         int const dsh = seed.fc.dshift + delta;
                         if (dsh < seed.min_dshift || dsh > 16) continue;
                         uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord,
                                                                          seed.fc.filter_quant, dsh, resid_buf.data());
                         int const res_bits = fast_single_mode_bits(resid_buf.data(), n_res, sum_zz);
                         int const tot = filter_header_and_desc_bits(dsh, seed.fc.filter_quant, has_prev,
-                                                                    seed.fc.reuse_warmup, pack) + warm_bits + res_bits;
+                                                                    seed.fc.reuse_warmup, pack) +
+                                        warm_bits + res_bits;
                         if (tot < top_cands[ti].fc.total_bits) {
                             top_cands[ti].fc.dshift = dsh;
                             top_cands[ti].fc.total_bits = tot;
@@ -1148,10 +1145,11 @@ namespace takenc {
                         fq6 = choose_safe_filter_quant(tfilter, ord, filter);
                     }
                     int const use_sh = top_cands[ti].fc.dshift;
-                    uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq6, use_sh, resid_buf.data());
+                    uint64_t const sum_zz =
+                        compute_filter_residuals(eff_data, eff_size, filter, ord, fq6, use_sh, resid_buf.data());
                     int const res_bits = fast_single_mode_bits(resid_buf.data(), n_res, sum_zz);
-                    int const tot6 = filter_header_and_desc_bits(use_sh, fq6, has_prev, seed.fc.reuse_warmup, pack6)
-                                     + warm_bits + res_bits;
+                    int const tot6 = filter_header_and_desc_bits(use_sh, fq6, has_prev, seed.fc.reuse_warmup, pack6) +
+                                     warm_bits + res_bits;
                     if (tot6 < top_cands[ti].fc.total_bits + 32) {
                         FilterConfig fc6 = top_cands[ti].fc;
                         fc6.size = 6;
@@ -1195,12 +1193,13 @@ namespace takenc {
                     fq = choose_safe_filter_quant(tfilter, ord, filter);
                 }
                 alt.filter_quant = fq;
-                uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq, alt.dshift, resid_buf.data());
+                uint64_t const sum_zz =
+                    compute_filter_residuals(eff_data, eff_size, filter, ord, fq, alt.dshift, resid_buf.data());
                 int const res_bits = fast_single_mode_bits(resid_buf.data(), n_res, sum_zz);
                 PredictorPacking const pack = compute_predictor_packing(alt.predictors.data(), ord, alt.size);
                 int const warm_bits = alt.reuse_warmup ? 0 : cached_warm_bits[static_cast<size_t>(alt.order_index)];
-                alt.total_bits = filter_header_and_desc_bits(alt.dshift, fq, has_prev, alt.reuse_warmup, pack)
-                                 + warm_bits + res_bits;
+                alt.total_bits = filter_header_and_desc_bits(alt.dshift, fq, has_prev, alt.reuse_warmup, pack) +
+                                 warm_bits + res_bits;
                 if (alt.total_bits < seed.total_bits) {
                     top_cands.push_back({std::move(alt), top_cands[0].est_idx, top_cands[0].min_dshift});
                 }
@@ -1244,13 +1243,13 @@ namespace takenc {
                         fq = choose_safe_filter_quant(tfilter, ord, filter);
                     }
                     alt.filter_quant = fq;
-                    uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq,
-                                                                     alt.dshift, resid_buf.data());
+                    uint64_t const sum_zz =
+                        compute_filter_residuals(eff_data, eff_size, filter, ord, fq, alt.dshift, resid_buf.data());
                     int const res_bits = fast_single_mode_bits(resid_buf.data(), n_res, sum_zz);
                     PredictorPacking const pack = compute_predictor_packing(alt.predictors.data(), ord, sz);
                     int const warm_bits = alt.reuse_warmup ? 0 : cached_warm_bits[static_cast<size_t>(alt.order_index)];
-                    alt.total_bits = filter_header_and_desc_bits(alt.dshift, fq, has_prev, alt.reuse_warmup, pack)
-                                     + warm_bits + res_bits;
+                    alt.total_bits = filter_header_and_desc_bits(alt.dshift, fq, has_prev, alt.reuse_warmup, pack) +
+                                     warm_bits + res_bits;
                     if (alt.total_bits < seed.total_bits + 32) {
                         top_cands.push_back({std::move(alt), top_cands[ci].est_idx, top_cands[ci].min_dshift});
                     }
@@ -1274,7 +1273,7 @@ namespace takenc {
 
         FilterConfig best_exact;
         int best_exact_obj = INT_MAX;
-        for (auto &sc: top_cands) {
+        for (auto &sc : top_cands) {
             auto &fc = sc.fc;
             int const ord = fc.filter_order;
             const int32_t *eff_data = fc.reuse_warmup ? (subframe_data - ord) : subframe_data;
@@ -1288,13 +1287,12 @@ namespace takenc {
 
             int warm_bits = 0;
             if (!fc.reuse_warmup) {
-                warm_bits = best_warmup_bits(subframe_data, ord, uval, true,
-                                             fc.warmup_lpc_mode, fc.warmup_residuals);
+                warm_bits = best_warmup_bits(subframe_data, ord, uval, true, fc.warmup_lpc_mode, fc.warmup_residuals);
             }
             int const res_bits = Encoder::plan_residues(fc.filter_residuals.data(), n_res, uval).cost;
             PredictorPacking const pack = compute_predictor_packing(fc.predictors.data(), ord, fc.size);
-            int const hdr_bits = filter_header_and_desc_bits(fc.dshift, fc.filter_quant,
-                                                             has_prev, fc.reuse_warmup, pack);
+            int const hdr_bits =
+                filter_header_and_desc_bits(fc.dshift, fc.filter_quant, has_prev, fc.reuse_warmup, pack);
             int const tot = hdr_bits + warm_bits + res_bits;
             int const obj = tot + decode_complexity_penalty(ord, subframe_size, cfg.decode_complexity_lambda);
             if (obj < best_exact_obj) {
@@ -1308,8 +1306,7 @@ namespace takenc {
         return true;
     }
 
-    void refine_filter(const int32_t *subframe_data, int subframe_size,
-                       int prev_subframe_size, int uval,
+    void refine_filter(const int32_t *subframe_data, int subframe_size, int prev_subframe_size, int uval,
                        const EncoderConfig &cfg, FilterConfig &fc) {
         if (fc.filter_order <= 0) return;
         int const ref_passes = cfg.max_compression ? std::max(2, cfg.refinement_passes) : cfg.refinement_passes;
@@ -1326,27 +1323,23 @@ namespace takenc {
 
         uint32_t const eff_peak = max_abs_range(eff_data, eff_size);
         int const min_dshift = shift_for_int16(eff_peak);
-        int const warm_bits = fc.reuse_warmup
-                                  ? 0
-                                  : Encoder::plan_residues(fc.warmup_residuals.data(), ord, uval).cost;
+        int const warm_bits = fc.reuse_warmup ? 0 : Encoder::plan_residues(fc.warmup_residuals.data(), ord, uval).cost;
         std::vector<int32_t> trial_res(static_cast<size_t>(n_res));
         std::array<uint32_t, 256> tfilter{};
         alignas(32) int16_t filter[256]{};
 
         auto price_trial = [&](int dsh, int fq, uint64_t sum_zz) {
             PredictorPacking const pack = compute_predictor_packing(fc.predictors.data(), ord, fc.size);
-            int const hdr_bits = filter_header_and_desc_bits(dsh, fq,
-                                                             has_prev, fc.reuse_warmup, pack);
+            int const hdr_bits = filter_header_and_desc_bits(dsh, fq, has_prev, fc.reuse_warmup, pack);
             return hdr_bits + warm_bits + fast_single_mode_bits(trial_res.data(), n_res, sum_zz);
         };
 
         uint64_t init_zz = 0;
-        for (int32_t r: fc.filter_residuals) {
+        for (int32_t r : fc.filter_residuals) {
             init_zz += (static_cast<uint32_t>(r) << 1) ^ (r < 0 ? ~0u : 0u);
         }
         PredictorPacking const init_pack = compute_predictor_packing(fc.predictors.data(), ord, fc.size);
-        int cur_obj = filter_header_and_desc_bits(fc.dshift, fc.filter_quant,
-                                                  has_prev, fc.reuse_warmup, init_pack) +
+        int cur_obj = filter_header_and_desc_bits(fc.dshift, fc.filter_quant, has_prev, fc.reuse_warmup, init_pack) +
                       warm_bits + fast_single_mode_bits(fc.filter_residuals.data(), n_res, init_zz);
 
         FilterConfig const before_ref = fc;
@@ -1377,7 +1370,7 @@ namespace takenc {
             bool improved = true;
             for (int pass = 0; pass < ref_passes && improved; pass++) {
                 improved = false;
-                for (int i: tap_order) {
+                for (int i : tap_order) {
                     int const orig_q = fc.predictors[static_cast<size_t>(i)];
                     int const step = (i < 2) ? 1 : (1 << (10 - fc.size));
                     int const min_val = (i < 2) ? -512 : (-(1 << (fc.size - 1)) * step);
@@ -1394,8 +1387,8 @@ namespace takenc {
                         if (!build_tfilter_and_taps(fc.predictors.data(), ord, 10, tfilter, filter)) {
                             fq = choose_safe_filter_quant(tfilter, ord, filter);
                         }
-                        uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq,
-                                                                         fc.dshift, trial_res.data());
+                        uint64_t const sum_zz =
+                            compute_filter_residuals(eff_data, eff_size, filter, ord, fq, fc.dshift, trial_res.data());
                         int const cost = price_trial(fc.dshift, fq, sum_zz);
                         if (cost < best_cost) {
                             best_cost = cost;
@@ -1410,8 +1403,10 @@ namespace takenc {
                     }
                     // Leading 10-bit taps k0, k1 benefit from +-2 steps when coarse-seeded.
                     if (i < 2 && cfg.preset >= 3) {
-                        if (best_q == orig_q - step) try_q(orig_q - 2 * step);
-                        else if (best_q == orig_q + step) try_q(orig_q + 2 * step);
+                        if (best_q == orig_q - step)
+                            try_q(orig_q - 2 * step);
+                        else if (best_q == orig_q + step)
+                            try_q(orig_q + 2 * step);
                         else {
                             try_q(orig_q - 2 * step);
                             if (best_q == orig_q) try_q(orig_q + 2 * step);
@@ -1431,11 +1426,11 @@ namespace takenc {
             // Re-check neighboring dshift +-1 after tap refinement (refined taps can reduce clipping).
             if (any_changed) {
                 build_tfilter_and_taps(fc.predictors.data(), ord, fc.filter_quant, tfilter, filter);
-                for (int delta: {-1, 1}) {
+                for (int delta : {-1, 1}) {
                     int const dsh = fc.dshift + delta;
                     if (dsh < min_dshift || dsh > 16) continue;
-                    uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord,
-                                                                     fc.filter_quant, dsh, trial_res.data());
+                    uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fc.filter_quant,
+                                                                     dsh, trial_res.data());
                     int const cost = price_trial(dsh, fc.filter_quant, sum_zz);
                     if (cost < cur_obj) {
                         cur_obj = cost;
@@ -1478,8 +1473,8 @@ namespace takenc {
                     if (!build_tfilter_and_taps(fc.predictors.data(), ord, 10, tfilter, filter)) {
                         fq = choose_safe_filter_quant(tfilter, ord, filter);
                     }
-                    uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq,
-                                                                     fc.dshift, trial_res.data());
+                    uint64_t const sum_zz =
+                        compute_filter_residuals(eff_data, eff_size, filter, ord, fq, fc.dshift, trial_res.data());
                     int const cost = price_trial(fc.dshift, fq, sum_zz);
                     if (cost < cur_obj) {
                         cur_obj = cost;
@@ -1514,8 +1509,8 @@ namespace takenc {
                 if (!build_tfilter_and_taps(fc.predictors.data(), ord, 10, tfilter, filter)) {
                     fq = choose_safe_filter_quant(tfilter, ord, filter);
                 }
-                uint64_t const sum_zz = compute_filter_residuals(eff_data, eff_size, filter, ord, fq,
-                                                                 fc.dshift, trial_res.data());
+                uint64_t const sum_zz =
+                    compute_filter_residuals(eff_data, eff_size, filter, ord, fq, fc.dshift, trial_res.data());
                 int const cost = price_trial(fc.dshift, fq, sum_zz);
                 if (cost < cur_obj) {
                     cur_obj = cost;
@@ -1531,13 +1526,12 @@ namespace takenc {
 
         if (any_changed) {
             build_tfilter_and_taps(fc.predictors.data(), ord, fc.filter_quant, tfilter, filter);
-            compute_filter_residuals(eff_data, eff_size, filter, ord, fc.filter_quant,
-                                     fc.dshift, fc.filter_residuals.data());
+            compute_filter_residuals(eff_data, eff_size, filter, ord, fc.filter_quant, fc.dshift,
+                                     fc.filter_residuals.data());
             PredictorPacking const pack = compute_predictor_packing(fc.predictors.data(), ord, fc.size);
             int const exact_bits =
-                filter_header_and_desc_bits(fc.dshift, fc.filter_quant,
-                                            has_prev, fc.reuse_warmup, pack) +
-                warm_bits + Encoder::plan_residues(fc.filter_residuals.data(), n_res, uval).cost;
+                filter_header_and_desc_bits(fc.dshift, fc.filter_quant, has_prev, fc.reuse_warmup, pack) + warm_bits +
+                Encoder::plan_residues(fc.filter_residuals.data(), n_res, uval).cost;
             if (exact_bits < before_ref.total_bits) {
                 fc.total_bits = exact_bits;
             } else {

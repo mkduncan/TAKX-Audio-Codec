@@ -3,10 +3,10 @@
 // Copyright (c) 2026 Snesnopic
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/tak_encoder_decorrelate.cpp
+#include "tak_decoder/simd_dot.hpp"
 #include "tak_encoder/decorrelate.hpp"
 #include "tak_encoder/encoder.hpp"
 #include "tak_encoder/filter.hpp"
-#include "tak_decoder/simd_dot.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -155,7 +155,8 @@ namespace takenc {
             int const m = n - ord;
             for (int it = 0; it < 2; ++it) {
                 double sa = 0.0;
-                for (int i = 0; i < m; ++i) sa += std::abs(fac * pw[static_cast<size_t>(i)] - tw[static_cast<size_t>(i)]);
+                for (int i = 0; i < m; ++i)
+                    sa += std::abs(fac * pw[static_cast<size_t>(i)] - tw[static_cast<size_t>(i)]);
                 double const eps = std::max(1.0, 0.25 * (sa / static_cast<double>(std::max(1, m))));
                 double num = 0.0, den = 0.0;
                 for (int i = 0; i < m; ++i) {
@@ -285,7 +286,7 @@ namespace takenc {
                     int const quant = static_cast<int>(std::llround(std::clamp(val, -8192.0, 8191.0)));
                     q[static_cast<size_t>(i)] = std::clamp(quant, -8192, 8191);
                 }
-                for (const auto &prev: filters_out) {
+                for (const auto &prev : filters_out) {
                     if (prev == q) return;
                 }
                 filters_out.push_back(std::move(q));
@@ -293,7 +294,7 @@ namespace takenc {
 
             // Solve standard L2 plus Ridge-regularized variant (reduces tap variance
             // and 4-tap descriptor code_size while preventing overfitting).
-            for (double rel_ridge: {0.0, 1e-3}) {
+            for (double rel_ridge : {0.0, 1e-3}) {
                 std::vector<double> R = R_base;
                 std::vector<double> C = C_base;
                 double const reg = std::max(1e-6, diag_scale * rel_ridge);
@@ -454,7 +455,8 @@ namespace takenc {
                             }
                         }
                         for (int m = 0; m < K; ++m) {
-                            for (int j = 0; j < m; ++j) Rw[static_cast<size_t>(m * K + j)] = Rw[static_cast<size_t>(j * K + m)];
+                            for (int j = 0; j < m; ++j)
+                                Rw[static_cast<size_t>(m * K + j)] = Rw[static_cast<size_t>(j * K + m)];
                             Rw[static_cast<size_t>(m * K + m)] += std::max(1e-6, Rw[0] * 2e-4);
                         }
                         std::vector<double> xw(static_cast<size_t>(K), 0.0);
@@ -468,8 +470,8 @@ namespace takenc {
             return !filters_out.empty();
         }
 
-        void choose_edge_dvals(const int32_t *p_src, const int32_t *p_tgt, int n, int K,
-                               bool &dval1_out, bool &dval2_out) {
+        void choose_edge_dvals(const int32_t *p_src, const int32_t *p_tgt, int n, int K, bool &dval1_out,
+                               bool &dval2_out) {
             int const order_half = K / 2;
             uint64_t raw1 = 0, diff1 = 0;
             for (int i = 0; i < order_half; i++) {
@@ -493,7 +495,7 @@ namespace takenc {
         // Keeps the 32-bit FIR sum well-behaved with any int16 history.
         bool fir_sum_fits(const std::vector<int> &filter) {
             int64_t sum = 0;
-            for (int f: filter) sum += std::abs(f);
+            for (int f : filter) sum += std::abs(f);
             return sum <= 65535;
         }
 
@@ -525,8 +527,8 @@ namespace takenc {
     }
 
     void Decorrelator::apply_mode(int mode, int shift, int factor, bool dval1, bool dval2,
-                                  const std::vector<int> &filter, const int32_t *src1,
-                                  const int32_t *src2, int32_t *dst1, int32_t *dst2, int len) {
+                                  const std::vector<int> &filter, const int32_t *src1, const int32_t *src2,
+                                  int32_t *dst1, int32_t *dst2, int len) {
         if (len <= 0) return;
 
         // Sample 0 is always copied verbatim and never modified by TAK decorrelation.
@@ -534,99 +536,96 @@ namespace takenc {
         dst2[0] = src2[0];
 
         switch (mode) {
-            case 0:
-                for (int i = 1; i < len; i++) {
-                    dst1[i] = src1[i];
-                    dst2[i] = src2[i];
-                }
-                break;
-            case 1: // Left / Side (decoder: p2 = p1 + p2 -> encode: dst2 = src2 - src1)
-                for (int i = 1; i < len; i++) {
-                    dst1[i] = src1[i];
-                    dst2[i] = static_cast<int32_t>(static_cast<uint32_t>(src2[i]) - static_cast<uint32_t>(src1[i]));
-                }
-                break;
-            case 2: // Side / Right (decoder: p1 = p2 - p1 -> encode: dst1 = src2 - src1)
-                for (int i = 1; i < len; i++) {
-                    dst1[i] = static_cast<int32_t>(static_cast<uint32_t>(src2[i]) - static_cast<uint32_t>(src1[i]));
-                    dst2[i] = src2[i];
-                }
-                break;
-            case 3: // Mid / Side (decoder: a = p1 - (p2 >> 1); p1 = a; p2 = a + p2)
-                for (int i = 1; i < len; i++) {
-                    int32_t const diff = static_cast<int32_t>(
-                        static_cast<uint32_t>(src2[i]) - static_cast<uint32_t>(src1[i]));
-                    dst1[i] = static_cast<int32_t>(
-                        static_cast<uint32_t>(src1[i]) + static_cast<uint32_t>(diff >> 1));
-                    dst2[i] = diff;
-                }
-                break;
-            case 4: // decoder swaps p1,p2 then p1(Right) = Scale(Left) - p1
-                for (int i = 1; i < len; i++) {
-                    dst1[i] = src1[i];
-                    dst2[i] = static_cast<int32_t>(
-                        scale_source_u32(src1[i], shift, factor) - static_cast<uint32_t>(src2[i]));
-                }
-                break;
-            case 5: // decoder p1(Left) = Scale(Right) - p1
-                for (int i = 1; i < len; i++) {
-                    dst1[i] = static_cast<int32_t>(
-                        scale_source_u32(src2[i], shift, factor) - static_cast<uint32_t>(src1[i]));
-                    dst2[i] = src2[i];
-                }
-                break;
-            case 6: // Cross-FIR: source = c1, target = c2
-            case 7: { // Cross-FIR: source = c2, target = c1
-                const int32_t *p_src = ((mode == 6) ? src1 : src2) + 1;
-                const int32_t *p_tgt = ((mode == 6) ? src2 : src1) + 1;
-                int32_t *p_src_dst = ((mode == 6) ? dst1 : dst2) + 1;
-                int32_t *p_tgt_dst = ((mode == 6) ? dst2 : dst1) + 1;
-                int const n = len - 1;
-                int const K = static_cast<int>(filter.size());
-                int const order_half = K / 2;
-
-                for (int i = 0; i < n; i++) {
-                    p_src_dst[i] = p_src[i];
-                }
-
-                for (int i = 0; i < order_half; i++) {
-                    p_tgt_dst[i] = dval1
-                                       ? static_cast<int32_t>(static_cast<uint32_t>(p_tgt[i]) - static_cast<uint32_t>(p_src[i]))
-                                       : p_tgt[i];
-                }
-                for (int i = n - order_half + 1; i < n; i++) {
-                    p_tgt_dst[i] = dval2
-                                       ? static_cast<int32_t>(static_cast<uint32_t>(p_tgt[i]) - static_cast<uint32_t>(p_src[i]))
-                                       : p_tgt[i];
-                }
-
-                int const body_len = n - (K - 1);
-                for (int i = 0; i < body_len; i++) {
-                    uint32_t v = 1u << 9;
-                    for (int j = 0; j < K; j++) {
-                        int32_t const r = saturate_int16(p_src[i + j] >> shift);
-                        v += static_cast<uint32_t>(r * filter[static_cast<size_t>(j)]);
-                    }
-                    int32_t const hist = static_cast<int32_t>(v) >> 10;
-                    uint32_t const pred = static_cast<uint32_t>(clip_intp2_13(hist)) << shift;
-                    p_tgt_dst[order_half + i] = static_cast<int32_t>(
-                        pred - static_cast<uint32_t>(p_tgt[order_half + i]));
-                }
-                break;
+        case 0:
+            for (int i = 1; i < len; i++) {
+                dst1[i] = src1[i];
+                dst2[i] = src2[i];
             }
-            default:
-                throw std::runtime_error("Invalid decorrelation mode");
+            break;
+        case 1: // Left / Side (decoder: p2 = p1 + p2 -> encode: dst2 = src2 - src1)
+            for (int i = 1; i < len; i++) {
+                dst1[i] = src1[i];
+                dst2[i] = static_cast<int32_t>(static_cast<uint32_t>(src2[i]) - static_cast<uint32_t>(src1[i]));
+            }
+            break;
+        case 2: // Side / Right (decoder: p1 = p2 - p1 -> encode: dst1 = src2 - src1)
+            for (int i = 1; i < len; i++) {
+                dst1[i] = static_cast<int32_t>(static_cast<uint32_t>(src2[i]) - static_cast<uint32_t>(src1[i]));
+                dst2[i] = src2[i];
+            }
+            break;
+        case 3: // Mid / Side (decoder: a = p1 - (p2 >> 1); p1 = a; p2 = a + p2)
+            for (int i = 1; i < len; i++) {
+                int32_t const diff =
+                    static_cast<int32_t>(static_cast<uint32_t>(src2[i]) - static_cast<uint32_t>(src1[i]));
+                dst1[i] = static_cast<int32_t>(static_cast<uint32_t>(src1[i]) + static_cast<uint32_t>(diff >> 1));
+                dst2[i] = diff;
+            }
+            break;
+        case 4: // decoder swaps p1,p2 then p1(Right) = Scale(Left) - p1
+            for (int i = 1; i < len; i++) {
+                dst1[i] = src1[i];
+                dst2[i] =
+                    static_cast<int32_t>(scale_source_u32(src1[i], shift, factor) - static_cast<uint32_t>(src2[i]));
+            }
+            break;
+        case 5: // decoder p1(Left) = Scale(Right) - p1
+            for (int i = 1; i < len; i++) {
+                dst1[i] =
+                    static_cast<int32_t>(scale_source_u32(src2[i], shift, factor) - static_cast<uint32_t>(src1[i]));
+                dst2[i] = src2[i];
+            }
+            break;
+        case 6:   // Cross-FIR: source = c1, target = c2
+        case 7: { // Cross-FIR: source = c2, target = c1
+            const int32_t *p_src = ((mode == 6) ? src1 : src2) + 1;
+            const int32_t *p_tgt = ((mode == 6) ? src2 : src1) + 1;
+            int32_t *p_src_dst = ((mode == 6) ? dst1 : dst2) + 1;
+            int32_t *p_tgt_dst = ((mode == 6) ? dst2 : dst1) + 1;
+            int const n = len - 1;
+            int const K = static_cast<int>(filter.size());
+            int const order_half = K / 2;
+
+            for (int i = 0; i < n; i++) {
+                p_src_dst[i] = p_src[i];
+            }
+
+            for (int i = 0; i < order_half; i++) {
+                p_tgt_dst[i] =
+                    dval1 ? static_cast<int32_t>(static_cast<uint32_t>(p_tgt[i]) - static_cast<uint32_t>(p_src[i]))
+                          : p_tgt[i];
+            }
+            for (int i = n - order_half + 1; i < n; i++) {
+                p_tgt_dst[i] =
+                    dval2 ? static_cast<int32_t>(static_cast<uint32_t>(p_tgt[i]) - static_cast<uint32_t>(p_src[i]))
+                          : p_tgt[i];
+            }
+
+            int const body_len = n - (K - 1);
+            for (int i = 0; i < body_len; i++) {
+                uint32_t v = 1u << 9;
+                for (int j = 0; j < K; j++) {
+                    int32_t const r = saturate_int16(p_src[i + j] >> shift);
+                    v += static_cast<uint32_t>(r * filter[static_cast<size_t>(j)]);
+                }
+                int32_t const hist = static_cast<int32_t>(v) >> 10;
+                uint32_t const pred = static_cast<uint32_t>(clip_intp2_13(hist)) << shift;
+                p_tgt_dst[order_half + i] = static_cast<int32_t>(pred - static_cast<uint32_t>(p_tgt[order_half + i]));
+            }
+            break;
+        }
+        default:
+            throw std::runtime_error("Invalid decorrelation mode");
         }
     }
 
-    void Decorrelator::apply_result(const DecorrelationResult &res, const int32_t *src1,
-                                    const int32_t *src2, int32_t *dst1, int32_t *dst2, int len) {
-        apply_mode(res.mode, res.shift, res.factor, res.dval1, res.dval2, res.filter,
-                   src1, src2, dst1, dst2, len);
+    void Decorrelator::apply_result(const DecorrelationResult &res, const int32_t *src1, const int32_t *src2,
+                                    int32_t *dst1, int32_t *dst2, int len) {
+        apply_mode(res.mode, res.shift, res.factor, res.dval1, res.dval2, res.filter, src1, src2, dst1, dst2, len);
     }
 
-    std::vector<Decorrelator::DecorrelationResult> Decorrelator::find_best_candidates(
-        const int32_t *data_c1, const int32_t *data_c2, int len, int max_candidates) {
+    std::vector<Decorrelator::DecorrelationResult>
+    Decorrelator::find_best_candidates(const int32_t *data_c1, const int32_t *data_c2, int len, int max_candidates) {
         std::vector<int32_t> buf1(static_cast<size_t>(len));
         std::vector<int32_t> buf2(static_cast<size_t>(len));
 
@@ -636,7 +635,7 @@ namespace takenc {
         // Keep best result for each of the 8 decorrelation modes 0..7.
         std::vector<DecorrelationResult> per_mode(8);
         std::vector<bool> have_mode(8, false);
-        for (auto &r: per_mode) r.est_cost = std::numeric_limits<double>::infinity();
+        for (auto &r : per_mode) r.est_cost = std::numeric_limits<double>::infinity();
 
         auto evaluate = [&](int mode, int shift, int factor, bool dval1, bool dval2,
                             const std::vector<int> &filter) -> double {
@@ -716,8 +715,8 @@ namespace takenc {
             if (have_mode[4]) {
                 int cur_f = per_mode[4].factor;
                 int const sh = per_mode[4].shift;
-                for (int step: {16, 8, 4, 2, 1}) {
-                    for (int dir: {-1, 1}) {
+                for (int step : {16, 8, 4, 2, 1}) {
+                    for (int dir : {-1, 1}) {
                         int const cand_f = std::clamp(cur_f + dir * step, -512, 511);
                         if (cand_f == cur_f || cand_f == 0) continue;
                         double const c = evaluate(4, sh, cand_f, true, true, dummy_filter);
@@ -752,8 +751,8 @@ namespace takenc {
             if (have_mode[5]) {
                 int cur_f = per_mode[5].factor;
                 int const sh = per_mode[5].shift;
-                for (int step: {16, 8, 4, 2, 1}) {
-                    for (int dir: {-1, 1}) {
+                for (int step : {16, 8, 4, 2, 1}) {
+                    for (int dir : {-1, 1}) {
                         int const cand_f = std::clamp(cur_f + dir * step, -512, 511);
                         if (cand_f == cur_f || cand_f == 0) continue;
                         double const c = evaluate(5, sh, cand_f, true, true, dummy_filter);
@@ -796,13 +795,13 @@ namespace takenc {
         if (len >= 257) {
             int const sh6_lo = min_shift1;
             int const sh6_hi = std::min(16, std::max(min_shift1 + 1, best_sh4));
-            for (int K: {8, 16}) {
+            for (int K : {8, 16}) {
                 bool d1 = true, d2 = true;
                 choose_edge_dvals(data_c1 + 1, data_c2 + 1, len - 1, K, d1, d2);
                 for (int shift = sh6_lo; shift <= sh6_hi; shift++) {
                     std::vector<std::vector<int>> variants;
                     if (compute_cross_fir_variants(data_c2, data_c1, len, K, shift, variants)) {
-                        for (const auto &flt: variants) {
+                        for (const auto &flt : variants) {
                             if (fir_sum_fits(flt)) evaluate(6, shift, 0, d1, d2, flt);
                         }
                     }
@@ -812,13 +811,13 @@ namespace takenc {
 
             int const sh7_lo = min_shift2;
             int const sh7_hi = std::min(16, std::max(min_shift2 + 1, best_sh5));
-            for (int K: {8, 16}) {
+            for (int K : {8, 16}) {
                 bool d1 = true, d2 = true;
                 choose_edge_dvals(data_c2 + 1, data_c1 + 1, len - 1, K, d1, d2);
                 for (int shift = sh7_lo; shift <= sh7_hi; shift++) {
                     std::vector<std::vector<int>> variants;
                     if (compute_cross_fir_variants(data_c1, data_c2, len, K, shift, variants)) {
-                        for (const auto &flt: variants) {
+                        for (const auto &flt : variants) {
                             if (fir_sum_fits(flt)) evaluate(7, shift, 0, d1, d2, flt);
                         }
                     }
@@ -833,9 +832,8 @@ namespace takenc {
                 results.push_back(std::move(per_mode[static_cast<size_t>(m)]));
             }
         }
-        std::sort(results.begin(), results.end(), [](const DecorrelationResult &a, const DecorrelationResult &b) {
-            return a.est_cost < b.est_cost;
-        });
+        std::sort(results.begin(), results.end(),
+                  [](const DecorrelationResult &a, const DecorrelationResult &b) { return a.est_cost < b.est_cost; });
         if (max_candidates > 0 && static_cast<int>(results.size()) > max_candidates) {
             results.resize(static_cast<size_t>(max_candidates));
         }
@@ -853,9 +851,9 @@ namespace takenc {
         return best;
     }
 
-    bool Decorrelator::evaluate_mc_pair(int mode, const int32_t *src_c2, const int32_t *tgt_c1,
-                                        int len, DecorrelationResult &res_out, double &gain_bits_out,
-                                        double base_c2_hint, double base_c1_hint) {
+    bool Decorrelator::evaluate_mc_pair(int mode, const int32_t *src_c2, const int32_t *tgt_c1, int len,
+                                        DecorrelationResult &res_out, double &gain_bits_out, double base_c2_hint,
+                                        double base_c1_hint) {
         if (len < 16) return false;
         if (mode == 4 && len < 65) return false;
         if (mode == 6 && len < 257) return false;
@@ -877,7 +875,7 @@ namespace takenc {
             if (std::abs(dot0) < 0.04 * denom) return false;
         } else {
             double max_corr = std::abs(dot0) / denom;
-            for (int lag: {-2, -1, 1, 2}) {
+            for (int lag : {-2, -1, 1, 2}) {
                 double dot = 0.0;
                 int const s0 = std::max(1, 1 - lag);
                 int const s1 = std::min(len, len - lag);
@@ -899,10 +897,10 @@ namespace takenc {
 
         auto try_one = [&](int shift, int factor, bool d1, bool d2, const std::vector<int> &flt) {
             apply_mode(mode, shift, factor, d1, d2, flt, src_c2, tgt_c1, buf1.data(), buf2.data(), len);
-            double const c_new = (mode == 3)
-                                     ? (estimate_piecewise_lpc_bits(buf1.data(), len) +
-                                        estimate_piecewise_lpc_bits(buf2.data(), len))
-                                     : (base_c2 + estimate_piecewise_lpc_bits(buf2.data(), len));
+            double const c_new =
+                (mode == 3)
+                    ? (estimate_piecewise_lpc_bits(buf1.data(), len) + estimate_piecewise_lpc_bits(buf2.data(), len))
+                    : (base_c2 + estimate_piecewise_lpc_bits(buf2.data(), len));
             double const total = c_new + mode_overhead_bits(mode, shift, flt);
             if (total < best_cost) {
                 best_cost = total;
@@ -936,8 +934,8 @@ namespace takenc {
             if (std::isfinite(best_cost)) {
                 int cur_f = best.factor;
                 int const sh = best.shift;
-                for (int step: {16, 4, 1}) {
-                    for (int dir: {-1, 1}) {
+                for (int step : {16, 4, 1}) {
+                    for (int dir : {-1, 1}) {
                         int const cf = std::clamp(cur_f + dir * step, -512, 511);
                         if (cf == cur_f || cf == 0) continue;
                         try_one(sh, cf, true, true, dummy);
@@ -948,13 +946,13 @@ namespace takenc {
         } else if (mode == 6) {
             int const min_sh = min_int16_shift(src_c2, len);
             int const max_sh = std::min(min_sh + 2, 16);
-            for (int K: {8, 16}) {
+            for (int K : {8, 16}) {
                 bool d1 = true, d2 = true;
                 choose_edge_dvals(src_c2 + 1, tgt_c1 + 1, len - 1, K, d1, d2);
                 for (int sh = min_sh; sh <= max_sh; sh++) {
                     std::vector<std::vector<int>> variants;
                     if (compute_cross_fir_variants(tgt_c1, src_c2, len, K, sh, variants)) {
-                        for (const auto &flt: variants) {
+                        for (const auto &flt : variants) {
                             if (fir_sum_fits(flt)) try_one(sh, 0, d1, d2, flt);
                         }
                     }

@@ -9,9 +9,9 @@
 // variable TAK_TRACE is set: when it is unset nothing is printed and the only
 // cost is one cached getenv at first use. The line format is consumed by
 // research/trace_bits.py, so keep it stable.
+#include "tak_decoder/bitstream.hpp"
 #include <cstdio>
 #include <cstdlib>
-#include "tak_decoder/bitstream.hpp"
 
 namespace takdecomp::trace {
     inline bool on() {

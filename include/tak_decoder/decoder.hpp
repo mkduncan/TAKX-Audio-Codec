@@ -24,7 +24,7 @@ namespace takdecomp {
 #pragma warning(disable : 4324) // structure was padded due to alignas(32) member
 #endif
     class Decoder {
-    public:
+      public:
         Decoder() = default;
 
         /**
@@ -34,7 +34,6 @@ namespace takdecomp {
          * @throws std::runtime_error on invalid data.
          */
         static StreamInfo parse_streaminfo(BitStreamReader &gb);
-
 
         /**
          * @brief decodes the header of an audio frame.
@@ -50,18 +49,15 @@ namespace takdecomp {
          * @param output multi-channel output buffer for decoded samples.
          * @return number of bytes consumed from the data span.
          */
-        size_t decode_frame(std::span<const uint8_t> data, StreamInfo &info,
-                            std::vector<std::vector<int32_t> > &output);
+        size_t decode_frame(std::span<const uint8_t> data, StreamInfo &info, std::vector<std::vector<int32_t>> &output);
 
         // Zero-copy variant: decodes into the decoder's internal channel buffers,
         // accessible via decoded_channels() until the next decode_frame call.
         size_t decode_frame_in_place(std::span<const uint8_t> data, StreamInfo &info);
 
-        [[nodiscard]] const std::vector<std::vector<int32_t> > &decoded_channels() const {
-            return decoded_;
-        }
+        [[nodiscard]] const std::vector<std::vector<int32_t>> &decoded_channels() const { return decoded_; }
 
-    private:
+      private:
         static void decode_lpc(int32_t *coeffs, int mode, int length);
 
         static void decode_segment(int8_t mode, int32_t *decoded, int len, BitStreamReader &gb);
@@ -87,7 +83,7 @@ namespace takdecomp {
         int channels_ = 0;
         int sample_rate_ = 0;
 
-        std::vector<std::vector<int32_t> > decoded_;
+        std::vector<std::vector<int32_t>> decoded_;
 
         std::array<int8_t, constants::MAX_CHANNELS> lpc_mode_{};
         std::array<int8_t, constants::MAX_CHANNELS> sample_shift_{};
