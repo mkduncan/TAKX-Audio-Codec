@@ -22,7 +22,7 @@ jobs:
 
       - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
         id: tak-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tak_cache/TAK_2.3.3.zip
           key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
