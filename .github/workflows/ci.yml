@@ -21,6 +21,7 @@ jobs:
             cxx: g++
             takc_bin: build/bin/takc
             run_tests: true
+            ctest_args: -V
             asset: takx-linux-x64-gcc
 
           - name: Linux x64 (Clang)
@@ -60,6 +61,7 @@ jobs:
             cmake_args: -A x64
             takc_bin: build/bin/Release/takc.exe
             run_tests: true
+            run_python_runner: true
             asset: takx-windows-x64
 
           - name: Windows x86 (MSVC)
@@ -102,7 +104,11 @@ jobs:
 
       - name: Run CTest (All Local Suites)
         if: matrix.run_tests
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release ${{ matrix.ctest_args }} --output-on-failure
+
+      - name: Run Cross-Platform Python Verification Runner (tests/run_all.py)
+        if: matrix.run_python_runner
+        run: python tests/run_all.py --takc ${{ matrix.takc_bin }} --quick
 
       - name: Upload Binary Artifact
         uses: actions/upload-artifact@v4
@@ -126,11 +132,11 @@ jobs:
 
       - name: Build with ASan + UBSan
         run: |
-          cmake -B build_san -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON -DTAKX_BUILD_TESTS=OFF
+          cmake -B build_san -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON
           cmake --build build_san --parallel
         env:
           CC: clang
           CXX: clang++
 
       - name: Run Sanitizer & Hostile Fuzzing Suite
-        run: python3 tests/test_sanitizers.py build_san/bin/takc
+        run: ctest --test-dir build_san -V -R "^sanitizer_fuzz_suite$" --output-on-failure

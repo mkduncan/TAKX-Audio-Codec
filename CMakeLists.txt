@@ -143,6 +143,11 @@ if(TAKX_BUILD_TESTS)
                 WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
                 ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
 
+            if(ENABLE_SANITIZERS)
+                add_test(NAME sanitizer_fuzz_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sanitizers.py $<TARGET_FILE:takc>)
+            endif()
+
             find_program(FFMPEG_EXECUTABLE ffmpeg)
             if(FFMPEG_EXECUTABLE)
                 add_test(NAME generate_test_wavs
@@ -157,6 +162,24 @@ if(TAKX_BUILD_TESTS)
                     WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
                     FIXTURES_REQUIRED tak_test_wavs
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+                set(TAKC_REFERENCE_EXE "$ENV{TAKC_EXE}" CACHE FILEPATH
+                    "Optional path to Reference Takc.exe to enable reference compatibility suites in CTest")
+                if(TAKC_REFERENCE_EXE AND EXISTS "${TAKC_REFERENCE_EXE}")
+                    add_test(NAME decoder_matrix_suite
+                             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decoder_matrix.py)
+                    set_tests_properties(decoder_matrix_suite PROPERTIES
+                        WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                        FIXTURES_REQUIRED tak_test_wavs
+                        ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>;TAKC_EXE=${TAKC_REFERENCE_EXE}")
+
+                    add_test(NAME encoder_matrix_suite
+                             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_encoder_matrix.py)
+                    set_tests_properties(encoder_matrix_suite PROPERTIES
+                        WORKING_DIRECTORY "${TAKX_CTEST_WORKDIR}"
+                        FIXTURES_REQUIRED tak_test_wavs
+                        ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>;TAKC_EXE=${TAKC_REFERENCE_EXE}")
+                endif()
             endif()
         endif()
     endif()

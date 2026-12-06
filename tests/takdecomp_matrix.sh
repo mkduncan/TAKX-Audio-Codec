@@ -17,8 +17,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$ROOT" || exit 1
 
 T="${TAKC_BIN:-build/bin/takc.exe}"
+[ -f "$T" ] || T=build/bin/Release/takc.exe
 [ -f "$T" ] || T=build/bin/takc
-REF="${TAKC_EXE:-Reference/Applications/Takc.exe}"
+REF="${TAKC_EXE:-}"
+if [ -z "$REF" ] && [ -f "Reference/Applications/Takc.exe" ]; then
+    REF="Reference/Applications/Takc.exe"
+fi
 FIX=tests/fixtures
 PY="${PYTHON:-python3}"
 "$PY" -c "import sys" >/dev/null 2>&1 || PY=python
@@ -34,11 +38,37 @@ cleanup() {
 trap cleanup EXIT
 R="$WORK"
 
-for binary in "$T" "$REF"; do
-    [ -f "$binary" ] || { echo "missing binary: $binary (build first)"; exit 1; }
-    [ -x "$binary" ] || { echo "not executable: $binary"; exit 1; }
-done
+[ -f "$T" ] || { echo "missing binary: $T (build first or set TAKC_BIN)"; exit 1; }
+[ -x "$T" ] || { echo "not executable: $T"; exit 1; }
+[ -n "$REF" ] && [ -f "$REF" ] || { echo "missing reference Takc.exe (set TAKC_EXE=/path/to/Takc.exe)"; exit 1; }
 
+USE_WINE=0
+case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*)
+        [ -x "$REF" ] || { echo "not executable: $REF"; exit 1; }
+        ;;
+    *)
+        case "$REF" in
+            *.exe|*.EXE)
+                command -v wine >/dev/null 2>&1 || { echo "wine is required to run $REF on non-Windows hosts"; exit 1; }
+                USE_WINE=1
+                ;;
+            *)
+                [ -x "$REF" ] || { echo "not executable: $REF"; exit 1; }
+                ;;
+        esac
+        ;;
+esac
+
+run_ref() {
+    if [ "$USE_WINE" -eq 1 ]; then
+        WINEDEBUG=-all wine "$REF" "$@"
+    else
+        "$REF" "$@"
+    fi
+}
+
+pass=0
 fail=0
 
 # A missing input is a failure, never a silent skip: the suite must not be able
@@ -57,12 +87,20 @@ reject_decode() {
     rd_damaged=$2
     rd_out=$3
     shift 3
-    "$T" -d -silent -overwrite "$@" "$rd_damaged" "$rd_out" >/dev/null 2>&1 \
-        && { echo "$rd_label: exit status 0"; fail=$((fail+1)); }
+    rd_ok=1
+    if "$T" -d -silent -overwrite "$@" "$rd_damaged" "$rd_out" >/dev/null 2>&1; then
+        echo "$rd_label: exit status 0"
+        rd_ok=0
+    fi
     if [ -e "$rd_out" ]; then
-        echo "$rd_label: partial output left behind"; fail=$((fail+1))
-    else
+        echo "$rd_label: partial output left behind"
+        rd_ok=0
+    fi
+    if [ "$rd_ok" -eq 1 ]; then
         echo "$rd_label: rejected, no output left behind"
+        pass=$((pass+1))
+    else
+        fail=$((fail+1))
     fi
 }
 
@@ -71,11 +109,11 @@ for b in p0 p1 p2 p3 p4 mono n24 s8 odd head tail2; do
     f="$FIX/ref/$b.tak"
     need "$f" || continue
     "$T" -d -silent -overwrite "$f" "$R/$b.new.wav" >/dev/null 2>&1 || { echo "$b: takdecomp decode FAILED"; fail=$((fail+1)); continue; }
-    "$REF" -d -silent -overwrite "$f" "$R/$b.ref.wav" >/dev/null 2>&1 || { echo "$b: reference decode FAILED"; fail=$((fail+1)); continue; }
+    run_ref -d -silent -overwrite "$f" "$R/$b.ref.wav" >/dev/null 2>&1 || { echo "$b: reference decode FAILED"; fail=$((fail+1)); continue; }
     out=$($PY "$CMP" "$R/$b.new.wav" "$R/$b.ref.wav")
     status=$?
     echo "$b: $out"
-    [ $status -eq 0 ] || fail=$((fail+1))
+    if [ $status -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
 done
 
 echo "== encode with takdecomp, decode with reference Takc =="
@@ -86,11 +124,11 @@ for w in quiet_st loud_st my_s16_44_st my_s16_44_mono my_s24_44_st my_s16_44_6ch
         t="$R/${w}_p$p.tak"
         "$T" -e -p$p -silent -overwrite "$src" "$t" >/dev/null 2>&1 || { echo "$w p$p: encode FAILED"; fail=$((fail+1)); continue; }
         "$T" -d -silent -overwrite "$t" "$R/${w}_p$p.self.wav" >/dev/null 2>&1 || { echo "$w p$p: self decode FAILED"; fail=$((fail+1)); continue; }
-        "$REF" -d -silent -overwrite "$t" "$R/${w}_p$p.ref.wav" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
+        run_ref -d -silent -overwrite "$t" "$R/${w}_p$p.ref.wav" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
         s1=$($PY "$CMP" "$R/${w}_p$p.self.wav" "$src"); e1=$?
         s2=$($PY "$CMP" "$R/${w}_p$p.ref.wav" "$src"); e2=$?
         echo "$w p$p: size=$(wc -c < "$t") | self: $s1 | reference: $s2"
-        [ $e1 -eq 0 ] && [ $e2 -eq 0 ] || fail=$((fail+1))
+        if [ $e1 -eq 0 ] && [ $e2 -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
     done
 done
 
@@ -107,14 +145,16 @@ if $PY tests/make_wavs.py "$GEN"; then
             ref="$GEN/${w}_p$p.ref.wav"
             "$T" -e -p$p -silent -overwrite "$src" "$t" >/dev/null 2>&1 || { echo "$w p$p: encode FAILED"; fail=$((fail+1)); continue; }
             "$T" -d -silent -overwrite "$t" "$self" >/dev/null 2>&1 || { echo "$w p$p: self decode FAILED"; fail=$((fail+1)); continue; }
-            "$REF" -d -silent -overwrite "$t" "$ref" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
+            run_ref -d -silent -overwrite "$t" "$ref" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
             s1=$($PY "$CMP" "$self" "$src"); e1=$?
             s2=$($PY "$CMP" "$ref" "$src"); e2=$?
             # These cases exist to cover byte-exact headers/tails, so require it.
             s3=$($PY "$CMP" "$self" "$src" --strict); e3=$?
             s4=$($PY "$CMP" "$ref" "$src" --strict); e4=$?
             echo "$w p$p: self: $s1 | reference: $s2 | strict: $s3 / $s4"
-            if [ $e1 -ne 0 ] || [ $e2 -ne 0 ] || [ $e3 -ne 0 ] || [ $e4 -ne 0 ]; then
+            if [ $e1 -eq 0 ] && [ $e2 -eq 0 ] && [ $e3 -eq 0 ] && [ $e4 -eq 0 ]; then
+                pass=$((pass+1))
+            else
                 fail=$((fail+1))
             fi
         done
@@ -135,13 +175,13 @@ for w in list24 my_s16_44_6ch; do
         echo "$w: strip FAILED"; fail=$((fail+1)); continue
     fi
     "$T" -d -silent -overwrite "${base}_stripped.tak" "$base.new.wav" >/dev/null 2>&1 || { echo "$w: takdecomp decode FAILED"; fail=$((fail+1)); continue; }
-    "$REF" -d -silent -overwrite "${base}_stripped.tak" "$base.ref.wav" >/dev/null 2>&1 || { echo "$w: reference decode FAILED"; fail=$((fail+1)); continue; }
+    run_ref -d -silent -overwrite "${base}_stripped.tak" "$base.ref.wav" >/dev/null 2>&1 || { echo "$w: reference decode FAILED"; fail=$((fail+1)); continue; }
     # The reference is the yardstick here: with the stored header gone both
     # decoders have to synthesize one, and they must agree.
     out=$($PY "$CMP" "$base.new.wav" "$base.ref.wav"); e1=$?
     strict=$($PY "$CMP" "$base.new.wav" "$base.ref.wav" --strict); e2=$?
     echo "$w (no wave-data block): $out | strict: $strict"
-    [ $e1 -eq 0 ] && [ $e2 -eq 0 ] || fail=$((fail+1))
+    if [ $e1 -eq 0 ] && [ $e2 -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
 done
 
 echo "== decoder integrity: -t test mode, frame CRC, stored MD5 =="
@@ -158,28 +198,34 @@ elif ! "$T" -e -p2 -md5 -silent -overwrite "$SRC" "$BASE.tak" >/dev/null 2>&1; t
 else
     # -t decodes and verifies but writes no audio file.
     if "$T" -t -silent "$BASE.tak" >/dev/null 2>&1 && [ ! -e "$BASE.wav" ]; then
-        echo "-t: ok (no output written)"
+        echo "-t: ok (no output written)"; pass=$((pass+1))
     else
         echo "-t: FAILED (exit status or stray output)"; fail=$((fail+1))
     fi
 
     # -t -md5 also verifies the stored digest.
-    "$T" -t -md5 -silent "$BASE.tak" >/dev/null 2>&1 \
-        && echo "-t -md5: ok" || { echo "-t -md5: FAILED"; fail=$((fail+1)); }
+    if "$T" -t -md5 -silent "$BASE.tak" >/dev/null 2>&1; then
+        echo "-t -md5: ok"; pass=$((pass+1))
+    else
+        echo "-t -md5: FAILED"; fail=$((fail+1))
+    fi
 
     # Decoding with -md5 verifies too and still writes the audio.
-    "$T" -d -md5 -silent -overwrite "$BASE.tak" "$BASE.wav" >/dev/null 2>&1 \
-        && echo "-d -md5: ok" || { echo "-d -md5: FAILED"; fail=$((fail+1)); }
+    if "$T" -d -md5 -silent -overwrite "$BASE.tak" "$BASE.wav" >/dev/null 2>&1; then
+        echo "-d -md5: ok"; pass=$((pass+1))
+    else
+        echo "-d -md5: FAILED"; fail=$((fail+1))
+    fi
     out=$($PY "$CMP" "$BASE.wav" "$SRC"); e1=$?
     echo "-d -md5 audio: $out"
-    [ $e1 -eq 0 ] || fail=$((fail+1))
+    if [ $e1 -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
 
     # A flipped byte in a frame payload must be caught by the frame CRC-24.
     if $PY "$DAMAGE" corrupt-frame "$BASE.tak" "$INT/corrupt.tak" >/dev/null; then
         if "$T" -t -silent "$INT/corrupt.tak" >/dev/null 2>&1; then
             echo "corrupted frame: NOT DETECTED"; fail=$((fail+1))
         else
-            echo "corrupted frame: detected"
+            echo "corrupted frame: detected"; pass=$((pass+1))
         fi
         # A failed decode must not leave a partial wav behind either.
         reject_decode "corrupted decode" "$INT/corrupt.tak" "$INT/corrupt.wav"
@@ -192,7 +238,7 @@ else
         if "$T" -t -silent "$INT/truncated.tak" >/dev/null 2>&1; then
             echo "truncated file: NOT DETECTED"; fail=$((fail+1))
         else
-            echo "truncated file: detected"
+            echo "truncated file: detected"; pass=$((pass+1))
         fi
         reject_decode "truncated decode" "$INT/truncated.tak" "$INT/truncated.wav"
     else
@@ -205,7 +251,7 @@ else
         if "$T" -t -silent "$INT/cutlast.tak" >/dev/null 2>&1; then
             echo "cut at last frame: NOT DETECTED"; fail=$((fail+1))
         else
-            echo "cut at last frame: detected"
+            echo "cut at last frame: detected"; pass=$((pass+1))
         fi
         reject_decode "cut at last frame decode" "$INT/cutlast.tak" "$INT/cutlast.wav"
     else
@@ -219,7 +265,7 @@ else
         if "$T" -t -silent "$INT/badheader.tak" >/dev/null 2>&1; then
             echo "corrupted wave-data block: NOT DETECTED by -t"; fail=$((fail+1))
         else
-            echo "corrupted wave-data block: detected by -t"
+            echo "corrupted wave-data block: detected by -t"; pass=$((pass+1))
         fi
         reject_decode "corrupted wave-data decode" "$INT/badheader.tak" "$INT/badheader.wav"
     else
@@ -234,7 +280,7 @@ else
             if "$T" -t -silent "$INT/bad-$blk.tak" >/dev/null 2>&1; then
                 echo "corrupted $blk block: NOT DETECTED by -t"; fail=$((fail+1))
             else
-                echo "corrupted $blk block: detected by -t"
+                echo "corrupted $blk block: detected by -t"; pass=$((pass+1))
             fi
             reject_decode "corrupted $blk block decode" "$INT/bad-$blk.tak" "$INT/bad-$blk.wav"
         else
@@ -248,7 +294,7 @@ else
     if $PY "$DAMAGE" flip-md5 "$BASE.tak" "$INT/badmd5.tak" >/dev/null; then
         if "$T" -t -silent "$INT/badmd5.tak" >/dev/null 2>&1 \
            && ! "$T" -t -md5 -silent "$INT/badmd5.tak" >/dev/null 2>&1; then
-            echo "bad stored md5: detected (frames still pass)"
+            echo "bad stored md5: detected (frames still pass)"; pass=$((pass+1))
         else
             echo "bad stored md5: FAILED"; fail=$((fail+1))
         fi
@@ -264,17 +310,20 @@ else
        && echo "$info" | grep -q "Frames: *8 (11025 samples per frame)" \
        && echo "$info" | grep -q "Encoder: *V 2\.3\.3, -p2" \
        && echo "$info" | grep -q "Stored MD5: *[0-9a-f]\{32\}"; then
-        echo "-fi: reports samples, frames, preset and MD5"
+        echo "-fi: reports samples, frames, preset and MD5"; pass=$((pass+1))
     else
         echo "-fi: WRONG OR MISSING VALUES"; fail=$((fail+1))
     fi
     if "$T" -fi "$INT/badheader.tak" >/dev/null 2>&1; then
         echo "-fi on a damaged stream: NOT DETECTED"; fail=$((fail+1))
     else
-        echo "-fi on a damaged stream: rejected"
+        echo "-fi on a damaged stream: rejected"; pass=$((pass+1))
     fi
-    "$T" -version 2>&1 | grep -q "TAKC 2.3.3" \
-        && echo "-version: ok" || { echo "-version: FAILED"; fail=$((fail+1)); }
+    if "$T" -version 2>&1 | grep -q "TAKC 2.3.3"; then
+        echo "-version: ok"; pass=$((pass+1))
+    else
+        echo "-version: FAILED"; fail=$((fail+1))
+    fi
 
     # -v decodes the stream it just wrote and compares the PCM with the source.
     # -silent suppresses the report itself, so success here is the exit status,
@@ -283,7 +332,7 @@ else
     if "$T" -e -v -silent -overwrite "$SRC" "$INT/v.tak" </dev/null >"$R/v.log" 2>&1 \
        && [ ! -s "$R/v.log" ] \
        && [ ! -e "$INT/v.tak.verify.wav" ]; then
-        echo "-v: encode verified silently, no temporary file left"
+        echo "-v: encode verified silently, no temporary file left"; pass=$((pass+1))
     else
         echo "-v: FAILED"; fail=$((fail+1))
     fi
@@ -292,40 +341,51 @@ else
     rm -f "$INT/v_report.tak"
     if "$T" -e -v -overwrite "$SRC" "$INT/v_report.tak" </dev/null >"$R/v_report.log" 2>&1 \
        && grep -q "Verification passed" "$R/v_report.log"; then
-        echo "-v: reports the comparison when not silent"
+        echo "-v: reports the comparison when not silent"; pass=$((pass+1))
     else
         echo "-v: no comparison reported"; fail=$((fail+1))
     fi
 
     # -overwrite on a damaged input must leave an existing file untouched.
     printf 'ORIGINAL' > "$INT/existing.wav"
-    "$T" -d -silent -overwrite "$INT/corrupt.tak" "$INT/existing.wav" >/dev/null 2>&1 \
-        && { echo "existing output: failed decode reported success"; fail=$((fail+1)); }
-    if [ "$(cat "$INT/existing.wav" 2>/dev/null)" = "ORIGINAL" ]; then
-        echo "existing output: preserved on failure"
+    ex_ok=1
+    if "$T" -d -silent -overwrite "$INT/corrupt.tak" "$INT/existing.wav" >/dev/null 2>&1; then
+        echo "existing output: failed decode reported success"; ex_ok=0
+    fi
+    if [ "$(cat "$INT/existing.wav" 2>/dev/null)" != "ORIGINAL" ]; then
+        echo "existing output: DESTROYED by failed decode"; ex_ok=0
+    fi
+    if [ "$ex_ok" -eq 1 ]; then
+        echo "existing output: preserved on failure"; pass=$((pass+1))
     else
-        echo "existing output: DESTROYED by failed decode"; fail=$((fail+1))
+        fail=$((fail+1))
     fi
 
     # ... and a successful decode still replaces it.
     printf 'STALE' > "$INT/replaced.wav"
-    "$T" -d -silent -overwrite "$BASE.tak" "$INT/replaced.wav" >/dev/null 2>&1 \
-        && cmp -s "$INT/replaced.wav" "$BASE.wav" \
-        && echo "existing output: replaced on success" \
-        || { echo "existing output: replacement FAILED"; fail=$((fail+1)); }
+    if "$T" -d -silent -overwrite "$BASE.tak" "$INT/replaced.wav" >/dev/null 2>&1 \
+       && cmp -s "$INT/replaced.wav" "$BASE.wav"; then
+        echo "existing output: replaced on success"; pass=$((pass+1))
+    else
+        echo "existing output: replacement FAILED"; fail=$((fail+1))
+    fi
 
     # -ihs encoding must still flag the final frame when the input ends exactly
     # on a frame boundary: nothing short is read that would mark the end.
     if need "$GEN/aligned16.wav"; then
-        "$T" -e -ihs -p2 -silent -overwrite "$GEN/aligned16.wav" "$INT/aligned_ihs.tak" >/dev/null 2>&1 \
-            && "$T" -t -silent "$INT/aligned_ihs.tak" >/dev/null 2>&1 \
-            && echo "-ihs frame-aligned: decodable" \
-            || { echo "-ihs frame-aligned: NOT decodable"; fail=$((fail+1)); }
+        if "$T" -e -ihs -p2 -silent -overwrite "$GEN/aligned16.wav" "$INT/aligned_ihs.tak" >/dev/null 2>&1 \
+           && "$T" -t -silent "$INT/aligned_ihs.tak" >/dev/null 2>&1; then
+            echo "-ihs frame-aligned: decodable"; pass=$((pass+1))
+        else
+            echo "-ihs frame-aligned: NOT decodable"; fail=$((fail+1))
+        fi
         if [ -f "$INT/aligned_ihs.tak" ]; then
-            "$T" -d -silent -overwrite "$INT/aligned_ihs.tak" "$INT/aligned_ihs.wav" >/dev/null 2>&1 \
-                && cmp -s "$INT/aligned_ihs.wav" "$GEN/aligned16.wav" \
-                && echo "-ihs frame-aligned audio: intact" \
-                || { echo "-ihs frame-aligned audio: DIFFERS"; fail=$((fail+1)); }
+            if "$T" -d -silent -overwrite "$INT/aligned_ihs.tak" "$INT/aligned_ihs.wav" >/dev/null 2>&1 \
+               && cmp -s "$INT/aligned_ihs.wav" "$GEN/aligned16.wav"; then
+                echo "-ihs frame-aligned audio: intact"; pass=$((pass+1))
+            else
+                echo "-ihs frame-aligned audio: DIFFERS"; fail=$((fail+1))
+            fi
         fi
     fi
 
@@ -333,7 +393,7 @@ else
     if ls "$INT"/*.tmp >/dev/null 2>&1; then
         echo "sidecar output left behind"; fail=$((fail+1))
     else
-        echo "no sidecar output left behind"
+        echo "no sidecar output left behind"; pass=$((pass+1))
     fi
 fi
 
@@ -345,16 +405,21 @@ empty_input_case() {
     label=$1
     shift
     rm -f "$R/empty.tak"
+    ec_ok=1
     if "$T" -e -p2 "$@" -silent -overwrite "$GEN/empty16.wav" "$R/empty.tak" >"$R/empty.log" 2>&1; then
-        echo "zero-sample input ($label): encode succeeded"; fail=$((fail+1))
-    elif grep -q "no audio samples" "$R/empty.log"; then
-        echo "zero-sample input ($label): rejected with a clear error"
-    else
+        echo "zero-sample input ($label): encode succeeded"; ec_ok=0
+    elif ! grep -q "no audio samples" "$R/empty.log"; then
         echo "zero-sample input ($label): rejected, unclear error: $(grep -v 'Header parsed' "$R/empty.log" | tail -1)"
-        fail=$((fail+1))
+        ec_ok=0
     fi
     if [ -e "$R/empty.tak" ]; then
-        echo "zero-sample input ($label): output file left behind"; fail=$((fail+1))
+        echo "zero-sample input ($label): output file left behind"; ec_ok=0
+    fi
+    if [ "$ec_ok" -eq 1 ]; then
+        echo "zero-sample input ($label): rejected with a clear error"
+        pass=$((pass+1))
+    else
+        fail=$((fail+1))
     fi
 }
 if need "$GEN/empty16.wav"; then
@@ -362,6 +427,7 @@ if need "$GEN/empty16.wav"; then
     empty_input_case ihs -ihs
 fi
 
-echo "failures: $fail"
-echo "SUMMARY [takdecomp_matrix]: FAIL=$fail"
+total=$((pass + fail))
+echo "passed: $pass, failures: $fail, total: $total"
+echo "SUMMARY [takdecomp_matrix]: PASS=$pass, FAIL=$fail, TOTAL=$total"
 [ "$fail" -eq 0 ]

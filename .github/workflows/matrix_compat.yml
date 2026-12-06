@@ -60,3 +60,10 @@ jobs:
           TAKC_BIN: ./build/bin/takc
           TAKC_EXE: ${{ env.TAKC_EXE }}
           WINEDEBUG: "-all"
+
+      - name: Reference Cross-Check & Integrity Matrix (takdecomp_matrix.sh)
+        run: sh tests/takdecomp_matrix.sh
+        env:
+          TAKC_BIN: ./build/bin/takc
+          TAKC_EXE: ${{ env.TAKC_EXE }}
+          WINEDEBUG: "-all"
