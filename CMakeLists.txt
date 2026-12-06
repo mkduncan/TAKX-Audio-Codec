@@ -145,6 +145,11 @@ if(TAKX_BUILD_TESTS)
             set(TAKX_CTEST_WORKDIR "${CMAKE_CURRENT_BINARY_DIR}/ctest_work")
             file(MAKE_DIRECTORY "${TAKX_CTEST_WORKDIR}")
 
+            add_test(NAME conformance_vectors
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_conformance.py)
+            set_tests_properties(conformance_vectors PROPERTIES
+                ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
             add_test(NAME decorrelation_fixtures
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
             set_tests_properties(decorrelation_fixtures PROPERTIES

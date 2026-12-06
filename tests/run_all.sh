@@ -92,6 +92,9 @@ if [ -f "$UNIT_BIN" ]; then
     run_suite cpp_unit_tests "$UNIT_BIN"
 fi
 
+echo "== test_conformance (TAK-X normative conformance vectors)"
+run_suite test_conformance "$PY" "$ROOT/tests/test_conformance.py"
+
 echo "== test_takx (TAK-X full suite)"
 run_suite test_takx "$PY" "$ROOT/tests/test_takx.py"
 

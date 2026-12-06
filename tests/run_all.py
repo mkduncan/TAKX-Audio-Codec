@@ -186,6 +186,7 @@ def main() -> int:
 
     # 1. Core Python suites (each uses its own temporary directory)
     for name, script in (
+        ("test_conformance", ROOT / "tests" / "test_conformance.py"),
         ("test_takx", ROOT / "tests" / "test_takx.py"),
         ("test_multiformat", ROOT / "tests" / "test_multiformat.py"),
         ("test_decorrelation_fixtures", ROOT / "tests" / "test_decorrelation_fixtures.py"),

@@ -1,0 +1,142 @@
+{
+  "format": "TAK-X TKX2 / v2.1",
+  "generator": "tests/conformance/generate_vectors.py",
+  "valid": [
+    {
+      "name": "int8_mono_p0",
+      "takx": "vectors/int8_mono_p0.takx",
+      "takx_sha256": "8f6351913d425016c055c5b6b3beb2a00086024d4fe98450f17b0dcdb0c9e5ce",
+      "takx_bytes": 583,
+      "expected_wav_sha256": "c3280440521f0eb5899e1c98cb752e6c6fa68ac984c4c9d8ce514a65a730857e",
+      "expected_wav_bytes": 556,
+      "hybrid": false
+    },
+    {
+      "name": "int16_stereo_p2",
+      "takx": "vectors/int16_stereo_p2.takx",
+      "takx_sha256": "e8e1401fa6f5a477540f4f95f09ad8373b0cdf5402b2997ae85093f653529a07",
+      "takx_bytes": 1142,
+      "expected_wav_sha256": "9e4e60641100a0eae007e531a96d3c3b30393598aaffa504f2fd58587b8c5af9",
+      "expected_wav_bytes": 8236,
+      "hybrid": false
+    },
+    {
+      "name": "int16_stereo_p4m_clip",
+      "takx": "vectors/int16_stereo_p4m_clip.takx",
+      "takx_sha256": "8b210c48650ee69a51e46fa8a5900fee3f216af1155b066965857839e99dda53",
+      "takx_bytes": 4047,
+      "expected_wav_sha256": "251cbc7e8dcc2297be27d89c7b890328f0f7d1262ed5907ad5edf6540f9537f2",
+      "expected_wav_bytes": 8236,
+      "hybrid": false
+    },
+    {
+      "name": "int24_stereo_p3",
+      "takx": "vectors/int24_stereo_p3.takx",
+      "takx_sha256": "5e19d6c011304b6115aed239f431eaf27d25261bc8ccde66bc097454f0b62a4f",
+      "takx_bytes": 1542,
+      "expected_wav_sha256": "1f583ae997bbb5312a4fc1fe11b96fe5d562ce803338574e77c8a4affc7e1bf4",
+      "expected_wav_bytes": 6188,
+      "hybrid": false
+    },
+    {
+      "name": "int32_mono_p1",
+      "takx": "vectors/int32_mono_p1.takx",
+      "takx_sha256": "e9dbdda27c1196e56b1d372e08dcf423aaf12a549335da8cdd4591186ecdf23e",
+      "takx_bytes": 1126,
+      "expected_wav_sha256": "52370fb1b376d12b3d7d25cc7e4f7370ad35f13b112c1503ffcb20eeba5cde21",
+      "expected_wav_bytes": 2092,
+      "hybrid": false
+    },
+    {
+      "name": "float32_special",
+      "takx": "vectors/float32_special.takx",
+      "takx_sha256": "db39d30e1e03f9b87c477ca7b28a5a8e5e289eb4df6ea4c26ed352d9ba71be82",
+      "takx_bytes": 1594,
+      "expected_wav_sha256": "4340efd56bbf6ee1ba39938f88ecd41ebf736384822fa6d7190f6d726f034ae7",
+      "expected_wav_bytes": 4140,
+      "hybrid": false
+    },
+    {
+      "name": "float64_special",
+      "takx": "vectors/float64_special.takx",
+      "takx_sha256": "7d83b4a45653687249e44b1fd98a48a362df48d61f5de9b806a617e47a25adec",
+      "takx_bytes": 1813,
+      "expected_wav_sha256": "ffb9632504843a14c3eab7deba0bab2822a10dd77ea13e410a718f6076c4aec6",
+      "expected_wav_bytes": 2092,
+      "hybrid": false
+    },
+    {
+      "name": "multich_6ch_p2",
+      "takx": "vectors/multich_6ch_p2.takx",
+      "takx_sha256": "64c4cddd1320353d9c966a3d68c3859e58f62476acd89fec256de3ad2611cced",
+      "takx_bytes": 1692,
+      "expected_wav_sha256": "308026faed431d1e08fee7c650997af4808fba29029f9fd57c6f9c87babc79fa",
+      "expected_wav_bytes": 12356,
+      "hybrid": false
+    },
+    {
+      "name": "hybrid_lossy3",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "397498f5bae6d5229d2488c5e55cd3a9ef7f7f9dadb4fc5de1806d5bc8ff836f",
+      "takx_bytes": 1142,
+      "expected_wav_sha256": "9e4e60641100a0eae007e531a96d3c3b30393598aaffa504f2fd58587b8c5af9",
+      "expected_wav_bytes": 8236,
+      "hybrid": true,
+      "takxc": "vectors/hybrid_lossy3.takxc",
+      "takxc_sha256": "f28a8888102a4e43bfa48496873395b0ebac99663c96887b4c5a77207b749308",
+      "takxc_bytes": 261,
+      "expected_lossy_wav_sha256": "9e4e60641100a0eae007e531a96d3c3b30393598aaffa504f2fd58587b8c5af9",
+      "seek_range": "256:1280",
+      "expected_seek_pcm_sha256": "374cbe0dc235c89661dd2face418effe4ec4c7e799f0eb8c8c4c25a126dd9d91"
+    },
+    {
+      "name": "seek_multiframe_p0",
+      "takx": "vectors/seek_multiframe_p0.takx",
+      "takx_sha256": "9fae5a2a1425023263f6c45332ac86f06b6e092829bbde81c37f11fd6e3707d0",
+      "takx_bytes": 25779,
+      "expected_wav_sha256": "01e9d325f1da54596bac97197d7c47d5d7e303553f57c3d750f2fd6a2c78e4c8",
+      "expected_wav_bytes": 72044,
+      "hybrid": false,
+      "seek_range": "4000:12000",
+      "expected_seek_pcm_sha256": "a167b2a298997fd92a50893531436fa7d31efedb953380af34cd5dc46d776e55"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "bad_magic",
+      "takx": "invalid/bad_magic.takx",
+      "takx_sha256": "e3afa82771cd55c87fb3e7c3c531de5b3f2eb7c61761bf952ba9e1655f520d23",
+      "reason": "Invalid stream magic (TKX9 instead of TKX2)"
+    },
+    {
+      "name": "bad_header_crc",
+      "takx": "invalid/bad_header_crc.takx",
+      "takx_sha256": "13b2634eb5ecc693f5387aacaa24d713497d37f6ddf5c7b16baa74fa0536c0c8",
+      "reason": "Header CRC-32 mismatch"
+    },
+    {
+      "name": "reserved_header_flag",
+      "takx": "invalid/reserved_header_flag.takx",
+      "takx_sha256": "a218efa792ef054bf9b1150b0df2e2c7720345cb8db6489eb2f077d93dd15bcc",
+      "reason": "Reserved header flag bit 7 set with valid CRC"
+    },
+    {
+      "name": "bad_chunk_crc",
+      "takx": "invalid/bad_chunk_crc.takx",
+      "takx_sha256": "31a09171e1857969e26f3a9046186d64961c5d408d982fb09b9d221cce732a52",
+      "reason": "Bit flip inside chunk payload breaking chunk CRC-32"
+    },
+    {
+      "name": "truncated_footer",
+      "takx": "invalid/truncated_footer.takx",
+      "takx_sha256": "d21636aaeafd1367f27a546643e6f5a584f53d89170e1599f685aa99b2f0c8b7",
+      "reason": "Stream truncated inside 49-byte StreamFooter"
+    },
+    {
+      "name": "non_contiguous_frame",
+      "takx": "invalid/non_contiguous_frame.takx",
+      "takx_sha256": "8e97cffaf1a0c8301a160a8410b0981bfb995d0eb5a483617423e3c8657bef9c",
+      "reason": "AudioFrame start_sample != expected_next_sample"
+    }
+  ]
+}

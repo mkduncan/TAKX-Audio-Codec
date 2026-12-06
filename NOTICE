@@ -16,7 +16,8 @@ Copyright (c) 2026 mkduncan
 The following source files carry `SPDX-License-Identifier: MIT`:
 - TAK-X audio codec (`include/takx/`, `src/takx/`)
 - Multi-format native C++20 & FFmpeg bridge transcoder (`include/tak_io/`, `src/io/`)
-- Original verification suites and tools (`tests/test_takx.py`,
+- Original verification suites and tools (`tests/unit/`,
+  `tests/conformance/`, `tests/test_conformance.py`, `tests/test_takx.py`,
   `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`,
   `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`,
   `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`,
