@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="576" viewBox="0 0 920 576" role="img" aria-label="Studio Music Corpus Compression (% of Raw PCM — Lower Is Better)">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .title { font-size: 16px; font-weight: 700; }
+    .sub { font-size: 11.5px; }
+    .lbl { font-size: 12.5px; }
+    .lbl-bold { font-size: 12.5px; font-weight: 700; }
+    .val { font-size: 12px; font-weight: 600; }
+    .delta { font-size: 11px; }
+    .tick { font-size: 11px; }
+    .cap { font-size: 10.5px; }
+  </style>
+  <rect x="0.5" y="0.5" width="919" height="575" rx="10" fill="#0D1117" stroke="#30363D" />
+  <text x="24" y="32" class="title" fill="#F0F6FC">Studio Music Corpus Compression (% of Raw PCM — Lower Is Better)</text>
+  <text x="24" y="51" class="sub" fill="#9198A1">Zoomed x-axis (57.5% to 64.0% of PCM)  |  Exact ratios computed from measured byte totals</text>
+  <rect x="24" y="63" width="11" height="11" rx="2.5" fill="#60A5FA" />
+  <text x="40" y="72" class="cap" fill="#9198A1">TAK-X v2.1</text>
+  <rect x="125.0" y="63" width="11" height="11" rx="2.5" fill="#2DD4BF" />
+  <text x="141.0" y="72" class="cap" fill="#9198A1">TAKX (TAK 2.3.3 mode)</text>
+  <rect x="295.29999999999995" y="63" width="11" height="11" rx="2.5" fill="#94A3B8" />
+  <text x="311.29999999999995" y="72" class="cap" fill="#9198A1">Reference TAK 2.3.3</text>
+  <rect x="452.99999999999994" y="63" width="11" height="11" rx="2.5" fill="#FBBF24" />
+  <text x="468.99999999999994" y="72" class="cap" fill="#9198A1">WavPack -hh (FFmpeg)</text>
+  <rect x="617.0" y="63" width="11" height="11" rx="2.5" fill="#C084FC" />
+  <text x="633.0" y="72" class="cap" fill="#9198A1">FLAC -8 (FFmpeg)</text>
+  <line x1="265.8" y1="106" x2="265.8" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="265.8" y="504" text-anchor="middle" class="tick" fill="#9198A1">58%</text>
+  <line x1="341.5" y1="106" x2="341.5" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="341.5" y="504" text-anchor="middle" class="tick" fill="#9198A1">59%</text>
+  <line x1="417.2" y1="106" x2="417.2" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="417.2" y="504" text-anchor="middle" class="tick" fill="#9198A1">60%</text>
+  <line x1="492.9" y1="106" x2="492.9" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="492.9" y="504" text-anchor="middle" class="tick" fill="#9198A1">61%</text>
+  <line x1="568.6" y1="106" x2="568.6" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="568.6" y="504" text-anchor="middle" class="tick" fill="#9198A1">62%</text>
+  <line x1="644.3" y1="106" x2="644.3" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="644.3" y="504" text-anchor="middle" class="tick" fill="#9198A1">63%</text>
+  <line x1="720.0" y1="106" x2="720.0" y2="488" stroke="#21262D" stroke-width="1" />
+  <text x="720.0" y="504" text-anchor="middle" class="tick" fill="#9198A1">64%</text>
+  <line x1="228" y1="106" x2="228" y2="488" stroke="#6E7681" stroke-width="1" />
+  <line x1="228" y1="488" x2="720" y2="488" stroke="#6E7681" stroke-width="1" />
+  <line x1="459.2" y1="106" x2="459.2" y2="488" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3" />
+  <text x="459.2" y="102" text-anchor="middle" class="cap" fill="#94A3B8">Ref TAK -p4m (60.55%)</text>
+  <line x1="611.6" y1="106" x2="611.6" y2="488" stroke="#C084FC" stroke-width="1.2" stroke-dasharray="4 3" />
+  <text x="611.6" y="102" text-anchor="middle" class="cap" fill="#C084FC">FLAC -8 (62.57%)</text>
+  <text x="218" y="133.0" text-anchor="end" class="lbl-bold" fill="#E6EDF3">TAK-X v2.1 -p4m</text>
+  <rect x="228" y="119.0" width="145.0" height="20" rx="3.5" fill="#60A5FA" />
+  <text x="734.0" y="133.0" class="val" fill="#F0F6FC">59.42%</text>
+  <text x="786.0" y="133.0" class="delta" fill="#9198A1">(-3.15 pp vs FLAC)</text>
+  <text x="218" y="167.0" text-anchor="end" class="lbl" fill="#E6EDF3">TAK-X v2.1 -p3</text>
+  <rect x="228" y="153.0" width="158.6" height="20" rx="3.5" fill="#60A5FA" />
+  <text x="734.0" y="167.0" class="val" fill="#F0F6FC">59.59%</text>
+  <text x="786.0" y="167.0" class="delta" fill="#9198A1">(-2.97 pp vs FLAC)</text>
+  <text x="218" y="201.0" text-anchor="end" class="lbl" fill="#E6EDF3">TAK-X v2.1 -p2</text>
+  <rect x="228" y="187.0" width="174.2" height="20" rx="3.5" fill="#60A5FA" />
+  <text x="734.0" y="201.0" class="val" fill="#F0F6FC">59.80%</text>
+  <text x="786.0" y="201.0" class="delta" fill="#9198A1">(-2.77 pp vs FLAC)</text>
+  <text x="218" y="235.0" text-anchor="end" class="lbl" fill="#E6EDF3">TAKX (TAK 2.3.3 mode) -p4m</text>
+  <rect x="228" y="221.0" width="186.1" height="20" rx="3.5" fill="#2DD4BF" />
+  <text x="734.0" y="235.0" class="val" fill="#F0F6FC">59.96%</text>
+  <text x="786.0" y="235.0" class="delta" fill="#9198A1">(-2.61 pp vs FLAC)</text>
+  <text x="218" y="269.0" text-anchor="end" class="lbl" fill="#E6EDF3">TAKX (TAK 2.3.3 mode) -p2</text>
+  <rect x="228" y="255.0" width="215.1" height="20" rx="3.5" fill="#2DD4BF" />
+  <text x="734.0" y="269.0" class="val" fill="#F0F6FC">60.34%</text>
+  <text x="786.0" y="269.0" class="delta" fill="#9198A1">(-2.23 pp vs FLAC)</text>
+  <text x="218" y="303.0" text-anchor="end" class="lbl" fill="#E6EDF3">TAK-X v2.1 -p1</text>
+  <rect x="228" y="289.0" width="219.0" height="20" rx="3.5" fill="#60A5FA" />
+  <text x="734.0" y="303.0" class="val" fill="#F0F6FC">60.39%</text>
+  <text x="786.0" y="303.0" class="delta" fill="#9198A1">(-2.17 pp vs FLAC)</text>
+  <text x="218" y="337.0" text-anchor="end" class="lbl" fill="#E6EDF3">Reference TAK 2.3.3 -p4m</text>
+  <rect x="228" y="323.0" width="231.2" height="20" rx="3.5" fill="#94A3B8" />
+  <text x="734.0" y="337.0" class="val" fill="#F0F6FC">60.55%</text>
+  <text x="786.0" y="337.0" class="delta" fill="#9198A1">(-2.01 pp vs FLAC)</text>
+  <text x="218" y="371.0" text-anchor="end" class="lbl" fill="#E6EDF3">Reference TAK 2.3.3 -p2</text>
+  <rect x="228" y="357.0" width="279.1" height="20" rx="3.5" fill="#94A3B8" />
+  <text x="734.0" y="371.0" class="val" fill="#F0F6FC">61.19%</text>
+  <text x="786.0" y="371.0" class="delta" fill="#9198A1">(-1.38 pp vs FLAC)</text>
+  <text x="218" y="405.0" text-anchor="end" class="lbl" fill="#E6EDF3">WavPack -hh (FFmpeg)</text>
+  <rect x="228" y="391.0" width="293.4" height="20" rx="3.5" fill="#FBBF24" />
+  <text x="734.0" y="405.0" class="val" fill="#F0F6FC">61.38%</text>
+  <text x="786.0" y="405.0" class="delta" fill="#9198A1">(-1.19 pp vs FLAC)</text>
+  <text x="218" y="439.0" text-anchor="end" class="lbl" fill="#E6EDF3">FLAC -8 (FFmpeg)</text>
+  <rect x="228" y="425.0" width="383.6" height="20" rx="3.5" fill="#C084FC" />
+  <text x="734.0" y="439.0" class="val" fill="#F0F6FC">62.57%</text>
+  <text x="786.0" y="439.0" class="delta" fill="#9198A1">(baseline)</text>
+  <text x="218" y="473.0" text-anchor="end" class="lbl" fill="#E6EDF3">TAK-X v2.1 -p0</text>
+  <rect x="228" y="459.0" width="416.0" height="20" rx="3.5" fill="#60A5FA" />
+  <text x="734.0" y="473.0" class="val" fill="#F0F6FC">63.00%</text>
+  <text x="786.0" y="473.0" class="delta" fill="#9198A1">(+0.43 pp vs FLAC)</text>
+  <text x="24" y="534" class="cap" fill="#9198A1">Corpus: 8 x 15.00 s studio excerpts (22,842,000 B PCM: 7 Int16/44.1 kHz, 1 Int24/48 kHz)</text>
+  <text x="24" y="552" class="cap" fill="#9198A1">Host &amp; tools: Intel Core i5-1135G7 (4c/8t, AVX2/FMA, Windows x64)  |  takc (Clang 23 Release, C++20), Reference Takc.exe 2.3.3, FFmpeg 9.0.2</text>
+</svg>

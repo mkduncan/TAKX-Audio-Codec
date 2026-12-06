@@ -1,0 +1,93 @@
+{
+  "title": "Studio Music Corpus Compression (% of Raw PCM — Lower Is Better)",
+  "corpus": "8 x 15.00 s studio excerpts (22,842,000 B PCM: 7 Int16/44.1 kHz, 1 Int24/48 kHz)",
+  "host": "Intel Core i5-1135G7 (4c/8t, AVX2/FMA, Windows x64)",
+  "tools": "takc (Clang 23 Release, C++20), Reference Takc.exe 2.3.3, FFmpeg 9.0.2",
+  "pcm_bytes": 22842000,
+  "ref_tak_codec": "Reference TAK 2.3.3 -p4m",
+  "flac_codec": "FLAC -8 (FFmpeg)",
+  "rows": [
+    {
+      "codec": "TAK-X v2.1 -p4m",
+      "group": "takx",
+      "bytes": 13571690,
+      "encode_rt": 0.2
+    },
+    {
+      "codec": "TAK-X v2.1 -p3",
+      "group": "takx",
+      "bytes": 13612622,
+      "encode_rt": 0.8
+    },
+    {
+      "codec": "TAK-X v2.1 -p2",
+      "group": "takx",
+      "bytes": 13659889,
+      "encode_rt": 1.9,
+      "decode_1t_rt": 104.8,
+      "decode_auto_rt": 505.1
+    },
+    {
+      "codec": "TAKX (TAK 2.3.3 mode) -p4m",
+      "group": "tak_ours",
+      "bytes": 13695803,
+      "encode_rt": 0.5,
+      "decode_1t_rt": 338.1,
+      "decode_auto_rt": 987.5
+    },
+    {
+      "codec": "TAKX (TAK 2.3.3 mode) -p2",
+      "group": "tak_ours",
+      "bytes": 13783297,
+      "encode_rt": 1.1,
+      "decode_1t_rt": 511.6,
+      "decode_auto_rt": 1352.1
+    },
+    {
+      "codec": "TAK-X v2.1 -p1",
+      "group": "takx",
+      "bytes": 13794896,
+      "encode_rt": 9.5,
+      "decode_1t_rt": 175.1,
+      "decode_auto_rt": 768.3
+    },
+    {
+      "codec": "Reference TAK 2.3.3 -p4m",
+      "group": "tak_ref",
+      "bytes": 13831908,
+      "encode_rt": 60.9,
+      "decode_1t_rt": 360.6
+    },
+    {
+      "codec": "Reference TAK 2.3.3 -p2",
+      "group": "tak_ref",
+      "bytes": 13976432,
+      "encode_rt": 216.6,
+      "decode_1t_rt": 353.0
+    },
+    {
+      "codec": "WavPack -hh (FFmpeg)",
+      "group": "wavpack",
+      "bytes": 14019608,
+      "encode_rt": 1.4,
+      "decode_1t_rt": 88.5,
+      "decode_auto_rt": 368.1
+    },
+    {
+      "codec": "FLAC -8 (FFmpeg)",
+      "group": "flac",
+      "bytes": 14291607,
+      "encode_rt": 72.2,
+      "decode_1t_rt": 482.7,
+      "decode_auto_rt": 1398.2
+    },
+    {
+      "codec": "TAK-X v2.1 -p0",
+      "group": "takx",
+      "bytes": 14389572,
+      "encode_rt": 115.9,
+      "decode_1t_rt": 270.3,
+      "decode_auto_rt": 1025.0
+    }
+  ]
+}
