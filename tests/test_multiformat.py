@@ -65,7 +65,11 @@ def run(args, stdin_bytes=None, env=None):
 def verify_tak_stream(tak_path: str) -> bool:
     if REF_CMD:
         ref_env = {**os.environ, "WINEDEBUG": "-all"}
-        return run(REF_CMD + ["-t", "-silent", tak_path], env=ref_env).returncode == 0
+        ref_arg = tak_path
+        if REF_CMD[0] == "wine" and os.path.isabs(tak_path):
+            wp = run(["winepath", "-w", tak_path], env=ref_env)
+            ref_arg = wp.stdout.decode(errors="replace").strip() if wp.returncode == 0 else ("Z:" + tak_path.replace("/", "\\"))
+        return run(REF_CMD + ["-t", "-silent", ref_arg], env=ref_env).returncode == 0
     return run([TAKC, "-t", "-md5", "-silent", tak_path]).returncode == 0
 
 

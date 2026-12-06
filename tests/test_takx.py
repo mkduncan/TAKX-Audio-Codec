@@ -492,7 +492,11 @@ def main():
         rc_c1 = run([TAKC, "-e", "--format=tak", "-p2", "-md5", "-overwrite", "-q", p_16, compat_out])
         if ref_cmd:
             ref_env = {**os.environ, "WINEDEBUG": "-all"}
-            rc_c2 = run(ref_cmd + ["-t", "-silent", compat_out], env=ref_env)
+            ref_arg = compat_out
+            if ref_cmd[0] == "wine" and os.path.isabs(compat_out):
+                wp = run(["winepath", "-w", compat_out], env=ref_env)
+                ref_arg = wp.stdout.decode(errors="replace").strip() if wp.returncode == 0 else ("Z:" + compat_out.replace("/", "\\"))
+            rc_c2 = run(ref_cmd + ["-t", "-silent", ref_arg], env=ref_env)
             check(rc_c1.returncode == 0 and rc_c2.returncode == 0,
                   "explicit --format=tak stream validated by official Reference Takc.exe")
         else:

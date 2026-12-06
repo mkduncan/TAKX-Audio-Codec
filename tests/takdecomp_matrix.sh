@@ -61,6 +61,14 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
         ;;
 esac
 
+ref_path() {
+    if [ "$USE_WINE" -eq 1 ]; then
+        winepath -w "$1" 2>/dev/null || printf 'Z:%s\n' "$1" | tr '/' '\\'
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 run_ref() {
     if [ "$USE_WINE" -eq 1 ]; then
         WINEDEBUG=-all wine "$REF" "$@"
@@ -110,7 +118,7 @@ for b in p0 p1 p2 p3 p4 mono n24 s8 odd head tail2; do
     f="$FIX/ref/$b.tak"
     need "$f" || continue
     "$T" -d -silent -overwrite "$f" "$R/$b.new.wav" >/dev/null 2>&1 || { echo "$b: takdecomp decode FAILED"; fail=$((fail+1)); continue; }
-    run_ref -d -silent -overwrite "$f" "$R/$b.ref.wav" >/dev/null 2>&1 || { echo "$b: reference decode FAILED"; fail=$((fail+1)); continue; }
+    run_ref -d -silent -overwrite "$(ref_path "$f")" "$(ref_path "$R/$b.ref.wav")" >/dev/null 2>&1 || { echo "$b: reference decode FAILED"; fail=$((fail+1)); continue; }
     out=$($PY "$CMP" "$R/$b.new.wav" "$R/$b.ref.wav")
     status=$?
     echo "$b: $out"
@@ -125,7 +133,7 @@ for w in quiet_st loud_st my_s16_44_st my_s16_44_mono my_s24_44_st my_s16_44_6ch
         t="$R/${w}_p$p.tak"
         "$T" -e -p$p -silent -overwrite "$src" "$t" >/dev/null 2>&1 || { echo "$w p$p: encode FAILED"; fail=$((fail+1)); continue; }
         "$T" -d -silent -overwrite "$t" "$R/${w}_p$p.self.wav" >/dev/null 2>&1 || { echo "$w p$p: self decode FAILED"; fail=$((fail+1)); continue; }
-        run_ref -d -silent -overwrite "$t" "$R/${w}_p$p.ref.wav" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
+        run_ref -d -silent -overwrite "$(ref_path "$t")" "$(ref_path "$R/${w}_p$p.ref.wav")" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
         s1=$($PY "$CMP" "$R/${w}_p$p.self.wav" "$src"); e1=$?
         s2=$($PY "$CMP" "$R/${w}_p$p.ref.wav" "$src"); e2=$?
         echo "$w p$p: size=$(wc -c < "$t") | self: $s1 | reference: $s2"
@@ -146,7 +154,7 @@ if $PY tests/make_wavs.py "$GEN"; then
             ref="$GEN/${w}_p$p.ref.wav"
             "$T" -e -p$p -silent -overwrite "$src" "$t" >/dev/null 2>&1 || { echo "$w p$p: encode FAILED"; fail=$((fail+1)); continue; }
             "$T" -d -silent -overwrite "$t" "$self" >/dev/null 2>&1 || { echo "$w p$p: self decode FAILED"; fail=$((fail+1)); continue; }
-            run_ref -d -silent -overwrite "$t" "$ref" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
+            run_ref -d -silent -overwrite "$(ref_path "$t")" "$(ref_path "$ref")" >/dev/null 2>&1 || { echo "$w p$p: reference decode FAILED"; fail=$((fail+1)); continue; }
             s1=$($PY "$CMP" "$self" "$src"); e1=$?
             s2=$($PY "$CMP" "$ref" "$src"); e2=$?
             # These cases exist to cover byte-exact headers/tails, so require it.
@@ -176,7 +184,7 @@ for w in list24 my_s16_44_6ch; do
         echo "$w: strip FAILED"; fail=$((fail+1)); continue
     fi
     "$T" -d -silent -overwrite "${base}_stripped.tak" "$base.new.wav" >/dev/null 2>&1 || { echo "$w: takdecomp decode FAILED"; fail=$((fail+1)); continue; }
-    run_ref -d -silent -overwrite "${base}_stripped.tak" "$base.ref.wav" >/dev/null 2>&1 || { echo "$w: reference decode FAILED"; fail=$((fail+1)); continue; }
+    run_ref -d -silent -overwrite "$(ref_path "${base}_stripped.tak")" "$(ref_path "$base.ref.wav")" >/dev/null 2>&1 || { echo "$w: reference decode FAILED"; fail=$((fail+1)); continue; }
     # The reference is the yardstick here: with the stored header gone both
     # decoders have to synthesize one, and they must agree.
     out=$($PY "$CMP" "$base.new.wav" "$base.ref.wav"); e1=$?
