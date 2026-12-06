@@ -680,6 +680,7 @@ def main() -> int:
     parser.add_argument("--extended", action="store_true", help="Run deterministic Extended Mastering & High-Res benchmark.")
     parser.add_argument("--takc", help="Path to built takc binary.")
     parser.add_argument("--ref-takc", help="Optional path to reference Takc.exe.")
+    parser.add_argument("--no-ref", action="store_true", help="Skip Reference Takc.exe even if installed locally.")
     parser.add_argument("--runs", type=int, default=3, help="Timed decode runs after 1 warmup (default: 3).")
     parser.add_argument("--presets", choices=("full", "fast"), default="full", help="Preset matrix to run.")
     parser.add_argument("--skip-decode", action="store_true", help="Skip WAV decode timing.")
@@ -691,7 +692,7 @@ def main() -> int:
         parser.error("Specify --dir <wav_dir> and/or --extended.")
 
     takc = resolve_takc(args.takc)
-    ref_takc = resolve_ref_takc(args.ref_takc)
+    ref_takc = None if args.no_ref else resolve_ref_takc(args.ref_takc)
     has_ffmpeg = shutil.which("ffmpeg") is not None
 
     rc = 0
