@@ -1,0 +1,5 @@
+# Bulk mechanical formatting commits excluded from `git blame`.
+# Enable locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format C++ sources with clang-format 23.1.5
+82b46e15e3df8aff2ac076edf405f865d0f28e52
