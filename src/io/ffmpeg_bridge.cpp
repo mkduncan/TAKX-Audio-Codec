@@ -1,0 +1,685 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#include "audio_transcoder_internal.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifdef _MSC_VER
+#include <Windows.h>
+#else
+#include <windows.h>
+#endif
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace takio::detail {
+
+    // =====================================================================
+    // File / Stream Helpers & Safe Subprocess FFmpeg / FFprobe Bridge
+    // =====================================================================
+    std::vector<uint8_t> slurp_file_or_stdin(const std::string &path) {
+        std::vector<uint8_t> buf;
+        if (path == "-") {
+#ifdef _WIN32
+            (void)_setmode(_fileno(stdin), _O_BINARY);
+#endif
+            char chunk[65536];
+            while (std::cin.read(chunk, sizeof(chunk)) || std::cin.gcount() > 0) {
+                auto const n = static_cast<size_t>(std::cin.gcount());
+                buf.insert(buf.end(), reinterpret_cast<const uint8_t *>(chunk),
+                           reinterpret_cast<const uint8_t *>(chunk) + n);
+                if (!std::cin) break;
+            }
+            return buf;
+        }
+        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+        if (!ifs) throw std::runtime_error("Cannot open input audio file: " + path);
+        auto const end_pos = ifs.tellg();
+        if (end_pos > 0) {
+            buf.resize(static_cast<size_t>(end_pos));
+            ifs.seekg(0, std::ios::beg);
+            ifs.read(reinterpret_cast<char *>(buf.data()), static_cast<std::streamsize>(buf.size()));
+            buf.resize(static_cast<size_t>(ifs.gcount()));
+        }
+        return buf;
+    }
+
+    void stream_file_to_stdout(const std::string &path) {
+#ifdef _WIN32
+        (void)_setmode(_fileno(stdout), _O_BINARY);
+#endif
+        std::ifstream ifs(path, std::ios::binary);
+        if (!ifs) throw std::runtime_error("Cannot open temporary output file for stdout streaming");
+        char chunk[65536];
+        while (ifs.read(chunk, sizeof(chunk)) || ifs.gcount() > 0) {
+            std::cout.write(chunk, ifs.gcount());
+            if (!std::cout) throw std::runtime_error("Failed writing encoded audio to stdout");
+            if (!ifs) break;
+        }
+        std::cout.flush();
+    }
+
+    namespace {
+        struct ProcResult {
+            int exit_code = -1;
+            bool spawn_failed = false;
+            std::string output;
+        };
+
+#ifdef _WIN32
+        struct WinHandleGuard {
+            HANDLE h = nullptr;
+            explicit WinHandleGuard(HANDLE handle) noexcept : h(handle) {}
+            WinHandleGuard(const WinHandleGuard &) = delete;
+            WinHandleGuard &operator=(const WinHandleGuard &) = delete;
+            ~WinHandleGuard() noexcept {
+                if (h != nullptr && h != INVALID_HANDLE_VALUE) {
+                    CloseHandle(h);
+                    h = nullptr;
+                }
+            }
+        };
+
+        std::wstring widen_arg_utf8_or_acp(const std::string &s) {
+            if (s.empty()) return std::wstring();
+            int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
+            UINT cp = CP_UTF8;
+            DWORD flags = MB_ERR_INVALID_CHARS;
+            if (n <= 0) {
+                cp = CP_ACP;
+                flags = 0;
+                n = MultiByteToWideChar(cp, flags, s.data(), static_cast<int>(s.size()), nullptr, 0);
+            }
+            if (n <= 0) return std::wstring(s.begin(), s.end());
+            std::wstring w(static_cast<size_t>(n), L'\0');
+            MultiByteToWideChar(cp, flags, s.data(), static_cast<int>(s.size()), w.data(), n);
+            return w;
+        }
+
+        void append_win32_quoted_arg(std::wstring &cmd, const std::wstring &arg) {
+            if (!cmd.empty()) cmd.push_back(L' ');
+            if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+                cmd.append(arg);
+                return;
+            }
+            cmd.push_back(L'"');
+            for (size_t i = 0;; ++i) {
+                size_t num_bs = 0u;
+                while (i < arg.size() && arg[i] == L'\\') {
+                    ++i;
+                    ++num_bs;
+                }
+                if (i == arg.size()) {
+                    cmd.append(num_bs * 2u, L'\\');
+                    break;
+                }
+                if (arg[i] == L'"') {
+                    cmd.append(num_bs * 2u + 1u, L'\\');
+                    cmd.push_back(L'"');
+                } else {
+                    cmd.append(num_bs, L'\\');
+                    cmd.push_back(arg[i]);
+                }
+            }
+            cmd.push_back(L'"');
+        }
+
+        ProcResult run_process_capture(const std::vector<std::string> &args) {
+            ProcResult res;
+            if (args.empty()) return res;
+            std::wstring cmd;
+            for (const auto &a : args) append_win32_quoted_arg(cmd, widen_arg_utf8_or_acp(a));
+
+            SECURITY_ATTRIBUTES sa{};
+            sa.nLength = sizeof(sa);
+            sa.bInheritHandle = TRUE;
+            HANDLE rd_raw = nullptr, wr_raw = nullptr;
+            if (!CreatePipe(&rd_raw, &wr_raw, &sa, 0)) {
+                res.spawn_failed = true;
+                return res;
+            }
+            WinHandleGuard rd_pipe(rd_raw);
+            WinHandleGuard wr_pipe(wr_raw);
+            SetHandleInformation(rd_pipe.h, HANDLE_FLAG_INHERIT, 0);
+
+            WinHandleGuard nul_in(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                              &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = (nul_in.h != INVALID_HANDLE_VALUE) ? nul_in.h : GetStdHandle(STD_INPUT_HANDLE);
+            si.hStdOutput = wr_pipe.h;
+            si.hStdError = wr_pipe.h;
+
+            PROCESS_INFORMATION pi{};
+            std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+            cmd_buf.push_back(L'\0');
+
+            BOOL const ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
+                                           CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+            // Close child write end in parent immediately so ReadFile reaches EOF when child exits.
+            CloseHandle(wr_pipe.h);
+            wr_pipe.h = nullptr;
+
+            if (!ok) {
+                res.spawn_failed = true;
+                return res;
+            }
+            WinHandleGuard proc_h(pi.hProcess);
+            WinHandleGuard th_h(pi.hThread);
+
+            char buf[4096];
+            DWORD nread = 0;
+            while (ReadFile(rd_pipe.h, buf, sizeof(buf), &nread, nullptr) && nread > 0) {
+                res.output.append(buf, static_cast<size_t>(nread));
+            }
+            WaitForSingleObject(proc_h.h, INFINITE);
+            DWORD code = 1;
+            if (GetExitCodeProcess(proc_h.h, &code)) {
+                res.exit_code = static_cast<int>(code);
+            }
+            return res;
+        }
+#else
+        ProcResult run_process_capture(const std::vector<std::string> &args) {
+            ProcResult res;
+            if (args.empty()) return res;
+            int pipefd[2]{-1, -1};
+            if (pipe(pipefd) != 0) {
+                res.spawn_failed = true;
+                return res;
+            }
+            pid_t const pid = fork();
+            if (pid < 0) {
+                close(pipefd[0]);
+                close(pipefd[1]);
+                res.spawn_failed = true;
+                return res;
+            }
+            if (pid == 0) {
+                close(pipefd[0]);
+                dup2(pipefd[1], STDOUT_FILENO);
+                dup2(pipefd[1], STDERR_FILENO);
+                close(pipefd[1]);
+                std::vector<char *> argv_ptrs;
+                argv_ptrs.reserve(args.size() + 1u);
+                for (const auto &s : args) argv_ptrs.push_back(const_cast<char *>(s.c_str()));
+                argv_ptrs.push_back(nullptr);
+                execvp(argv_ptrs[0], argv_ptrs.data());
+                _exit(127);
+            }
+            close(pipefd[1]);
+            char buf[4096];
+            ssize_t n = 0;
+            while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
+                res.output.append(buf, static_cast<size_t>(n));
+            }
+            close(pipefd[0]);
+            int status = 0;
+            if (waitpid(pid, &status, 0) >= 0) {
+                if (WIFEXITED(status)) {
+                    res.exit_code = WEXITSTATUS(status);
+                    if (res.exit_code == 127) res.spawn_failed = true;
+                } else {
+                    res.exit_code = 128;
+                }
+            }
+            return res;
+        }
+#endif
+    } // namespace
+
+    ProbedAudioInfo probe_with_ffprobe(const std::string &path) {
+        ProbedAudioInfo info;
+        std::vector<std::string> args = {
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name,sample_fmt,bits_per_raw_sample,sample_rate,channels",
+            "-show_entries", "format_tags:stream_tags",
+            "-of", "default=noprint_wrappers=1",
+            path
+        };
+        ProcResult const r = run_process_capture(args);
+        if (r.spawn_failed || r.exit_code != 0) return info;
+        info.ok = true;
+        std::istringstream iss(r.output);
+        std::string line;
+        while (std::getline(iss, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            size_t const eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string const k = line.substr(0u, eq);
+            std::string const v = line.substr(eq + 1u);
+            if (k == "codec_name") info.codec_name = to_lower_ascii(v);
+            else if (k == "sample_fmt") info.sample_fmt = to_lower_ascii(v);
+            else if (k == "bits_per_raw_sample" && v != "N/A" && !v.empty()) {
+                info.bits_per_raw_sample = std::atoi(v.c_str());
+            } else if (k == "sample_rate" && v != "N/A" && !v.empty()) {
+                info.sample_rate = std::atoi(v.c_str());
+            } else if (k == "channels" && v != "N/A" && !v.empty()) {
+                info.channels = std::atoi(v.c_str());
+            } else if (k.rfind("TAG:", 0u) == 0u && k.size() > 4u) {
+                std::string const tk = k.substr(4u);
+                // Ignore internal container bookkeeping pseudo-tags
+                std::string const tkl = to_lower_ascii(tk);
+                if (tkl != "encoder" && tkl != "compatible_brands" && tkl != "major_brand" && tkl != "minor_version") {
+                    info.tags[tk] = v;
+                }
+            }
+        }
+        return info;
+    }
+
+    bool is_lossy_codec_name(const std::string &cn) {
+        return cn == "mp3" || cn == "mp2" || cn == "mp1" || cn == "opus" || cn == "vorbis" ||
+               cn == "aac" || cn == "ac3" || cn == "eac3" || cn == "wmav1" || cn == "wmav2" ||
+               cn == "wmapro" || cn.rfind("mpc", 0u) == 0u || cn.rfind("amr", 0u) == 0u ||
+               cn == "qoa" || cn == "pcm_mulaw" || cn == "pcm_alaw" || cn.rfind("adpcm_", 0u) == 0u;
+    }
+
+    void ffmpeg_decode_to_wav(const std::string &input_path,
+                              AudioFormat in_fmt,
+                              const TranscodeOptions &opts,
+                              const std::string &wav_out_path,
+                              std::map<std::string, std::string> &tags_out) {
+        TempWavGuard stdin_tmp;
+        std::string eff_in = input_path;
+        if (input_path == "-") {
+            auto const bytes = slurp_file_or_stdin("-");
+            std::string ext = default_extension_for_format(in_fmt);
+            if (ext.empty()) ext = ".bin";
+            stdin_tmp.path = make_unique_temp_path("_stdin" + ext);
+            std::ofstream ofs(stdin_tmp.path, std::ios::binary | std::ios::trunc);
+            if (!ofs) throw std::runtime_error("Cannot stage stdin audio to temporary file");
+            if (!bytes.empty()) {
+                ofs.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            }
+            ofs.close();
+            eff_in = stdin_tmp.path;
+        }
+
+        ProbedAudioInfo const pr = probe_with_ffprobe(eff_in);
+        if (opts.copy_tags) {
+            for (const auto &[k, v] : pr.tags) tags_out[k] = v;
+        }
+
+        std::string pcm_codec = "pcm_s24le";
+        if (opts.target_pcm_bits != 0) {
+            if (opts.target_pcm_bits == 8) pcm_codec = "pcm_u8";
+            else if (opts.target_pcm_bits == 16) pcm_codec = "pcm_s16le";
+            else if (opts.target_pcm_bits == 24) pcm_codec = "pcm_s24le";
+            else if (opts.target_pcm_bits == 32) pcm_codec = "pcm_s32le";
+            else throw std::runtime_error("Invalid --pcm-bits value (expected 8, 16, 24, or 32)");
+        } else {
+            bool const src_lossy = is_lossy_format(in_fmt) || (pr.ok && is_lossy_codec_name(pr.codec_name));
+            if (src_lossy && pr.codec_name != "alac") {
+                // Lossy MDCT/CELT decoders synthesize floating-point samples with no intrinsic integer width;
+                // 24-bit integer PCM preserves 144 dB dynamic range across both TAK 2.3.3 and TAK-X.
+                pcm_codec = "pcm_s24le";
+            } else if (pr.ok) {
+                std::string const &sf = pr.sample_fmt;
+                int const rb = pr.bits_per_raw_sample;
+                if (sf == "flt" || sf == "fltp") {
+                    if (opts.target_is_tak233 && !opts.target_is_lossy_tak) {
+                        throw std::runtime_error(
+                            "Input is 32-bit IEEE float, but TAK 2.3.3 lossless requires 8/16/24-bit integer PCM; "
+                            "use -x (.takx) for bit-exact Float32 lossless, or pass --pcm-bits=24 or -lossy");
+                    }
+                    pcm_codec = "pcm_f32le";
+                } else if (sf == "dbl" || sf == "dblp") {
+                    if (opts.target_is_tak233) {
+                        if (opts.target_is_lossy_tak) {
+                            pcm_codec = "pcm_f32le";
+                        } else {
+                            throw std::runtime_error(
+                                "Input is 64-bit IEEE float, but TAK 2.3.3 lossless requires 8/16/24-bit integer PCM; "
+                                "use -x (.takx) for bit-exact Float64 lossless, or pass --pcm-bits=24");
+                        }
+                    } else {
+                        pcm_codec = "pcm_f64le";
+                    }
+                } else if (sf == "u8" || sf == "u8p" || rb == 8) {
+                    pcm_codec = "pcm_u8";
+                } else if (sf == "s16" || sf == "s16p" || rb == 16) {
+                    pcm_codec = "pcm_s16le";
+                } else if (rb == 24 || (rb > 16 && rb < 24)) {
+                    pcm_codec = "pcm_s24le";
+                } else if (sf == "s32" || sf == "s32p" || rb == 32) {
+                    pcm_codec = "pcm_s32le";
+                }
+            }
+        }
+
+        std::vector<std::string> args = {
+            "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error"
+        };
+        if (!opts.in_format_hint.empty() && in_fmt != AudioFormat::M4a && in_fmt != AudioFormat::Alac) {
+            std::string const fl = to_lower_ascii(opts.in_format_hint);
+            if (fl == "wv") args.insert(args.end(), {"-f", "wv"});
+            else if (fl == "tta") args.insert(args.end(), {"-f", "tta"});
+            else if (fl == "ape") args.insert(args.end(), {"-f", "ape"});
+            else if (fl == "mp3") args.insert(args.end(), {"-f", "mp3"});
+            else if (fl == "ogg" || fl == "vorbis" || fl == "opus") args.insert(args.end(), {"-f", "ogg"});
+            else if (fl == "aac") args.insert(args.end(), {"-f", "aac"});
+            else if (fl == "ac3") args.insert(args.end(), {"-f", "ac3"});
+            else if (fl == "eac3") args.insert(args.end(), {"-f", "eac3"});
+        }
+        args.insert(args.end(), {
+            "-i", eff_in,
+            "-vn", "-sn", "-dn",
+            "-map_metadata", "-1",
+            "-bitexact",
+            "-rf64", "auto",
+            "-c:a", pcm_codec,
+            "-f", "wav",
+            wav_out_path
+        });
+
+        ProcResult const r = run_process_capture(args);
+        if (r.spawn_failed) {
+            throw std::runtime_error(
+                "FFmpeg executable not found on PATH (required for " + format_display_name(in_fmt) + " decoding)");
+        }
+        if (r.exit_code != 0) {
+            throw std::runtime_error("FFmpeg failed decoding '" + input_path + "': " + r.output);
+        }
+
+        // FFmpeg codecs like WavPack store 24-bit audio inside s32p with 8 zero LSBs and report
+        // bits_per_raw_sample=32. Detect exact 24-in-32 padding and losslessly restore Int24!
+        if (pcm_codec == "pcm_s32le" && opts.target_pcm_bits == 0) {
+            bool const check_24_in_32 =
+                (pr.codec_name == "wavpack") || (opts.target_is_tak233 && !opts.target_is_lossy_tak);
+            if (check_24_in_32) {
+                auto const wbytes = slurp_file_or_stdin(wav_out_path);
+                DecodedAudio dec = read_wav_bytes_any(wbytes.data(), wbytes.size());
+                if (dec.kind == PcmKind::Int32 && !dec.wav_pcm.empty()) {
+                    bool all_low8_zero = true;
+                    for (size_t i = 0; i < dec.wav_pcm.size(); i += 4u) {
+                        if (dec.wav_pcm[i] != 0u) {
+                            all_low8_zero = false;
+                            break;
+                        }
+                    }
+                    if (all_low8_zero) {
+                        size_t const nsamp = dec.wav_pcm.size() / 4u;
+                        std::vector<uint8_t> p24(nsamp * 3u);
+                        for (size_t i = 0; i < nsamp; ++i) {
+                            p24[i * 3u + 0u] = dec.wav_pcm[i * 4u + 1u];
+                            p24[i * 3u + 1u] = dec.wav_pcm[i * 4u + 2u];
+                            p24[i * 3u + 2u] = dec.wav_pcm[i * 4u + 3u];
+                        }
+                        dec.kind = PcmKind::Int24;
+                        dec.wav_pcm = std::move(p24);
+                        write_canonical_wav_file(wav_out_path, dec);
+                    } else if (opts.target_is_tak233 && !opts.target_is_lossy_tak) {
+                        throw std::runtime_error(
+                            "Input is 32-bit integer lossless, but TAK 2.3.3 lossless supports up to 24-bit PCM; "
+                            "use -x (.takx) for bit-exact 32-bit lossless, or pass --pcm-bits=24 or -lossy");
+                    }
+                }
+            }
+        }
+    }
+
+    void ffmpeg_encode_from_wav(const std::string &wav_in_path,
+                                const std::string &output_path,
+                                AudioFormat out_fmt,
+                                const TranscodeOptions &opts,
+                                const std::map<std::string, std::string> &tags) {
+        std::string muxer;
+        std::string codec = to_lower_ascii(opts.out_codec);
+        bool const want_aac_in_m4a = (out_fmt == AudioFormat::M4a) &&
+                                     (codec == "aac" || !opts.bitrate.empty() || opts.vbr_quality >= 0);
+
+        switch (out_fmt) {
+            case AudioFormat::Flac:
+                muxer = "flac";
+                if (codec.empty()) codec = "flac";
+                break;
+            case AudioFormat::WavPack:
+                muxer = "wv";
+                if (codec.empty()) codec = "wavpack";
+                break;
+            case AudioFormat::Alac:
+                muxer = "ipod";
+                if (codec.empty() || codec == "alac") codec = "alac";
+                break;
+            case AudioFormat::M4a:
+                muxer = "ipod";
+                if (codec.empty()) codec = want_aac_in_m4a ? "aac" : "alac";
+                break;
+            case AudioFormat::Tta:
+                muxer = "tta";
+                if (codec.empty()) codec = "tta";
+                break;
+            case AudioFormat::Ape:
+                throw std::runtime_error(
+                    "Monkey's Audio (.ape) encoding is not supported by FFmpeg (decoding .ape -> .tak/.takx IS supported)");
+            case AudioFormat::Mp3:
+                muxer = "mp3";
+                if (codec.empty() || codec == "mp3") codec = "libmp3lame";
+                break;
+            case AudioFormat::Opus:
+                muxer = "opus";
+                if (codec.empty() || codec == "opus") codec = "libopus";
+                break;
+            case AudioFormat::Vorbis:
+                muxer = "ogg";
+                if (codec.empty() || codec == "vorbis") codec = "libvorbis";
+                else if (codec == "flac") codec = "flac";
+                else if (codec == "opus") codec = "libopus";
+                break;
+            case AudioFormat::Aac:
+                muxer = "adts";
+                if (codec.empty()) codec = "aac";
+                break;
+            case AudioFormat::Ac3:
+                muxer = "ac3";
+                if (codec.empty()) codec = "ac3";
+                break;
+            case AudioFormat::Eac3:
+                muxer = "eac3";
+                if (codec.empty()) codec = "eac3";
+                break;
+            case AudioFormat::Mp2:
+                muxer = "mp2";
+                if (codec.empty()) codec = "mp2";
+                break;
+            case AudioFormat::Wma:
+                muxer = "asf";
+                if (codec.empty() || codec == "wma") codec = "wmav2";
+                break;
+            case AudioFormat::Wav:
+                muxer = "wav";
+                if (codec.empty()) codec = "pcm_s16le";
+                break;
+            case AudioFormat::Rf64:
+                muxer = "wav";
+                if (codec.empty()) codec = "pcm_s24le";
+                break;
+            case AudioFormat::Wave64:
+                muxer = "w64";
+                if (codec.empty()) codec = "pcm_s24le";
+                break;
+            case AudioFormat::Aiff:
+                muxer = "aiff";
+                if (codec.empty()) codec = "pcm_s24be";
+                break;
+            case AudioFormat::Caf:
+                muxer = "caf";
+                if (codec.empty()) codec = "pcm_s24be";
+                break;
+            case AudioFormat::Au:
+                muxer = "au";
+                if (codec.empty()) codec = "pcm_s16be";
+                break;
+            default:
+                if (codec.empty()) {
+                    throw std::runtime_error("Unsupported output audio format for FFmpeg backend");
+                }
+                break;
+        }
+
+        // Probe source WAV to clamp sample rate / bit depth if target codec requires it
+        ProbedAudioInfo const wpr = probe_with_ffprobe(wav_in_path);
+
+        TempWavGuard stdout_tmp;
+        std::string eff_out = output_path;
+        if (output_path == "-") {
+            std::string ext = default_extension_for_format(out_fmt);
+            if (ext.empty()) ext = ".out";
+            stdout_tmp.path = make_unique_temp_path("_stdout" + ext);
+            eff_out = stdout_tmp.path;
+        }
+
+        std::vector<std::string> args = {
+            "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", wav_in_path,
+            "-vn", "-sn", "-dn",
+            "-c:a", codec
+        };
+
+        if (codec == "flac") {
+            int const cl = (opts.preset <= 0) ? 1 : ((opts.preset == 1) ? 4 : ((opts.preset == 2) ? 5 : ((opts.preset == 3) ? 8 : 12)));
+            args.insert(args.end(), {"-compression_level", std::to_string(cl)});
+        } else if (codec == "wavpack") {
+            int const cl = (opts.preset <= 0) ? 0 : ((opts.preset == 1) ? 1 : ((opts.preset == 2) ? 2 : ((opts.preset == 3) ? 4 : 6)));
+            args.insert(args.end(), {"-compression_level", std::to_string(cl)});
+            if (wpr.ok && wpr.sample_fmt == "dbl") {
+                args.insert(args.end(), {"-sample_fmt", "fltp"});
+            }
+        } else if (codec == "alac") {
+            // FFmpeg ALAC supports s16p (16-bit) and s32p (24-bit)
+            if (wpr.ok && (wpr.sample_fmt == "u8" || wpr.bits_per_raw_sample == 8)) {
+                args.insert(args.end(), {"-sample_fmt", "s16p"});
+            } else if (wpr.ok && (wpr.sample_fmt == "flt" || wpr.sample_fmt == "dbl" || wpr.bits_per_raw_sample == 32)) {
+                args.insert(args.end(), {"-sample_fmt", "s32p", "-bits_per_raw_sample", "24"});
+            }
+        } else if (codec == "libmp3lame") {
+            if (!opts.bitrate.empty()) {
+                args.insert(args.end(), {"-b:a", opts.bitrate});
+            } else if (opts.vbr_quality >= 0) {
+                args.insert(args.end(), {"-q:a", std::to_string(std::clamp(opts.vbr_quality, 0, 9))});
+            } else {
+                args.insert(args.end(), {"-q:a", "2"}); // LAME -V2 (~190 kbps transparent VBR)
+            }
+        } else if (codec == "libopus" || codec == "opus") {
+            args.insert(args.end(), {"-b:a", opts.bitrate.empty() ? "128k" : opts.bitrate});
+        } else if (codec == "libvorbis" || codec == "vorbis") {
+            if (!opts.bitrate.empty()) {
+                args.insert(args.end(), {"-b:a", opts.bitrate});
+            } else {
+                int const qv = (opts.vbr_quality >= 0) ? std::clamp(opts.vbr_quality, 0, 10) : 6;
+                args.insert(args.end(), {"-q:a", std::to_string(qv)});
+            }
+        } else if (codec == "aac") {
+            if (!opts.bitrate.empty()) {
+                args.insert(args.end(), {"-b:a", opts.bitrate});
+            } else {
+                args.insert(args.end(), {"-b:a", "192k"});
+            }
+        } else if (codec == "ac3" || codec == "eac3") {
+            args.insert(args.end(), {"-b:a", opts.bitrate.empty() ? "384k" : opts.bitrate});
+            if (wpr.ok && wpr.sample_rate > 48000) {
+                args.insert(args.end(), {"-ar", "48000"});
+            }
+        } else if (codec == "mp2") {
+            args.insert(args.end(), {"-b:a", opts.bitrate.empty() ? "256k" : opts.bitrate});
+            if (wpr.ok && wpr.sample_rate > 48000) {
+                args.insert(args.end(), {"-ar", "48000"});
+            }
+        } else if (codec == "wmav2" || codec == "wmav1") {
+            args.insert(args.end(), {"-b:a", opts.bitrate.empty() ? "192k" : opts.bitrate});
+        } else if (!opts.bitrate.empty()) {
+            args.insert(args.end(), {"-b:a", opts.bitrate});
+        }
+
+        if (opts.target_pcm_bits != 0 && (out_fmt == AudioFormat::WavPack || out_fmt == AudioFormat::Flac ||
+                                           out_fmt == AudioFormat::Tta || out_fmt == AudioFormat::Alac ||
+                                           (out_fmt == AudioFormat::M4a && codec == "alac"))) {
+            if (opts.target_pcm_bits == 16) {
+                args.insert(args.end(), {"-sample_fmt", (codec == "wavpack" || codec == "alac") ? "s16p" : "s16"});
+            }
+        }
+
+        if (opts.copy_tags) {
+            for (const auto &[k, v] : tags) {
+                if (!k.empty()) {
+                    args.insert(args.end(), {"-metadata", k + "=" + v});
+                }
+            }
+        }
+        if (!muxer.empty()) {
+            args.insert(args.end(), {"-f", muxer});
+        }
+        args.push_back(eff_out);
+
+        ProcResult const r = run_process_capture(args);
+        if (r.spawn_failed) {
+            throw std::runtime_error(
+                "FFmpeg executable not found on PATH (required for " + format_display_name(out_fmt) + " encoding)");
+        }
+        if (r.exit_code != 0) {
+            throw std::runtime_error("FFmpeg failed encoding '" + output_path + "': " + r.output);
+        }
+        if (output_path == "-") {
+            stream_file_to_stdout(stdout_tmp.path);
+        }
+    }
+
+    bool is_native_readable_format(AudioFormat f) noexcept {
+        switch (f) {
+            case AudioFormat::Wav:
+            case AudioFormat::Rf64:
+            case AudioFormat::Wave64:
+            case AudioFormat::Aiff:
+            case AudioFormat::Caf:
+            case AudioFormat::Au:
+            case AudioFormat::Raw:
+            case AudioFormat::Ulaw:
+            case AudioFormat::Alaw:
+            case AudioFormat::Qoa:
+            case AudioFormat::Flac:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool is_native_writable_format(AudioFormat f, const std::string &out_codec) noexcept {
+        std::string const oc = to_lower_ascii(out_codec);
+        switch (f) {
+            case AudioFormat::Wav:
+            case AudioFormat::Rf64:
+                return oc.empty() || oc == "pcm" || oc == "ulaw" || oc == "mulaw" || oc == "alaw" ||
+                       oc == "adpcm" || oc == "ima_adpcm";
+            case AudioFormat::Wave64:
+                return oc.empty() || oc == "pcm";
+            case AudioFormat::Aiff:
+            case AudioFormat::Caf:
+            case AudioFormat::Au:
+                return oc.empty() || oc == "pcm" || oc == "ulaw" || oc == "mulaw" || oc == "alaw" ||
+                       oc == "sowt" || oc == "twos" || oc == "fl32" || oc == "fl64";
+            case AudioFormat::Raw:
+            case AudioFormat::Ulaw:
+            case AudioFormat::Alaw:
+            case AudioFormat::Qoa:
+                return true;
+            case AudioFormat::Flac:
+                return oc.empty() || oc == "flac";
+            default:
+                return false;
+        }
+    }
+
+} // namespace takio::detail

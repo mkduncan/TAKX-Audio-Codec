@@ -87,6 +87,10 @@ target_link_libraries(takx_core PRIVATE takenc_core Threads::Threads)
 
 # --- Multi-Format Audio Transcoder Core (Native C++20 + Safe FFmpeg Bridge — MIT) ---
 add_library(tak_io STATIC
+    src/io/pcm_containers.cpp
+    src/io/native_qoa.cpp
+    src/io/native_flac.cpp
+    src/io/ffmpeg_bridge.cpp
     src/io/audio_transcoder.cpp)
 
 target_include_directories(tak_io PUBLIC

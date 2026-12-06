@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#ifndef TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
+#define TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
+
+#include "tak_io/audio_transcoder.hpp"
+#include "takx/version.hpp"
+#include "tak_encoder/md5.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace takio::detail {
+
+    // =====================================================================
+    // Endian & String Helpers
+    // =====================================================================
+    inline std::string to_lower_ascii(std::string s) {
+        for (char &c : s) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return s;
+    }
+
+    inline uint16_t rd_le16(const uint8_t *p) noexcept {
+        return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8);
+    }
+    inline uint32_t rd_le24(const uint8_t *p) noexcept {
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16);
+    }
+    inline uint32_t rd_le32(const uint8_t *p) noexcept {
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+               (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+    }
+    inline uint64_t rd_le64(const uint8_t *p) noexcept {
+        return static_cast<uint64_t>(rd_le32(p)) | (static_cast<uint64_t>(rd_le32(p + 4u)) << 32);
+    }
+
+    inline uint16_t rd_be16(const uint8_t *p) noexcept {
+        return static_cast<uint16_t>(static_cast<uint16_t>(p[0]) << 8) | static_cast<uint16_t>(p[1]);
+    }
+    inline uint32_t rd_be24(const uint8_t *p) noexcept {
+        return (static_cast<uint32_t>(p[0]) << 16) | (static_cast<uint32_t>(p[1]) << 8) | static_cast<uint32_t>(p[2]);
+    }
+    inline uint32_t rd_be32(const uint8_t *p) noexcept {
+        return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+               (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+    }
+    inline uint64_t rd_be64(const uint8_t *p) noexcept {
+        return (static_cast<uint64_t>(rd_be32(p)) << 32) | static_cast<uint64_t>(rd_be32(p + 4u));
+    }
+
+    inline void wr_le16(uint8_t *p, uint16_t v) noexcept {
+        p[0] = static_cast<uint8_t>(v & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    }
+    inline void wr_le32(uint8_t *p, uint32_t v) noexcept {
+        p[0] = static_cast<uint8_t>(v & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    }
+    inline void wr_le64(uint8_t *p, uint64_t v) noexcept {
+        wr_le32(p, static_cast<uint32_t>(v & 0xFFFFFFFFULL));
+        wr_le32(p + 4u, static_cast<uint32_t>((v >> 32) & 0xFFFFFFFFULL));
+    }
+
+    inline void wr_be16(uint8_t *p, uint16_t v) noexcept {
+        p[0] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[1] = static_cast<uint8_t>(v & 0xFFu);
+    }
+    inline void wr_be32(uint8_t *p, uint32_t v) noexcept {
+        p[0] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        p[2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[3] = static_cast<uint8_t>(v & 0xFFu);
+    }
+    inline void wr_be64(uint8_t *p, uint64_t v) noexcept {
+        wr_be32(p, static_cast<uint32_t>((v >> 32) & 0xFFFFFFFFULL));
+        wr_be32(p + 4u, static_cast<uint32_t>(v & 0xFFFFFFFFULL));
+    }
+
+    inline void push_be16(std::vector<uint8_t> &v, uint16_t x) {
+        uint8_t b[2]{};
+        wr_be16(b, x);
+        v.insert(v.end(), b, b + 2);
+    }
+    inline void push_be24(std::vector<uint8_t> &v, uint32_t x) {
+        v.push_back(static_cast<uint8_t>((x >> 16) & 0xFFu));
+        v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+        v.push_back(static_cast<uint8_t>(x & 0xFFu));
+    }
+    inline void push_be32(std::vector<uint8_t> &v, uint32_t x) {
+        uint8_t b[4]{};
+        wr_be32(b, x);
+        v.insert(v.end(), b, b + 4);
+    }
+    inline void push_be64(std::vector<uint8_t> &v, uint64_t x) {
+        uint8_t b[8]{};
+        wr_be64(b, x);
+        v.insert(v.end(), b, b + 8);
+    }
+    inline void push_le16(std::vector<uint8_t> &v, uint16_t x) {
+        uint8_t b[2]{};
+        wr_le16(b, x);
+        v.insert(v.end(), b, b + 2);
+    }
+    inline void push_le32(std::vector<uint8_t> &v, uint32_t x) {
+        uint8_t b[4]{};
+        wr_le32(b, x);
+        v.insert(v.end(), b, b + 4);
+    }
+    inline void push_le64(std::vector<uint8_t> &v, uint64_t x) {
+        uint8_t b[8]{};
+        wr_le64(b, x);
+        v.insert(v.end(), b, b + 8);
+    }
+
+    inline int32_t sign_extend24(uint32_t u) noexcept {
+        u &= 0xFFFFFFu;
+        if ((u & 0x800000u) != 0u) u |= 0xFF000000u;
+        return static_cast<int32_t>(u);
+    }
+
+    // IEEE-754 80-bit big-endian extended float (Apple AIFF COMM sampleRate).
+    inline double decode_apple_ext80(const uint8_t b[10]) noexcept {
+        uint16_t const se = rd_be16(b);
+        uint64_t const mant = rd_be64(b + 2u);
+        int const exp = static_cast<int>(se & 0x7FFFu);
+        if (exp == 0 && mant == 0ULL) return 0.0;
+        if (exp == 0x7FFF) return 0.0;
+        double val = std::ldexp(static_cast<double>(mant), (exp - 16383) - 63);
+        return ((se & 0x8000u) != 0u) ? -val : val;
+    }
+
+    inline void encode_apple_ext80(double val, uint8_t out[10]) noexcept {
+        std::memset(out, 0, 10u);
+        if (!(val > 0.0) && !(val < 0.0)) return;
+        uint16_t sign = 0u;
+        if (val < 0.0) {
+            sign = 0x8000u;
+            val = -val;
+        }
+        int e = 0;
+        double const frac = std::frexp(val, &e); // val = frac * 2^e, frac in [0.5, 1.0)
+        int const biased = 16383 + (e - 1);
+        if (biased <= 0 || biased >= 0x7FFF) return;
+        double const scaled = std::ldexp(frac, 64);
+        uint64_t const mant = static_cast<uint64_t>(scaled);
+        wr_be16(out, static_cast<uint16_t>(sign | static_cast<uint16_t>(biased)));
+        wr_be64(out + 2u, mant);
+    }
+
+    enum class PcmKind : uint8_t {
+        Int8 = 0,
+        Int16 = 1,
+        Int24 = 2,
+        Int32 = 3,
+        Float32 = 4,
+        Float64 = 5
+    };
+
+    inline uint16_t pcm_kind_bits(PcmKind k) noexcept {
+        if (k == PcmKind::Int8) return 8u;
+        if (k == PcmKind::Int16) return 16u;
+        if (k == PcmKind::Int24) return 24u;
+        if (k == PcmKind::Int32 || k == PcmKind::Float32) return 32u;
+        return 64u;
+    }
+
+    struct DecodedAudio {
+        PcmKind kind = PcmKind::Int16;
+        uint32_t sample_rate = 44100;
+        uint16_t channels = 2;
+        uint32_t channel_mask = 0;
+        uint64_t num_frames = 0;
+        // Interleaved little-endian canonical WAV-ready bytes:
+        // Int8 is unsigned uint8_t [0..255] (WAV convention); Int16/24/32 signed LE; Float32/64 IEEE LE.
+        std::vector<uint8_t> wav_pcm;
+        std::map<std::string, std::string> tags;
+    };
+
+    struct ProbedAudioInfo {
+        bool ok = false;
+        std::string codec_name;
+        std::string sample_fmt;
+        int bits_per_raw_sample = 0;
+        int sample_rate = 0;
+        int channels = 0;
+        std::map<std::string, std::string> tags;
+    };
+
+    // --- pcm_containers.cpp ---
+    double read_norm_sample(const DecodedAudio &a, uint64_t frame, uint16_t ch) noexcept;
+    int32_t read_int_sample(const DecodedAudio &a, uint64_t frame, uint16_t ch, int target_bits) noexcept;
+    void convert_pcm_bits_in_place(DecodedAudio &a, int target_bits);
+    void write_canonical_wav_stream(std::ostream &os, const DecodedAudio &a, bool force_rf64);
+    void write_canonical_wav_file(const std::string &path, const DecodedAudio &a, bool force_rf64 = false);
+    DecodedAudio read_wav_bytes_any(const uint8_t *data, size_t size);
+    void write_compressed_wav_stream(std::ostream &os, const DecodedAudio &a, const std::string &codec);
+    DecodedAudio decode_aiff_bytes(const uint8_t *data, size_t size);
+    void write_aiff_stream(std::ostream &os, const DecodedAudio &a, const std::string &out_codec, bool force_aifc);
+    DecodedAudio decode_w64_bytes(const uint8_t *data, size_t size);
+    void write_w64_stream(std::ostream &os, const DecodedAudio &a);
+    DecodedAudio decode_caf_bytes(const uint8_t *data, size_t size);
+    void write_caf_stream(std::ostream &os, const DecodedAudio &a, const std::string &out_codec);
+    DecodedAudio decode_au_bytes(const uint8_t *data, size_t size);
+    void write_au_stream(std::ostream &os, const DecodedAudio &a, const std::string &out_codec);
+    DecodedAudio decode_raw_bytes(const uint8_t *data, size_t size, const RawAudioSpec &spec);
+    void write_raw_stream(std::ostream &os, const DecodedAudio &a, const RawAudioSpec &spec, AudioFormat fmt);
+
+    // --- native_qoa.cpp ---
+    DecodedAudio decode_qoa_bytes(const uint8_t *data, size_t size);
+    void write_qoa_stream(std::ostream &os, const DecodedAudio &a);
+
+    // --- native_flac.cpp ---
+    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size);
+    void write_flac_stream(std::ostream &os,
+                           const DecodedAudio &src_a,
+                           int preset,
+                           const std::map<std::string, std::string> &tags);
+
+    // --- ffmpeg_bridge.cpp ---
+    std::vector<uint8_t> slurp_file_or_stdin(const std::string &path);
+    void stream_file_to_stdout(const std::string &path);
+    ProbedAudioInfo probe_with_ffprobe(const std::string &path);
+    bool is_lossy_codec_name(const std::string &cn);
+    void ffmpeg_decode_to_wav(const std::string &input_path,
+                              AudioFormat in_fmt,
+                              const TranscodeOptions &opts,
+                              const std::string &wav_out_path,
+                              std::map<std::string, std::string> &tags_out);
+    void ffmpeg_encode_from_wav(const std::string &wav_in_path,
+                                const std::string &output_path,
+                                AudioFormat out_fmt,
+                                const TranscodeOptions &opts,
+                                const std::map<std::string, std::string> &tags);
+    bool is_native_readable_format(AudioFormat f) noexcept;
+    bool is_native_writable_format(AudioFormat f, const std::string &out_codec) noexcept;
+
+} // namespace takio::detail
+
+#endif // TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
