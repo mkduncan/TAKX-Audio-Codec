@@ -23,8 +23,8 @@ Security fixes are applied to the latest release on the `main` branch (`2.1.x`).
 Please **do not** open a public GitHub issue for suspected security vulnerabilities (such as out-of-bounds reads/writes, heap corruption, integer overflows leading to crash/RCE, or command-injection flaws).
 
 To report a vulnerability privately:
-- Contact the repository owner (`@mkduncan`) directly through the contact links published on [https://mkduncan.github.io](https://mkduncan.github.io) or the GitHub profile [https://github.com/mkduncan](https://github.com/mkduncan).
-- If **GitHub Private Vulnerability Reporting** is enabled on this repository's **Security** tab ("Report a vulnerability"), you may submit a private advisory there as well.
+- Submit a private advisory via **GitHub Private Vulnerability Reporting** (**Security** tab -> **Report a vulnerability**).
+- Alternatively, contact the repository owner (`@mkduncan`) directly through the contact links published on [https://mkduncan.github.io](https://mkduncan.github.io) or the GitHub profile [https://github.com/mkduncan](https://github.com/mkduncan).
 
 Please include:
 - A minimal reproducing input file (or generator script) and exact `takc` command line.
