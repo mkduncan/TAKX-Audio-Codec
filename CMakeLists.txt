@@ -72,6 +72,11 @@ target_link_libraries(takenc_core PRIVATE Threads::Threads)
 
 # --- TAK-X Core Codec (MIT) ---
 add_library(takx_core STATIC
+    src/takx/takx_lpc.cpp
+    src/takx/takx_nlms.cpp
+    src/takx/takx_subframe.cpp
+    src/takx/takx_decorrelate.cpp
+    src/takx/takx_float.cpp
     src/takx/takx_predictor.cpp
     src/takx/takx_codec.cpp)
 

@@ -1,0 +1,1132 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#include "takx_predictor_internal.hpp"
+
+namespace takx::detail {
+
+    namespace {
+#if TAK_X86_SIMD
+        template <bool IsAdd>
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void apply_edge_fir_body_avx2(const int64_t *__restrict pp, int64_t *__restrict cp,
+                                      int lo_in, int hi_in, int d, int half_w, int nt,
+                                      const std::array<int16_t, kMaxDecorrTaps> &taps) {
+            int const count = hi_in - lo_in;
+            int const p_lo = lo_in - d - half_w;
+            int const p_len = count + nt - 1;
+
+            bool taps_ok_i16 = true;
+            for (int t = 0; t < nt; ++t) {
+                if (taps[static_cast<size_t>(t)] == -32768) {
+                    taps_ok_i16 = false;
+                    break;
+                }
+            }
+
+            bool all_i16 = taps_ok_i16;
+            bool all_i32 = true;
+            for (int k = 0; k < p_len; ++k) {
+                int64_t const v = pp[p_lo + k];
+                if (static_cast<uint64_t>(v + 32768LL) > 65535ULL) {
+                    all_i16 = false;
+                    if (static_cast<uint64_t>(v + 2147483648LL) > 4294967295ULL) {
+                        all_i32 = false;
+                        break;
+                    }
+                }
+            }
+
+            constexpr uint64_t kSafeSpan = static_cast<uint64_t>(kSampleSafetyLimit * 2LL);
+            uint64_t ovf_acc = 0ULL;
+
+            if (all_i16) {
+                thread_local std::vector<int16_t> tl_p16;
+                size_t const need = static_cast<size_t>(p_len + 32);
+                if (tl_p16.size() < need) tl_p16.resize(need, 0);
+                int16_t *__restrict p16 = tl_p16.data();
+                for (int k = 0; k < p_len; ++k) p16[k] = static_cast<int16_t>(pp[p_lo + k]);
+                std::memset(p16 + p_len, 0, 32u * sizeof(int16_t));
+
+                alignas(32) int16_t tpad[32]{};
+                for (int t = 0; t < nt; ++t) tpad[t] = taps[static_cast<size_t>(t)];
+                __m256i const vt0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(tpad));
+
+                int k = 0;
+                if (nt <= 16) {
+                    for (; k + 7 < count; k += 8) {
+                        const int16_t *r0 = p16 + k;
+                        int64_t p0 = 4096LL, p1 = 4096LL, p2 = 4096LL, p3 = 4096LL;
+                        int64_t p4 = 4096LL, p5 = 4096LL, p6 = 4096LL, p7 = 4096LL;
+                        hsum4_madd_i64_regs_avx2(
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3))),
+                            p0, p1, p2, p3);
+                        hsum4_madd_i64_regs_avx2(
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 4))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 5))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 6))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 7))),
+                            p4, p5, p6, p7);
+                        int64_t *c = cp + lo_in + k;
+                        auto upd = [&](int j, int64_t pj) noexcept {
+                            int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
+                            ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                            c[j] = v;
+                        };
+                        upd(0, p0); upd(1, p1); upd(2, p2); upd(3, p3);
+                        upd(4, p4); upd(5, p5); upd(6, p6); upd(7, p7);
+                    }
+                } else {
+                    __m256i const vt1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(tpad + 16));
+                    for (; k + 3 < count; k += 4) {
+                        const int16_t *r0 = p16 + k;
+                        int64_t p0 = 4096LL, p1 = 4096LL, p2 = 4096LL, p3 = 4096LL;
+                        hsum4_madd_i64_regs_avx2(
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2))),
+                            _mm256_madd_epi16(vt0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3))),
+                            p0, p1, p2, p3);
+                        hsum4_madd_i64_regs_avx2(
+                            _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 16))),
+                            _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 17))),
+                            _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 18))),
+                            _mm256_madd_epi16(vt1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 19))),
+                            p0, p1, p2, p3);
+                        int64_t *c = cp + lo_in + k;
+                        auto upd = [&](int j, int64_t pj) noexcept {
+                            int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
+                            ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                            c[j] = v;
+                        };
+                        upd(0, p0); upd(1, p1); upd(2, p2); upd(3, p3);
+                    }
+                }
+                for (; k < count; ++k) {
+                    int64_t sum = 4096LL;
+                    const int16_t *r0 = p16 + k;
+                    for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
+                    int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
+                    ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                    cp[lo_in + k] = v;
+                }
+                if (ovf_acc != 0ULL) [[unlikely]] {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                return;
+            }
+
+            if (all_i32) {
+                thread_local std::vector<int32_t> tl_p32;
+                size_t const need = static_cast<size_t>(p_len + 8);
+                if (tl_p32.size() < need) tl_p32.resize(need, 0);
+                int32_t *__restrict p32 = tl_p32.data();
+                for (int k = 0; k < p_len; ++k) p32[k] = static_cast<int32_t>(pp[p_lo + k]);
+                std::memset(p32 + p_len, 0, 8u * sizeof(int32_t));
+
+                __m256i const vbias = _mm256_set1_epi64x(4096LL);
+                int k = 0;
+                for (; k + 3 < count; k += 4) {
+                    __m256i vsum = vbias;
+                    const int32_t *r0 = p32 + k;
+                    for (int t = 0; t < nt; ++t) {
+                        __m256i const vp = _mm256_cvtepi32_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + t)));
+                        __m256i const vt = _mm256_set1_epi64x(static_cast<int64_t>(taps[static_cast<size_t>(t)]));
+                        vsum = _mm256_add_epi64(vsum, _mm256_mul_epi32(vp, vt));
+                    }
+                    alignas(32) int64_t s4[4];
+                    _mm256_store_si256(reinterpret_cast<__m256i *>(s4), vsum);
+                    int64_t *c = cp + lo_in + k;
+                    for (int j = 0; j < 4; ++j) {
+                        int64_t const v = IsAdd ? (c[j] + (s4[j] >> 13)) : (c[j] - (s4[j] >> 13));
+                        ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                        c[j] = v;
+                    }
+                }
+                for (; k < count; ++k) {
+                    int64_t sum = 4096LL;
+                    const int32_t *r0 = p32 + k;
+                    for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
+                    int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
+                    ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                    cp[lo_in + k] = v;
+                }
+                if (ovf_acc != 0ULL) [[unlikely]] {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                return;
+            }
+
+            // Full 64-bit fallback
+            for (int i = lo_in; i < hi_in; ++i) {
+                int64_t sum = 4096LL;
+                const int64_t *pi = pp + (i - d - half_w);
+                for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * pi[t];
+                int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+                if (std::abs(v) > kSampleSafetyLimit) {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                cp[i] = v;
+            }
+        }
+#endif
+    } // namespace
+
+    template <bool IsAdd>
+    void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp,
+                              int n, int s0, int s1, const DecorrEdge &e) {
+            if (e.n_taps == 0) {
+                for (int i = s0; i < s1; ++i) {
+                    int64_t const v = IsAdd ? (cp[i] + pp[i]) : (cp[i] - pp[i]);
+                    if (std::abs(v) > kSampleSafetyLimit) {
+                        throw std::runtime_error(IsAdd ? "TAK-X decorr add overflow" : "TAK-X decorr sub overflow");
+                    }
+                    cp[i] = v;
+                }
+                return;
+            }
+            int const nt = static_cast<int>(e.n_taps);
+            int const half_w = nt / 2;
+            int const d = static_cast<int>(e.delay);
+            int const lo_in = std::clamp(d + half_w, s0, s1);
+            int const hi_in = std::clamp(n + d - (nt - 1 - half_w), lo_in, s1);
+            for (int i = s0; i < lo_in; ++i) {
+                int64_t sum = 4096LL;
+                for (int t = 0; t < nt; ++t) {
+                    int const idx = i - d + (t - half_w);
+                    if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
+                }
+                int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+                if (std::abs(v) > kSampleSafetyLimit) {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                cp[i] = v;
+            }
+            if (nt == 1) {
+                int64_t const t0 = e.taps[0];
+                for (int i = lo_in; i < hi_in; ++i) {
+                    int64_t const p = (4096LL + t0 * pp[i - d]) >> 13;
+                    int64_t const v = IsAdd ? (cp[i] + p) : (cp[i] - p);
+                    if (std::abs(v) > kSampleSafetyLimit) {
+                        throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                    }
+                    cp[i] = v;
+                }
+            } else if (lo_in < hi_in) {
+#if TAK_X86_SIMD
+                if (takdecomp::simd::cpu_supports_avx2() && (hi_in - lo_in) >= 16) {
+                    apply_edge_fir_body_avx2<IsAdd>(pp, cp, lo_in, hi_in, d, half_w, nt, e.taps);
+                } else
+#endif
+                {
+                    for (int i = lo_in; i < hi_in; ++i) {
+                        int64_t sum = 4096LL;
+                        const int64_t *pi = pp + (i - d - half_w);
+                        for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pi[t];
+                        int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+                        if (std::abs(v) > kSampleSafetyLimit) {
+                            throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                        }
+                        cp[i] = v;
+                    }
+                }
+            }
+            for (int i = hi_in; i < s1; ++i) {
+                int64_t sum = 4096LL;
+                for (int t = 0; t < nt; ++t) {
+                    int const idx = i - d + (t - half_w);
+                    if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
+                }
+                int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+                if (std::abs(v) > kSampleSafetyLimit) {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                cp[i] = v;
+            }
+        }
+
+    template void apply_edge_fir_range<false>(const int64_t *__restrict, int64_t *__restrict, int, int, int, const DecorrEdge &);
+    template void apply_edge_fir_range<true>(const int64_t *__restrict, int64_t *__restrict, int, int, int, const DecorrEdge &);
+
+    void apply_edge_sub(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e) {
+        int const n = static_cast<int>(child.size());
+        apply_edge_fir_range<false>(parent.data(), child.data(), n, 0, n, e);
+    }
+
+    void apply_edge_add(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e) {
+        int const n = static_cast<int>(child.size());
+        apply_edge_fir_range<true>(parent.data(), child.data(), n, 0, n, e);
+    }
+
+    void prewhiten_stereo_pair(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
+                               WhitenedPair &out) {
+        int const n = static_cast<int>(child.size());
+        std::vector<int32_t> wq;
+        std::vector<double> wE;
+        compute_closed_loop_burg(parent.data(), n, 10, 1u, nullptr, wq, wE, nullptr);
+        ExpandedLpc wlpc;
+        expand_parcor_levinson(wq, 1u, false, wlpc);
+        int const hp = wlpc.order;
+        out.hp = hp;
+        out.pw.assign(static_cast<size_t>(n), 0.0);
+        out.cw.assign(static_cast<size_t>(n), 0.0);
+        if (hp > 0) {
+            double cs[16]{};
+            for (int j = 0; j < hp; ++j) {
+                cs[j] = static_cast<double>(wlpc.c_rev32[static_cast<size_t>(hp - 1 - j)]) / 8192.0;
+            }
+            for (int i = hp; i < n; ++i) {
+                double sp = 0.0, sc = 0.0;
+                for (int j = 0; j < hp; ++j) {
+                    sp += cs[j] * static_cast<double>(parent[static_cast<size_t>(i - 1 - j)]);
+                    sc += cs[j] * static_cast<double>(child[static_cast<size_t>(i - 1 - j)]);
+                }
+                out.pw[static_cast<size_t>(i)] = static_cast<double>(parent[static_cast<size_t>(i)]) - sp;
+                out.cw[static_cast<size_t>(i)] = static_cast<double>(child[static_cast<size_t>(i)]) - sc;
+            }
+        } else {
+            for (int i = 0; i < n; ++i) {
+                out.pw[static_cast<size_t>(i)] = static_cast<double>(parent[static_cast<size_t>(i)]);
+                out.cw[static_cast<size_t>(i)] = static_cast<double>(child[static_cast<size_t>(i)]);
+            }
+        }
+    }
+
+    // Fits an optimal IRLS pre-whitened Q13 cross-channel FIR predicting `child` from `parent`.
+    bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
+                               int max_delay, int n_taps, DecorrEdge &edge_out,
+                               std::vector<int64_t> &residual_out, bool add_sign,
+                               const WhitenedPair *pre) {
+        int const n = static_cast<int>(child.size());
+        if (n < 64 || n_taps < 1 || n_taps > kMaxDecorrTaps) return false;
+
+        WhitenedPair local_wp;
+        const WhitenedPair *wp = pre;
+        if (wp == nullptr) {
+            prewhiten_stereo_pair(parent, child, local_wp);
+            wp = &local_wp;
+        }
+        int const hp = wp->hp;
+        const auto &pw = wp->pw;
+        const auto &cw = wp->cw;
+
+        int const step = (n > 4096) ? 2 : 1;
+        int best_d = 0;
+        double best_score = 0.0;
+
+        for (int d = -max_delay; d <= max_delay; ++d) {
+            double num = 0.0, ep = 0.0, ec = 0.0;
+            int const lo = std::max(hp, d + hp);
+            int const hi = std::min(n, n + d);
+            for (int i = lo; i < hi; i += step) {
+                double const p = pw[static_cast<size_t>(i - d)];
+                double const c = cw[static_cast<size_t>(i)];
+                num += p * c;
+                ep += p * p;
+                ec += c * c;
+            }
+            double const denom = std::sqrt(ep * ec);
+            if (denom <= 1e-9) continue;
+            double const sc = std::abs(num) / denom;
+            if (sc > best_score) {
+                best_score = sc;
+                best_d = d;
+            }
+        }
+        if (best_score < 0.05) return false;
+
+        int const half_w = n_taps / 2;
+        int const lo = std::max(hp, best_d + half_w + hp);
+        int const hi = std::min(n, n + best_d - half_w);
+        if (hi - lo < 32) return false;
+
+        std::vector<double> G(static_cast<size_t>(n_taps * n_taps), 0.0);
+        std::vector<double> rhs(static_cast<size_t>(n_taps), 0.0);
+        int const mat_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
+        double const sign_mul = add_sign ? -1.0 : 1.0;
+
+        for (int i = lo; i < hi; i += mat_step) {
+            double const y = sign_mul * cw[static_cast<size_t>(i)];
+            const double *pv = pw.data() + (i - best_d - half_w);
+            for (int r = 0; r < n_taps; ++r) {
+                double const vr = pv[r];
+                rhs[static_cast<size_t>(r)] += y * vr;
+                double *Gr = G.data() + static_cast<size_t>(r * n_taps);
+                for (int c = r; c < n_taps; ++c) Gr[c] += vr * pv[c];
+            }
+        }
+        double trace = 0.0;
+        for (int r = 0; r < n_taps; ++r) {
+            for (int c = 0; c < r; ++c) G[static_cast<size_t>(r * n_taps + c)] = G[static_cast<size_t>(c * n_taps + r)];
+            trace += G[static_cast<size_t>(r * n_taps + r)];
+        }
+        double const ridge = 2e-4 * (trace / static_cast<double>(n_taps) + 1.0);
+        for (int r = 0; r < n_taps; ++r) G[static_cast<size_t>(r * n_taps + r)] += ridge;
+
+        std::vector<double> sol;
+        if (!cholesky_solve_spd(G, rhs, n_taps, sol)) return false;
+
+        // 1-step IRLS L1 refinement.
+        {
+            std::vector<double> err(static_cast<size_t>(hi - lo), 0.0);
+            double sum_abs = 0.0;
+            int cnt_e = 0;
+            for (int i = lo; i < hi; i += mat_step) {
+                const double *pv = pw.data() + (i - best_d - half_w);
+                double pred = 0.0;
+                for (int t = 0; t < n_taps; ++t) pred += sol[static_cast<size_t>(t)] * pv[t];
+                double const e = std::abs(sign_mul * cw[static_cast<size_t>(i)] - pred);
+                err[static_cast<size_t>(i - lo)] = e;
+                sum_abs += e;
+                cnt_e++;
+            }
+            double const eps = std::max(1.0, 0.25 * (sum_abs / static_cast<double>(std::max(1, cnt_e))));
+            std::vector<double> Gw(static_cast<size_t>(n_taps * n_taps), 0.0);
+            std::vector<double> rw(static_cast<size_t>(n_taps), 0.0);
+            for (int i = lo; i < hi; i += mat_step) {
+                double const wi = 1.0 / (eps + err[static_cast<size_t>(i - lo)]);
+                double const wy = wi * sign_mul * cw[static_cast<size_t>(i)];
+                const double *pv = pw.data() + (i - best_d - half_w);
+                for (int r = 0; r < n_taps; ++r) {
+                    double const wvr = wi * pv[r];
+                    rw[static_cast<size_t>(r)] += wy * pv[r];
+                    double *Gr = Gw.data() + static_cast<size_t>(r * n_taps);
+                    for (int c = r; c < n_taps; ++c) Gr[c] += wvr * pv[c];
+                }
+            }
+            double tr_w = 0.0;
+            for (int r = 0; r < n_taps; ++r) {
+                for (int c = 0; c < r; ++c) Gw[static_cast<size_t>(r * n_taps + c)] = Gw[static_cast<size_t>(c * n_taps + r)];
+                tr_w += Gw[static_cast<size_t>(r * n_taps + r)];
+            }
+            double const rw_ridge = 2e-4 * (tr_w / static_cast<double>(n_taps) + 1.0);
+            for (int r = 0; r < n_taps; ++r) Gw[static_cast<size_t>(r * n_taps + r)] += rw_ridge;
+            std::vector<double> sol_w;
+            if (cholesky_solve_spd(Gw, rw, n_taps, sol_w)) sol = std::move(sol_w);
+        }
+
+        edge_out.delay = static_cast<int8_t>(best_d);
+        edge_out.n_taps = static_cast<uint8_t>(n_taps);
+        edge_out.taps.fill(0);
+        bool any_nz = false;
+        for (int t = 0; t < n_taps; ++t) {
+            long long const q = std::llround(sol[static_cast<size_t>(t)] * 8192.0);
+            edge_out.taps[static_cast<size_t>(t)] = static_cast<int16_t>(std::clamp(q, -32767LL, 32767LL));
+            if (edge_out.taps[static_cast<size_t>(t)] != 0) any_nz = true;
+        }
+        if (!any_nz) return false;
+
+        residual_out = child;
+        if (add_sign) {
+            apply_edge_add(parent, residual_out, edge_out);
+        } else {
+            apply_edge_sub(parent, residual_out, edge_out);
+        }
+        for (int64_t const v : residual_out) {
+            if (std::abs(v) > (1LL << 38)) return false;
+        }
+        return true;
+    }
+
+    // Deterministic topological channel order & parent mapping shared by Encoder and Decoder.
+    void compute_channel_topology(int channels, uint8_t decorr_type,
+                                  const std::vector<DecorrEdge> &edges,
+                                  std::vector<int> &ch_order,
+                                  std::vector<int> &parent_of) {
+        ch_order.clear();
+        ch_order.reserve(static_cast<size_t>(channels));
+        parent_of.assign(static_cast<size_t>(channels), -1);
+
+        if (decorr_type == 1u) {
+            // [0]=L, [1]=R-L -> 0 is root, 1 depends on 0
+            parent_of[1] = 0;
+            ch_order = {0, 1};
+        } else if (decorr_type == 2u) {
+            // [0]=L-R, [1]=R -> 1 is root, 0 depends on 1!
+            parent_of[0] = 1;
+            ch_order = {1, 0};
+        } else if (decorr_type == 3u || decorr_type == 6u || decorr_type == 7u) {
+            // [0]=M, [1]=S -> 0 is root, 1 depends on 0
+            parent_of[1] = 0;
+            ch_order = {0, 1};
+        } else if (decorr_type == 4u || decorr_type == 5u) {
+            std::vector<bool> is_child(static_cast<size_t>(channels), false);
+            for (const auto &e : edges) {
+                is_child[e.child] = true;
+                parent_of[e.child] = static_cast<int>(e.parent);
+            }
+            for (int ch = 0; ch < channels; ++ch) {
+                if (!is_child[static_cast<size_t>(ch)]) ch_order.push_back(ch);
+            }
+            for (const auto &e : edges) {
+                ch_order.push_back(static_cast<int>(e.child));
+            }
+        } else {
+            for (int ch = 0; ch < channels; ++ch) ch_order.push_back(ch);
+        }
+    }
+
+    uint8_t count_trailing_zeros_channel(const std::vector<int64_t> &ch, bool &all_zero) {
+        uint64_t mask = 0;
+        for (int64_t const v : ch) mask |= static_cast<uint64_t>(v);
+        if (mask == 0ULL) {
+            all_zero = true;
+            return 0;
+        }
+        all_zero = false;
+        return static_cast<uint8_t>(std::min<int>(31, std::countr_zero(mask)));
+    }
+
+    // Encodes (or fast-screens when screen_bytes_out != nullptr) a candidate decorrelated frame topology.
+    std::vector<uint8_t> encode_candidate_topology(
+        uint8_t common_wb,
+        uint8_t frame_diff,
+        uint8_t decorr_type,
+        const std::vector<DecorrEdge> &edges,
+        std::vector<std::vector<int64_t>> work,
+        int n_samples,
+        const TakxConfig &cfg,
+        double decorr_macs,
+        bool used_delay_fir,
+        FrameStats &stats_out,
+        size_t *screen_bytes_out) {
+        bool const fast_screen = (screen_bytes_out != nullptr);
+        int const channels = static_cast<int>(work.size());
+        int const preset = std::clamp(cfg.preset, 0, 4);
+        int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : ((preset == 3) ? 12 : 16)));
+
+        std::vector<int> ch_order, parent_of;
+        compute_channel_topology(channels, decorr_type, edges, ch_order, parent_of);
+
+        struct ChannelPlan {
+            bool all_zero = false;
+            uint8_t extra_wb = 0;
+            bool pre_diff = false;
+            RangeClamp range_clamp{};
+            std::vector<HuberNlmsStage> huber_stages;
+            std::vector<int> sf_lens;
+            std::vector<uint8_t> sf_headers;
+            std::vector<int64_t> lpc_residuals;
+            std::vector<int64_t> final_residuals;
+            double macs = 0.0;
+            uint32_t pitch_cnt = 0;
+            uint32_t sparse_cnt = 0;
+        };
+
+        auto clamp_hdr_bytes = [](const RangeClamp &rc) noexcept -> size_t {
+            if (!rc.active) return 0u;
+            if (rc.lo == -32768LL && rc.hi == 32767LL) return 1u;
+            if (rc.lo >= -32768LL && rc.hi <= 32767LL) return 5u;
+            return 9u;
+        };
+
+        std::vector<ChannelPlan> plans(static_cast<size_t>(channels));
+        std::vector<ChannelPlan> short_plans(static_cast<size_t>(channels));
+        std::vector<bool> has_short_plan(static_cast<size_t>(channels), false);
+
+        // 1. Fit temporal predictors per channel in topological order.
+        for (int ch : ch_order) {
+            auto &pl = plans[static_cast<size_t>(ch)];
+            auto &vec = work[static_cast<size_t>(ch)];
+            pl.extra_wb = count_trailing_zeros_channel(vec, pl.all_zero);
+            if (pl.all_zero) continue;
+            if (pl.extra_wb > 0) {
+                for (int i = 0; i < n_samples; ++i) vec[static_cast<size_t>(i)] >>= pl.extra_wb;
+            }
+
+            // Detect strictly hard-clipped / brickwalled channels eligible for v2.1 RangeClamp.
+            RangeClamp cand_clamp{};
+            if (!fast_screen && preset >= 2 && n_samples >= 128) {
+                int64_t lo = vec[0], hi = vec[0];
+                for (int i = 1; i < n_samples; ++i) {
+                    int64_t const v = vec[static_cast<size_t>(i)];
+                    if (v < lo) lo = v;
+                    if (v > hi) hi = v;
+                }
+                int64_t const span = hi - lo;
+                if (span >= 8192LL &&
+                    lo >= std::numeric_limits<int32_t>::min() &&
+                    hi <= std::numeric_limits<int32_t>::max()) {
+                    int exact_hits = 0;
+                    for (int i = 0; i < n_samples; ++i) {
+                        int64_t const v = vec[static_cast<size_t>(i)];
+                        if (v == lo || v == hi) ++exact_hits;
+                    }
+                    if (exact_hits >= 8) {
+                        cand_clamp.active = true;
+                        cand_clamp.lo = lo;
+                        cand_clamp.hi = hi;
+                    }
+                }
+            }
+
+            std::vector<int64_t> diff_vec;
+            bool try_diff = (!fast_screen && preset >= 1 && n_samples >= 64 && frame_diff <= 1u);
+            if (try_diff) {
+                diff_vec.resize(static_cast<size_t>(n_samples));
+                diff_vec[0] = vec[0];
+                bool safe = true;
+                for (int i = 1; i < n_samples; ++i) {
+                    int64_t const d = vec[static_cast<size_t>(i)] - vec[static_cast<size_t>(i - 1)];
+                    if (std::abs(d) > (1LL << 38)) {
+                        safe = false;
+                        break;
+                    }
+                    diff_vec[static_cast<size_t>(i)] = d;
+                }
+                if (!safe) {
+                    try_diff = false;
+                } else if (preset <= 3 && !cfg.max_compression) {
+                    double const cv = quick_channel_cost(vec.data(), n_samples);
+                    double const cd = quick_channel_cost(diff_vec.data(), n_samples);
+                    if (cd > cv * 1.03) try_diff = false;
+                }
+            }
+
+            double best_ch_cost = std::numeric_limits<double>::infinity();
+            auto eval_channel_variant = [&](const std::vector<int64_t> &sig, bool is_diff,
+                                            const RangeClamp &rc,
+                                            const std::vector<int> &sf_lens, bool screen_mode,
+                                            double *cost_out = nullptr) {
+                std::vector<int64_t> res_buf(static_cast<size_t>(n_samples));
+                std::vector<uint8_t> hdr_buf;
+                double sum_hdr_pen =
+                    static_cast<double>((sf_lens.size() > 1 ? (1 + 2 * (sf_lens.size() - 1)) : 0) +
+                                        clamp_hdr_bytes(rc)) *
+                    8.0;
+                double sum_macs = 0.0;
+                uint32_t sum_p = 0, sum_s = 0;
+                int pos = 0;
+                for (int sf_len : sf_lens) {
+                    SubframeModel m = fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode);
+                    hdr_buf.insert(hdr_buf.end(), m.hdr_bytes.begin(), m.hdr_bytes.end());
+                    sum_hdr_pen += static_cast<double>(m.hdr_bytes.size()) * 8.0 +
+                                   std::max(0.0, cfg.decode_complexity_lambda) *
+                                       static_cast<double>(m.total_taps) * (static_cast<double>(sf_len) / 1024.0);
+                    sum_macs += static_cast<double>(m.total_taps) * (static_cast<double>(sf_len) / static_cast<double>(n_samples));
+                    if (m.used_pitch) sum_p++;
+                    if (m.used_sparse) sum_s++;
+                    pos += sf_len;
+                }
+                double const res_bits =
+                    (!screen_mode && preset >= 2)
+                        ? (static_cast<double>(rans::quick_ggd_bytes(res_buf.data(), n_samples)) * 8.0)
+                        : rans::estimate_residual_bits(res_buf.data(), n_samples);
+                double const total_c = res_bits + sum_hdr_pen;
+                if (cost_out != nullptr) *cost_out = total_c;
+                if (!screen_mode || fast_screen) {
+                    if (total_c < best_ch_cost) {
+                        best_ch_cost = total_c;
+                        pl.pre_diff = is_diff;
+                        pl.range_clamp = rc;
+                        pl.sf_lens = sf_lens;
+                        pl.sf_headers = std::move(hdr_buf);
+                        pl.lpc_residuals = std::move(res_buf);
+                        pl.macs = sum_macs;
+                        pl.pitch_cnt = sum_p;
+                        pl.sparse_cnt = sum_s;
+                    }
+                }
+            };
+
+            struct ChCandSpec {
+                const std::vector<int64_t> *sig = nullptr;
+                bool is_diff = false;
+                std::vector<int> sf_lens;
+                double sc_cost = 0.0;
+            };
+            std::vector<ChCandSpec> ch_specs;
+            auto raw_splits = dp_choose_subframe_candidates(vec.data(), n_samples, max_dp_sf, fast_screen);
+            if (preset <= 1) {
+                ch_specs.push_back({&vec, false, std::move(raw_splits[0]), 0.0});
+            } else {
+                for (auto &sp : raw_splits) {
+                    ch_specs.push_back({&vec, false, std::move(sp), 0.0});
+                    if (fast_screen && ch_specs.size() >= 2u) break;
+                }
+            }
+            if (try_diff) {
+                auto diff_splits = dp_choose_subframe_candidates(diff_vec.data(), n_samples, max_dp_sf, fast_screen);
+                if (preset <= 1) {
+                    ch_specs.push_back({&diff_vec, true, std::move(diff_splits[0]), 0.0});
+                } else {
+                    for (auto &sp : diff_splits) {
+                        ch_specs.push_back({&diff_vec, true, std::move(sp), 0.0});
+                    }
+                }
+            }
+
+            RangeClamp const no_clamp{};
+            if (fast_screen) {
+                for (const auto &cs : ch_specs) {
+                    eval_channel_variant(*cs.sig, cs.is_diff, no_clamp, cs.sf_lens, true);
+                }
+            } else if (ch_specs.size() == 1u) {
+                eval_channel_variant(*ch_specs[0].sig, ch_specs[0].is_diff, no_clamp, ch_specs[0].sf_lens, false);
+            } else {
+                for (auto &cs : ch_specs) {
+                    eval_channel_variant(*cs.sig, cs.is_diff, no_clamp, cs.sf_lens, true, &cs.sc_cost);
+                }
+                std::sort(ch_specs.begin(), ch_specs.end(),
+                          [](const ChCandSpec &a, const ChCandSpec &b) { return a.sc_cost < b.sc_cost; });
+                int const n_deep = (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
+                for (int k = 0; k < n_deep; ++k) {
+                    eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig,
+                                         ch_specs[static_cast<size_t>(k)].is_diff,
+                                         no_clamp,
+                                         ch_specs[static_cast<size_t>(k)].sf_lens, false);
+                }
+            }
+
+            // If channel is strictly hard-clipped, test RangeClamp on the winning non-diff subframe plan!
+            if (!fast_screen && cand_clamp.active && !pl.pre_diff) {
+                std::vector<int> const win_sf = pl.sf_lens;
+                eval_channel_variant(vec, false, cand_clamp, win_sf, false);
+            }
+
+            // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames!
+            if (!fast_screen && cfg.enable_nlms && preset >= 2 && n_samples >= 2048 &&
+                pl.macs > (preset >= 3 ? 36.0 : 48.0)) {
+                auto &sp = short_plans[static_cast<size_t>(ch)];
+                sp.all_zero = false;
+                sp.extra_wb = pl.extra_wb;
+                sp.pre_diff = false;
+                sp.range_clamp = pl.range_clamp;
+                sp.sf_lens = {n_samples};
+                sp.lpc_residuals.resize(static_cast<size_t>(n_samples));
+                SubframeModel sm = fit_subframe_model(vec.data(), 0, n_samples, cfg, sp.range_clamp,
+                                                      sp.lpc_residuals.data(), false, 24);
+                sp.sf_headers = std::move(sm.hdr_bytes);
+                sp.macs = static_cast<double>(sm.total_taps);
+                sp.pitch_cnt = sm.used_pitch ? 1u : 0u;
+                sp.sparse_cnt = sm.used_sparse ? 1u : 0u;
+                has_short_plan[static_cast<size_t>(ch)] = true;
+            }
+        }
+
+        if (fast_screen) {
+            size_t est_bytes = 3u; // hdr0 + decorr_type + post_fir_flag
+            if (decorr_type == 4u || decorr_type == 5u || decorr_type == 6u || decorr_type == 7u) {
+                est_bytes += 1u;
+                for (const auto &e : edges) est_bytes += 4u + static_cast<size_t>(e.n_taps) * 2u;
+            }
+            double sum_macs = decorr_macs;
+            for (int ch : ch_order) {
+                const auto &pl = plans[static_cast<size_t>(ch)];
+                if (pl.all_zero) {
+                    est_bytes += 1u;
+                    continue;
+                }
+                est_bytes += 2u + (pl.sf_lens.size() > 1u ? (1u + (pl.sf_lens.size() - 1u) * 2u) : 0u);
+                est_bytes += pl.sf_headers.size() + 4u;
+                est_bytes += static_cast<size_t>((rans::estimate_residual_bits(pl.lpc_residuals.data(), n_samples) + 7.0) / 8.0);
+                sum_macs += pl.macs / static_cast<double>(channels);
+            }
+            if (cfg.decode_complexity_lambda > 0.0) {
+                est_bytes += static_cast<size_t>(std::llround(
+                    cfg.decode_complexity_lambda * sum_macs * (static_cast<double>(n_samples) / 8192.0)));
+            }
+            *screen_bytes_out = est_bytes;
+            return {};
+        }
+
+        // 2. Optional Post-LPC Residual Cross-Channel Delay-FIR (monotonic exact-byte gated!).
+        bool has_post_fir = false;
+        DecorrEdge post_edge;
+        if (channels == 2 && preset >= 2 && n_samples >= 128 &&
+            !plans[0].all_zero && !plans[1].all_zero &&
+            (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
+            int const p_ch = ch_order[0];
+            int const c_ch = ch_order[1];
+            int const post_taps = (preset >= 4) ? (cfg.max_compression ? 31 : 23) : ((preset == 3) ? 15 : 9);
+            int const max_d = (preset >= 3) ? kMaxDecorrDelay : 8;
+            size_t const base_bytes = rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
+            size_t const fir_hdr_bytes = static_cast<size_t>(4 + post_taps * 2) +
+                                         static_cast<size_t>(std::llround(
+                                             std::max(0.0, cfg.decode_complexity_lambda) *
+                                             static_cast<double>(post_taps) * (static_cast<double>(n_samples) / 8192.0)));
+            DecorrEdge cand_e;
+            cand_e.parent = static_cast<uint8_t>(p_ch);
+            cand_e.child = static_cast<uint8_t>(c_ch);
+            std::vector<int64_t> cand_r;
+            if (fit_cross_channel_fir(plans[static_cast<size_t>(p_ch)].lpc_residuals,
+                                      plans[static_cast<size_t>(c_ch)].lpc_residuals,
+                                      max_d, post_taps, cand_e, cand_r, false)) {
+                size_t const new_bytes = rans::quick_ggd_bytes(cand_r.data(), n_samples);
+                if (new_bytes + fir_hdr_bytes + 2u < base_bytes) {
+                    has_post_fir = true;
+                    post_edge = cand_e;
+                    plans[static_cast<size_t>(c_ch)].lpc_residuals = std::move(cand_r);
+                    used_delay_fir = true;
+                    decorr_macs += static_cast<double>(post_edge.n_taps) / 2.0;
+                }
+            }
+        }
+
+        // 3. Stage 4 (v2.1): Per-Channel Monotonic Exact-Byte Gated Cascaded Block-Tiled Huber-NLMS!
+        auto fit_huber_cascade = [&](const std::vector<int64_t> &base_res,
+                                     const int64_t *par_ptr,
+                                     double base_macs,
+                                     std::vector<HuberNlmsStage> &stages_out,
+                                     std::vector<int64_t> &final_out,
+                                     double &added_macs_out,
+                                     size_t &final_ggd_bytes_out) {
+            stages_out.clear();
+            final_out = base_res;
+            added_macs_out = 0.0;
+            final_ggd_bytes_out = rans::quick_ggd_bytes(final_out.data(), n_samples);
+
+            if (!cfg.enable_nlms || preset == 0 || n_samples < 128) return;
+
+            double const lam = std::max(0.0, cfg.decode_complexity_lambda);
+            std::vector<int64_t> cand_buf(static_cast<size_t>(n_samples));
+            std::vector<int64_t> best_stage_buf(static_cast<size_t>(n_samples));
+
+            auto run_stage_search = [&](const std::vector<HuberNlmsStage> &cands) -> bool {
+                double best_est = rans::estimate_residual_bits(final_out.data(), n_samples);
+                bool found = false;
+                HuberNlmsStage best_st{};
+
+                for (const auto &st : cands) {
+                    int const T = kHuberTaps[st.tap_code & 7u];
+                    if (kHuberIsCross[st.tap_code & 7u] && par_ptr == nullptr) continue;
+                    if (cfg.max_decode_taps > 0 && static_cast<int>(base_macs + added_macs_out) + T > cfg.max_decode_taps) {
+                        continue;
+                    }
+                    run_huber_nlms(true, final_out.data(), cand_buf.data(), n_samples, st, par_ptr);
+                    double const pen_bits = 24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
+                    double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
+                    if (eb + 4.0 < best_est) {
+                        best_est = eb;
+                        best_st = st;
+                        best_stage_buf = cand_buf;
+                        found = true;
+                    }
+                }
+                if (!found) return false;
+
+                // Monotonic exact-byte gate via quick_ggd_bytes (3-byte stage header + optional complexity penalty).
+                int const T = kHuberTaps[best_st.tap_code & 7u];
+                size_t const new_bytes = rans::quick_ggd_bytes(best_stage_buf.data(), n_samples);
+                size_t const pen_bytes = 3u + static_cast<size_t>(std::llround(
+                                                  lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 8192.0)));
+                if (new_bytes + pen_bytes < final_ggd_bytes_out) {
+                    stages_out.push_back(best_st);
+                    final_out = best_stage_buf;
+                    added_macs_out += static_cast<double>(T) * ((best_st.batch_code == 0u) ? 0.55 : 0.35);
+                    final_ggd_bytes_out = new_bytes;
+                    return true;
+                }
+                return false;
+            };
+
+            bool used_cross = false;
+            if (preset == 1) {
+                int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                std::vector<HuberNlmsStage> c1 = {
+                    {1u, 3u, 1u, false, sh, 4u, 3u},
+                    {2u, 3u, 1u, false, sh, 4u, 3u},
+                    {2u, 5u, 1u, false, sh, 4u, 3u},
+                };
+                (void)run_stage_search(c1);
+            } else if (preset == 2) {
+                // Stage 1: Zero-lag 16t B=1 (single YMM register!) + fast B=8 (16t/32t/64t)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c1;
+                    for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}}) {
+                        c1.push_back({0u, mc, 0u, false, sh, 4u, 2u}); // 16t B=1!
+                        c1.push_back({0u, mc, 1u, false, sh, 4u, 2u});
+                        c1.push_back({1u, mc, 1u, false, sh, 4u, 3u});
+                        c1.push_back({2u, mc, 1u, false, sh, 4u, 3u});
+                    }
+                    (void)run_stage_search(c1);
+                }
+                // Stage 2: Stacked B=8 longer tracker (64t/128t)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c2;
+                    for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
+                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                            c2.push_back({tc, mc, 1u, false, sh, 4u, 3u});
+                        }
+                    }
+                    (void)run_stage_search(c2);
+                }
+                // Stage 3 (child channel only, zero triangular dep -> ultra-fast!): 32c cross-channel!
+                if (par_ptr != nullptr) {
+                    int8_t const sh_c = choose_huber_shift_s(final_out.data(), n_samples, par_ptr);
+                    std::vector<HuberNlmsStage> cc;
+                    for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                        cc.push_back({6u, mc, 1u, false, sh_c, 4u, 3u});
+                    }
+                    (void)run_stage_search(cc);
+                }
+            } else if (preset == 3) {
+                // Stage 1: Fast short tracker (16t B=4/8, 32t B=8)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c1;
+                    for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
+                        c1.push_back({0u, mc, 0u, false, sh, 4u, 4u});
+                        c1.push_back({0u, mc, 1u, false, sh, 4u, 4u});
+                        c1.push_back({1u, mc, 1u, false, sh, 4u, 4u});
+                    }
+                    (void)run_stage_search(c1);
+                }
+                // Stage 2: Mid/long tracker (64t/128t B=8) + optional cross-channel (32c/64c B=8)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
+                    std::vector<HuberNlmsStage> c2;
+                    for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
+                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                            c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                        }
+                    }
+                    if (par_ptr != nullptr) {
+                        for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                c2.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
+                            }
+                        }
+                    }
+                    if (run_stage_search(c2) && kHuberIsCross[stages_out.back().tap_code & 7u]) {
+                        used_cross = true;
+                    }
+                }
+                // Stage 3: Long harmonic tracker (256t B=8) or cross-channel if not yet used
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
+                    std::vector<HuberNlmsStage> c3;
+                    for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
+                        c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
+                        c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
+                    }
+                    if (par_ptr != nullptr && !used_cross) {
+                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                            c3.push_back({7u, mc, 1u, false, sh_c, 4u, 4u});
+                        }
+                    }
+                    (void)run_stage_search(c3);
+                }
+            } else {
+                // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning!
+                // Stage 1: Fast short transient tracker (16t/32t B=4/8)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c1;
+                    for (uint8_t tc : {uint8_t{0u}, uint8_t{1u}}) {
+                        for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
+                            c1.push_back({tc, mc, 0u, false, sh, 4u, 4u});
+                            c1.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                            if (cfg.max_compression) {
+                                c1.push_back({tc, mc, 0u, false, sh, 2u, 3u});
+                            }
+                        }
+                    }
+                    (void)run_stage_search(c1);
+                }
+                // Stage 2: Mid-band formant tracker (64t/128t B=8, plus B=4 on -p4m)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c2;
+                    for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
+                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{5u}}) {
+                            c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                            if (cfg.max_compression && tc == 2u) {
+                                c2.push_back({tc, mc, 0u, false, sh, 3u, 4u});
+                            }
+                        }
+                    }
+                    (void)run_stage_search(c2);
+                }
+                // Stage 3: Long harmonic/reverb tracker (256t/512t B=8, optional leakage)
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c3;
+                    for (uint8_t tc : {uint8_t{4u}, uint8_t{5u}}) {
+                        for (uint8_t mc : {uint8_t{1u}, uint8_t{2u}, uint8_t{3u}}) {
+                            c3.push_back({tc, mc, 1u, false, sh, 4u, 5u});
+                            c3.push_back({tc, mc, 1u, true, sh, 4u, 5u});
+                        }
+                    }
+                    (void)run_stage_search(c3);
+                }
+                // Stage 4: Cross-channel (32c/64c) on child, or fine residual polish (16t/64t) on root!
+                {
+                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
+                    int8_t const sh_c = (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
+                    std::vector<HuberNlmsStage> c4;
+                    if (par_ptr != nullptr) {
+                        for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{6u}}) {
+                                c4.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
+                                if (cfg.max_compression) {
+                                    c4.push_back({tc, mc, 0u, false, sh_c, 4u, 4u});
+                                }
+                            }
+                        }
+                    } else {
+                        for (uint8_t tc : {uint8_t{0u}, uint8_t{2u}}) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                c4.push_back({tc, mc, 0u, false, sh, 0u, 4u});
+                                c4.push_back({tc, mc, 1u, true, sh, 3u, 5u});
+                            }
+                        }
+                    }
+                    (void)run_stage_search(c4);
+                }
+            }
+        };
+
+        uint32_t nlms_ch_cnt = 0;
+        for (int ch : ch_order) {
+            auto &pl = plans[static_cast<size_t>(ch)];
+            if (pl.all_zero) continue;
+
+            int const p_ch = parent_of[static_cast<size_t>(ch)];
+            const int64_t *par_ptr =
+                (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
+                    ? plans[static_cast<size_t>(p_ch)].lpc_residuals.data()
+                    : nullptr;
+
+            double added_macs = 0.0;
+            size_t primary_ggd = 0;
+            fit_huber_cascade(pl.lpc_residuals, par_ptr, pl.macs,
+                              pl.huber_stages, pl.final_residuals, added_macs, primary_ggd);
+            pl.macs += added_macs;
+
+            // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir)!
+            if (!has_post_fir && has_short_plan[static_cast<size_t>(ch)]) {
+                auto &sp = short_plans[static_cast<size_t>(ch)];
+                double sp_added = 0.0;
+                size_t sp_ggd = 0;
+                fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs,
+                                  sp.huber_stages, sp.final_residuals, sp_added, sp_ggd);
+                sp.macs += sp_added;
+
+                size_t const pl_hdr = pl.sf_headers.size() +
+                                      (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
+                                      pl.huber_stages.size() * 3u + clamp_hdr_bytes(pl.range_clamp);
+                size_t const sp_hdr = sp.sf_headers.size() +
+                                      sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
+                if (sp_ggd + sp_hdr < primary_ggd + pl_hdr) {
+                    pl = std::move(sp);
+                }
+            }
+
+            if (!pl.huber_stages.empty()) {
+                nlms_ch_cnt++;
+            }
+        }
+
+        // 4. Serialize frame header, decorrelation, post-LPC FIR, and channels in topological order!
+        std::vector<uint8_t> out;
+        out.reserve(static_cast<size_t>(channels * n_samples));
+        uint8_t const hdr0 = static_cast<uint8_t>((common_wb & 0x1Fu) | ((frame_diff & 0x03u) << 5));
+        out.push_back(hdr0);
+        out.push_back(decorr_type);
+        if (decorr_type == 4u || decorr_type == 5u || decorr_type == 6u || decorr_type == 7u) {
+            out.push_back(static_cast<uint8_t>(edges.size()));
+            for (const auto &e : edges) {
+                out.push_back(e.parent);
+                out.push_back(e.child);
+                out.push_back(static_cast<uint8_t>(e.delay));
+                out.push_back(e.n_taps);
+                for (int t = 0; t < static_cast<int>(e.n_taps); ++t) {
+                    push_i16_le(out, e.taps[static_cast<size_t>(t)]);
+                }
+            }
+        }
+        out.push_back(has_post_fir ? 1u : 0u);
+        if (has_post_fir) {
+            out.push_back(post_edge.parent);
+            out.push_back(post_edge.child);
+            out.push_back(static_cast<uint8_t>(post_edge.delay));
+            out.push_back(post_edge.n_taps);
+            for (int t = 0; t < static_cast<int>(post_edge.n_taps); ++t) {
+                push_i16_le(out, post_edge.taps[static_cast<size_t>(t)]);
+            }
+        }
+
+        double total_macs = decorr_macs;
+        uint32_t pitch_sf_cnt = 0;
+        uint32_t sparse_sf_cnt = 0;
+
+        for (int ch : ch_order) {
+            const auto &pl = plans[static_cast<size_t>(ch)];
+            if (pl.all_zero) {
+                out.push_back(0x01u);
+                continue;
+            }
+            bool const multi = (pl.sf_lens.size() > 1u);
+            uint8_t const ch_hdr = static_cast<uint8_t>(
+                ((pl.extra_wb & 0x1Fu) << 1) |
+                (pl.pre_diff ? 0x40u : 0u) |
+                (multi ? 0x80u : 0u));
+            out.push_back(ch_hdr);
+
+            if (pl.huber_stages.empty() && !pl.range_clamp.active) {
+                out.push_back(0x00u); // compact 1-byte v2-compatible header when neither is active!
+            } else {
+                uint8_t const ext_hdr = static_cast<uint8_t>(
+                    0x80u |
+                    (static_cast<uint8_t>(pl.huber_stages.size()) & 0x07u) |
+                    (pl.range_clamp.active ? 0x08u : 0u));
+                out.push_back(ext_hdr);
+                for (const auto &st : pl.huber_stages) {
+                    serialize_huber_stage(st, out);
+                }
+                if (pl.range_clamp.active) {
+                    if (pl.range_clamp.lo == -32768LL && pl.range_clamp.hi == 32767LL) {
+                        out.push_back(0u);
+                    } else if (pl.range_clamp.lo >= -32768LL && pl.range_clamp.hi <= 32767LL) {
+                        out.push_back(1u);
+                        push_i16_le(out, static_cast<int16_t>(pl.range_clamp.lo));
+                        push_i16_le(out, static_cast<int16_t>(pl.range_clamp.hi));
+                    } else {
+                        out.push_back(2u);
+                        rans::push_u32_le(out, static_cast<uint32_t>(static_cast<int32_t>(pl.range_clamp.lo)));
+                        rans::push_u32_le(out, static_cast<uint32_t>(static_cast<int32_t>(pl.range_clamp.hi)));
+                    }
+                }
+            }
+
+            if (multi) {
+                out.push_back(static_cast<uint8_t>(pl.sf_lens.size()));
+                for (size_t i = 0; i + 1u < pl.sf_lens.size(); ++i) {
+                    rans::push_u16_le(out, static_cast<uint16_t>(pl.sf_lens[i]));
+                }
+            }
+            out.insert(out.end(), pl.sf_headers.begin(), pl.sf_headers.end());
+
+            int const p_ch = parent_of[static_cast<size_t>(ch)];
+            const int64_t *par_final =
+                (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
+                    ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
+                    : nullptr;
+            std::vector<uint8_t> res_bytes =
+                rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final);
+            rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));
+            out.insert(out.end(), res_bytes.begin(), res_bytes.end());
+
+            total_macs += pl.macs / static_cast<double>(channels);
+            pitch_sf_cnt += pl.pitch_cnt;
+            sparse_sf_cnt += pl.sparse_cnt;
+        }
+
+        stats_out.decode_macs = total_macs;
+        stats_out.pitch_subframes = pitch_sf_cnt;
+        stats_out.sparse_subframes = sparse_sf_cnt;
+        stats_out.nlms_channels = nlms_ch_cnt;
+        stats_out.used_delay_fir = used_delay_fir;
+        return out;
+    }
+
+} // namespace takx::detail

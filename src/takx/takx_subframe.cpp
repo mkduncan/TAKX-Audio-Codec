@@ -1,0 +1,865 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#include "takx_predictor_internal.hpp"
+
+namespace takx::detail {
+
+    SubframeModel fit_subframe_model(const int64_t *full_x, int pos, int len,
+                                     const TakxConfig &cfg, const RangeClamp &clamp,
+                                     int64_t *res_out, bool fast_screen,
+                                     int max_order_override) {
+        SubframeModel out;
+        const int64_t *x = full_x + pos;
+        int const preset = std::clamp(cfg.preset, 0, 4);
+        double const lambda = std::max(0.0, cfg.decode_complexity_lambda);
+        double const tap_weight = lambda * (static_cast<double>(len) / 1024.0);
+
+        std::vector<int> cand_orders;
+        if (fast_screen) {
+            if (preset >= 3) {
+                cand_orders = {0, 4, 8, 16, 32, 64, 96};
+            } else if (preset == 2) {
+                cand_orders = {0, 4, 8, 16, 32, 64};
+            } else {
+                cand_orders = {0, 4, 8, 16, 32};
+            }
+        } else if (preset == 0) {
+            cand_orders = {0, 4, 8, 12, 16};
+        } else if (preset == 1) {
+            cand_orders = {0, 4, 8, 12, 16, 24, 32};
+        } else if (preset == 2) {
+            cand_orders = {0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128};
+        } else if (preset == 3) {
+            cand_orders = {0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 160, 192};
+        } else {
+            cand_orders = {0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 224};
+            if (cfg.max_compression) cand_orders.push_back(252);
+        }
+
+        int max_order = std::min(kMaxLpcOrder, std::max(0, (len >= 256) ? (len / 4) : (len / 3)));
+        if (pos > 0) {
+            max_order = std::min(kMaxLpcOrder, std::min(pos + len / 4, std::max(len / 3, 24)));
+            if (len < 128) max_order = std::min(max_order, len / 2);
+        }
+        if (cfg.max_decode_taps > 0) {
+            max_order = std::min(max_order, cfg.max_decode_taps);
+        }
+        if (max_order_override > 0) {
+            max_order = std::min(max_order, max_order_override);
+        }
+
+        std::vector<int> orders;
+        for (int o : cand_orders) {
+            if (o > max_order) continue;
+            if (o > 64 && len < 7 * o) continue;
+            orders.push_back(o);
+        }
+        if (orders.empty()) orders.push_back(0);
+        if (max_order >= 1 && std::find(orders.begin(), orders.end(), 1) == orders.end()) {
+            orders.insert(orders.begin() + 1, 1);
+        }
+        if (max_order >= 2 && std::find(orders.begin(), orders.end(), 2) == orders.end()) {
+            orders.insert(orders.begin() + 2, 2);
+        }
+
+        int const top_order = *std::max_element(orders.begin(), orders.end());
+
+        // Use up to min(pos, top_order) causal lookback samples for zero-edge-bias Burg estimation!
+        int const lookback = std::min(pos, top_order);
+        const int64_t *est_x = full_x + (pos - lookback);
+        int const est_len = len + lookback;
+
+        struct ParcorFamily {
+            uint8_t grid = 0u;
+            std::vector<int32_t> q;
+        };
+        std::vector<ParcorFamily> families;
+        std::vector<double> E_b0;
+
+        if (top_order > 0 && est_len >= 8) {
+            if (fast_screen) {
+                ParcorFamily tuk3{3u, {}};
+                compute_windowed_parcor(est_x, est_len, top_order, 1, 3u, tuk3.q);
+                families.push_back(std::move(tuk3));
+
+                ParcorFamily burg0{0u, {}};
+                compute_closed_loop_burg(est_x, est_len, std::min(top_order, 32), 0u, nullptr, burg0.q, E_b0, nullptr);
+                families.push_back(std::move(burg0));
+            } else if (preset == 0) {
+                ParcorFamily pf{0u, {}};
+                compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, pf.q);
+                families.push_back(std::move(pf));
+            } else {
+                std::vector<double> guide_err;
+                ParcorFamily burg0{0u, {}};
+                compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, E_b0,
+                                         preset >= 2 ? &guide_err : nullptr);
+                families.push_back(std::move(burg0));
+
+                if (preset == 1) {
+                    ParcorFamily yw0{0u, {}};
+                    compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, yw0.q);
+                    families.push_back(std::move(yw0));
+                } else {
+                    // Stage 1 MDL pruning of high orders > 32 at preset 2..3 (huge speedup with zero loss!).
+                    if (preset <= 3 && !cfg.max_compression && static_cast<int>(E_b0.size()) > top_order) {
+                        std::vector<int> pruned;
+                        std::vector<std::pair<double, int>> hi_ords;
+                        for (int o : orders) {
+                            if (o <= 32) {
+                                pruned.push_back(o);
+                            } else {
+                                double const e_o = std::max(1e-6, E_b0[static_cast<size_t>(o)]);
+                                double const mdl = static_cast<double>(len) * 0.5 * std::log2(e_o) + 5.0 * static_cast<double>(o);
+                                hi_ords.push_back({mdl, o});
+                            }
+                        }
+                        std::sort(hi_ords.begin(), hi_ords.end());
+                        int const keep_hi = (preset == 2) ? 3 : 5;
+                        for (int k = 0; k < std::min<int>(keep_hi, static_cast<int>(hi_ords.size())); ++k) {
+                            pruned.push_back(hi_ords[static_cast<size_t>(k)].second);
+                        }
+                        std::sort(pruned.begin(), pruned.end());
+                        orders = std::move(pruned);
+                    }
+                    int const eff_top = *std::max_element(orders.begin(), orders.end());
+
+                    ParcorFamily burg3{3u, {}};
+                    std::vector<double> E_b3;
+                    compute_closed_loop_burg(est_x, est_len, eff_top, 3u, nullptr, burg3.q, E_b3, nullptr);
+                    families.push_back(std::move(burg3));
+
+                    ParcorFamily yw0{0u, {}};
+                    compute_windowed_parcor(est_x, est_len, eff_top, 0, 0u, yw0.q);
+                    families.push_back(std::move(yw0));
+
+                    if (preset >= 3) {
+                        ParcorFamily burg1{1u, {}};
+                        std::vector<double> E_b1;
+                        compute_closed_loop_burg(est_x, est_len, eff_top, 1u, nullptr, burg1.q, E_b1, nullptr);
+                        families.push_back(std::move(burg1));
+
+                        ParcorFamily burg2{2u, {}};
+                        std::vector<double> E_b2;
+                        compute_closed_loop_burg(est_x, est_len, eff_top, 2u, nullptr, burg2.q, E_b2, nullptr);
+                        families.push_back(std::move(burg2));
+
+                        ParcorFamily yw3{3u, {}};
+                        compute_windowed_parcor(est_x, est_len, eff_top, 0, 3u, yw3.q);
+                        families.push_back(std::move(yw3));
+
+                        ParcorFamily tuk0{0u, {}};
+                        compute_windowed_parcor(est_x, est_len, eff_top, 1, 0u, tuk0.q);
+                        families.push_back(std::move(tuk0));
+                    }
+
+                    // IRLS L1-weighted closed-loop Burg!
+                    if (static_cast<int>(guide_err.size()) == est_len && est_len >= 48) {
+                        double sum_abs = 0.0;
+                        for (int i = 16; i < est_len; ++i) sum_abs += std::abs(guide_err[static_cast<size_t>(i)]);
+                        double const ma = sum_abs / static_cast<double>(std::max(1, est_len - 16));
+                        if (ma > 1e-6) {
+                            double const eps = 0.25 * ma;
+                            std::vector<double> wts(static_cast<size_t>(est_len), 1.0);
+                            for (int i = 0; i < est_len; ++i) {
+                                wts[static_cast<size_t>(i)] = 1.0 / (eps + std::abs(guide_err[static_cast<size_t>(i)]));
+                            }
+                            ParcorFamily irls0{0u, {}};
+                            std::vector<double> E_i0;
+                            compute_closed_loop_burg(est_x, est_len, eff_top, 0u, wts.data(), irls0.q, E_i0, nullptr);
+                            families.push_back(std::move(irls0));
+
+                            ParcorFamily irls3{3u, {}};
+                            std::vector<double> E_i3;
+                            compute_closed_loop_burg(est_x, est_len, eff_top, 3u, wts.data(), irls3.q, E_i3, nullptr);
+                            families.push_back(std::move(irls3));
+
+                            if (preset >= 3) {
+                                ParcorFamily irls1{1u, {}};
+                                std::vector<double> E_i1;
+                                compute_closed_loop_burg(est_x, est_len, eff_top, 1u, wts.data(), irls1.q, E_i1, nullptr);
+                                families.push_back(std::move(irls1));
+                            }
+                        }
+                    }
+                    if (preset >= 3 && est_len >= 256) {
+                        ParcorFamily hann1{1u, {}};
+                        compute_windowed_parcor(est_x, est_len, eff_top, 2, 1u, hann1.q);
+                        families.push_back(std::move(hann1));
+
+                        ParcorFamily tuk2{2u, {}};
+                        compute_windowed_parcor(est_x, est_len, eff_top, 1, 2u, tuk2.q);
+                        families.push_back(std::move(tuk2));
+                    }
+                }
+            }
+        }
+
+        bool const use_ggd_cost = false;
+        auto sf_res_bits = [&](const int64_t *r) -> double {
+            return rans::estimate_residual_bits(r, len);
+        };
+
+        std::vector<int32_t> best_q;
+        std::vector<int32_t> best_c_direct;
+        bool best_is_direct = false;
+        int best_qbits = 13;
+        uint8_t best_grid = 0u;
+        int best_dshift = 0;
+        std::vector<int64_t> best_e1(static_cast<size_t>(len));
+        std::memcpy(best_e1.data(), x, static_cast<size_t>(len) * sizeof(int64_t));
+        double best_j = sf_res_bits(best_e1.data()) + 8.0;
+
+        std::vector<int64_t> tmp_e1(static_cast<size_t>(len));
+        ExpandedLpc exp_lpc;
+
+        auto try_parcor = [&](const std::vector<int32_t> &cand_q, uint8_t grid, int qbits, int dsh) {
+            expand_parcor_levinson(cand_q, grid, pos == 0, exp_lpc, qbits);
+            if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
+            double const hdr_bits = static_cast<double>(estimate_parcor_pack_bits(cand_q, grid)) +
+                                    (dsh > 0 ? 8.0 : 0.0);
+            double const j = sf_res_bits(tmp_e1.data()) +
+                             hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
+            if (j < best_j) {
+                best_j = j;
+                best_q = cand_q;
+                best_c_direct.clear();
+                best_is_direct = false;
+                best_qbits = qbits;
+                best_grid = grid;
+                best_dshift = dsh;
+                best_e1 = tmp_e1;
+            }
+        };
+
+        auto try_direct_q15 = [&](const std::vector<int32_t> &c_lag, int dsh) {
+            expand_direct_lpc_q15(c_lag, exp_lpc);
+            if (exp_lpc.order <= 0) return;
+            if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
+            double const hdr_bits = static_cast<double>(estimate_direct_lpc_pack_bits(c_lag)) +
+                                    (dsh > 0 ? 8.0 : 0.0);
+            double const j = sf_res_bits(tmp_e1.data()) +
+                             hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
+            if (j < best_j) {
+                best_j = j;
+                best_c_direct = c_lag;
+                best_q.clear();
+                best_is_direct = true;
+                best_qbits = 15;
+                best_grid = 0u;
+                best_dshift = dsh;
+                best_e1 = tmp_e1;
+            }
+        };
+
+        if (max_order >= 1) {
+            try_parcor({quant_parcor_code(0, -0.9998, 2u)}, 2u, 13, 0);
+        }
+
+        // Use Q15 PARCOR by default on preset >= 1 (0 extra header bits, 4x finer LPC precision!).
+        int const primary_qb = (!fast_screen && preset >= 1) ? 15 : 13;
+
+        // 2-Stage Family Pruning: evaluate primary families (burg0, burg3) across all orders first,
+        // then evaluate secondary estimators ONLY on the top-ranked orders (~3.5x faster, zero loss!).
+        size_t const n_primary = std::min<size_t>(families.size(), (preset >= 2 && !fast_screen) ? 2u : families.size());
+        std::vector<std::pair<double, int>> ord_scores;
+        ord_scores.reserve(orders.size());
+
+        for (int o : orders) {
+            if (o <= 0) continue;
+            double best_o_j = std::numeric_limits<double>::infinity();
+            for (size_t fi = 0; fi < n_primary; ++fi) {
+                const auto &fam = families[fi];
+                if (static_cast<int>(fam.q.size()) >= o) {
+                    std::vector<int32_t> sub_q(fam.q.begin(), fam.q.begin() + o);
+                    double const prev_best = best_j;
+                    try_parcor(sub_q, fam.grid, primary_qb, 0);
+                    // Track per-order score via fast residual estimate on tmp_e1
+                    double const hdr_bits = static_cast<double>(estimate_parcor_pack_bits(sub_q, fam.grid));
+                    double const oj = (best_j < prev_best)
+                                          ? best_j
+                                          : (sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(o));
+                    best_o_j = std::min(best_o_j, oj);
+                }
+            }
+            ord_scores.push_back({best_o_j, o});
+        }
+
+        if (n_primary < families.size() && !ord_scores.empty()) {
+            std::sort(ord_scores.begin(), ord_scores.end());
+            int const keep_sec = (preset >= 4 && cfg.max_compression) ? 8 : ((preset >= 3) ? 5 : 4);
+            int const n_take = std::min<int>(keep_sec, static_cast<int>(ord_scores.size()));
+            for (int k = 0; k < n_take; ++k) {
+                int const o = ord_scores[static_cast<size_t>(k)].second;
+                for (size_t fi = n_primary; fi < families.size(); ++fi) {
+                    const auto &fam = families[fi];
+                    if (static_cast<int>(fam.q.size()) >= o) {
+                        std::vector<int32_t> sub_q(fam.q.begin(), fam.q.begin() + o);
+                        try_parcor(sub_q, fam.grid, primary_qb, 0);
+                    }
+                }
+            }
+        }
+
+        // At preset == 2, test fine PARCOR grids (1 & 2) at the winning order ONLY (fast & accurate!).
+        if (!fast_screen && preset == 2 && !best_is_direct && !best_q.empty()) {
+            int const win_o = static_cast<int>(best_q.size());
+            for (uint8_t fg : {uint8_t{1u}, uint8_t{2u}}) {
+                std::vector<int32_t> fq;
+                std::vector<double> fE;
+                compute_closed_loop_burg(est_x, est_len, win_o, fg, nullptr, fq, fE, nullptr);
+                try_parcor(fq, fg, 15, 0);
+            }
+        }
+
+        // Exact Covariance Cholesky IRLS-L1 Estimator (direct Q15 + Levinson step-down PARCOR Q15)!
+        if (!fast_screen && preset >= 2 && est_len >= 64 && max_order >= 4) {
+            int const win_o = best_is_direct ? static_cast<int>(best_c_direct.size()) : static_cast<int>(best_q.size());
+            int const max_cov = (preset >= 3) ? 32 : 24;
+            std::vector<int> cov_orders;
+            auto add_co = [&](int co) {
+                if (co >= 4 && co <= max_cov && co <= max_order && est_len > co + 24 &&
+                    std::find(cov_orders.begin(), cov_orders.end(), co) == cov_orders.end()) {
+                    cov_orders.push_back(co);
+                }
+            };
+            if (win_o >= 4) add_co(std::min(win_o, max_cov));
+            add_co(16);
+            if (preset >= 3) {
+                add_co(24);
+                add_co(32);
+            }
+            if (preset >= 4) {
+                add_co(12);
+            }
+            int const irls_passes = (preset >= 4 && cfg.max_compression) ? 2 : 1;
+            std::vector<double> c_lag, k_vec;
+            for (int co : cov_orders) {
+                if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag)) continue;
+                std::vector<int32_t> c_q15(static_cast<size_t>(co));
+                for (int j = 0; j < co; ++j) {
+                    long long const v = std::llround(c_lag[static_cast<size_t>(j)] * 32768.0);
+                    c_q15[static_cast<size_t>(j)] = static_cast<int32_t>(std::clamp(v, -524287LL, 524287LL));
+                }
+                try_direct_q15(c_q15, 0);
+
+                if (direct_to_parcor(c_lag, k_vec)) {
+                    for (uint8_t gm : {uint8_t{0u}, uint8_t{1u}}) {
+                        std::vector<int32_t> q_cov(static_cast<size_t>(co));
+                        for (int m = 0; m < co; ++m) q_cov[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], gm);
+                        try_parcor(q_cov, gm, 15, 0);
+                    }
+                    if (co >= 12) {
+                        std::vector<int32_t> q_cov3(static_cast<size_t>(co));
+                        for (int m = 0; m < co; ++m) q_cov3[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 3u);
+                        try_parcor(q_cov3, 3u, 15, 0);
+                    }
+                }
+            }
+        }
+
+        // Regressor de-dithering & 24-bit AVX2 scaling search (dshift in 1..12):
+        // Strips uncorrelated TPDF dither / ADC thermal LSBs while preserving 1-LSB interpolation!
+        if (preset >= 2 && !best_is_direct && static_cast<int>(best_q.size()) >= 12) {
+            int64_t peak = 0;
+            for (int i = 0; i < est_len; ++i) peak = std::max(peak, std::abs(est_x[i]));
+            if (peak >= 1024LL) {
+                std::vector<int32_t> seed_q = best_q;
+                uint8_t const seed_grid = best_grid;
+                int const seed_qb = best_qbits;
+                std::vector<int> cand_dsh = fast_screen ? std::vector<int>{1, 2} : std::vector<int>{1, 2, 3, 4};
+                if (peak > 32767LL) {
+                    int const hi_dsh = std::clamp(
+                        static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
+                    if (std::find(cand_dsh.begin(), cand_dsh.end(), hi_dsh) == cand_dsh.end()) {
+                        cand_dsh.push_back(hi_dsh);
+                    }
+                    if (!fast_screen && hi_dsh + 1 <= 12 &&
+                        std::find(cand_dsh.begin(), cand_dsh.end(), hi_dsh + 1) == cand_dsh.end()) {
+                        cand_dsh.push_back(hi_dsh + 1);
+                    }
+                }
+                for (int dsh : cand_dsh) {
+                    if ((peak >> dsh) < 256LL) continue;
+                    try_parcor(seed_q, seed_grid, seed_qb, dsh);
+                }
+                if (!fast_screen && best_dshift > 0 && !best_is_direct) {
+                    int const win_ord = static_cast<int>(best_q.size());
+                    std::vector<int64_t> sh_x(static_cast<size_t>(est_len));
+                    for (int i = 0; i < est_len; ++i) sh_x[static_cast<size_t>(i)] = est_x[i] >> best_dshift;
+                    std::vector<int32_t> q_yw3;
+                    compute_windowed_parcor(sh_x.data(), est_len, win_ord, 0, 3u, q_yw3);
+                    try_parcor(q_yw3, 3u, seed_qb, best_dshift);
+                    for (uint8_t gm : {uint8_t{0u}, uint8_t{3u}}) {
+                        std::vector<int32_t> q_sh;
+                        std::vector<double> E_sh;
+                        compute_closed_loop_burg(sh_x.data(), est_len, win_ord, gm, nullptr, q_sh, E_sh, nullptr);
+                        try_parcor(q_sh, gm, seed_qb, best_dshift);
+                    }
+                }
+            }
+        }
+
+        // Coordinate-descent PARCOR polish + RD 4-tap group-width squeezing on winning PARCOR filter!
+        if (!fast_screen && preset >= 1 && !best_is_direct && !best_q.empty()) {
+            int const pol_taps = (preset == 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 20 : (cfg.max_compression ? 48 : 32)));
+            int const pol_passes = (preset >= 4) ? 2 : (preset >= 2 ? 1 : 0);
+            polish_parcor_codes(full_x, pos, len, best_q, best_grid, best_qbits, best_dshift, clamp,
+                                pol_taps, pol_passes, use_ggd_cost, best_e1, best_j, tap_weight);
+        }
+
+        if (best_is_direct) {
+            expand_direct_lpc_q15(best_c_direct, exp_lpc);
+        } else {
+            expand_parcor_levinson(best_q, best_grid, false, exp_lpc, best_qbits);
+        }
+        int used_taps = exp_lpc.order;
+        std::vector<int64_t> cur_res = std::move(best_e1);
+        double cur_res_bits = rans::estimate_residual_bits(cur_res.data(), len);
+
+        // Stage 2: Long-Range Fractional-Delay Pitch Predictor (LTP, 3 taps).
+        PitchParams ltp;
+        if (!fast_screen && cfg.enable_pitch && preset >= 1 && len >= 160 &&
+            (cfg.max_decode_taps == 0 || used_taps + 3 <= cfg.max_decode_taps)) {
+            PitchParams cand_ltp;
+            std::vector<int64_t> e2;
+            if (fit_ltp_pitch(cur_res, preset, cand_ltp, e2)) {
+                double const e2_bits = rans::estimate_residual_bits(e2.data(), len);
+                double const ltp_overhead = 64.0 + tap_weight * 3.0;
+                if (e2_bits + ltp_overhead < cur_res_bits - 8.0) {
+                    ltp = cand_ltp;
+                    cur_res = std::move(e2);
+                    cur_res_bits = e2_bits;
+                    used_taps += 3;
+                }
+            }
+        }
+
+        // Stage 3: Greedy OMP Sparse Long-Lag LPC Augmentation (K <= 8 taps).
+        SparseParams sparse;
+        int max_sparse_k = (!fast_screen && preset >= 4) ? 8 : ((!fast_screen && preset == 3) ? 6 : ((!fast_screen && preset == 2) ? 4 : 0));
+        if (cfg.max_decode_taps > 0) {
+            max_sparse_k = std::min(max_sparse_k, std::max(0, cfg.max_decode_taps - used_taps));
+        }
+        if (cfg.enable_sparse && max_sparse_k > 0 && len >= 384) {
+            SparseParams cand_sp;
+            std::vector<int64_t> e3;
+            int const min_sp_lag = std::max(8, used_taps + 1);
+            if (fit_sparse_lpc(cur_res, min_sp_lag, max_sparse_k, ltp, cand_sp, e3)) {
+                double const e3_bits = rans::estimate_residual_bits(e3.data(), len);
+                int const k_sp = static_cast<int>(cand_sp.lags.size());
+                double const sp_overhead = static_cast<double>(8 + k_sp * 32) + tap_weight * static_cast<double>(k_sp);
+                if (e3_bits + sp_overhead < cur_res_bits - 8.0) {
+                    sparse = std::move(cand_sp);
+                    cur_res = std::move(e3);
+                    cur_res_bits = e3_bits;
+                    used_taps += k_sp;
+                }
+            }
+        }
+
+        std::memcpy(res_out, cur_res.data(), static_cast<size_t>(len) * sizeof(int64_t));
+
+        uint8_t sf_flags = best_is_direct ? 0u : (best_grid & 0x03u);
+        if (best_dshift > 0) sf_flags |= 0x04u;
+        if (ltp.active) sf_flags |= 0x08u;
+        if (!sparse.lags.empty()) sf_flags |= 0x10u;
+        if (best_qbits == 15) sf_flags |= 0x20u;
+        if (best_is_direct) sf_flags |= 0x40u;
+
+        out.hdr_bytes.reserve(32u + (best_is_direct ? best_c_direct.size() * 2u : best_q.size()));
+        out.hdr_bytes.push_back(sf_flags);
+        if (best_dshift > 0) out.hdr_bytes.push_back(static_cast<uint8_t>(best_dshift));
+        if (best_is_direct) {
+            pack_direct_lpc_q15(best_c_direct, out.hdr_bytes);
+        } else {
+            pack_parcor_codes(best_q, best_grid, out.hdr_bytes);
+        }
+        if (ltp.active) {
+            rans::push_u16_le(out.hdr_bytes, ltp.lag);
+            for (int16_t const t : ltp.taps) push_i16_le(out.hdr_bytes, t);
+        }
+        if (!sparse.lags.empty()) {
+            out.hdr_bytes.push_back(static_cast<uint8_t>(sparse.lags.size()));
+            for (size_t k = 0; k < sparse.lags.size(); ++k) {
+                rans::push_u16_le(out.hdr_bytes, sparse.lags[k]);
+                push_i16_le(out.hdr_bytes, sparse.taps[k]);
+            }
+        }
+
+        out.total_taps = used_taps;
+        out.used_pitch = ltp.active;
+        out.used_sparse = !sparse.lags.empty();
+        out.est_rd_bits = cur_res_bits + static_cast<double>(out.hdr_bytes.size()) * 8.0 +
+                          tap_weight * static_cast<double>(used_taps);
+        return out;
+    }
+
+    size_t parse_subframe_params(std::span<const uint8_t> data, size_t off, int pos, int len,
+                                 DecodedSubframeParams &p) {
+        if (off >= data.size()) throw std::runtime_error("TAK-X truncated subframe header");
+        uint8_t const sf_flags = data[off++];
+        p.grid_mode = sf_flags & 0x03u;
+        bool const has_dsh = (sf_flags & 0x04u) != 0u;
+        p.has_ltp = (sf_flags & 0x08u) != 0u;
+        p.has_sparse = (sf_flags & 0x10u) != 0u;
+        bool const is_q15 = (sf_flags & 0x20u) != 0u;
+        bool const is_direct = (sf_flags & 0x40u) != 0u;
+        if ((sf_flags & 0x80u) != 0u) throw std::runtime_error("TAK-X invalid subframe reserved flags");
+        if (has_dsh) {
+            if (off >= data.size()) throw std::runtime_error("TAK-X truncated subframe dshift");
+            p.dshift = static_cast<int>(data[off++]);
+            if (p.dshift <= 0 || p.dshift > 12) throw std::runtime_error("TAK-X invalid subframe dshift");
+        } else {
+            p.dshift = 0;
+        }
+
+        if (is_direct) {
+            std::vector<int32_t> c_lag;
+            off = unpack_direct_lpc_q15(data, off, c_lag);
+            if (static_cast<int>(c_lag.size()) > pos + len) {
+                throw std::runtime_error("TAK-X direct LPC order exceeds available subframe samples");
+            }
+            expand_direct_lpc_q15(c_lag, p.lpc);
+        } else {
+            std::vector<int32_t> q_codes;
+            off = unpack_parcor_codes(data, off, p.grid_mode, q_codes);
+            if (static_cast<int>(q_codes.size()) > pos + len) {
+                throw std::runtime_error("TAK-X LPC order exceeds available subframe samples");
+            }
+            expand_parcor_levinson(q_codes, p.grid_mode, pos == 0, p.lpc, is_q15 ? 15 : 13);
+        }
+
+        if (p.has_ltp) {
+            if (off + 8u > data.size()) throw std::runtime_error("TAK-X truncated LTP header");
+            p.pitch_lag = read_u16_le(data.data() + off);
+            off += 2u;
+            if (p.pitch_lag < kMinPitchLag || p.pitch_lag > kMaxPitchLag || static_cast<int>(p.pitch_lag) + 1 >= len) {
+                throw std::runtime_error("TAK-X invalid LTP pitch lag");
+            }
+            for (int j = 0; j < 3; ++j) {
+                p.pitch_taps[static_cast<size_t>(j)] = static_cast<int64_t>(read_i16_le(data.data() + off));
+                off += 2u;
+            }
+        }
+
+        if (p.has_sparse) {
+            if (off >= data.size()) throw std::runtime_error("TAK-X truncated sparse count");
+            p.k_sparse = static_cast<int>(data[off++]);
+            if (p.k_sparse <= 0 || p.k_sparse > kMaxSparseTaps) {
+                throw std::runtime_error("TAK-X invalid sparse tap count");
+            }
+            if (off + static_cast<size_t>(p.k_sparse) * 4u > data.size()) {
+                throw std::runtime_error("TAK-X truncated sparse taps");
+            }
+            for (int k = 0; k < p.k_sparse; ++k) {
+                p.sp_lags[static_cast<size_t>(k)] = read_u16_le(data.data() + off);
+                p.sp_taps[static_cast<size_t>(k)] = static_cast<int64_t>(read_i16_le(data.data() + off + 2u));
+                off += 4u;
+                if (p.sp_lags[static_cast<size_t>(k)] == 0 || p.sp_lags[static_cast<size_t>(k)] > kMaxSparseLag) {
+                    throw std::runtime_error("TAK-X invalid sparse lag");
+                }
+            }
+        }
+        return off;
+    }
+
+    void invert_subframe_predictor(int64_t *full_dst, int pos, int len,
+                                   const DecodedSubframeParams &p, const RangeClamp &clamp) {
+        int64_t *sf = full_dst + pos;
+
+        if (p.has_sparse) {
+            for (int i = 0; i < len; ++i) {
+                int64_t sum = 512LL;
+                for (int k = 0; k < p.k_sparse; ++k) {
+                    int const d = static_cast<int>(p.sp_lags[static_cast<size_t>(k)]);
+                    if (i >= d) sum += p.sp_taps[static_cast<size_t>(k)] * sf[i - d];
+                }
+                int64_t const v = sf[i] + (sum >> 10);
+                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X sparse IIR overflow");
+                sf[i] = v;
+            }
+        }
+
+        if (p.has_ltp) {
+            int const lag = static_cast<int>(p.pitch_lag);
+            int64_t const p0 = p.pitch_taps[0], p1 = p.pitch_taps[1], p2 = p.pitch_taps[2];
+            for (int i = lag + 1; i < len; ++i) {
+                int64_t const pred = (p0 * sf[i - lag + 1] +
+                                      p1 * sf[i - lag] +
+                                      p2 * sf[i - lag - 1] + 512LL) >> 10;
+                int64_t const v = sf[i] + pred;
+                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X LTP IIR overflow");
+                sf[i] = v;
+            }
+        }
+
+        int const P = p.lpc.order;
+        int const qbits = p.lpc.qbits;
+        int const dshift = p.dshift;
+        int const rshift = qbits - dshift;
+        int64_t const bias = lpc_round_bias(qbits, dshift);
+        bool const has_clamp = clamp.active;
+
+        if (P > 0) {
+            int k = 0;
+            if (pos < P) {
+                int const warm_end = std::min(len, P - pos);
+                for (; k < warm_end; ++k) {
+                    int const gi = pos + k;
+                    int64_t v = full_dst[gi];
+                    if (gi == 0) {
+                        // exact sample 0
+                    } else if (static_cast<size_t>(gi) < p.lpc.prog_rev.size()) {
+                        int64_t sum = bias;
+                        const auto &pr = p.lpc.prog_rev[static_cast<size_t>(gi)];
+                        for (int j = 0; j < gi; ++j) {
+                            sum += static_cast<int64_t>(pr[static_cast<size_t>(j)]) * (full_dst[j] >> dshift);
+                        }
+                        int64_t pred = sum >> rshift;
+                        if (has_clamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
+                        v += pred;
+                    } else {
+                        int64_t pred = full_dst[gi - 1];
+                        if (has_clamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
+                        v += pred;
+                    }
+                    if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X progressive LPC IIR overflow");
+                    full_dst[gi] = v;
+                }
+            }
+
+            int const start_gi = pos + k;
+            int const end_gi = pos + len;
+            if (start_gi < end_gi) {
+                if (P <= 4) {
+                    if (has_clamp) {
+                        lpc_inv_small_ord<true>(full_dst, start_gi, end_gi, p.lpc.c_rev32.data(), P, qbits, dshift, clamp);
+                    } else {
+                        lpc_inv_small_ord<false>(full_dst, start_gi, end_gi, p.lpc.c_rev32.data(), P, qbits, dshift, clamp);
+                    }
+                    return;
+                }
+#if TAK_X86_SIMD
+                if (takdecomp::simd::cpu_supports_avx2()) {
+                    if (has_clamp) {
+                        if (p.lpc.fits_i16 && lpc_inv_i16_avx2<true>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                        if (lpc_inv_i32_avx2<true>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                    } else {
+                        if (p.lpc.fits_i16 && lpc_inv_i16_avx2<false>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                        if (lpc_inv_i32_avx2<false>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                    }
+                }
+#endif
+                const int32_t *cr = p.lpc.c_rev32.data();
+                for (int gi = start_gi; gi < end_gi; ++gi) {
+                    int64_t sum = bias;
+                    const int64_t *xp = full_dst + (gi - P);
+                    for (int j = 0; j < P; ++j) {
+                        sum += static_cast<int64_t>(cr[j]) * (xp[j] >> dshift);
+                    }
+                    int64_t pred = sum >> rshift;
+                    if (has_clamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
+                    int64_t const v = full_dst[gi] + pred;
+                    if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                    full_dst[gi] = v;
+                }
+            }
+        }
+    }
+
+    // Prefix-autocorrelation O(M^2) Dynamic Programming Variable-Boundary Subframe Splitter.
+    // Returns up to 3 distinct candidate segmentations ({n_samples}, coarse 2..3-split, fine split)
+    // from a single unpenalized DP table!
+    std::vector<std::vector<int>> dp_choose_subframe_candidates(const int64_t *x, int n_samples,
+                                                                int max_sf, bool fast_mode) {
+        if (max_sf <= 1 || n_samples < 512) return {{n_samples}};
+
+        int const max_m = fast_mode ? 32 : 64;
+        int atom = (n_samples >= 4096) ? 256 : 128;
+        if (n_samples / atom > max_m) {
+            atom = (((n_samples + max_m - 1) / max_m) + 127) & ~127;
+        }
+        int const M = std::min(max_m, n_samples / atom);
+        if (M < 2) return {{n_samples}};
+
+        std::vector<int> bounds(static_cast<size_t>(M + 1));
+        for (int a = 0; a < M; ++a) bounds[static_cast<size_t>(a)] = a * atom;
+        bounds[static_cast<size_t>(M)] = n_samples;
+
+        constexpr int kDpOrd = 24;
+        std::vector<std::array<double, kDpOrd + 1>> pref_r(static_cast<size_t>(M + 1));
+        pref_r[0].fill(0.0);
+
+        for (int a = 0; a < M; ++a) {
+            pref_r[static_cast<size_t>(a + 1)] = pref_r[static_cast<size_t>(a)];
+            int const s0 = bounds[static_cast<size_t>(a)];
+            int const s1 = bounds[static_cast<size_t>(a + 1)];
+            for (int lag = 0; lag <= kDpOrd; ++lag) {
+                double acc = 0.0;
+                int const i0 = std::max(s0, lag);
+                for (int i = i0; i < s1; ++i) {
+                    acc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
+                }
+                pref_r[static_cast<size_t>(a + 1)][static_cast<size_t>(lag)] += acc;
+            }
+        }
+
+        auto interval_cost = [&](int a, int b) -> double {
+            int const len = bounds[static_cast<size_t>(b)] - bounds[static_cast<size_t>(a)];
+            std::array<double, kDpOrd + 1> r{};
+            for (int lag = 0; lag <= kDpOrd; ++lag) {
+                r[static_cast<size_t>(lag)] =
+                    pref_r[static_cast<size_t>(b)][static_cast<size_t>(lag)] -
+                    pref_r[static_cast<size_t>(a)][static_cast<size_t>(lag)];
+            }
+            if (r[0] <= 1e-6) return 8.0;
+            r[0] *= 1.00001;
+            double E = r[0];
+            std::array<double, kDpOrd + 1> ar{}, ar_prev{};
+            for (int m = 1; m <= kDpOrd; ++m) {
+                double acc = r[static_cast<size_t>(m)];
+                for (int j = 1; j < m; ++j) acc += ar_prev[static_cast<size_t>(j)] * r[static_cast<size_t>(m - j)];
+                if (E <= 1e-12) break;
+                double const k = -acc / E;
+                if (!std::isfinite(k) || std::abs(k) >= 0.9995) break;
+                ar[static_cast<size_t>(m)] = k;
+                for (int j = 1; j < m; ++j) ar[static_cast<size_t>(j)] = ar_prev[static_cast<size_t>(j)] + k * ar_prev[static_cast<size_t>(m - j)];
+                ar_prev = ar;
+                E *= (1.0 - k * k);
+            }
+            double const var = std::max(0.25, E / static_cast<double>(len));
+            double const bps = std::max(0.5, 0.5 * std::log2(var) + 2.05);
+            return static_cast<double>(len) * bps;
+        };
+
+        std::vector<double> cost_mat(static_cast<size_t>(M * (M + 1)), 1e30);
+        for (int a = 0; a < M; ++a) {
+            for (int b = a + 1; b <= M; ++b) {
+                cost_mat[static_cast<size_t>(a * (M + 1) + b)] = interval_cost(a, b);
+            }
+        }
+
+        int const Kmax = std::min(max_sf, M);
+        std::vector<std::vector<double>> dp(static_cast<size_t>(Kmax + 1),
+                                            std::vector<double>(static_cast<size_t>(M + 1), 1e30));
+        std::vector<std::vector<int>> par(static_cast<size_t>(Kmax + 1),
+                                          std::vector<int>(static_cast<size_t>(M + 1), 0));
+
+        for (int b = 1; b <= M; ++b) {
+            dp[1][static_cast<size_t>(b)] = cost_mat[static_cast<size_t>(b)];
+        }
+        for (int k = 2; k <= Kmax; ++k) {
+            for (int b = k; b <= M; ++b) {
+                double best_v = 1e30;
+                int best_a = k - 1;
+                for (int a = k - 1; a < b; ++a) {
+                    double const cand = dp[static_cast<size_t>(k - 1)][static_cast<size_t>(a)] +
+                                        cost_mat[static_cast<size_t>(a * (M + 1) + b)];
+                    if (cand < best_v) {
+                        best_v = cand;
+                        best_a = a;
+                    }
+                }
+                dp[static_cast<size_t>(k)][static_cast<size_t>(b)] = best_v;
+                par[static_cast<size_t>(k)][static_cast<size_t>(b)] = best_a;
+            }
+        }
+
+        auto extract_k = [&](int target_k) {
+            std::vector<int> lens;
+            int cur_b = M;
+            for (int k = target_k; k >= 1; --k) {
+                int const a = (k == 1) ? 0 : par[static_cast<size_t>(k)][static_cast<size_t>(cur_b)];
+                lens.push_back(bounds[static_cast<size_t>(cur_b)] - bounds[static_cast<size_t>(a)]);
+                cur_b = a;
+            }
+            std::reverse(lens.begin(), lens.end());
+            return lens;
+        };
+
+        // Realistic high-order PARCOR header + length overhead is ~320 bits (~40 bytes) per split!
+        constexpr double kRealisticPenalty = 320.0;
+        int best_k = 1;
+        double best_total = dp[1][static_cast<size_t>(M)];
+        for (int k = 2; k <= Kmax; ++k) {
+            double const v = dp[static_cast<size_t>(k)][static_cast<size_t>(M)] +
+                             static_cast<double>(k - 1) * kRealisticPenalty;
+            if (v < best_total) {
+                best_total = v;
+                best_k = k;
+            }
+        }
+
+        std::vector<std::vector<int>> out;
+        auto add_unique = [&](std::vector<int> v) {
+            if (std::find(out.begin(), out.end(), v) == out.end()) out.push_back(std::move(v));
+        };
+
+        add_unique(extract_k(best_k));
+        add_unique({n_samples});
+
+        // Also offer best coarse 2..3 split when either 1-subframe or >=4-subframe won!
+        int best_coarse_k = 1;
+        double best_coarse_v = dp[1][static_cast<size_t>(M)];
+        for (int k = 2; k <= std::min(3, Kmax); ++k) {
+            double const v = dp[static_cast<size_t>(k)][static_cast<size_t>(M)] +
+                             static_cast<double>(k - 1) * 200.0;
+            if (v < best_coarse_v) {
+                best_coarse_v = v;
+                best_coarse_k = k;
+            }
+        }
+        if (best_coarse_k >= 2) {
+            add_unique(extract_k(best_coarse_k));
+        }
+        return out;
+    }
+
+    // SIMD-accelerated order-16 Burg segmented L1 channel bit estimator.
+    double quick_channel_cost(const int64_t *x, int len) {
+        if (len < 32) return rans::estimate_residual_bits(x, len);
+        std::vector<double> f(static_cast<size_t>(len));
+        std::vector<double> b_cur(static_cast<size_t>(len));
+        std::vector<double> b_next(static_cast<size_t>(len));
+        double E = 0.0;
+        for (int i = 0; i < len; ++i) {
+            double const v = static_cast<double>(x[i]);
+            f[static_cast<size_t>(i)] = v;
+            b_cur[static_cast<size_t>(i)] = v;
+            E += v * v;
+        }
+        if (E <= 1e-12) return 8.0;
+        int const order = std::min(16, len / 4);
+        for (int m = 0; m < order; ++m) {
+            int const start = m + 1;
+            int const n = len - start;
+            double num = 0.0, den = 0.0;
+            takdecomp::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m, nullptr, n, num, den);
+            if (den <= 1e-18) break;
+            double const k = std::clamp(-2.0 * num / den, -0.9999, 0.9999);
+            (void)takdecomp::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k);
+            b_cur.swap(b_next);
+        }
+        constexpr int kSeg = 64;
+        double bits = 48.0;
+        for (int s0 = order; s0 < len; s0 += kSeg) {
+            int const s1 = std::min(len, s0 + kSeg);
+            double sum_abs = 0.0;
+            for (int i = s0; i < s1; ++i) sum_abs += std::abs(f[static_cast<size_t>(i)]);
+            double const ma = sum_abs / static_cast<double>(s1 - s0);
+            double const bps = (ma < 0.25) ? (ma * 4.4 + 0.12) : (std::log2(ma + 0.32) + 2.40);
+            bits += static_cast<double>(s1 - s0) * bps;
+        }
+        return bits;
+    }
+
+} // namespace takx::detail

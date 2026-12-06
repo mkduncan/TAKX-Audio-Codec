@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#ifndef TAKX_PREDICTOR_INTERNAL_HPP
+#define TAKX_PREDICTOR_INTERNAL_HPP
+
+#include "takx/takx_codec.hpp"
+#include "takx/takx_rans.hpp"
+#include "tak_decoder/simd_dot.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <numeric>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace takx::detail {
+
+    constexpr int kMaxLpcOrder = 252;
+    constexpr int kMaxPitchLag = 2048;
+    constexpr int kMinPitchLag = 32;
+    constexpr int kMaxSparseTaps = 8;
+    constexpr int kMaxSparseLag = 512;
+    constexpr int kMaxDecorrDelay = 12;
+    constexpr int kMaxDecorrTaps = 31;
+    constexpr int kMaxSubframes = 16;
+    constexpr int kNlmsTaps = 64;
+    constexpr int kMaxHuberStages = 4;
+    constexpr int64_t kSampleSafetyLimit = (1LL << 42);
+
+    struct RangeClamp {
+        bool active = false;
+        int64_t lo = -32768LL;
+        int64_t hi = 32767LL;
+    };
+
+    inline uint16_t read_u16_le(const uint8_t *p) noexcept {
+        return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8);
+    }
+
+    inline int16_t read_i16_le(const uint8_t *p) noexcept {
+        return static_cast<int16_t>(read_u16_le(p));
+    }
+
+    inline void push_i16_le(std::vector<uint8_t> &out, int16_t v) {
+        rans::push_u16_le(out, static_cast<uint16_t>(v));
+    }
+
+    inline int req_signed_bits(int32_t v) noexcept {
+        if (v == 0) return 0;
+        if (v == -1) return 2;
+        uint32_t const mag = static_cast<uint32_t>(v < 0 ? ~v : v);
+        return std::max(2, static_cast<int>(std::bit_width(mag)) + 1);
+    }
+
+    // 3-Tier Companded PARCOR Reflection Coefficient Quantization & Levinson
+    // =====================================================================
+    // grid_mode 0: Compact studio grid (1/64 on m>=4, 1/2048 near +-1 on m<2; ~4 bits/tap!)
+    // grid_mode 1: Balanced studio grid (1/128..1/256 on m>=2, 1/4096 near +-1 on m<2)
+    // grid_mode 2: Ultra-fine hi-res grid (Q11/Q10.4 on m>=2, 1/8192 near +-1 on m<2)
+    // grid_mode 3: Ultra-compact high-order grid (1/32 on m>=4, ~3.2 bits/tap for 192..252 taps!)
+    inline int32_t parcor_code_limit(int m, uint8_t grid_mode) noexcept {
+        if (grid_mode == 3u) {
+            if (m < 2) return 511;
+            if (m < 4) return 63;
+            return 31;
+        }
+        if (grid_mode == 0u) {
+            if (m < 2) return 511;
+            if (m < 4) return 127;
+            return 63;
+        }
+        if (grid_mode == 1u) {
+            if (m < 2) return 1023;
+            if (m < 8) return 255;
+            return 127;
+        }
+        if (m < 2) return 2047;
+        if (m < 32) return 2047;
+        return 1365;
+    }
+
+    inline int32_t dequant_parcor_q15(int m, int32_t q, uint8_t grid_mode) noexcept {
+        int32_t const a = (q < 0) ? -q : q;
+        int32_t mag = 0;
+        if (grid_mode == 3u) {
+            if (m < 2) {
+                int32_t const ac = std::min<int32_t>(a, 511);
+                if (ac <= 256) mag = ac * 96;
+                else if (ac <= 384) mag = 24576 + (ac - 256) * 48;
+                else mag = 30720 + (ac - 384) * 16;
+            } else if (m < 4) {
+                mag = std::min<int32_t>(a, 63) * 512;
+            } else {
+                mag = std::min<int32_t>(a, 31) * 1024;
+            }
+        } else if (grid_mode == 0u) {
+            if (m < 2) {
+                int32_t const ac = std::min<int32_t>(a, 511);
+                if (ac <= 256) mag = ac * 96;
+                else if (ac <= 384) mag = 24576 + (ac - 256) * 48;
+                else mag = 30720 + (ac - 384) * 16;
+            } else if (m < 4) {
+                mag = std::min<int32_t>(a, 127) * 256;
+            } else {
+                mag = std::min<int32_t>(a, 63) * 512;
+            }
+        } else if (grid_mode == 1u) {
+            if (m < 2) {
+                int32_t const ac = std::min<int32_t>(a, 1023);
+                if (ac <= 512) mag = ac * 48;
+                else if (ac <= 768) mag = 24576 + (ac - 512) * 24;
+                else mag = 30720 + (ac - 768) * 8;
+            } else if (m < 8) {
+                mag = std::min<int32_t>(a, 255) * 128;
+            } else {
+                mag = std::min<int32_t>(a, 127) * 256;
+            }
+        } else {
+            if (m < 2) {
+                int32_t const ac = std::min<int32_t>(a, 2047);
+                if (ac <= 1024) mag = ac * 24;
+                else if (ac <= 1536) mag = 24576 + (ac - 1024) * 12;
+                else mag = 30720 + (ac - 1536) * 4;
+            } else if (m < 8) {
+                int32_t const ac = std::min<int32_t>(a, 2047);
+                if (ac <= 1536) mag = ac * 18;
+                else mag = 27648 + (ac - 1536) * 10;
+            } else if (m < 32) {
+                mag = std::min<int32_t>(a, 2047) * 16;
+            } else {
+                mag = std::min<int32_t>(a, 1365) * 24;
+            }
+        }
+        mag = std::min<int32_t>(mag, 32764);
+        return (q < 0) ? -mag : mag;
+    }
+
+    inline int32_t quant_parcor_code(int m, double k, uint8_t grid_mode) noexcept {
+        double const kc = std::clamp(k, -0.99985, 0.99985);
+        double const target = std::abs(kc) * 32768.0;
+        int32_t a = 0;
+        if (grid_mode == 3u) {
+            if (m < 2) {
+                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 96.0));
+                else if (target <= 30720.0) a = 256 + static_cast<int32_t>(std::llround((target - 24576.0) / 48.0));
+                else a = 384 + static_cast<int32_t>(std::llround((target - 30720.0) / 16.0));
+                a = std::clamp<int32_t>(a, 0, 511);
+            } else if (m < 4) {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 512.0)), 0, 63);
+            } else {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 1024.0)), 0, 31);
+            }
+        } else if (grid_mode == 0u) {
+            if (m < 2) {
+                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 96.0));
+                else if (target <= 30720.0) a = 256 + static_cast<int32_t>(std::llround((target - 24576.0) / 48.0));
+                else a = 384 + static_cast<int32_t>(std::llround((target - 30720.0) / 16.0));
+                a = std::clamp<int32_t>(a, 0, 511);
+            } else if (m < 4) {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 256.0)), 0, 127);
+            } else {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 512.0)), 0, 63);
+            }
+        } else if (grid_mode == 1u) {
+            if (m < 2) {
+                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 48.0));
+                else if (target <= 30720.0) a = 512 + static_cast<int32_t>(std::llround((target - 24576.0) / 24.0));
+                else a = 768 + static_cast<int32_t>(std::llround((target - 30720.0) / 8.0));
+                a = std::clamp<int32_t>(a, 0, 1023);
+            } else if (m < 8) {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 128.0)), 0, 255);
+            } else {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 256.0)), 0, 127);
+            }
+        } else {
+            if (m < 2) {
+                if (target <= 24576.0) a = static_cast<int32_t>(std::llround(target / 24.0));
+                else if (target <= 30720.0) a = 1024 + static_cast<int32_t>(std::llround((target - 24576.0) / 12.0));
+                else a = 1536 + static_cast<int32_t>(std::llround((target - 30720.0) / 4.0));
+                a = std::clamp<int32_t>(a, 0, 2047);
+            } else if (m < 8) {
+                if (target <= 27648.0) a = static_cast<int32_t>(std::llround(target / 18.0));
+                else a = 1536 + static_cast<int32_t>(std::llround((target - 27648.0) / 10.0));
+                a = std::clamp<int32_t>(a, 0, 2047);
+            } else if (m < 32) {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 16.0)), 0, 2047);
+            } else {
+                a = std::clamp<int32_t>(static_cast<int32_t>(std::llround(target / 24.0)), 0, 1365);
+            }
+        }
+        return (kc < 0.0) ? -a : a;
+    }
+
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // structure was padded due to alignas(32) member
+#endif
+    struct ExpandedLpc {
+        int order = 0;
+        int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
+        bool fits_i16 = true;
+        int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem!
+        int64_t sum_abs = 0;
+        int64_t max_abs = 0;
+        alignas(32) std::array<int16_t, kMaxLpcOrder> c_rev16{};
+        alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
+        std::array<int16_t, 16> ovf_idx{};
+        std::array<int32_t, 16> ovf_rem{};
+        // Progressive predictors for gi = 1 .. order-1 when pos == 0 (zero warmup loss!).
+        // Stored only when need_progressive == true.
+        std::vector<std::array<int32_t, kMaxLpcOrder>> prog_rev;
+    };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+    inline void build_lpc_i16_split(ExpandedLpc &out) noexcept {
+        int const P = out.order;
+        int n_ovf = 0;
+        bool ok_i16 = true;
+        for (int j = 0; j < P; ++j) {
+            int32_t const c32 = out.c_rev32[static_cast<size_t>(j)];
+            if (c32 >= -32767 && c32 <= 32767) {
+                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c32);
+            } else if (n_ovf < 16) {
+                int32_t const clamped = std::clamp<int32_t>(c32, -32767, 32767);
+                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(clamped);
+                out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
+                out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - clamped;
+                ++n_ovf;
+            } else {
+                ok_i16 = false;
+            }
+        }
+        out.fits_i16 = ok_i16;
+        out.n_ovf = ok_i16 ? n_ovf : 0;
+    }
+
+    // Packs direct Q15 LPC taps c[0..P-1] (in lag order 1..P) in 4-tap bit-width groups (0 = 4 zero taps).
+
+    inline int64_t lpc_round_bias(int qbits, int dshift) noexcept {
+        // Preserve exact 4096LL for legacy Q13 TAK-X v2 streams; unbiased rounding for Q15 v2.1.
+        return (qbits == 13) ? 4096LL : (1LL << (qbits - dshift - 1));
+    }
+
+    // Fast register-only inverse LPC for tiny orders P = 1..4 (zero store-forwarding stalls).
+    template <bool HasClamp>
+    inline void lpc_inv_small_ord(int64_t *__restrict full_dst, int start_gi, int end_gi,
+                                  const int32_t *__restrict cr, int P, int qbits, int dshift,
+                                  const RangeClamp &clamp) {
+        int const rshift = qbits - dshift;
+        int64_t const bias = lpc_round_bias(qbits, dshift);
+        auto apply_pred = [&](int64_t raw_pred) noexcept -> int64_t {
+            if constexpr (HasClamp) return std::clamp(raw_pred, clamp.lo, clamp.hi);
+            return raw_pred;
+        };
+        if (P == 1) {
+            int64_t const c0 = cr[0];
+            int64_t h0 = full_dst[start_gi - 1] >> dshift;
+            for (int gi = start_gi; gi < end_gi; ++gi) {
+                int64_t const v = full_dst[gi] + apply_pred((bias + c0 * h0) >> rshift);
+                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                full_dst[gi] = v;
+                h0 = v >> dshift;
+            }
+            return;
+        }
+        if (P == 2) {
+            int64_t const c0 = cr[0], c1 = cr[1];
+            int64_t h0 = full_dst[start_gi - 2] >> dshift;
+            int64_t h1 = full_dst[start_gi - 1] >> dshift;
+            for (int gi = start_gi; gi < end_gi; ++gi) {
+                int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0) + c1 * h1) >> rshift);
+                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                full_dst[gi] = v;
+                h0 = h1;
+                h1 = v >> dshift;
+            }
+            return;
+        }
+        if (P == 3) {
+            int64_t const c0 = cr[0], c1 = cr[1], c2 = cr[2];
+            int64_t h0 = full_dst[start_gi - 3] >> dshift;
+            int64_t h1 = full_dst[start_gi - 2] >> dshift;
+            int64_t h2 = full_dst[start_gi - 1] >> dshift;
+            for (int gi = start_gi; gi < end_gi; ++gi) {
+                int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1) + c2 * h2) >> rshift);
+                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                full_dst[gi] = v;
+                h0 = h1; h1 = h2; h2 = v >> dshift;
+            }
+            return;
+        }
+        // P == 4
+        int64_t const c0 = cr[0], c1 = cr[1], c2 = cr[2], c3 = cr[3];
+        int64_t h0 = full_dst[start_gi - 4] >> dshift;
+        int64_t h1 = full_dst[start_gi - 3] >> dshift;
+        int64_t h2 = full_dst[start_gi - 2] >> dshift;
+        int64_t h3 = full_dst[start_gi - 1] >> dshift;
+        for (int gi = start_gi; gi < end_gi; ++gi) {
+            int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1 + c2 * h2) + c3 * h3) >> rshift);
+            if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+            full_dst[gi] = v;
+            h0 = h1; h1 = h2; h2 = h3; h3 = v >> dshift;
+        }
+    }
+
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline int64_t hsum256_i64_avx2(__m256i v) noexcept {
+        __m128i const s128 = _mm_add_epi64(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
+        alignas(16) int64_t a[2];
+        _mm_store_si128(reinterpret_cast<__m128i *>(a), s128);
+        return a[0] + a[1];
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline int64_t hsum_madd_i64_avx2(__m256i m) noexcept {
+        __m256i const lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(m));
+        __m256i const hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256(m, 1));
+        __m256i const s256 = _mm256_add_epi64(lo, hi);
+        __m128i const s128 = _mm_add_epi64(_mm256_castsi256_si128(s256), _mm256_extracti128_si256(s256, 1));
+        __m128i const s64 = _mm_add_epi64(s128, _mm_unpackhi_epi64(s128, s128));
+#if defined(__x86_64__) || defined(_M_X64)
+        return _mm_cvtsi128_si64(s64);
+#else
+        alignas(16) int64_t a[2];
+        _mm_store_si128(reinterpret_cast<__m128i *>(a), s64);
+        return a[0];
+#endif
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline void hsum4_madd_i64_regs_avx2(__m256i a0, __m256i a1, __m256i a2, __m256i a3,
+                                         int64_t &p0, int64_t &p1, int64_t &p2, int64_t &p3) noexcept {
+        __m256i const s0 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(a0)),
+                                            _mm256_cvtepi32_epi64(_mm256_extracti128_si256(a0, 1)));
+        __m256i const s1 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(a1)),
+                                            _mm256_cvtepi32_epi64(_mm256_extracti128_si256(a1, 1)));
+        __m256i const s2 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(a2)),
+                                            _mm256_cvtepi32_epi64(_mm256_extracti128_si256(a2, 1)));
+        __m256i const s3 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(a3)),
+                                            _mm256_cvtepi32_epi64(_mm256_extracti128_si256(a3, 1)));
+        __m256i const u01 = _mm256_add_epi64(_mm256_unpacklo_epi64(s0, s1), _mm256_unpackhi_epi64(s0, s1));
+        __m256i const u23 = _mm256_add_epi64(_mm256_unpacklo_epi64(s2, s3), _mm256_unpackhi_epi64(s2, s3));
+        __m128i const r01 = _mm_add_epi64(_mm256_castsi256_si128(u01), _mm256_extracti128_si256(u01, 1));
+        __m128i const r23 = _mm_add_epi64(_mm256_castsi256_si128(u23), _mm256_extracti128_si256(u23, 1));
+#if defined(__x86_64__) || defined(_M_X64)
+        p0 += _mm_cvtsi128_si64(r01);
+        p1 += _mm_extract_epi64(r01, 1);
+        p2 += _mm_cvtsi128_si64(r23);
+        p3 += _mm_extract_epi64(r23, 1);
+#else
+        alignas(16) int64_t a[2];
+        alignas(16) int64_t b[2];
+        _mm_store_si128(reinterpret_cast<__m128i *>(a), r01);
+        _mm_store_si128(reinterpret_cast<__m128i *>(b), r23);
+        p0 += a[0];
+        p1 += a[1];
+        p2 += b[0];
+        p3 += b[1];
+#endif
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline void hsum4_madd_i64_add_avx2(__m256i a0, __m256i a1, __m256i a2, __m256i a3,
+                                        int64_t *__restrict dst) noexcept {
+        hsum4_madd_i64_regs_avx2(a0, a1, a2, a3, dst[0], dst[1], dst[2], dst[3]);
+    }
+#endif
+
+    struct PitchParams {
+        bool active = false;
+        uint16_t lag = 0;
+        std::array<int16_t, 3> taps{0, 0, 0};
+    };
+
+    struct SparseParams {
+        std::vector<uint16_t> lags;
+        std::vector<int16_t> taps;
+    };
+
+    struct HuberNlmsStage {
+        uint8_t tap_code = 2u;      // 0..7 -> {16, 32, 64, 128, 256, 512, 32_cross, 64_cross}
+        uint8_t mu_code = 3u;       // 0..7 -> kHuberMu
+        uint8_t batch_code = 1u;    // 0 -> B=4, 1 -> B=8
+        bool leak = false;          // w -= (w >> 10) per block
+        int8_t shift_s = 0;         // -8 .. +24
+        uint8_t huber_code = 4u;    // 0 = off, 1..15 -> (6 + 2*(code-1)) / 4 * err_ema
+        uint8_t init_reg_code = 4u; // 0..15 -> reg_eps = 16ULL << code
+    };
+
+    inline constexpr int kHuberTaps[8] = {16, 32, 64, 128, 256, 512, 32, 64};
+    inline constexpr bool kHuberIsCross[8] = {false, false, false, false, false, false, true, true};
+    inline constexpr int64_t kHuberMu[8] = {16, 28, 48, 80, 128, 192, 288, 416};
+    // Exact Q15 reciprocal LUT: round(524288.0 / (16.5 + idx)) for idx in 0..15.
+    inline constexpr uint16_t kRecipQ15[16] = {
+        31775, 29959, 28340, 26887, 25575, 24385, 23302, 22310,
+        21400, 20560, 19784, 19065, 18396, 17772, 17190, 16644
+    };
+
+    inline int16_t scale_reg16_bi(int64_t v, int shift_s) noexcept {
+        int64_t sv = 0;
+        if (shift_s >= 0) {
+            sv = v >> shift_s;
+        } else {
+            int const lsh = -shift_s; // 1..8
+            int64_t const vc = std::clamp<int64_t>(v, -(1LL << 30), (1LL << 30));
+            sv = static_cast<int64_t>(static_cast<uint64_t>(vc) << lsh);
+        }
+        return static_cast<int16_t>(std::clamp<int64_t>(sv, -16383LL, 16383LL));
+    }
+
+    inline int64_t scale_pred_q15_bi(int64_t dot_q15, int shift_s) noexcept {
+        if (shift_s >= 15) {
+            int const lsh = shift_s - 15; // 0..9
+            int64_t const dc = std::clamp<int64_t>(dot_q15, -(1LL << 38), (1LL << 38));
+            return static_cast<int64_t>(static_cast<uint64_t>(dc) << lsh);
+        }
+        int const rsh = 15 - shift_s; // 1..23
+        return (dot_q15 + (1LL << (rsh - 1))) >> rsh;
+    }
+
+    inline int64_t scale_err_bi(int64_t r_val, int shift_s) noexcept {
+        if (shift_s >= 0) {
+            return std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL);
+        }
+        int const lsh = -shift_s; // 1..8
+        int64_t const rc = std::clamp<int64_t>(r_val, -65535LL, 65535LL);
+        return std::clamp<int64_t>(static_cast<int64_t>(static_cast<uint64_t>(rc) << lsh), -65535LL, 65535LL);
+    }
+
+    inline int huber_stage_block_size(const HuberNlmsStage &st) noexcept {
+        // T=16 with batch_code=0 uses true zero-lag sample-by-sample B=1 (single YMM register!);
+        // all other stages use B=4 (batch_code=0) or B=8 (batch_code=1).
+        if ((st.tap_code & 7u) == 0u && st.batch_code == 0u) return 1;
+        return (st.batch_code == 0u) ? 4 : 8;
+    }
+
+    inline void serialize_huber_stage(const HuberNlmsStage &st, std::vector<uint8_t> &out) {
+        uint8_t const b0 = static_cast<uint8_t>((st.tap_code & 0x07u) |
+                                                ((st.mu_code & 0x07u) << 3) |
+                                                ((st.batch_code & 0x01u) << 6) |
+                                                (st.leak ? 0x80u : 0u));
+        uint8_t const b1 = static_cast<uint8_t>(st.shift_s);
+        uint8_t const b2 = static_cast<uint8_t>((st.huber_code & 0x0Fu) | ((st.init_reg_code & 0x0Fu) << 4));
+        out.push_back(b0);
+        out.push_back(b1);
+        out.push_back(b2);
+    }
+
+    inline HuberNlmsStage parse_huber_stage(const uint8_t *p) {
+        HuberNlmsStage st;
+        uint8_t const b0 = p[0];
+        st.tap_code = b0 & 0x07u;
+        st.mu_code = (b0 >> 3) & 0x07u;
+        st.batch_code = (b0 >> 6) & 0x01u;
+        st.leak = (b0 & 0x80u) != 0u;
+        st.shift_s = static_cast<int8_t>(p[1]);
+        if (st.shift_s < -8 || st.shift_s > 24) {
+            throw std::runtime_error("TAK-X invalid Huber-NLMS shift");
+        }
+        uint8_t const b2 = p[2];
+        st.huber_code = b2 & 0x0Fu;
+        st.init_reg_code = (b2 >> 4) & 0x0Fu;
+        return st;
+    }
+
+    inline int8_t choose_huber_shift_s(const int64_t *sig, int len, const int64_t *par = nullptr) noexcept {
+        double sum_abs = 0.0;
+        int64_t peak = 0;
+        int const step = (len > 4096) ? 2 : 1;
+        int cnt = 0;
+        for (int i = 0; i < len; i += step) {
+            int64_t a = std::abs(sig[i]);
+            if (par != nullptr) a = std::max(a, std::abs(par[i]));
+            sum_abs += static_cast<double>(a);
+            peak = std::max(peak, a);
+            ++cnt;
+        }
+        double const ma = sum_abs / static_cast<double>(std::max(1, cnt));
+        double const target = std::max(ma * 8.0, static_cast<double>(peak) * 0.25);
+        if (target <= 1.0) return -6;
+        int const sh = std::clamp(static_cast<int>(std::ceil(std::log2(target))) - 12, -8, 24);
+        return static_cast<int8_t>(sh);
+    }
+
+    struct SubframeModel {
+        std::vector<uint8_t> hdr_bytes;
+        double est_rd_bits = 0.0;
+        int total_taps = 0;
+        bool used_pitch = false;
+        bool used_sparse = false;
+    };
+
+    struct DecodedSubframeParams {
+        uint8_t grid_mode = 0u;
+        int dshift = 0;
+        bool has_ltp = false;
+        bool has_sparse = false;
+        ExpandedLpc lpc;
+        uint16_t pitch_lag = 0;
+        std::array<int64_t, 3> pitch_taps{};
+        int k_sparse = 0;
+        std::array<uint16_t, kMaxSparseTaps> sp_lags{};
+        std::array<int64_t, kMaxSparseTaps> sp_taps{};
+    };
+
+    struct DecorrEdge {
+        uint8_t parent = 0;
+        uint8_t child = 0;
+        int8_t delay = 0;
+        uint8_t n_taps = 0; // 0 = direct diff, or 1, 3, 5, 9, 15
+        std::array<int16_t, kMaxDecorrTaps> taps{};
+    };
+
+    struct WhitenedPair {
+        int hp = 0;
+        std::vector<double> pw;
+        std::vector<double> cw;
+    };
+
+    // --- takx_lpc.cpp ---
+    uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) noexcept;
+    void pack_parcor_codes(const std::vector<int32_t> &q, uint8_t grid_mode, std::vector<uint8_t> &out);
+    size_t unpack_parcor_codes(std::span<const uint8_t> data, size_t off, uint8_t grid_mode,
+                               std::vector<int32_t> &q_out);
+    int estimate_parcor_pack_bits(const std::vector<int32_t> &q, uint8_t grid_mode) noexcept;
+    void pack_direct_lpc_q15(const std::vector<int32_t> &c_lag, std::vector<uint8_t> &out);
+    size_t unpack_direct_lpc_q15(std::span<const uint8_t> data, size_t off, std::vector<int32_t> &c_lag_out);
+    int estimate_direct_lpc_pack_bits(const std::vector<int32_t> &c_lag) noexcept;
+    void expand_direct_lpc_q15(const std::vector<int32_t> &c_lag, ExpandedLpc &out);
+    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode,
+                                bool need_progressive, ExpandedLpc &out, int qbits = 13);
+#if TAK_X86_SIMD
+    template <bool HasClamp>
+    bool lpc_inv_i16_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi,
+                          const ExpandedLpc &lpc, int qbits, int dshift, const RangeClamp &clamp);
+    template <bool HasClamp>
+    bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi,
+                          const ExpandedLpc &lpc, int qbits, int dshift, const RangeClamp &clamp);
+#endif
+    bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len,
+                                   const ExpandedLpc &lpc, int dshift,
+                                   const RangeClamp &clamp, int64_t *e1_out);
+    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode,
+                                  const double *weights, std::vector<int32_t> &q_out,
+                                  std::vector<double> &E_by_order,
+                                  std::vector<double> *guide_err_out = nullptr);
+    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode,
+                                 uint8_t grid_mode, std::vector<int32_t> &q_out);
+    bool solve_linear_system(std::vector<double> A, std::vector<double> b, int n, std::vector<double> &x);
+    bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b,
+                            int n, std::vector<double> &x);
+    bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);
+    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters,
+                              std::vector<double> &c_lag_out);
+    void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len,
+                             std::vector<int32_t> &q, uint8_t grid_mode, int qbits, int dshift,
+                             const RangeClamp &clamp, int max_polish_taps, int passes,
+                             bool use_ggd_cost, std::vector<int64_t> &best_e1,
+                             double &best_rd, double tap_weight);
+
+    // --- takx_nlms.cpp ---
+    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p,
+                       std::vector<int64_t> &e2);
+    bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k,
+                        const PitchParams &ltp, SparseParams &out_s, std::vector<int64_t> &e3);
+    void run_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len,
+                  uint8_t mode, int nlms_shift, const int64_t *parent_e);
+    void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len,
+                        const HuberNlmsStage &st, const int64_t *parent_e);
+
+    // --- takx_subframe.cpp ---
+    SubframeModel fit_subframe_model(const int64_t *full_x, int pos, int len,
+                                     const TakxConfig &cfg, const RangeClamp &clamp,
+                                     int64_t *res_out, bool fast_screen = false,
+                                     int max_order_override = 0);
+    size_t parse_subframe_params(std::span<const uint8_t> data, size_t off, int pos, int len,
+                                 DecodedSubframeParams &p);
+    void invert_subframe_predictor(int64_t *full_dst, int pos, int len,
+                                   const DecodedSubframeParams &p, const RangeClamp &clamp);
+    std::vector<std::vector<int>> dp_choose_subframe_candidates(const int64_t *x, int n_samples,
+                                                                int max_sf, bool fast_mode = false);
+    double quick_channel_cost(const int64_t *x, int len);
+
+    // --- takx_decorrelate.cpp ---
+    template <bool IsAdd>
+    void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp,
+                              int n, int s0, int s1, const DecorrEdge &e);
+    void apply_edge_sub(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e);
+    void apply_edge_add(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e);
+    void prewhiten_stereo_pair(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
+                               WhitenedPair &out);
+    bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
+                               int max_delay, int n_taps, DecorrEdge &edge_out,
+                               std::vector<int64_t> &residual_out, bool add_sign = false,
+                               const WhitenedPair *pre = nullptr);
+    void compute_channel_topology(int channels, uint8_t decorr_type,
+                                  const std::vector<DecorrEdge> &edges,
+                                  std::vector<int> &ch_order,
+                                  std::vector<int> &parent_of);
+    uint8_t count_trailing_zeros_channel(const std::vector<int64_t> &ch, bool &all_zero);
+    std::vector<uint8_t> encode_candidate_topology(
+        uint8_t common_wb,
+        uint8_t frame_diff,
+        uint8_t decorr_type,
+        const std::vector<DecorrEdge> &edges,
+        std::vector<std::vector<int64_t>> work,
+        int n_samples,
+        const TakxConfig &cfg,
+        double decorr_macs,
+        bool used_delay_fir,
+        FrameStats &stats_out,
+        size_t *screen_bytes_out = nullptr);
+
+} // namespace takx::detail
+
+#endif // TAKX_PREDICTOR_INTERNAL_HPP
