@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Derived from Snesnopic/takdecomp (LGPL-2.1-or-later)
+# Copyright (c) 2026 Snesnopic
+# Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
+# Modified from Snesnopic/takdecomp tests/test_roundtrip.py
 """
 round-trip test: our encoder -> our decoder -> pcm and header comparison.
 

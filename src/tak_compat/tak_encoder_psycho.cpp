@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (c) 2026 mkduncan
+// Original TAKX Audio Codec extension (no upstream counterpart in Snesnopic/takdecomp)
 #include "tak_encoder/psycho.hpp"
 #include "tak_encoder/filter.hpp"
 #include <algorithm>

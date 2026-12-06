@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Derived from Snesnopic/takdecomp (LGPL-2.1-or-later)
+# Copyright (c) 2026 Snesnopic
+# Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
+# Modified from Snesnopic/takdecomp tests/test_decorrelation_fixtures.py
 # decoder vs takc.exe on stereo decorrelation beyond int16: modes 6/7 saturate the history, modes 4/5 wrap the source
 # usage: TAKC_BIN=./build/bin/takc python3 tests/test_decorrelation_fixtures.py
 

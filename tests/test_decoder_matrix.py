@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Derived from Snesnopic/takdecomp (LGPL-2.1-or-later)
+# Copyright (c) 2026 Snesnopic
+# Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
+# Modified from Snesnopic/takdecomp tests/test_decoder_matrix.py
 """
 decoder matrix test: encodes with the official takc.exe, decodes with our takc,
 and compares pcm and wav header with the original.

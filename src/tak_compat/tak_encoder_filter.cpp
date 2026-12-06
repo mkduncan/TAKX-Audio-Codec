@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // parts mirror FFmpeg libavcodec/takdec.c and takdsp.c, Copyright (c) 2012, 2015 Paul B Mahol
+// Copyright (c) 2026 Snesnopic
+// Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
+// Modified from Snesnopic/takdecomp src/core/tak_encoder_filter.cpp
 #include "tak_encoder/filter.hpp"
 #include "tak_encoder/encoder.hpp"
 #include "tak_decoder/simd_dot.hpp"

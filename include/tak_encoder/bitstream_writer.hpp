@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (c) 2026 Snesnopic
+// Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
+// Modified from Snesnopic/takdecomp src/core/include/tak_encoder/bitstream_writer.hpp
 #ifndef TAK_ENCODER_BITSTREAM_WRITER_HPP
 #define TAK_ENCODER_BITSTREAM_WRITER_HPP
 

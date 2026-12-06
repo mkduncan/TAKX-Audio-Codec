@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (c) 2026 Snesnopic
+// Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
+// Modified from Snesnopic/takdecomp src/core/tak_encoder.cpp
 #include "tak_encoder/encoder.hpp"
 #include "tak_encoder/frame_encoder.hpp"
 #include "tak_encoder/worker_pool.hpp"
