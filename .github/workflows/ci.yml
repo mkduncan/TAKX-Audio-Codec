@@ -72,7 +72,7 @@ jobs:
             asset: takx-windows-x86
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -111,7 +111,7 @@ jobs:
         run: python tests/run_all.py --takc ${{ matrix.takc_bin }} --quick
 
       - name: Upload Binary Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: |
@@ -123,7 +123,7 @@ jobs:
     name: Linux ASan + UBSan Fuzzing (Clang)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |

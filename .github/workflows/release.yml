@@ -63,7 +63,7 @@ jobs:
             archive: zip
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -106,7 +106,7 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.asset }}.zip" -Force
 
       - name: Upload Release Archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.asset }}
           path: |
@@ -119,8 +119,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v7
+
       - name: Download Release Archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: release-*
@@ -132,13 +134,37 @@ jobs:
           sha256sum *.tar.gz *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Extract Release Notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          tag = os.environ["RELEASE_TAG"]
+          ver = tag[1:] if tag.startswith("v") else tag
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.MULTILINE | re.DOTALL)
+          if m and m.group(1).strip():
+              pathlib.Path("dist/RELEASE_NOTES.md").write_text(m.group(1).strip() + "\n", encoding="utf-8")
+              print(f"Extracted CHANGELOG.md section for {ver}")
+          else:
+              print(f"No matching CHANGELOG.md section for {ver}; will fall back to --generate-notes")
+          PY
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
-            --repo "${{ github.repository }}" \
-            --title "TAKX Audio Codec $TAG" \
-            --generate-notes
+          if [ -s dist/RELEASE_NOTES.md ]; then
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
+              --repo "${{ github.repository }}" \
+              --title "TAKX Audio Codec $TAG" \
+              --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
+              --repo "${{ github.repository }}" \
+              --title "TAKX Audio Codec $TAG" \
+              --generate-notes
+          fi
