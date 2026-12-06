@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Cross-check the takdecomp build against the reference Takc.exe binary.
 # WAVs are compared by audio payload and format chunk (tests/wav_compare.py);
 # whole-file identity is reported separately because container details such as

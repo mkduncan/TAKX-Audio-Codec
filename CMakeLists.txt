@@ -70,7 +70,7 @@ target_include_directories(takenc_core PUBLIC
     $<INSTALL_INTERFACE:include>)
 target_link_libraries(takenc_core PRIVATE Threads::Threads)
 
-# --- TAK-X v2 Next-Generation Core Codec (MIT) ---
+# --- TAK-X Core Codec (MIT) ---
 add_library(takx_core STATIC
     src/takx/takx_predictor.cpp
     src/takx/takx_codec.cpp)

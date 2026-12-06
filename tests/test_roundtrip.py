@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Derived from Snesnopic/takdecomp (LGPL-2.1-or-later)
 """
 round-trip test: our encoder -> our decoder -> pcm and header comparison.
 

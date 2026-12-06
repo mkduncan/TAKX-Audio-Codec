@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Make deliberately damaged copies of a TAK file for decoder integrity tests.
 
 Usage: damage_tak.py corrupt-frame  IN.tak OUT.tak

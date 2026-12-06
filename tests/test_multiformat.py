@@ -243,7 +243,7 @@ def main() -> int:
               and verify_tak_stream(tak_from_flac),
               "Native FLAC -> TAK 2.3.3 auto-encode + integrity verify")
         check(run([TAKC, "--backend=native", "-p2", "-overwrite", "-q", nat_flac16, takx_from_flac]).returncode == 0,
-              "Native FLAC -> TAK-X v2 auto-encode")
+              "Native FLAC -> TAK-X auto-encode")
         dec_f_wav = os.path.join(tmp, "from_nat_flac_dec.wav")
         check(run([TAKC, "-d", "-overwrite", "-q", tak_from_flac, dec_f_wav]).returncode == 0 and
               read_wav_pcm(dec_f_wav) == pcm16, "Native FLAC -> .tak -> WAV 100% bit-exact PCM")

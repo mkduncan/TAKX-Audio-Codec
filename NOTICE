@@ -18,11 +18,13 @@ The following source files carry `SPDX-License-Identifier: MIT`:
 - Multi-format native C++20 & FFmpeg bridge transcoder (`include/tak_io/`, `src/io/`)
 - Original verification suites and tools (`tests/test_takx.py`,
   `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`,
-  `tools/benchmark.py`)
+  `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`,
+  `tests/make_wavs.py`, `tests/strip_wave_data.py`, `tests/wav_compare.py`,
+  `tools/benchmark.py`, `tools/trace_bits.py`)
 - Library consumer example (`examples/`)
-- Project documentation (`README.md`, `docs/TAKX_FORMAT.md`, `CHANGELOG.md`,
-  `CONTRIBUTING.md`, `SECURITY.md`), root `CMakeLists.txt`, and GitHub Actions
-  workflows (`.github/workflows/`)
+- Project documentation (`README.md`, `docs/TAKX_FORMAT.md`,
+  `docs/EXPERIMENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`),
+  root `CMakeLists.txt`, and GitHub Actions workflows (`.github/workflows/`)
 
 2. LGPL-2.1-or-Later Components (see LICENSE-LGPL-2.1)
 ------------------------------------------------------
@@ -37,8 +39,13 @@ libraries and CLI front-end incorporate and extend code derived from:
   Licensed under the GNU Lesser General Public License, version 2.1 or later.
 
 Files retaining `SPDX-License-Identifier: LGPL-2.1-or-later` (`src/tak_compat/`,
-`include/tak_decoder/`, `include/tak_encoder/`, `src/cli/takc.cpp`) remain
-governed by GNU LGPL-2.1-or-later (full text in `LICENSE-LGPL-2.1`).
+`include/tak_decoder/`, `include/tak_encoder/`, `src/cli/takc.cpp`,
+`docs/TAK_FORMAT.md`, `tests/generate_test_wavs.py`,
+`tests/test_decoder_matrix.py`, `tests/test_decorrelation_fixtures.py`,
+`tests/test_encoder_matrix.py`, `tests/test_loud_stereo.py`,
+`tests/test_roundtrip.py`, and the `tests/data/decorrelation/*.tak` fixtures
+from `Snesnopic/takdecomp`) remain governed by GNU LGPL-2.1-or-later (full text
+in `LICENSE-LGPL-2.1`).
 
 3. Effective License of Built Libraries & Binaries
 --------------------------------------------------

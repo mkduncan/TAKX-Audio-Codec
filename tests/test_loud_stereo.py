@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Derived from Snesnopic/takdecomp (LGPL-2.1-or-later)
 # stereo decorrelation modes 4-7 on loud, cross-correlated and amplified signals, decoded by us and optionally by takc.exe
 # usage: TAKC_BIN=./build/bin/takc [TAKC_EXE=<path>/Takc.exe] python3 tests/test_loud_stereo.py
 

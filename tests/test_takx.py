@@ -457,7 +457,7 @@ def main():
         print("\n=== 5. Binary Stdin/Stdout Pipes ('-') & Magic-Byte Auto-Detection ===")
         raw_wav_bytes = open(p_16, "rb").read()
         rp1 = run([TAKC, "-e", "-x", "-p2", "-", "-"], stdin_bytes=raw_wav_bytes)
-        check(rp1.returncode == 0 and rp1.stdout[:4] == b"TKX2", "stdin->stdout TAK-X v2 encode pipe (TKX2)")
+        check(rp1.returncode == 0 and rp1.stdout[:4] == b"TKX2", "stdin->stdout TAK-X encode pipe (TKX2)")
         rp2 = run([TAKC, "-d", "-", "-"], stdin_bytes=rp1.stdout)
         piped_wav = os.path.join(tmp, "piped_dec.wav")
         open(piped_wav, "wb").write(rp2.stdout)

@@ -36,7 +36,7 @@ namespace takio {
         Ulaw,        // Raw ITU-T G.711 mu-law (.ulaw, .ul)
         Alaw,        // Raw ITU-T G.711 A-law (.alaw, .al)
         Tak,         // Original TAK 2.3.3 (.tak)
-        Takx,        // Next-Generation TAK-X v2 (.takx)
+        Takx,        // TAK-X lossless/hybrid codec (.takx)
         OtherFFmpeg  // Other FFmpeg-supported formats (.shn, .mlp, .thd, .mpc, .amr, .webm, .mka, .dsf, .dff)
     };
 

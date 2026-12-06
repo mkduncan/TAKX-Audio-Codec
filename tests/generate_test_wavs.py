@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Derived from Snesnopic/takdecomp (LGPL-2.1-or-later)
 """
 generates synthetic wav files used by the test matrix.
 requires ffmpeg in path.

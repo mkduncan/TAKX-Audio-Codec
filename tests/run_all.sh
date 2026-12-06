@@ -1,5 +1,6 @@
 #!/bin/sh
-# One entry point for full verification: TAK-X v2 suite, multi-format CLI suite,
+# SPDX-License-Identifier: MIT
+# One entry point for full verification: TAK-X suite, multi-format CLI suite,
 # TAK 2.3.3 decorrelation/loud-stereo/roundtrip suites, and (when Reference Takc.exe
 # is available via TAKC_EXE or Reference/Applications/Takc.exe) the reference
 # cross-check matrix and encoder/decoder matrices.
@@ -70,7 +71,7 @@ if [ -n "$REFERENCE" ] && [ -f "$REFERENCE" ]; then
     export TAKC_EXE="$REFERENCE"
 fi
 
-echo "== test_takx (TAK-X v2 full suite)"
+echo "== test_takx (TAK-X full suite)"
 run_suite test_takx "$PY" "$ROOT/tests/test_takx.py"
 
 echo "== test_multiformat (multi-format lossless & lossy CLI suite)"
