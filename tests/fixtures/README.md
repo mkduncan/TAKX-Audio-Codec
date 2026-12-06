@@ -2,9 +2,10 @@
 
 Inputs for `tests/takdecomp_matrix.sh`.
 
-* `wavs/` - source files for the encode round-trips: 16-bit stereo (two
-  loudness levels), 16-bit mono, 24-bit stereo, 16-bit 6-channel and 16-bit
-  8 kHz mono.
+* `wavs/` - deterministic synthetic source WAVs (MIT-licensed, generated and
+  verifiable via `python tests/generate_fixture_wavs.py --check`) for encode
+  round-trips: 16-bit stereo (two loudness levels), 16-bit mono, 24-bit stereo,
+  16-bit 6-channel and 16-bit 8 kHz mono.
 * `ref/` - reference `.tak` streams produced by Thomas Becker's `Takc.exe`
   (2.3.3; proprietary binary not distributed in this repository): presets p0-p4,
   mono, 24-bit, 8-bit, an odd-length payload, and two streams with partial

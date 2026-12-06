@@ -19,8 +19,11 @@ The following source files carry `SPDX-License-Identifier: MIT`:
 - Original verification suites and tools (`tests/test_takx.py`,
   `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`,
   `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`,
-  `tests/make_wavs.py`, `tests/strip_wave_data.py`, `tests/wav_compare.py`,
+  `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`,
+  `tests/strip_wave_data.py`, `tests/wav_compare.py`,
   `tools/benchmark.py`, `tools/trace_bits.py`)
+- Generated synthetic WAV test fixtures (`tests/fixtures/wavs/*.wav`),
+  deterministically produced by `tests/generate_fixture_wavs.py` (MIT)
 - Library consumer example (`examples/`)
 - Project documentation (`README.md`, `docs/TAKX_FORMAT.md`,
   `docs/EXPERIMENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`),
