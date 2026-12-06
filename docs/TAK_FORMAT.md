@@ -1,6 +1,9 @@
-# TAK format specification
+<!-- SPDX-License-Identifier: LGPL-2.1-or-later -->
+# TAK 2.3.3 Format Implementation Notes
 
-TAK stands for Tom's lossless Audio Kompressor. As an aside, it is also a reminiscence of a (not very philanthropic) character from Stephen King's "The Regulators". Early semi-public evaluation versions operated under the working title YALAC.
+> **Provenance & License:** TAK (*Tom's lossless Audio Kompressor*) is a closed-source audio format created by Thomas Becker with **no public specification**. These notes are **not** an official specification; they are implementation notes adapted from [Snesnopic/takdecomp `docs/tak.md`](https://github.com/Snesnopic/takdecomp) (**GNU LGPL-2.1-or-later**), describing the format as implemented in FFmpeg's TAK decoder (`libavcodec/tak*`, LGPL-2.1-or-later), `Snesnopic/takdecomp`, and this project's interoperability testing against `Takc.exe` 2.3.3. See [NOTICE](../NOTICE) and [LICENSE-LGPL-2.1](../LICENSE-LGPL-2.1).
+
+TAK stands for Tom's lossless Audio Kompressor. Early semi-public evaluation versions operated under the working title YALAC.
 
 ## Features
 
@@ -60,25 +63,25 @@ The header also optionally includes a seek table, which consists of 24-bit or 32
 
 Audio data is fundamentally divided into completely independent frames of equal size, which can be chosen by default in the range of 94 to 250 milliseconds. Independent small frames offer the advantage that the destructive effect of individual data errors is limited to short sections of the audio data.
 
-Each frame begins with a synchronization word and a header containing a timestamp, a flag indicating if the frame is the final one, and configuration flags. The frame data is bit-packed using a big-endian bitstream convention. For stereo audio, a decorrelation step transforms left and right channels into mid and side channels, reducing redundancy, with the exact decorrelation mode varying adaptively per frame.
+Each frame begins with a 16-bit synchronization word (`0xA0FF`) and a header containing a frame index, a flag indicating if the frame is the final one, and configuration flags. The frame data is bit-packed using an LSB-first (little-endian) bitstream convention. For stereo and multichannel audio, a decorrelation step transforms correlated channels (e.g., mid/side and FIR-predicted differences) to reduce redundancy, with the decorrelation mode chosen adaptively per frame.
 
 ### Linear predictive coding (LPC)
 
-TAK relies on adaptive linear forward prediction using up to 160 predictor coefficients. These coefficients are compressed using a very fast method that achieves comparable compression ratios to PARCOR coefficients but manages without complex 64-bit calculations in the decoder. 
+TAK relies on adaptive linear forward prediction using up to 256 predictor coefficients (chosen from the 15-entry `predictor_sizes` table: `4, 8, 12, 16, 24, 32, 48, 64, 80, 96, 128, 160, 192, 224, 256`). These coefficients are compressed using a fast integer representation that achieves comparable compression ratios to PARCOR coefficients while keeping decoder arithmetic within 32-bit/16-bit integer paths.
 
-The linear prediction filter can be preceded by two additional filters that usually lead to a significant increase in efficiency. The core algorithm employs the Levinson-Durbin recursion. A critical mechanism discovered during the modern C++ reconstruction involves dynamic precision shifting for 24-bit audio. Because 24-bit samples generate massive values during autocorrelation that can exceed double-precision floating-point limits (causing loss of significance), the encoder dynamically downshifts the sample values based on density before calculating the autocorrelation matrix. Since the LPC equations are scale-invariant, this prevents precision drift, ensuring that the quantized coefficients chosen by the encoder exactly match the integer arithmetic reconstruction performed by the decoder.
+The linear prediction filter can be preceded by additional decorrelation stages. In this project's open-source C++ encoder (`src/tak_compat/tak_encoder_filter.cpp`), dynamic precision shifting (`dshift`) is searched and bounded so 24-bit samples fit within the decoder's 16-bit filter history without overflow, keeping quantized encoder prediction aligned with integer decoder reconstruction.
 
 ### Entropy segmentation and the xcodes array
 
-The final encoding of the prediction errors uses a method best described as a mixture of Huffman and Rice coding. It is significantly more efficient than comparatively simple Rice coding, but almost as fast.
+The final encoding of the prediction errors uses a method best described as a mixture of Huffman and Rice coding. It is significantly more efficient than comparatively simple Rice coding, while remaining fast to decode.
 
-A very fast algorithm divides each frame into up to five subframes of variable size to allow block-wise adaptation to changes in signal characteristics. The residual signal is then segmented. For each segment, the encoder selects an optimal coding mode based on local variance. 
+The encoder can divide each frame into up to eight subframes (`1–8`) of variable size on a 6-bit grid to adapt to changes in signal characteristics. The residual signal is then segmented into windows, and for each segment the encoder selects an optimal coding mode based on local variance.
 
-A central architectural feature is the static `xcodes` lookup table, which defines escape thresholds, scale factors, and bias values for over 50 different coding modes. The encoder writes a mode index to the bitstream, and the decoder pulls the exact parameters from this array. A historical typo in this array during reverse engineering (a bias of `0x0000180` instead of `0x0001800` for mode 20) demonstrated how tightly coupled the encoder and decoder are; any deviation in these mathematical constants destroys the reconstructed audio.
+A central architectural feature is the static `xcodes` lookup table, which defines escape thresholds, scale factors, and bias values for over 50 coding modes (`src/tak_compat/tak_decoder_entropy.cpp` and `src/tak_compat/tak_encoder_entropy.cpp`). The encoder writes a mode index to the bitstream, and the decoder looks up the matching parameters from this table; any mismatch in these constants between encoder and decoder breaks reconstruction.
 
 ### Integrity mechanisms
 
-Data integrity is rigorously controlled via CRC. The stream header is protected by a CRC, and every single audio frame concludes with a 24-bit CRC (CRC-24). The decoder computes the CRC of the decompressed PCM samples for the frame and compares it against the stored CRC. This guarantees that any transmission error or bit flip is immediately detected, preventing corrupted audio output.
+Data integrity is checked with 24-bit CRCs (CRC-24) and optional MD5 digests. Every CRC-protected metadata block (stream info, stored wave data, last frame, MD5) and every audio frame carries a trailing 24-bit CRC computed over its **encoded bytes** (polynomial `0x864cfb`), allowing transmission errors or bit flips to be detected immediately. In addition, the optional `Md5` metadata block stores an MD5 digest of the decoded PCM audio for end-to-end sample verification (`takc -t -md5` / `takc -d -md5`).
 
 ## Credits
 

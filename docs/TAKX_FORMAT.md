@@ -1,6 +1,6 @@
 # TAK-X v2 / v2.1 Bitstream & Architecture Specification
 
-**TAK-X** (`.takx`, magic `"TKX2"`, optional hybrid lossless correction sidecar `.takxc`, magic `"TKXC"`) is an unconstrained next-generation lossless and psychoacoustic hybrid audio codec designed for state-of-the-art compression efficiency alongside FLAC-class parallel decoding throughput. The **v2.1** extensions use reserved header bits inside the `TKX2` container, maintaining 100% backwards-compatible decoding of existing `TKX2` streams.
+**TAK-X** (`.takx`, magic `"TKX2"`, optional hybrid lossless correction sidecar `.takxc`, magic `"TKXC"`) is a custom lossless and psychoacoustic hybrid audio format designed for high compression efficiency alongside fast parallel decoding. The **v2.1** extensions use reserved header bits inside the `TKX2` container, maintaining backwards-compatible decoding of existing `TKX2` streams.
 
 ## 1. Stream Capabilities
 

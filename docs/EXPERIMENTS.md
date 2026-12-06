@@ -4,17 +4,25 @@ Numbered records of measured encoder/decoder experiments. Every entry states
 the hypothesis, the change, the measurement method, the result, and the
 conclusion. Negative and inconclusive results are kept.
 
-Baselines are the vendored build in `takdecomp/` and the reference binary
-`Reference/Applications/Takc.exe` (TAKC 2.3.3, 32-bit). Both are the same
-version family, so a size difference is an encoder difference, not a format
-difference.
+Baselines in the historical entries (E001–E008) were measured on the original
+vendored `takdecomp/` build and Thomas Becker's proprietary reference binary
+`Takc.exe` (TAKC 2.3.3, 32-bit; not distributed in this repository—supply a
+local path via `TAKC_EXE` or let `.github/workflows/matrix_compat.yml` download
+and verify it in CI). After the repository reorganization, the former
+`takdecomp/src/core/` sources live under `src/tak_compat/` and
+`include/tak_{decoder,encoder}/`, and `research/trace_bits.py` lives at
+`tools/trace_bits.py`. Both encoders target the TAK 2.3.3 bitstream family, so
+a size difference is an encoder difference, not a format difference.
 
-Unless stated otherwise, sizes are `.tak` file bytes for
+Unless stated otherwise in E001–E008, sizes are `.tak` file bytes for
 `tests/fixtures/wavs/*.wav` encoded at the given preset, and audio identity is
 verified by decoding with *both* this decoder and the reference decoder and
 comparing the resulting WAVs byte for byte with the source.
 
-Host: Windows, clang 20 (LLVM), Ninja, Release, `-O3` CMake defaults.
+Hosts / toolchains by entry:
+- **E001–E008:** Windows, LLVM Clang 20, Ninja Release (`-O3` CMake defaults).
+- **E009–E010:** Windows (`11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz`, 4c/8t AVX2), LLVM Clang 23 Release, C++20.
+- **[README.md](../README.md#benchmarks) (current canonical numbers):** Rerun on the same `i5-1135G7` host via `tools/benchmark.py` with `takc 2.1.0` (Clang 23 Release), `Takc.exe 2.3.3`, and `FFmpeg 9.0.2`.
 
 ---
 
@@ -49,11 +57,13 @@ search/modelling, and Track A has real headroom. The largest gaps are 24-bit
 (+48%) and ordinary 44.1 kHz stereo/mono (+26%), which points at residual
 modelling rather than at the container.
 
-**Note on presets.** This CLI's `-p#` ladder is its own: `-p4` and `-p5` do not
-mean what the reference's `-p4` and `-p4m`/`-pMax` mean, and the reference's
-`-p#m`/`-p#e` evaluation suffixes are rejected here. Cross-encoder comparisons
-must therefore be described by what the encoder searched, not by the label.
-This is an open defect (see "Open questions").
+**Note on presets (at E001 baseline).** At the time of E001, this CLI's `-p#`
+ladder was its own (`-p4` and `-p5` did not mean what the reference's `-p4` and
+`-p4m`/`-pMax` meant, and `-p#m`/`-p#e` evaluation suffixes were rejected).
+Cross-encoder comparisons in E001–E008 must therefore be read by what the
+encoder searched, not by the label. *(Later resolved: `-p#e`, `-p#m`, `-pMax`,
+and `-p5` are now implemented in both TAK 2.3.3 and TAK-X modes; see E010 and
+"Current Status & Open Questions" below.)*
 
 ---
 
@@ -97,7 +107,7 @@ partitioned form, choosing it only when its exact bit cost is lower, should
 shrink streams without any decoder-side cost.
 
 **Change.**
-`takdecomp/src/core/tak_encoder_entropy.cpp`: replaced the unused
+`src/tak_compat/tak_encoder_entropy.cpp` (then `takdecomp/src/core/tak_encoder_entropy.cpp`): replaced the unused
 `plan_residues_partition` with `plan_residues`, an exact dynamic program over
 (window, mode) that mirrors `decode_residues`'s window layout
 (`uval = base_align << shift`, last-window `rval` adjustment) and transition
@@ -161,7 +171,7 @@ predate this change.
 **Correctness coverage for E003.** `tests/takdecomp_matrix.sh`: `failures: 0`
 (reference cross-check, integrity, `-v`, `-ihs`, encoder validation). Vendored
 `test_encoder_matrix.py` was also run to completion against the changed
-encoder: **810/810 passed**, covering 8/16/24-bit, 1-6 channels, 8 kHz-192 kHz,
+encoder: **810/810 passed**, covering 8/16/24-bit, 1, 2, and 6 channels, 8 kHz-192 kHz,
 and presets p0/p2/p4, with every stream decoded by both this decoder and the
 reference decoder. The full `tests/run_all.sh` has not been rerun since the
 change (it additionally runs the roundtrip, loud-stereo and decorrelation
@@ -176,8 +186,8 @@ at +26.0%. Is some 24-bit-only shift/residual path losing precision or wasting
 bits, or is the gap shallow search?
 
 **Method.** Two streams of the same WAV at `-p2`: this encoder's and
-`Takc.exe`'s. A decoder-side trace (`TAK_TRACE=1`, `takdecomp/src/core/include/
-tak_decoder/trace.hpp`, aggregated by `research/trace_bits.py`) then reports the
+`Takc.exe`'s. A decoder-side trace (`TAK_TRACE=1`, `include/tak_decoder/trace.hpp`,
+aggregated by `tools/trace_bits.py`—formerly `research/trace_bits.py`) then reports the
 exact bit cost of every decoded element - channel header, filter warmup block,
 filter descriptors, filter residuals, per-window residue mode chain - from the
 *bitstream itself*, so both encoders are measured identically and no encoder
@@ -264,7 +274,7 @@ subframes, at the fixed half and quarter points, while the format allows 1-8
 subframes at any 6-bit grid position (a multiple of `subframe_scale`). Placing
 boundaries where the signal changes should recover part of the ~20% gap.
 
-**Change.** `takdecomp/src/core/tak_encoder_subframe.cpp`:
+**Change.** `src/tak_compat/tak_encoder_subframe.cpp` (then `takdecomp/src/core/tak_encoder_subframe.cpp`):
 
 - `plan_subframe_splits` is a dynamic program over boundary indices
   `0..min(63, (size-1)/subframe_scale)`: 1-8 subframes, 6 bits per split point,
@@ -352,7 +362,7 @@ subframe placement is a minor term. The remaining ~20% is not in segmentation.
 **Correctness.** `tests/takdecomp_matrix.sh`: `failures: 0` (reference
 cross-check, integrity, `-v`, `-ihs`, encoder validation). Vendored
 `test_encoder_matrix.py` on the changed encoder: **810/810 passed** (8/16/24-bit,
-1-6 channels, 44.1-192 kHz, p0/p2/p4, every stream decoded by both decoders).
+1, 2, and 6 channels, 44.1-192 kHz, p0/p2/p4, every stream decoded by both decoders).
 
 **Limitations.** Seven short synthetic fixtures; the ladder is 2/4/8 by choice,
 so 3/5/6/7 are only reachable through the grid proposal, which the model
@@ -450,14 +460,13 @@ deliberate: takc.exe is the reference and it saturates. The modes 6/7 tail
 handling mirrors the decoder and 810/810 byte-identical round trips confirm
 it. The rest of the audit held as described.
 
-**Not applied (reported, not fixed).** `-fsl#` is still parsed and ignored
-(frame-size selection ignores it); `-fi#` mode digits are still accepted and
-ignored (one report format); `-p#m`/`-p#e` variants are still rejected;
-`get_position_bytes()` still returns `int`; WAV/PCM output is still
-host-endian (little-endian only) and has no explicit >4 GiB RIFF guard;
-`do_file_info` still reads the whole file; the progress speed still assumes
-44.1 kHz; the 35-bit last-frame sample counter and the 21-bit frame number
-still wrap on very long streams.
+**Not applied at E007 (historical snapshot).** At E007, `-fsl#` was parsed and
+ignored, `-fi#` mode digits were accepted and ignored, `-p#m`/`-p#e` variants
+were rejected *(since implemented; see E010 and Current Status)*,
+`get_position_bytes()` returned `int`, WAV/PCM output was host-endian only with
+no explicit >4 GiB RIFF guard, `do_file_info` read the whole file, progress
+speed assumed 44.1 kHz, and the 35-bit last-frame sample counter and 21-bit
+frame number wrapped on very long streams.
 
 ---
 
@@ -477,7 +486,7 @@ never exceed ±8191 however loud the signal is, at 2 it reaches ±32764 and at 3
 and costs 4 header bits when nonzero. Neither direction dominates and the
 optimum is content dependent, so it cannot be derived - only searched.
 
-**Change.** `try_filter_encode` (`takdecomp/src/core/tak_encoder_filter.cpp`)
+**Change.** `try_filter_encode` (`src/tak_compat/tak_encoder_filter.cpp`, then `takdecomp/src/core/tak_encoder_filter.cpp`)
 prices every `dshift` from the range minimum - the smallest shift that keeps a
 sample inside int16, where the decoder stores the filter history - through
 `min + 4`, capped at the format's 15+1. The predictors are re-derived per
@@ -545,9 +554,10 @@ next lever is the filter ladder, not the shift.
   - Added **Mode 5 `FastRans16`** (16-bit single-instruction renorm, Mag+Sign branchless sign decode, 8 KiB L1-resident LUTs over 8 GGD shapes $\times$ 24 1/8-octave scales, segment-hoisted `mod_mode=1/2` modulation).
   - Block-8 Triangular Lookahead AVX2 LPC with Q15 `i16` overflow-split (`n_ovf <= 16`) so Q15 lag-1 taps $> 32767$ stay on the fast `i16` AVX2 path; compile-time templated in-place AVX2 Cascaded Huber-NLMS (`T in {16..512}`, `B in {1, 4, 8}`, block-shared normalization, register-only `hsum4_madd_i64_regs_avx2`); AVX2 `i16`/`i32` cross-channel decorrelation FIR; vectorized PCM packing and 512 KiB I/O buffers.
 
-**Result (180.0s 16-bit/44.1 kHz stereo WAV decode, same-session median of 3 runs, 8-thread AVX2 host).**
+**Result (earlier pre-release measurement session — superseded by [README.md](../README.md#benchmarks)).**
+The table below records the initial ad-hoc timing session on the 180.0 s 16-bit/44.1 kHz stereo WAV (`i5-1135G7`, 4c/8t AVX2, Clang 23 Release, median of 3 runs) before `tools/benchmark.py` was standardized. The canonical, reproducible `v2.1.0` measurements run under `tools/benchmark.py` on the same host are in [README.md Table 1](../README.md#1-studio-music-corpus-8-tracks-22842000-b-pcm--180-s-wav-decode-31752000-b-pcm) (where `FLAC -8 (FFmpeg)` measured `482.7x` / `1,398.2x` RT, TAK 2.3.3 `-p2` `511.6x` / `1,352.1x` RT, TAK 2.3.3 `-p4m` `338.1x` / `987.5x` RT, TAK-X v2.1 `-p0` `270.3x` / `1,025.0x` RT, `-p1` `175.1x` / `768.3x` RT, and `-p2` `104.8x` / `505.1x` RT).
 
-| Codec | 1-Thread Decode | Auto Parallel Decode |
+| Codec | 1-Thread Decode (E009 session) | Auto Parallel Decode (E009 session) |
 | --- | ---: | ---: |
 | FLAC `-8` (FFmpeg) | `305.0 ms` (`590.2x` RT) | `125.7 ms` (`1,431.6x` RT) |
 | Our TAK 2.3.3 `-p2` | `382.8 ms` (`470.2x` RT) | **`137.1 ms` (`1,313.1x` RT)** |
@@ -558,7 +568,7 @@ next lever is the filter ladder, not the shift.
 | Reference TAK 2.3.3 `-p4m` (`Takc.exe`) | `518.0 ms` (`347.5x` RT) | N/A |
 | WavPack `-hh` (FFmpeg) | `1,668.8 ms` (`107.9x` RT) | `693.7 ms` (`259.5x` RT) |
 
-**Conclusion.** TAK 2.3.3 (`1,199x–1,313x` RT) and TAK-X v2.1 `-p0` (`1,245x` RT) now match FLAC `-8` (`1,432x` RT) decode speeds while TAK-X v2.1 `-p1`/`-p2` (`535x–698x` RT) run `2.1x–2.7x` faster than WavPack `-hh` and `1.5x–2.0x` faster than Reference `Takc.exe`. All AVX2 kernels were verified 100% bit-exact against scalar C++ (`1,272` targeted parity cases).
+**Conclusion.** Across both the initial E009 timing pass and the standardized `v2.1.0` `tools/benchmark.py` run in `README.md`, multi-threaded TAK 2.3.3 `-p2` (`1,352x` RT in `README.md`) closely tracks `FLAC -8 (FFmpeg)` (`1,398x` RT), TAK-X v2.1 `-p0` (`1,025x` RT) and TAK 2.3.3 `-p4m` (`988x` RT) decode near `1,000x` RT, and TAK-X v2.1 `-p1`/`-p2` (`505x–768x` RT) decode faster than both `WavPack -hh (FFmpeg)` (`368x` RT) and single-threaded Reference `Takc.exe` (`361x` RT). AVX2 and scalar decode paths are verified bit-exact across the test suites under `tests/` and in CI (including non-AVX2 x86/ARM64 targets).
 
 ---
 
