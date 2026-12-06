@@ -692,67 +692,73 @@ namespace takx {
         };
 
         inline const std::array<std::array<ParamGgdModel, 16>, 4> &get_param_ggd_bank() noexcept {
-            static const std::array<std::array<ParamGgdModel, 16>, 4> kBank = []() {
+            // Construct directly in static storage (~1.06 MiB) to avoid blowing
+            // Windows MSVC's 1 MiB default thread stack during lazy initialization.
+            struct BankHolder {
                 std::array<std::array<ParamGgdModel, 16>, 4> bank{};
-                for (size_t sh = 0; sh < 4u; ++sh) {
-                    for (size_t sc = 0; sc < 16u; ++sc) {
-                        auto &pm = bank[sh][sc];
-                        uint32_t cum = 0;
-                        for (size_t s = 0; s < static_cast<size_t>(kParamSyms); ++s) {
-                            uint16_t const f = kParamGgdFreqs[sh][sc][s];
-                            pm.freqs[s] = f;
-                            pm.cdfs[s] = static_cast<uint16_t>(cum);
-                            double const bits = 12.0 - std::log2(static_cast<double>(f)) +
-                                                static_cast<double>(s < 44u ? kParamExtraBitsTable[s] : 20u);
-                            pm.cost_q6[s] = static_cast<uint16_t>(std::llround(bits * 64.0));
-                            uint32_t const base_slot =
-                                static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 8);
-                            for (uint32_t j = 0; j < f; ++j) {
-                                pm.dec_slots[cum + j] = base_slot | (j << 20);
+                BankHolder() noexcept {
+                    for (size_t sh = 0; sh < 4u; ++sh) {
+                        for (size_t sc = 0; sc < 16u; ++sc) {
+                            auto &pm = bank[sh][sc];
+                            uint32_t cum = 0;
+                            for (size_t s = 0; s < static_cast<size_t>(kParamSyms); ++s) {
+                                uint16_t const f = kParamGgdFreqs[sh][sc][s];
+                                pm.freqs[s] = f;
+                                pm.cdfs[s] = static_cast<uint16_t>(cum);
+                                double const bits = 12.0 - std::log2(static_cast<double>(f)) +
+                                                    static_cast<double>(s < 44u ? kParamExtraBitsTable[s] : 20u);
+                                pm.cost_q6[s] = static_cast<uint16_t>(std::llround(bits * 64.0));
+                                uint32_t const base_slot =
+                                    static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 8);
+                                for (uint32_t j = 0; j < f; ++j) {
+                                    pm.dec_slots[cum + j] = base_slot | (j << 20);
+                                }
+                                cum += f;
                             }
-                            cum += f;
                         }
                     }
                 }
-                return bank;
-            }();
-            return kBank;
+            };
+            static const BankHolder kHolder;
+            return kHolder.bank;
         }
 
         inline const std::array<std::array<uint32_t, kParamProbScale>, 16> &
         get_param_ggd_dec_slots(int shape) noexcept {
             using ShapeSlots = std::array<std::array<uint32_t, kParamProbScale>, 16>;
-            auto build_one = [](size_t sh) {
+            struct SlotHolder {
                 ShapeSlots slots{};
-                for (size_t sc = 0; sc < 16u; ++sc) {
-                    uint32_t cum = 0;
-                    for (size_t s = 0; s < static_cast<size_t>(kParamSyms); ++s) {
-                        uint16_t const f = kParamGgdFreqs[sh][sc][s];
-                        uint32_t const base_slot = static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 8);
-                        for (uint32_t j = 0; j < f; ++j) {
-                            slots[sc][cum + j] = base_slot | (j << 20);
+                explicit SlotHolder(size_t sh) noexcept {
+                    for (size_t sc = 0; sc < 16u; ++sc) {
+                        uint32_t cum = 0;
+                        for (size_t s = 0; s < static_cast<size_t>(kParamSyms); ++s) {
+                            uint16_t const f = kParamGgdFreqs[sh][sc][s];
+                            uint32_t const base_slot =
+                                static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 8);
+                            for (uint32_t j = 0; j < f; ++j) {
+                                slots[sc][cum + j] = base_slot | (j << 20);
+                            }
+                            cum += f;
                         }
-                        cum += f;
                     }
                 }
-                return slots;
             };
             switch (shape & 3) {
             case 0: {
-                static const ShapeSlots s0 = build_one(0);
-                return s0;
+                static const SlotHolder h(0);
+                return h.slots;
             }
             case 1: {
-                static const ShapeSlots s1 = build_one(1);
-                return s1;
+                static const SlotHolder h(1);
+                return h.slots;
             }
             case 2: {
-                static const ShapeSlots s2 = build_one(2);
-                return s2;
+                static const SlotHolder h(2);
+                return h.slots;
             }
             default: {
-                static const ShapeSlots s3 = build_one(3);
-                return s3;
+                static const SlotHolder h(3);
+                return h.slots;
             }
             }
         }
@@ -1163,79 +1169,83 @@ namespace takx {
         };
 
         inline const std::array<std::array<FastGgdModel, 24>, 8> &get_fast_ggd_bank() noexcept {
-            static const std::array<std::array<FastGgdModel, 24>, 8> kBank = []() {
+            struct BankHolder {
                 std::array<std::array<FastGgdModel, 24>, 8> bank{};
-                for (size_t sh = 0; sh < 8u; ++sh) {
-                    for (size_t sc = 0; sc < 24u; ++sc) {
-                        auto &fm = bank[sh][sc];
-                        uint32_t cum = 0;
-                        for (size_t s = 0; s < static_cast<size_t>(kFastSyms); ++s) {
-                            uint16_t const f = kFastGgdFreqs[sh][sc][s];
-                            fm.freqs[s] = f;
-                            fm.cdfs[s] = static_cast<uint16_t>(cum);
-                            double const bits = 11.0 - std::log2(static_cast<double>(f)) +
-                                                static_cast<double>(s < 24u ? kFastExtraBitsTable[s] : 18u);
-                            fm.cost_q6[s] = static_cast<uint16_t>(std::llround(bits * 64.0));
-                            cum += f;
+                BankHolder() noexcept {
+                    for (size_t sh = 0; sh < 8u; ++sh) {
+                        for (size_t sc = 0; sc < 24u; ++sc) {
+                            auto &fm = bank[sh][sc];
+                            uint32_t cum = 0;
+                            for (size_t s = 0; s < static_cast<size_t>(kFastSyms); ++s) {
+                                uint16_t const f = kFastGgdFreqs[sh][sc][s];
+                                fm.freqs[s] = f;
+                                fm.cdfs[s] = static_cast<uint16_t>(cum);
+                                double const bits = 11.0 - std::log2(static_cast<double>(f)) +
+                                                    static_cast<double>(s < 24u ? kFastExtraBitsTable[s] : 18u);
+                                fm.cost_q6[s] = static_cast<uint16_t>(std::llround(bits * 64.0));
+                                cum += f;
+                            }
                         }
                     }
                 }
-                return bank;
-            }();
-            return kBank;
+            };
+            static const BankHolder kHolder;
+            return kHolder.bank;
         }
 
         // Packed slot (32-bit, 8 KiB per scale):
         // bits [0..4] = sym (0..24), bits [5..15] = freq - 1 (0..2047), bits [16..26] = bias (0..2047)
         inline const std::array<std::array<uint32_t, kFastProbScale>, 24> &get_fast_ggd_dec_slots(int shape) noexcept {
             using ShapeSlots = std::array<std::array<uint32_t, kFastProbScale>, 24>;
-            auto build_one = [](size_t sh) {
+            struct SlotHolder {
                 ShapeSlots slots{};
-                for (size_t sc = 0; sc < 24u; ++sc) {
-                    uint32_t cum = 0;
-                    for (size_t s = 0; s < static_cast<size_t>(kFastSyms); ++s) {
-                        uint16_t const f = kFastGgdFreqs[sh][sc][s];
-                        uint32_t const base_slot = static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 5);
-                        for (uint32_t j = 0; j < f; ++j) {
-                            slots[sc][cum + j] = base_slot | (j << 16);
+                explicit SlotHolder(size_t sh) noexcept {
+                    for (size_t sc = 0; sc < 24u; ++sc) {
+                        uint32_t cum = 0;
+                        for (size_t s = 0; s < static_cast<size_t>(kFastSyms); ++s) {
+                            uint16_t const f = kFastGgdFreqs[sh][sc][s];
+                            uint32_t const base_slot =
+                                static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 5);
+                            for (uint32_t j = 0; j < f; ++j) {
+                                slots[sc][cum + j] = base_slot | (j << 16);
+                            }
+                            cum += f;
                         }
-                        cum += f;
                     }
                 }
-                return slots;
             };
             switch (shape & 7) {
             case 0: {
-                static const ShapeSlots s0 = build_one(0);
-                return s0;
+                static const SlotHolder h(0);
+                return h.slots;
             }
             case 1: {
-                static const ShapeSlots s1 = build_one(1);
-                return s1;
+                static const SlotHolder h(1);
+                return h.slots;
             }
             case 2: {
-                static const ShapeSlots s2 = build_one(2);
-                return s2;
+                static const SlotHolder h(2);
+                return h.slots;
             }
             case 3: {
-                static const ShapeSlots s3 = build_one(3);
-                return s3;
+                static const SlotHolder h(3);
+                return h.slots;
             }
             case 4: {
-                static const ShapeSlots s4 = build_one(4);
-                return s4;
+                static const SlotHolder h(4);
+                return h.slots;
             }
             case 5: {
-                static const ShapeSlots s5 = build_one(5);
-                return s5;
+                static const SlotHolder h(5);
+                return h.slots;
             }
             case 6: {
-                static const ShapeSlots s6 = build_one(6);
-                return s6;
+                static const SlotHolder h(6);
+                return h.slots;
             }
             default: {
-                static const ShapeSlots s7 = build_one(7);
-                return s7;
+                static const SlotHolder h(7);
+                return h.slots;
             }
             }
         }

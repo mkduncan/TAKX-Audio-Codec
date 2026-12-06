@@ -37,6 +37,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Translated POSIX paths via `winepath -w` when invoking `Takc.exe` under Wine in reference compatibility tests.
 - Reconciled exact 3-decimal arithmetic (`-3.152 pp`, `60.55%`, etc.) and TAK 2.3.3 compatibility scope wording in `docs/EXPERIMENTS.md`, corrected PARCOR precision wording (`Q13/Q15`) in `README.md`, and documented the multi-config MSVC example path.
 - Resolved 19 `clang-tidy` findings across `src/`, `include/`, and `tests/unit/` (unchecked `std::atoi`, redundant copies/allocations, `constexpr` CRC-32 table, and a branch-guarded move warning in `src/takx/takx_codec.cpp`).
+- Eliminated a Windows MSVC stack overflow (`STATUS_STACK_OVERFLOW`) during lazy initialization of the Mode 4/5 static rANS tables in `include/takx/takx_rans.hpp` by constructing them in-place in static storage instead of returning ~1 MiB arrays by value.
 
 ## [2.1.0] - 2026-12-05
 
