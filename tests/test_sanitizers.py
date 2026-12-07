@@ -29,11 +29,14 @@ def check(cond: bool, label: str, detail: str = "") -> None:
         print(f"  [FAIL] {label}" + (f" ({detail})" if detail else ""))
 
 
-def run_san(args, stdin_bytes=None):
+def run_san(args, stdin_bytes=None, timeout_sec=15):
     env = os.environ.copy()
     env["ASAN_OPTIONS"] = "detect_leaks=0:halt_on_error=1:abort_on_error=1"
     env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
-    r = subprocess.run([SAN_TAKC] + args, input=stdin_bytes, capture_output=True, env=env)
+    try:
+        r = subprocess.run([SAN_TAKC] + args, input=stdin_bytes, capture_output=True, env=env, timeout=timeout_sec)
+    except subprocess.TimeoutExpired:
+        return 124, True, f"TIMEOUT after {timeout_sec}s"
     err = r.stderr.decode(errors="replace")
     san_hit = ("AddressSanitizer" in err or "UndefinedBehaviorSanitizer" in err or
                "runtime error:" in err or "ERROR: AddressSanitizer" in err)

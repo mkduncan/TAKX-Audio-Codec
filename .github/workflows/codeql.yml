@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 name: CodeQL
 
 on:
@@ -9,10 +11,18 @@ on:
     - cron: '23 4 * * 1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   analyze:
     name: Analyze (C++)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       security-events: write
       packages: read
@@ -35,7 +45,7 @@ jobs:
 
       - name: Build project for CodeQL extraction
         run: |
-          cmake -B build_codeql -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -B build_codeql -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON
           cmake --build build_codeql --parallel
 
       - name: Perform CodeQL Analysis

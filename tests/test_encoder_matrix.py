@@ -14,6 +14,7 @@ usage:
     TAKC_BIN=./build/bin/takc TAKC_EXE=./tak/Takc.exe python3 tests/test_encoder_matrix.py
 """
 
+import argparse
 import os
 import subprocess
 import itertools
@@ -88,10 +89,15 @@ def run_dec_reference(tak_path: str, dec_path: str) -> tuple[bool, str]:
         return False, "TIMEOUT"
 
 
-def run() -> int:
+def run(shard_index: int = 0, shard_total: int = 1) -> int:
+    if shard_total < 1 or shard_index < 0 or shard_index >= shard_total:
+        print(f"ERROR: invalid shard {shard_index}/{shard_total}", file=sys.stderr)
+        return 2
     header = (f"{'SR':<8} {'CH':<3} {'BPS':<4} {'SIGNAL':<9} {'PRESET':<7} "
               f"{'Enc':<7} {'Dec':<7} {'PCM':<6} {'HDR':<6}")
     sep = "-" * len(header)
+    if shard_total > 1:
+        print(f"=== Encoder Matrix Shard {shard_index + 1}/{shard_total} ===")
     print(header)
     print(sep)
 
@@ -99,7 +105,8 @@ def run() -> int:
     failures = 0
     total = 0
 
-    combos = list(itertools.product(SAMPLE_RATES, CHANNELS, BIT_DEPTHS, SIGNALS, PRESETS))
+    all_combos = list(itertools.product(SAMPLE_RATES, CHANNELS, BIT_DEPTHS, SIGNALS, PRESETS))
+    combos = [c for idx, c in enumerate(all_combos) if (idx % shard_total) == shard_index]
     for sr, ch, bits, sig, preset in combos:
         total += 1
         base = f"test_matrix/{sr}_{ch}ch_{bits}b_{sig}"
@@ -168,5 +175,20 @@ def run() -> int:
     return 1 if failures else 0
 
 
+def main() -> int:
+    ap = argparse.ArgumentParser(description="TAK 2.3.3 encoder compatibility matrix test")
+    ap.add_argument("--shard", default="", help="Optional shard spec I/N (0-based index I of N shards)")
+    args = ap.parse_args()
+    shard_idx = int(os.environ.get("SHARD_INDEX", "0"))
+    shard_tot = int(os.environ.get("SHARD_TOTAL", "1"))
+    if args.shard:
+        parts = args.shard.split("/")
+        if len(parts) != 2:
+            print(f"ERROR: --shard expects I/N, got {args.shard}", file=sys.stderr)
+            return 2
+        shard_idx, shard_tot = int(parts[0]), int(parts[1])
+    return run(shard_idx, shard_tot)
+
+
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())

@@ -383,7 +383,7 @@ namespace takio::detail {
                     out.kind = PcmKind::Int16;
                     size_t const n_blocks = dlen / ba;
                     std::vector<uint8_t> pcm16;
-                    size_t const cap_bytes = std::min<size_t>(dlen, 16u * 1024u * 1024u) * 4u;
+                    size_t const cap_bytes = std::min<size_t>(dlen, size_t{16} * 1024u * 1024u) * 4u;
                     pcm16.reserve(cap_bytes);
                     std::vector<int> pred(ch, 0);
                     std::vector<int> sidx(ch, 0);
@@ -398,11 +398,10 @@ namespace takio::detail {
                         while (static_cast<size_t>(ba) - boff >= static_cast<size_t>(hdr_bytes)) {
                             int16_t sub_s[8][32]{};
                             for (uint16_t c = 0; c < ch; ++c) {
-                                for (int k = 0; k < 4; ++k) {
-                                    uint8_t const byte =
-                                        bp[boff + static_cast<size_t>(c) * 4u + static_cast<size_t>(k)];
-                                    sub_s[k * 2][c] = ima_decode_nibble(byte & 0x0Fu, pred[c], sidx[c]);
-                                    sub_s[k * 2 + 1][c] = ima_decode_nibble((byte >> 4) & 0x0Fu, pred[c], sidx[c]);
+                                for (size_t k = 0; k < 4u; ++k) {
+                                    uint8_t const byte = bp[boff + static_cast<size_t>(c) * 4u + k];
+                                    sub_s[k * 2u][c] = ima_decode_nibble(byte & 0x0Fu, pred[c], sidx[c]);
+                                    sub_s[k * 2u + 1u][c] = ima_decode_nibble((byte >> 4) & 0x0Fu, pred[c], sidx[c]);
                                 }
                             }
                             for (int s = 0; s < 8; ++s) {
@@ -429,7 +428,7 @@ namespace takio::detail {
                     int num_coeff = 7;
                     if (fmt_extra.size() >= 4u) {
                         num_coeff = std::clamp<int>(rd_le16(fmt_extra.data() + 2u), 1, 16);
-                        if (fmt_extra.size() >= static_cast<size_t>(4 + num_coeff * 4)) {
+                        if (fmt_extra.size() >= size_t{4} + static_cast<size_t>(num_coeff) * 4u) {
                             for (int k = 0; k < num_coeff; ++k) {
                                 coeff1[k] =
                                     static_cast<int16_t>(rd_le16(fmt_extra.data() + 4u + static_cast<size_t>(k * 4)));
@@ -441,7 +440,7 @@ namespace takio::detail {
                     out.kind = PcmKind::Int16;
                     size_t const n_blocks = dlen / ba;
                     std::vector<uint8_t> pcm16;
-                    size_t const cap_bytes = std::min<size_t>(dlen, 16u * 1024u * 1024u) * 4u;
+                    size_t const cap_bytes = std::min<size_t>(dlen, size_t{16} * 1024u * 1024u) * 4u;
                     pcm16.reserve(cap_bytes);
                     for (size_t b = 0; b < n_blocks; ++b) {
                         const uint8_t *bp = dptr + b * ba;
@@ -581,13 +580,14 @@ namespace takio::detail {
                 for (uint16_t ch_i = 0; ch_i < ch; ++ch_i) {
                     int16_t const s0 = static_cast<int16_t>(read_int_sample(a, pos, ch_i, 16));
                     pred[ch_i] = s0;
-                    wr_le16(bp + ch_i * 4u, static_cast<uint16_t>(s0));
-                    bp[ch_i * 4u + 2u] = static_cast<uint8_t>(sidx[ch_i]);
-                    bp[ch_i * 4u + 3u] = 0u;
+                    size_t const coff = static_cast<size_t>(ch_i) * 4u;
+                    wr_le16(bp + coff, static_cast<uint16_t>(s0));
+                    bp[coff + 2u] = static_cast<uint8_t>(sidx[ch_i]);
+                    bp[coff + 3u] = 0u;
                 }
                 ++pos;
                 for (int g = 0; g < 63; ++g) {
-                    uint8_t *gp = bp + 4u * ch + static_cast<size_t>(g) * 4u * ch;
+                    uint8_t *gp = bp + (size_t{4} * ch) + static_cast<size_t>(g) * 4u * ch;
                     for (uint16_t ch_i = 0; ch_i < ch; ++ch_i) {
                         for (int k = 0; k < 4; ++k) {
                             uint64_t const f0 = pos + static_cast<uint64_t>(g * 8 + k * 2);
@@ -598,7 +598,8 @@ namespace takio::detail {
                                 (f1 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f1, ch_i, 16)) : 0;
                             uint8_t const n0 = ima_encode_sample(v0, pred[ch_i], sidx[ch_i]);
                             uint8_t const n1 = ima_encode_sample(v1, pred[ch_i], sidx[ch_i]);
-                            gp[ch_i * 4u + static_cast<size_t>(k)] = static_cast<uint8_t>(n0 | (n1 << 4));
+                            gp[static_cast<size_t>(ch_i) * 4u + static_cast<size_t>(k)] =
+                                static_cast<uint8_t>(n0 | (n1 << 4));
                         }
                     }
                 }
@@ -710,7 +711,8 @@ namespace takio::detail {
             bool const f64 = (cl == "fl64");
             size_t const sb = f64 ? 8u : 4u;
             out.kind = f64 ? PcmKind::Float64 : PcmKind::Float32;
-            out.num_frames = std::min<uint64_t>(n_frames, ssnd_len / (ch * sb));
+            out.num_frames =
+                std::min<uint64_t>(n_frames, ssnd_len / (static_cast<size_t>(ch) * static_cast<size_t>(sb)));
             out.wav_pcm.resize(static_cast<size_t>(out.num_frames) * ch * sb);
             size_t const tot = static_cast<size_t>(out.num_frames) * ch;
             for (size_t i = 0; i < tot; ++i) {
@@ -731,7 +733,7 @@ namespace takio::detail {
         if (sb < 1u || sb > 4u) throw std::runtime_error("Unsupported AIFF sample width");
         out.kind =
             (sb == 1u) ? PcmKind::Int8 : ((sb == 2u) ? PcmKind::Int16 : ((sb == 3u) ? PcmKind::Int24 : PcmKind::Int32));
-        out.num_frames = std::min<uint64_t>(n_frames, ssnd_len / (ch * sb));
+        out.num_frames = std::min<uint64_t>(n_frames, ssnd_len / (static_cast<size_t>(ch) * static_cast<size_t>(sb)));
         size_t const tot = static_cast<size_t>(out.num_frames) * ch;
         out.wav_pcm.resize(tot * sb);
         for (size_t i = 0; i < tot; ++i) {

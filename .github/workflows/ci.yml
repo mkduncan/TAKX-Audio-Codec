@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 name: Build & Test
 
 on:
@@ -7,10 +9,18 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build-and-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +31,7 @@ jobs:
             cxx: g++
             takc_bin: build/bin/takc
             run_tests: true
+            run_scalar_check: true
             ctest_args: -V
             asset: takx-linux-x64-gcc
 
@@ -84,20 +95,20 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ffmpeg
 
-      - name: Install Windows dependencies
+      - name: Install Windows dependencies (pinned FFmpeg)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
+        run: choco install ffmpeg --version=9.0.2 --no-progress -y
 
       - name: Configure CMake (POSIX)
         if: runner.os != 'Windows'
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON ${{ matrix.cmake_args }}
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
 
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
-        run: cmake -B build ${{ matrix.cmake_args }}
+        run: cmake -B build -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -105,6 +116,15 @@ jobs:
       - name: Run CTest (All Local Suites)
         if: matrix.run_tests
         run: ctest --test-dir build -C Release ${{ matrix.ctest_args }} --output-on-failure
+
+      - name: Run Scalar x86 Conformance & Round-Trip Parity (TAKX_DISABLE_SIMD=1)
+        if: matrix.run_scalar_check
+        env:
+          TAKC_BIN: ${{ matrix.takc_bin }}
+          TAKX_DISABLE_SIMD: "1"
+        run: |
+          python3 tests/test_conformance.py
+          python3 tests/test_takx.py
 
       - name: Run Cross-Platform Python Verification Runner (tests/run_all.py)
         if: matrix.run_python_runner
@@ -122,6 +142,7 @@ jobs:
   sanitizers:
     name: Linux ASan + UBSan Fuzzing (Clang)
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -132,65 +153,120 @@ jobs:
 
       - name: Build with ASan + UBSan
         run: |
-          cmake -B build_san -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON
+          cmake -B build_san -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON
           cmake --build build_san --parallel
         env:
           CC: clang
           CXX: clang++
 
-      - name: Run C++ Unit Tests & Sanitizer Hostile Fuzzing Suite
-        run: ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --output-on-failure
+      - name: Run C++ Unit Tests, Conformance Vectors & Sanitizer Hostile Fuzzing Suite
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: ctest --test-dir build_san -V -R "^(cpp_unit_tests|conformance_vectors|sanitizer_fuzz_suite)$" --output-on-failure
 
   consumer-find-package:
-    name: Library Consumer (find_package)
-    runs-on: ubuntu-24.04
+    name: Library Consumer (find_package - ${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-24.04
+            install_prefix: /tmp/takx_install
+          - name: macOS ARM64
+            os: macos-15
+            install_prefix: /tmp/takx_install
+          - name: Windows x64
+            os: windows-2022
+            install_prefix: C:/takx_install
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install build tools
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++
 
-      - name: Build and install TAKX libraries
+      - name: Build and install TAKX libraries (POSIX)
+        if: runner.os != 'Windows'
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
           cmake --build build --parallel
-          cmake --install build --prefix /tmp/takx_install
+          cmake --install build --prefix "${{ matrix.install_prefix }}"
 
-      - name: Build and run installed find_package(takx CONFIG) consumer
+      - name: Build and install TAKX libraries (Windows)
+        if: runner.os == 'Windows'
         run: |
-          cmake -S examples/find_package_consumer -B build_fp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/takx_install
+          cmake -B build -A x64 -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --config Release --parallel
+          cmake --install build --config Release --prefix "${{ matrix.install_prefix }}"
+
+      - name: Build and run installed find_package(takx CONFIG) consumer (POSIX)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S examples/find_package_consumer -B build_fp -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ matrix.install_prefix }}"
           cmake --build build_fp --parallel
           ./build_fp/consumer_example
 
+      - name: Build and run installed find_package(takx CONFIG) consumer (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S examples/find_package_consumer -B build_fp -A x64 -DCMAKE_PREFIX_PATH="${{ matrix.install_prefix }}"
+          cmake --build build_fp --config Release --parallel
+          ./build_fp/Release/consumer_example.exe
+
   consumer-fetchcontent:
-    name: Library Consumer (FetchContent)
-    runs-on: ubuntu-24.04
+    name: Library Consumer (FetchContent - ${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-24.04
+          - name: macOS ARM64
+            os: macos-15
+          - name: Windows x64
+            os: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install build tools
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++
 
-      - name: Build and run FetchContent consumer (verifies top-level option gating)
+      - name: Build and run FetchContent consumer (POSIX)
+        if: runner.os != 'Windows'
         run: |
-          cmake -S examples/fetchcontent_consumer -B build_fc -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S examples/fetchcontent_consumer -B build_fc -DCMAKE_BUILD_TYPE=Release
           cmake --build build_fc --parallel
           ./build_fc/consumer_example
 
+      - name: Build and run FetchContent consumer (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S examples/fetchcontent_consumer -B build_fc -A x64
+          cmake --build build_fc --config Release --parallel
+          ./build_fc/Release/consumer_example.exe
+
   code-quality:
-    name: Code Quality (Docs, Format, Tidy, Single-Cmd Build)
+    name: Code Quality (Docs, Format, Tidy, README Build Commands)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang clang-tidy-18 python3-venv
+          sudo apt-get install -y cmake ninja-build g++ clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
         run: python3 tools/check_docs.py
@@ -204,20 +280,32 @@ jobs:
 
       - name: Run clang-tidy
         run: |
-          cmake -B build_tidy -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake -B build_tidy -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           FILES=$(find src examples tests/unit -type f -name '*.cpp' | sort)
           echo "$FILES" | xargs -P "$(nproc)" -n 1 clang-tidy-18 -p build_tidy --quiet --warnings-as-errors='*'
         env:
           CC: clang
           CXX: clang++
 
-      - name: Verify README single-command build and CLI smoke test
+      - name: Verify every README build command (CMake Ninja, clang++, g++) and CLI smoke test
         run: |
-          clang++ -std=c++20 -O2 -pthread -Iinclude \
+          cmake -B build_ninja -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON
+          cmake --build build_ninja --parallel
+          ./build_ninja/bin/takc -version
+
+          clang++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -Iinclude \
             src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp \
-            -o /tmp/takc_single
-          /tmp/takc_single -version
-          /tmp/takc_single --formats >/dev/null
-          /tmp/takc_single -e -x -p0 -overwrite tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke.takx
-          /tmp/takc_single -d -overwrite /tmp/smoke.takx /tmp/smoke.wav
-          cmp tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke.wav
+            -o /tmp/takc_clang
+          /tmp/takc_clang -version
+          /tmp/takc_clang --formats >/dev/null
+          /tmp/takc_clang -e -x -p0 -overwrite tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_c.takx
+          /tmp/takc_clang -d -overwrite /tmp/smoke_c.takx /tmp/smoke_c.wav
+          cmp tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_c.wav
+
+          g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -Iinclude \
+            src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp \
+            -o /tmp/takc_gcc
+          /tmp/takc_gcc -version
+          /tmp/takc_gcc -e -x -p0 -overwrite tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_g.takx
+          /tmp/takc_gcc -d -overwrite /tmp/smoke_g.takx /tmp/smoke_g.wav
+          cmp tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_g.wav

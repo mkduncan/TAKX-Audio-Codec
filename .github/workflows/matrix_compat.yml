@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 name: TAK 2.3.3 Reference Compatibility
 
 on:
@@ -7,10 +9,22 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  tak233-compat-matrix:
-    name: Official TAK 2.3.3 Cross-Check (Linux + Wine)
+  tak233-encoder-matrix:
+    name: Encoder Matrix Shard ${{ matrix.shard }} (Linux + Wine)
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/3", "1/3", "2/3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -21,7 +35,6 @@ jobs:
           sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
 
       - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
-        id: tak-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tak_cache/TAK_2.3.3.zip
@@ -29,9 +42,6 @@ jobs:
 
       - name: Fetch (on cache miss) and verify official TAK 2.3.3 reference CLI (SHA-256 pinned)
         run: |
-          # Note: https://thbeck.de/Download/TAK_2.3.3.zip returns HTTP 502 on this host,
-          # so the archive is fetched over HTTP on cache miss and verified with pinned
-          # SHA-256 digests for both the archive and the extracted Takc.exe binary on every run.
           ZIP_SHA256="40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a"
           TAKC_SHA256="a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195"
           mkdir -p tak_cache
@@ -51,18 +61,64 @@ jobs:
 
       - name: Build takc
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON
           cmake --build build --parallel
 
       - name: Generate test WAVs
         run: python3 tests/generate_test_wavs.py
 
-      - name: Encoder Matrix (takc -> Reference Takc.exe)
-        run: python3 tests/test_encoder_matrix.py
+      - name: Encoder Matrix Shard ${{ matrix.shard }} (takc -> Reference Takc.exe)
+        run: python3 tests/test_encoder_matrix.py --shard "${{ matrix.shard }}"
         env:
           TAKC_BIN: ./build/bin/takc
           TAKC_EXE: ${{ env.TAKC_EXE }}
           WINEDEBUG: "-all"
+
+  tak233-decoder-and-integrity:
+    name: Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
+
+      - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tak_cache/TAK_2.3.3.zip
+          key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
+
+      - name: Fetch (on cache miss) and verify official TAK 2.3.3 reference CLI (SHA-256 pinned)
+        run: |
+          ZIP_SHA256="40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a"
+          TAKC_SHA256="a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195"
+          mkdir -p tak_cache
+          if [ ! -f tak_cache/TAK_2.3.3.zip ]; then
+            curl -fL http://thbeck.de/Download/TAK_2.3.3.zip -o tak_cache/TAK_2.3.3.zip
+          fi
+          echo "${ZIP_SHA256}  tak_cache/TAK_2.3.3.zip" | sha256sum -c -
+          unzip -q -o tak_cache/TAK_2.3.3.zip -d tak_dist
+          TAKC_EXE=$(realpath "$(find tak_dist -iname "Takc.exe" | head -1)")
+          test -n "$TAKC_EXE"
+          echo "${TAKC_SHA256}  ${TAKC_EXE}" | sha256sum -c -
+          echo "TAKC_EXE=$TAKC_EXE" >> "$GITHUB_ENV"
+
+      - name: Initialize Wine prefix
+        run: WINEDEBUG=-all WINEPREFIX="$HOME/.wine" wineboot --init
+        timeout-minutes: 2
+
+      - name: Build takc
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON
+          cmake --build build --parallel
+
+      - name: Generate test WAVs
+        run: python3 tests/generate_test_wavs.py
 
       - name: Decoder Matrix (Reference Takc.exe -> takc)
         run: python3 tests/test_decoder_matrix.py

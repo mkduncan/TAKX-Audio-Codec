@@ -1,3 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+# Note on triggers:
+# - Pushing a `v*` tag verifies that Build & Test, TAK 2.3.3 Reference Compatibility,
+#   and CodeQL have all passed on the exact tagged commit, builds and smoke-tests all
+#   6 release archives, generates SLSA build-provenance attestations, and publishes
+#   the GitHub Release.
+# - `workflow_dispatch` runs a non-publishing dry-run (version check + full 6-target
+#   build + smoke tests + artifact upload) without creating a GitHub Release.
 name: Release
 
 on:
@@ -7,12 +16,20 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify-release-version:
-    name: Verify Version & Changelog Consistency
+    name: Verify Version, Changelog & Required CI Runs
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -24,10 +41,47 @@ jobs:
             python3 tools/check_docs.py
           fi
 
+      - name: Verify Build & Test, Reference Compatibility, and CodeQL passed on tagged commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          repo = os.environ["GH_REPO"]
+          sha = os.environ["TARGET_SHA"]
+          required = [
+              "Build & Test",
+              "TAK 2.3.3 Reference Compatibility",
+              "CodeQL",
+          ]
+          out = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100"],
+              text=True,
+          )
+          runs = json.loads(out).get("workflow_runs", [])
+          missing = []
+          for wf in required:
+              ok = any(
+                  r.get("name") == wf and r.get("status") == "completed" and r.get("conclusion") == "success"
+                  for r in runs
+              )
+              print(f"  [{'PASS' if ok else 'FAIL'}] required workflow on {sha[:12]}: {wf}")
+              if not ok:
+                  missing.append(wf)
+          if missing:
+              print(f"ERROR: refusing to release {sha[:12]}; missing passing workflows: {', '.join(missing)}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
   build-release:
     name: Build ${{ matrix.asset }}
     needs: verify-release-version
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -88,14 +142,14 @@ jobs:
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
 
       - name: Configure (Windows)
         if: runner.os == 'Windows'
-        run: cmake -B build -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
+        run: cmake -B build -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -133,6 +187,11 @@ jobs:
     needs: build-release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -149,6 +208,14 @@ jobs:
           sha256sum *.tar.gz *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Attest Release Build Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
       - name: Extract Release Notes from CHANGELOG.md
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -160,7 +227,9 @@ jobs:
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.MULTILINE | re.DOTALL)
           if m and m.group(1).strip():
-              pathlib.Path("dist/RELEASE_NOTES.md").write_text(m.group(1).strip() + "\n", encoding="utf-8")
+              body = m.group(1).strip()
+              body += "\n\n---\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions for the statically linked `takc` binary are published in this repository at tag `" + tag + "` (see `NOTICE` and `LICENSE-LGPL-2.1`).\n"
+              pathlib.Path("dist/RELEASE_NOTES.md").write_text(body, encoding="utf-8")
               print(f"Extracted CHANGELOG.md section for {ver}")
           else:
               print(f"No matching CHANGELOG.md section for {ver}; will fall back to --generate-notes")
