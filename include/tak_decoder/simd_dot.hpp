@@ -4,8 +4,10 @@
 #define TAK_DECODER_SIMD_DOT_HPP
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <type_traits>
 
@@ -34,7 +36,33 @@ namespace takdecomp::simd {
         return std::clamp(a, -8192, 8191);
     }
 
+    inline std::atomic<bool> &simd_disable_state() noexcept {
+        static std::atomic<bool> disabled = []() noexcept -> bool {
+#if defined(_MSC_VER)
+            char *val = nullptr;
+            size_t len = 0;
+            bool const off =
+                (_dupenv_s(&val, &len, "TAKX_DISABLE_SIMD") == 0 && val != nullptr && val[0] != '\0' && val[0] != '0');
+            std::free(val);
+            return off;
+#else
+            const char *val = std::getenv("TAKX_DISABLE_SIMD");
+            return val != nullptr && val[0] != '\0' && val[0] != '0';
+#endif
+        }();
+        return disabled;
+    }
+
+    inline bool simd_disabled() noexcept {
+        return simd_disable_state().load(std::memory_order_relaxed);
+    }
+
+    inline void set_simd_disabled(bool disable) noexcept {
+        simd_disable_state().store(disable, std::memory_order_relaxed);
+    }
+
     inline bool cpu_supports_sse2() {
+        if (simd_disabled()) return false;
 #if TAK_X86_SIMD
 #if defined(__x86_64__) || defined(_M_X64)
         return true;
@@ -60,6 +88,7 @@ namespace takdecomp::simd {
     }
 
     inline bool cpu_supports_avx2() {
+        if (simd_disabled()) return false;
 #if TAK_X86_SIMD
         static const bool supported = []() -> bool {
 #if defined(_MSC_VER) || defined(_WIN32)

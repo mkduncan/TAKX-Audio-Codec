@@ -1,0 +1,721 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#include "tak_decoder/simd_dot.hpp"
+#include "tak_io/audio_transcoder.hpp"
+#include "takx/takx_codec.hpp"
+#include "takx/takx_rans.hpp"
+#include "takx_predictor_internal.hpp"
+#include "test_harness.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <sstream>
+#include <streambuf>
+#include <string>
+#include <vector>
+
+namespace {
+
+    struct ScopedSimdToggle {
+        bool prev;
+        explicit ScopedSimdToggle(bool disable) noexcept : prev(takdecomp::simd::simd_disabled()) {
+            takdecomp::simd::set_simd_disabled(disable);
+        }
+        ~ScopedSimdToggle() noexcept { takdecomp::simd::set_simd_disabled(prev); }
+    };
+
+    void put_le16(std::string &s, uint16_t v) {
+        s.push_back(static_cast<char>(v & 0xFFu));
+        s.push_back(static_cast<char>((v >> 8) & 0xFFu));
+    }
+
+    void put_le32(std::string &s, uint32_t v) {
+        s.push_back(static_cast<char>(v & 0xFFu));
+        s.push_back(static_cast<char>((v >> 8) & 0xFFu));
+        s.push_back(static_cast<char>((v >> 16) & 0xFFu));
+        s.push_back(static_cast<char>((v >> 24) & 0xFFu));
+    }
+
+    void put_le64(std::string &s, uint64_t v) {
+        for (int i = 0; i < 8; ++i) s.push_back(static_cast<char>((v >> (8 * i)) & 0xFFu));
+    }
+
+    uint64_t get_le64(const std::string &s, size_t off) {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) {
+            v |= static_cast<uint64_t>(static_cast<uint8_t>(s[off + static_cast<size_t>(i)])) << (8 * i);
+        }
+        return v;
+    }
+
+    void set_le32(std::string &s, size_t off, uint32_t v) {
+        s[off + 0u] = static_cast<char>(v & 0xFFu);
+        s[off + 1u] = static_cast<char>((v >> 8) & 0xFFu);
+        s[off + 2u] = static_cast<char>((v >> 16) & 0xFFu);
+        s[off + 3u] = static_cast<char>((v >> 24) & 0xFFu);
+    }
+
+    void set_le64(std::string &s, size_t off, uint64_t v) {
+        for (int i = 0; i < 8; ++i) s[off + static_cast<size_t>(i)] = static_cast<char>((v >> (8 * i)) & 0xFFu);
+    }
+
+    std::string build_wav_s16_stereo(uint32_t sr, uint32_t n_frames, bool with_trailing_list = false) {
+        uint32_t const data_bytes = n_frames * 4u;
+        std::string tail;
+        if (with_trailing_list) {
+            tail.append("LIST", 4);
+            put_le32(tail, 12u);
+            tail.append("INFOICMT", 8);
+            put_le32(tail, 0u);
+        }
+        uint32_t const riff_size = 36u + data_bytes + static_cast<uint32_t>(tail.size());
+        std::string buf;
+        buf.reserve(44u + data_bytes + tail.size());
+        buf.append("RIFF", 4);
+        put_le32(buf, riff_size);
+        buf.append("WAVEfmt ", 8);
+        put_le32(buf, 16u);
+        put_le16(buf, 1u);
+        put_le16(buf, 2u);
+        put_le32(buf, sr);
+        put_le32(buf, sr * 4u);
+        put_le16(buf, 4u);
+        put_le16(buf, 16u);
+        buf.append("data", 4);
+        put_le32(buf, data_bytes);
+        for (uint32_t i = 0; i < n_frames; ++i) {
+            double const t = 6.28318530717958647692 * 440.0 * static_cast<double>(i) / static_cast<double>(sr);
+            double const t2 = 6.28318530717958647692 * 1130.0 * static_cast<double>(i) / static_cast<double>(sr);
+            int16_t const l = static_cast<int16_t>(std::llround(16000.0 * std::sin(t) + 8000.0 * std::sin(t2)));
+            int16_t const r = static_cast<int16_t>(std::llround(15000.0 * std::cos(t * 0.7) - 7000.0 * std::cos(t2)));
+            put_le16(buf, static_cast<uint16_t>(l));
+            put_le16(buf, static_cast<uint16_t>(r));
+        }
+        buf.append(tail);
+        return buf;
+    }
+
+    struct FailingBuf final : std::streambuf {
+        size_t limit = 64u;
+        size_t written = 0u;
+        int_type overflow(int_type ch) override {
+            if (written >= limit) return traits_type::eof();
+            ++written;
+            return ch;
+        }
+        std::streamsize xsputn(const char *, std::streamsize n) override {
+            if (written >= limit) return 0;
+            size_t const allow = std::min<size_t>(static_cast<size_t>(n), limit - written);
+            written += allow;
+            return static_cast<std::streamsize>(allow);
+        }
+        int sync() override { return (written >= limit) ? -1 : 0; }
+    };
+
+} // namespace
+
+TEST_CASE("simd_vs_scalar_differential_all_kernels") {
+    using namespace takx::detail;
+
+    // 1. Legacy 64-tap NLMS on saturated +-32767 square wave with nlms_shift=1 (>32 samples at +-16383).
+    // Previously AVX2 wrapped E in 32 bits while scalar used 64 bits.
+    {
+        constexpr int kLen = 256;
+        std::vector<int64_t> sig(kLen, 0);
+        std::vector<int64_t> par(kLen, 0);
+        for (int i = 0; i < kLen; ++i) {
+            sig[static_cast<size_t>(i)] = ((i & 1) == 0) ? 32767LL : -32767LL;
+            par[static_cast<size_t>(i)] = ((i & 2) == 0) ? 32766LL : -32766LL;
+        }
+        for (uint8_t mode = 1u; mode <= 3u; ++mode) {
+            const int64_t *pp = (mode == 3u) ? par.data() : nullptr;
+            std::vector<int64_t> enc_simd(kLen, 0), enc_scalar(kLen, 0);
+            std::vector<int64_t> dec_simd(kLen, 0), dec_scalar(kLen, 0);
+            {
+                ScopedSimdToggle const on(false);
+                run_nlms(true, sig.data(), enc_simd.data(), kLen, mode, 1, pp);
+                run_nlms(false, enc_simd.data(), dec_simd.data(), kLen, mode, 1, pp);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                run_nlms(true, sig.data(), enc_scalar.data(), kLen, mode, 1, pp);
+                run_nlms(false, enc_scalar.data(), dec_scalar.data(), kLen, mode, 1, pp);
+            }
+            CHECK(enc_simd == enc_scalar);
+            CHECK(dec_simd == dec_scalar);
+            CHECK(dec_simd == sig);
+        }
+    }
+
+    // 2. Cascaded Huber-NLMS across tap codes 0..7, batch 0..1, leak/huber, and positive/negative shifts.
+    {
+        constexpr int kLen = 192;
+        std::vector<int64_t> sig(kLen, 0), par(kLen, 0);
+        uint32_t rng = 0x12345678u;
+        for (int i = 0; i < kLen; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            sig[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+            rng = rng * 1664525u + 1013904223u;
+            par[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+        }
+        for (uint8_t tc = 0; tc < 8u; ++tc) {
+            for (uint8_t bc = 0; bc <= 1u; ++bc) {
+                for (int8_t sh : {int8_t{-2}, int8_t{0}, int8_t{4}, int8_t{16}}) {
+                    HuberNlmsStage st{};
+                    st.tap_code = tc;
+                    st.mu_code = 5u;
+                    st.batch_code = bc;
+                    st.leak = ((tc & 1u) != 0u);
+                    st.shift_s = sh;
+                    st.huber_code = (bc == 0u) ? 0u : 4u;
+                    st.init_reg_code = 3u;
+                    const int64_t *pp = kHuberIsCross[tc] ? par.data() : nullptr;
+
+                    std::vector<int64_t> es(kLen), ec(kLen), ds(kLen), dc(kLen);
+                    {
+                        ScopedSimdToggle const on(false);
+                        run_huber_nlms(true, sig.data(), es.data(), kLen, st, pp);
+                        run_huber_nlms(false, es.data(), ds.data(), kLen, st, pp);
+                    }
+                    {
+                        ScopedSimdToggle const off(true);
+                        run_huber_nlms(true, sig.data(), ec.data(), kLen, st, pp);
+                        run_huber_nlms(false, ec.data(), dc.data(), kLen, st, pp);
+                    }
+                    CHECK(es == ec);
+                    CHECK(ds == dc);
+                    CHECK(ds == sig);
+                }
+            }
+        }
+    }
+
+    // 3. Edge FIR across every valid tap count with 16-bit, 32-bit, and >32-bit parents.
+    {
+        constexpr int kLen = 128;
+        const std::array<int64_t, 3> scales = {16000LL, 1000000000LL, (1LL << 34)};
+        for (int64_t sc : scales) {
+            std::vector<int64_t> par(kLen, 0), child0(kLen, 0);
+            uint32_t rng = 0xCAFEBABEu;
+            for (int i = 0; i < kLen; ++i) {
+                rng = rng * 1664525u + 1013904223u;
+                par[static_cast<size_t>(i)] = (static_cast<int64_t>(static_cast<int16_t>(rng >> 16)) * sc) / 32768LL;
+                rng = rng * 1664525u + 1013904223u;
+                child0[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+            }
+            for (uint8_t nt :
+                 {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{5}, uint8_t{9}, uint8_t{15}, uint8_t{23}, uint8_t{31}}) {
+                DecorrEdge e{};
+                e.parent = 0;
+                e.child = 1;
+                e.delay = (nt % 2 == 0) ? -3 : 4;
+                e.n_taps = nt;
+                for (int t = 0; t < static_cast<int>(nt); ++t) {
+                    e.taps[static_cast<size_t>(t)] = static_cast<int16_t>(((t & 1) ? -1 : 1) * (1500 + t * 400));
+                }
+                std::vector<int64_t> c_simd = child0;
+                std::vector<int64_t> c_scalar = child0;
+                {
+                    ScopedSimdToggle const on(false);
+                    apply_edge_fir_range<true>(par.data(), c_simd.data(), kLen, 0, kLen, e);
+                }
+                {
+                    ScopedSimdToggle const off(true);
+                    apply_edge_fir_range<true>(par.data(), c_scalar.data(), kLen, 0, kLen, e);
+                }
+                CHECK(c_simd == c_scalar);
+            }
+        }
+    }
+
+    // 4. Dense LPC inverse (i16 path, overflow-tap fixup, and i32 path) vs scalar.
+    {
+        constexpr int kLen = 160;
+        for (int P : {8, 24, 48}) {
+            for (int mode = 0; mode < 3; ++mode) {
+                DecodedSubframeParams dsp{};
+                dsp.lpc.order = P;
+                dsp.lpc.qbits = 15;
+                std::vector<int32_t> c_lag(static_cast<size_t>(P), 0);
+                for (int j = 0; j < P; ++j) {
+                    if (mode == 2 && j < 20) {
+                        c_lag[static_cast<size_t>(j)] = ((j & 1) ? -45000 : 45000) / (j + 1);
+                    } else if (mode == 1 && j == 0) {
+                        c_lag[static_cast<size_t>(j)] = 40000; // triggers ovf fixup on fits_i16
+                    } else {
+                        c_lag[static_cast<size_t>(j)] = ((j & 1) ? -1 : 1) * (2048 / (j + 1));
+                    }
+                }
+                expand_direct_lpc_q15(c_lag, dsp.lpc);
+                dsp.dshift = 0;
+
+                std::vector<int64_t> orig(kLen, 0);
+                int64_t const amp = (mode == 2) ? 50000000LL : 10000LL;
+                for (int i = 0; i < kLen; ++i) {
+                    orig[static_cast<size_t>(i)] =
+                        static_cast<int64_t>(std::llround(static_cast<double>(amp) * std::sin(0.11 * i)));
+                }
+                RangeClamp clamp{};
+                clamp.active = (mode == 1);
+                clamp.lo = -32768LL;
+                clamp.hi = 32767LL;
+
+                std::vector<int64_t> res(kLen, 0);
+                CHECK(apply_expanded_lpc_fwd_at(orig.data(), 0, kLen, dsp.lpc, 0, clamp, res.data()));
+
+                std::vector<int64_t> rec_simd = res;
+                std::vector<int64_t> rec_scalar = res;
+                {
+                    ScopedSimdToggle const on(false);
+                    invert_subframe_predictor(rec_simd.data(), 0, kLen, dsp, clamp);
+                }
+                {
+                    ScopedSimdToggle const off(true);
+                    invert_subframe_predictor(rec_scalar.data(), 0, kLen, dsp, clamp);
+                }
+                CHECK(rec_simd == rec_scalar);
+                CHECK(rec_simd == orig);
+            }
+        }
+    }
+
+    // 5. TAK 2.3.3 subframe reconstruction SIMD vs scalar.
+    {
+        for (int order : {4, 8, 16, 32, 64}) {
+            constexpr int kLen = 192;
+            constexpr int kResCap = 512;
+            std::vector<int16_t> filt(static_cast<size_t>(order + 16), 0);
+            for (int j = 0; j < order; ++j) {
+                filt[static_cast<size_t>(j)] = static_cast<int16_t>(((j & 1) ? -1 : 1) * (128 / (j + 1)));
+            }
+            std::vector<int32_t> buf_simd(static_cast<size_t>(kLen), 0);
+            std::vector<int16_t> res_simd(static_cast<size_t>(kResCap + 32), 0);
+            uint32_t rng = 0x55AA1234u + static_cast<uint32_t>(order);
+            for (int i = 0; i < order; ++i) {
+                rng = rng * 1664525u + 1013904223u;
+                res_simd[static_cast<size_t>(i)] = static_cast<int16_t>(static_cast<int16_t>(rng >> 16) / 16);
+            }
+            for (int i = 0; i < kLen; ++i) {
+                rng = rng * 1664525u + 1013904223u;
+                buf_simd[static_cast<size_t>(i)] = static_cast<int32_t>(static_cast<int16_t>(rng >> 16)) / 16;
+            }
+            std::vector<int32_t> buf_scalar = buf_simd;
+            std::vector<int16_t> res_scalar = res_simd;
+            {
+                ScopedSimdToggle const on(false);
+                takdecomp::simd::reconstruct_subframe(buf_simd.data(), res_simd.data(), kResCap, filt.data(), order, 10,
+                                                      0, kLen);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                takdecomp::simd::reconstruct_subframe(buf_scalar.data(), res_scalar.data(), kResCap, filt.data(), order,
+                                                      10, 0, kLen);
+            }
+            CHECK(buf_simd == buf_scalar);
+        }
+    }
+}
+
+TEST_CASE("golomb_rice_q_4096_boundary") {
+    using namespace takx::rans;
+
+    // 1. Hand-built Mode 2 (GolombRice), k=0, 1 sample with q = 4096 zeros + terminating 1 bit.
+    {
+        std::vector<uint8_t> payload;
+        payload.push_back(static_cast<uint8_t>(ResidualMode::GolombRice));
+        payload.push_back(0u); // k = 0
+        // 4096 zero bits = 512 zero bytes, followed by bit 0 set (0x01).
+        payload.insert(payload.end(), 512u, 0x00u);
+        payload.push_back(0x01u);
+
+        int64_t out = 0;
+        decode_residuals(payload, &out, 1);
+        CHECK_EQ(out, zigzag_decode(4096ULL));
+    }
+
+    // 2. Hand-built Mode 2, k=0, 1 sample with q = 4097 zeros + terminating 1 bit -> must reject.
+    {
+        std::vector<uint8_t> payload;
+        payload.push_back(static_cast<uint8_t>(ResidualMode::GolombRice));
+        payload.push_back(0u); // k = 0
+        payload.insert(payload.end(), 512u, 0x00u);
+        payload.push_back(0x02u); // 1 more zero bit (total 4097), then 1 bit
+
+        int64_t out = 0;
+        CHECK_THROWS_CONTAINS(decode_residuals(payload, &out, 1), "Rice quotient");
+    }
+
+    // 3. Encoder encode_rice with q == 4096 round-trips cleanly through decoder.
+    {
+        // With k=31, u = 4096 << 31 -> zigzag_decode(u) = +(4096 << 30) = 2^42.
+        std::vector<int64_t> big_res = {int64_t{4096LL << 30}, 0LL, -1LL, 1LL};
+        auto enc = encode_rice(big_res.data(), static_cast<int>(big_res.size()));
+        if (!enc.empty()) {
+            std::vector<int64_t> dec(big_res.size(), 0);
+            decode_residuals(enc, dec.data(), static_cast<int>(dec.size()));
+            CHECK(dec == big_res);
+        }
+    }
+}
+
+TEST_CASE("encoder_and_metadata_caps_enforced") {
+    using namespace takx;
+
+    // 1. parse_seek_table_payload rejects count = kMaxSeekTableEntries + 1 (11,184,809).
+    {
+        std::vector<uint8_t> bad_st(12u, 0u);
+        uint32_t const too_many = detail::kMaxSeekTableEntries + 1u;
+        bad_st[0] = static_cast<uint8_t>(too_many & 0xFFu);
+        bad_st[1] = static_cast<uint8_t>((too_many >> 8) & 0xFFu);
+        bad_st[2] = static_cast<uint8_t>((too_many >> 16) & 0xFFu);
+        bad_st[3] = static_cast<uint8_t>((too_many >> 24) & 0xFFu);
+        std::vector<SeekEntry> parsed;
+        CHECK_THROWS_CONTAINS(detail::parse_seek_table_payload_internal(bad_st, parsed), "malformed seek table size");
+    }
+
+    // 2. serialize_tags_payload rejects empty key, >1 MiB key, >16 MiB value, >65536 count, >64 MiB total.
+    {
+        std::map<std::string, std::string> empty_key{{"", "val"}};
+        CHECK_THROWS_CONTAINS((void)detail::serialize_tags_payload_internal(empty_key), "invalid tag key length");
+
+        std::map<std::string, std::string> big_key{{std::string((1u << 20) + 1u, 'k'), "v"}};
+        CHECK_THROWS_CONTAINS((void)detail::serialize_tags_payload_internal(big_key), "invalid tag key length");
+
+        std::map<std::string, std::string> big_val{{"k", std::string((16u << 20) + 1u, 'v')}};
+        CHECK_THROWS_CONTAINS((void)detail::serialize_tags_payload_internal(big_val), "exceeds 16 MiB");
+
+        // 5 values of 14 MiB each -> 70 MiB > 64 MiB payload cap.
+        std::map<std::string, std::string> big_total;
+        for (int i = 0; i < 5; ++i) big_total["k" + std::to_string(i)] = std::string(14u << 20, 'x');
+        CHECK_THROWS_CONTAINS((void)detail::serialize_tags_payload_internal(big_total), "exceeds 64 MiB");
+
+        // Rejects invalid tags in encode_stream before writing any bytes.
+        std::string const wav = build_wav_s16_stereo(44100u, 256u);
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.tags = empty_key;
+        CHECK_THROWS_CONTAINS(TakxCodec::encode_stream(wi, to, cfg, wav.size()), "invalid tag key length");
+        CHECK_EQ(to.str().size(), size_t{0});
+    }
+
+    // 3. write_chunk rejects >64 MiB non-WaveMeta chunk before writing any bytes.
+    {
+        std::vector<uint8_t> oversize((64u << 20) + 1u, 0u);
+        std::ostringstream os;
+        uint64_t written = 0;
+        CHECK_THROWS_CONTAINS(detail::write_chunk_internal(os, 0x03u, oversize, written), "exceeds format limit");
+        CHECK_EQ(os.str().size(), size_t{0});
+        CHECK_EQ(written, uint64_t{0});
+    }
+}
+
+TEST_CASE("exact_file_flag_and_tkx1_rejection") {
+    using namespace takx;
+
+    // 1. TKX1 is rejected by magic helpers.
+    CHECK(TakxCodec::is_takx_magic("TKX2"));
+    CHECK(!TakxCodec::is_takx_magic("TKX1"));
+    const uint8_t tkx1[4] = {'T', 'K', 'X', '1'};
+    CHECK(takio::detect_format_from_magic(tkx1, 4u) == takio::AudioFormat::Unknown);
+
+    // 2. WAV with trailing LIST chunk: input_file_size = 0 must NOT set ExactFile, and --strict-archival must throw.
+    std::string const wav = build_wav_s16_stereo(44100u, 1024u, true);
+    {
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        auto er = TakxCodec::encode_stream(wi, to, cfg, 0u);
+        CHECK(!er.exact_file_reconstructible);
+        std::istringstream ti(to.str());
+        auto info = TakxCodec::inspect_stream(ti);
+        CHECK(!info.exact_file_reconstructible);
+
+        std::istringstream wi2(wav);
+        std::ostringstream to2;
+        cfg.require_exact_file = true;
+        CHECK_THROWS_CONTAINS(TakxCodec::encode_stream(wi2, to2, cfg, 0u), "--strict-archival");
+    }
+
+    // 3. Same WAV with input_file_size = wav.size() sets ExactFile and round-trips byte-identically.
+    {
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.require_exact_file = true;
+        auto er = TakxCodec::encode_stream(wi, to, cfg, wav.size());
+        CHECK(er.exact_file_reconstructible);
+
+        std::istringstream ti(to.str());
+        std::ostringstream wo;
+        TakxDecodeOptions dopts;
+        dopts.restore_wave_meta = true;
+        (void)TakxCodec::decode_stream(ti, &wo, dopts);
+        CHECK_EQ(wo.str(), wav);
+    }
+}
+
+TEST_CASE("md5_rules_and_crc_before_header_checks") {
+    using namespace takx;
+
+    std::string const wav = build_wav_s16_stereo(44100u, 2048u);
+
+    // 1. Hybrid encode with write_md5 = false -> main footer MD5 bytes [25..40] are zero,
+    //    sidecar digests still verify on decode, and tampering a correction sample is caught!
+    {
+        std::istringstream wi(wav);
+        std::ostringstream main_out, corr_out;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.lossy_quality = 3;
+        cfg.write_correction = true;
+        cfg.write_md5 = false;
+        (void)TakxCodec::encode_stream(wi, main_out, cfg, wav.size(), &corr_out);
+
+        std::string const main_s = main_out.str();
+        std::string const corr_s = corr_out.str();
+        CHECK(main_s.size() > 83u);
+        size_t const foff = main_s.size() - 49u;
+        for (size_t i = 0; i < 16u; ++i) {
+            CHECK_EQ(static_cast<uint8_t>(main_s[foff + 25u + i]), uint8_t{0});
+        }
+
+        // Valid hybrid decode verifies via sidecar digests even though main HasMd5 == 0.
+        {
+            std::istringstream mi(main_s), ci(corr_s);
+            std::ostringstream wo;
+            TakxDecodeOptions dopts;
+            dopts.verify_md5 = true;
+            auto dr = TakxCodec::decode_stream(mi, &wo, dopts, &ci);
+            CHECK(dr.md5_verified);
+            CHECK_EQ(wo.str(), wav);
+        }
+
+        // Hybrid --seek also works when main HasMd5 == 0.
+        {
+            std::istringstream mi(main_s), ci(corr_s);
+            std::ostringstream wo;
+            TakxDecodeOptions dopts;
+            dopts.has_range = true;
+            dopts.start_sample = 100u;
+            dopts.has_end_sample = true;
+            dopts.end_sample = 500u;
+            auto dr = TakxCodec::decode_stream(mi, &wo, dopts, &ci);
+            CHECK_EQ(dr.decoded_samples, uint64_t{400});
+        }
+
+        // Tamper sidecar footer orig_md5 (and repair sidecar footer CRC) -> must fail MD5 verification!
+        {
+            std::string bad_corr = corr_s;
+            size_t const cfoff = bad_corr.size() - 65u;
+            bad_corr[cfoff + 41u] ^= static_cast<char>(0x01u); // flip 1 bit in orig_md5
+            uint32_t const new_crc =
+                detail::crc32_ieee(reinterpret_cast<const uint8_t *>(bad_corr.data() + cfoff), 57u);
+            set_le32(bad_corr, cfoff + 57u, new_crc);
+
+            std::istringstream mi(main_s), ci(bad_corr);
+            TakxDecodeOptions dopts;
+            dopts.verify_only = true;
+            CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, nullptr, dopts, &ci),
+                                  "hybrid lossless MD5 verification FAILED");
+        }
+    }
+
+    // 2. Normal .takx with stale footer MD5 (CRC repaired) rejected by default decode_stream.
+    {
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.write_md5 = true;
+        (void)TakxCodec::encode_stream(wi, to, cfg, wav.size());
+
+        std::string bad_md5 = to.str();
+        size_t const foff = bad_md5.size() - 49u;
+        bad_md5[foff + 25u] ^= static_cast<char>(0xFFu);
+        uint32_t const new_crc = detail::crc32_ieee(reinterpret_cast<const uint8_t *>(bad_md5.data() + foff), 41u);
+        set_le32(bad_md5, foff + 41u, new_crc);
+
+        std::istringstream mi(bad_md5);
+        std::ostringstream wo;
+        TakxDecodeOptions dopts; // default verify_md5 == true
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, &wo, dopts), "MD5 verification FAILED");
+    }
+
+    // 3. Audio frame CRC is verified BEFORE frame header checks (start_sample/n_samples).
+    {
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.wave_metadata_mode = 0;
+        cfg.write_seek_table = false;
+        (void)TakxCodec::encode_stream(wi, to, cfg, wav.size());
+
+        std::string bad = to.str();
+        // Frame 0 starts right at offset 34 (after header): [type=0x10][len:8][f_start:8][f_n:4]...
+        CHECK_EQ(static_cast<uint8_t>(bad[34]), uint8_t{0x10});
+        // Corrupt f_start WITHOUT repairing CRC -> must report CRC mismatch, not non-contiguous!
+        bad[34 + 9] ^= static_cast<char>(0x01u);
+        std::istringstream mi(bad);
+        TakxDecodeOptions dopts;
+        dopts.verify_only = true;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, nullptr, dopts), "audio frame CRC-32 mismatch");
+    }
+}
+
+TEST_CASE("range_decode_integrity_and_fallback_and_write_errors") {
+    using namespace takx;
+
+    // 24576 samples at preset 0 (8192 samples/frame) => 3 frames + SeekTable.
+    std::string const wav = build_wav_s16_stereo(44100u, 24576u);
+    std::istringstream wi(wav);
+    std::ostringstream to;
+    TakxConfig cfg;
+    cfg.preset = 0;
+    cfg.threads = 1;
+    cfg.wave_metadata_mode = 0;
+    cfg.write_seek_table = true;
+    (void)TakxCodec::encode_stream(wi, to, cfg, wav.size());
+    std::string const valid = to.str();
+
+    std::istringstream insp_in(valid);
+    TakxStreamInfo info = TakxCodec::inspect_stream(insp_in);
+    CHECK_EQ(info.seek_table.size(), size_t{3});
+
+    // Helper: expected PCM slice for [4000, 12000).
+    std::string expected_slice;
+    {
+        std::istringstream mi(valid);
+        std::ostringstream wo;
+        TakxDecodeOptions dopts;
+        dopts.has_range = true;
+        dopts.start_sample = 4000u;
+        dopts.has_end_sample = true;
+        dopts.end_sample = 12000u;
+        auto r = TakxCodec::decode_stream(mi, &wo, dopts);
+        CHECK_EQ(r.decoded_samples, uint64_t{8000});
+        expected_slice = wo.str();
+    }
+
+    // (a) Flip type byte of AudioFrame 1 inside range to unknown 0x77 -> must throw.
+    {
+        std::string m = valid;
+        size_t const f1_off = static_cast<size_t>(info.seek_table[1].file_offset);
+        m[f1_off] = static_cast<char>(0x77u);
+        std::istringstream mi(m);
+        std::ostringstream wo;
+        TakxDecodeOptions dopts;
+        dopts.has_range = true;
+        dopts.start_sample = 4000u;
+        dopts.has_end_sample = true;
+        dopts.end_sample = 12000u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, &wo, dopts), "unknown container chunk type");
+    }
+
+    // (b) Rewrite SeekTable entry 0 to point at frame 1 (recomputing SeekTable CRC) -> must throw.
+    {
+        std::string m = valid;
+        size_t const st_off = static_cast<size_t>(info.seek_table_offset);
+        uint64_t const st_len = get_le64(m, st_off + 1u);
+        // SeekTable payload: [count:4][base_off:8][delta0:4][ns0:2]...
+        set_le64(m, st_off + 9u + 4u, info.seek_table[1].file_offset);
+        uint32_t const new_crc =
+            detail::crc32_chunk(0x02u, st_len, reinterpret_cast<const uint8_t *>(m.data() + st_off + 9u));
+        set_le32(m, st_off + 9u + static_cast<size_t>(st_len), new_crc);
+
+        std::istringstream mi(m);
+        std::ostringstream wo;
+        TakxDecodeOptions dopts;
+        dopts.has_range = true;
+        dopts.start_sample = 4000u;
+        dopts.has_end_sample = true;
+        dopts.end_sample = 12000u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, &wo, dopts), "seek range missed start sample");
+    }
+
+    // (c) Remove last frame and keep footer total_samples=24576 -> range reaching end must throw.
+    {
+        size_t const f2_off = static_cast<size_t>(info.seek_table[2].file_offset);
+        std::string m = valid.substr(0u, f2_off);
+        std::string footer = valid.substr(valid.size() - 49u);
+        set_le64(footer, 17u, 0ULL); // clear seek_table_offset so linear scan runs
+        uint32_t const fcrc = detail::crc32_ieee(reinterpret_cast<const uint8_t *>(footer.data()), 41u);
+        set_le32(footer, 41u, fcrc);
+        m.append(footer);
+
+        std::istringstream mi(m);
+        std::ostringstream wo;
+        TakxDecodeOptions dopts;
+        dopts.has_range = true;
+        dopts.start_sample = 12000u;
+        dopts.has_end_sample = true;
+        dopts.end_sample = 24576u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, &wo, dopts), "truncated stream before end of seek range");
+    }
+
+    // (d) SeekTable PayloadLength exceeding file AND SeekTableOffset = UINT64_MAX both fall back cleanly to linear
+    // scan.
+    {
+        // Truncate SeekTable length upward (still valid frames before it).
+        std::string m1 = valid;
+        size_t const st_off = static_cast<size_t>(info.seek_table_offset);
+        set_le64(m1, st_off + 1u, 1000000ULL);
+        std::istringstream mi1(m1);
+        std::ostringstream wo1;
+        TakxDecodeOptions dopts;
+        dopts.has_range = true;
+        dopts.start_sample = 4000u;
+        dopts.has_end_sample = true;
+        dopts.end_sample = 12000u;
+        auto r1 = TakxCodec::decode_stream(mi1, &wo1, dopts);
+        CHECK_EQ(r1.decoded_samples, uint64_t{8000});
+        CHECK_EQ(wo1.str(), expected_slice);
+
+        // Footer SeekTableOffset = UINT64_MAX (previously wrapped offset + 13 < fsize).
+        std::string m2 = valid;
+        size_t const foff = m2.size() - 49u;
+        set_le64(m2, foff + 17u, std::numeric_limits<uint64_t>::max());
+        uint32_t const fcrc = detail::crc32_ieee(reinterpret_cast<const uint8_t *>(m2.data() + foff), 41u);
+        set_le32(m2, foff + 41u, fcrc);
+        std::istringstream mi2(m2);
+        std::ostringstream wo2;
+        auto r2 = TakxCodec::decode_stream(mi2, &wo2, dopts);
+        CHECK_EQ(r2.decoded_samples, uint64_t{8000});
+        CHECK_EQ(wo2.str(), expected_slice);
+    }
+
+    // (e) inspect_stream rejects a 65 MiB TagMeta length field (App1-B6 / App2-B7).
+    {
+        std::string m = valid.substr(0u, 34u);
+        m.push_back(static_cast<char>(0x03u)); // TagMeta
+        put_le64(m, 65ULL * 1024ULL * 1024ULL);
+        std::istringstream mi(m);
+        CHECK_THROWS_CONTAINS(TakxCodec::inspect_stream(mi), "metadata chunk too large");
+    }
+
+    // (f) Output stream write error is not silently cleared on decode_stream exit.
+    {
+        FailingBuf fb;
+        fb.limit = 44u; // allows WAV header, fails on PCM / flush
+        std::ostream bad_out(&fb);
+        std::istringstream mi(valid);
+        TakxDecodeOptions dopts;
+        dopts.verify_only = false;
+        CHECK_THROWS(TakxCodec::decode_stream(mi, &bad_out, dopts));
+    }
+}

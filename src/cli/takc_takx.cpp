@@ -239,7 +239,8 @@ namespace takc_cli {
 
             takx::TakxDecodeOptions opts;
             opts.verify_only = test_only;
-            opts.verify_md5 = check_md5 || test_only;
+            opts.verify_md5 = seek_spec.empty();
+            (void)check_md5;
             opts.restore_wave_meta = seek_spec.empty();
             opts.threads = threads;
             opts.ignore_correction = no_correction;

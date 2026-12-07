@@ -348,12 +348,11 @@ namespace takx::detail {
                 }
 
                 if (r_val != 0) {
+                    // Exact 64-bit sum of squares matching scalar and TAKX_FORMAT.md §3.4.
                     __m256i const e01 = _mm256_add_epi32(_mm256_madd_epi16(x0, x0), _mm256_madd_epi16(x1, x1));
                     __m256i const e23 = _mm256_add_epi32(_mm256_madd_epi16(x2, x2), _mm256_madd_epi16(x3, x3));
-                    __m128i const es01 = _mm_add_epi32(_mm256_castsi256_si128(e01), _mm256_extracti128_si256(e01, 1));
-                    __m128i const es23 = _mm_add_epi32(_mm256_castsi256_si128(e23), _mm256_extracti128_si256(e23, 1));
-                    uint64_t const E = static_cast<uint64_t>(takdecomp::simd::hsum_epi32_128(es01)) +
-                                       static_cast<uint64_t>(takdecomp::simd::hsum_epi32_128(es23));
+                    uint64_t const E =
+                        static_cast<uint64_t>(hsum_madd_i64_avx2(e01)) + static_cast<uint64_t>(hsum_madd_i64_avx2(e23));
                     uint64_t const denom = (E >> 8) + 256ULL;
                     int64_t const r_sh = std::clamp<int64_t>(r_val >> nlms_shift, -(1LL << 30), (1LL << 30));
                     int64_t const raw_g = (r_sh * mu) / static_cast<int64_t>(denom);

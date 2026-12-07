@@ -197,7 +197,7 @@ namespace takx {
 
     class TakxCodec {
       public:
-        // Detects whether a file or 4-byte magic buffer starts with a TAKX container magic ("TKX2" / "TKX1").
+        // Detects whether a file or 4-byte magic buffer starts with the TAK-X container magic ("TKX2").
         [[nodiscard]] static bool is_takx_magic(const char magic[4]) noexcept;
         [[nodiscard]] static bool is_takx_file(const std::string &path);
 

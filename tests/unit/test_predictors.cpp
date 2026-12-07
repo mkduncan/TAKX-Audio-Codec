@@ -155,9 +155,9 @@ TEST_CASE("nlms_legacy_and_v21_huber_nlms_exact_invertibility") {
         par[static_cast<size_t>(i)] += static_cast<int64_t>((u * 1664525u + 1013904223u) & 511u) - 256;
     }
 
-    // Legacy 64-tap NLMS (modes 1..6, with and without parent)
-    for (uint8_t mode = 1u; mode <= 6u; ++mode) {
-        const int64_t *p_ptr = (mode >= 4u) ? par.data() : nullptr;
+    // Legacy 64-tap NLMS (modes 1..3; mode 3 uses parent cross-channel taps)
+    for (uint8_t mode = 1u; mode <= 3u; ++mode) {
+        const int64_t *p_ptr = (mode == 3u) ? par.data() : nullptr;
         std::vector<int64_t> enc(kLen, 0);
         std::vector<int64_t> dec(kLen, 0);
         run_nlms(true, sig.data(), enc.data(), kLen, mode, 1, p_ptr);

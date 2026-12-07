@@ -183,8 +183,8 @@ TEST_CASE("byte_reader_and_int128_arithmetic") {
 TEST_CASE("wavemeta_64bit_wrap_rejected_main_and_sidecar") {
     using namespace takx;
 
-    // 1. Main .takx with ExactFile flag (0x04) and 16-byte WaveMeta where 16 + hlen + tlen wraps to 16.
-    std::vector<uint8_t> stream = build_takx_header(0x05u);
+    // 1. Main .takx with HasWaveMeta | ExactFile (0x09) and 16-byte WaveMeta where 16 + hlen + tlen wraps to 16.
+    std::vector<uint8_t> stream = build_takx_header(0x09u);
     std::vector<uint8_t> wm_payload;
     put_le64(wm_payload, 4096ULL);
     put_le64(wm_payload, 0ULL - 4096ULL); // wraps 16 + 4096 + (2^64 - 4096) == 16

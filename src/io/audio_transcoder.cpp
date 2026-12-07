@@ -170,7 +170,7 @@ namespace takio {
     AudioFormat detect_format_from_magic(const uint8_t *bytes, size_t len) {
         if (bytes == nullptr || len < 4u) return AudioFormat::Unknown;
         if (std::memcmp(bytes, "tBaK", 4) == 0) return AudioFormat::Tak;
-        if (std::memcmp(bytes, "TKX2", 4) == 0 || std::memcmp(bytes, "TKX1", 4) == 0) return AudioFormat::Takx;
+        if (std::memcmp(bytes, "TKX2", 4) == 0) return AudioFormat::Takx;
         if (len >= 12u && std::memcmp(bytes, "RIFF", 4) == 0 && std::memcmp(bytes + 8u, "WAVE", 4) == 0)
             return AudioFormat::Wav;
         if (len >= 12u && std::memcmp(bytes, "RF64", 4) == 0 && std::memcmp(bytes + 8u, "WAVE", 4) == 0)

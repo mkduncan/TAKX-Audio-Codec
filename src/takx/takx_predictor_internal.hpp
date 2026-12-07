@@ -702,6 +702,15 @@ namespace takx::detail {
                               const DecorrEdge &e);
     void apply_edge_sub(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e);
     void apply_edge_add(const std::vector<int64_t> &parent, std::vector<int64_t> &child, const DecorrEdge &e);
+
+    // --- takx_codec.cpp internal container helpers (exposed for unit tests) ---
+    constexpr uint32_t kMaxSeekTableEntries = 11184808u;
+    std::vector<uint8_t> serialize_seek_table_payload_internal(const std::vector<SeekEntry> &entries);
+    void parse_seek_table_payload_internal(std::span<const uint8_t> payload, std::vector<SeekEntry> &entries);
+    std::vector<uint8_t> serialize_tags_payload_internal(const std::map<std::string, std::string> &tags);
+    void parse_tags_payload_internal(std::span<const uint8_t> payload, std::map<std::string, std::string> &tags);
+    void write_chunk_internal(std::ostream &os, uint8_t type, std::span<const uint8_t> payload,
+                              uint64_t &bytes_written);
     void prewhiten_stereo_pair(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
                                WhitenedPair &out);
     bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child, int max_delay,

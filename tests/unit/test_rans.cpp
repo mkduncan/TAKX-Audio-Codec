@@ -178,16 +178,6 @@ TEST_CASE("rans_roundtrip_all_modes_and_edge_lengths") {
             CHECK_EQ(f5[0], static_cast<uint8_t>(ResidualMode::FastRans16));
             decode_residuals(f5, dec.data(), len, (mm == 2u) ? parent.data() : nullptr);
             CHECK(dec == sig);
-
-            // Also verify int32_t fast decoder overload matches identically
-            std::vector<int32_t> dec32(static_cast<size_t>(len), 0);
-            std::vector<int32_t> par32(static_cast<size_t>(len));
-            for (int i = 0; i < len; ++i)
-                par32[static_cast<size_t>(i)] = static_cast<int32_t>(parent[static_cast<size_t>(i)]);
-            decode_residuals_i32(f5, dec32.data(), len, (mm == 2u) ? par32.data() : nullptr);
-            for (int i = 0; i < len; ++i) {
-                CHECK_EQ(static_cast<int64_t>(dec32[static_cast<size_t>(i)]), sig[static_cast<size_t>(i)]);
-            }
         }
     }
 }

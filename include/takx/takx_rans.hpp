@@ -296,7 +296,7 @@ namespace takx {
 
             uint32_t read_unary_zeros(uint32_t max_zeros) {
                 uint32_t q = 0;
-                while (q < max_zeros) {
+                while (q <= max_zeros) {
                     if (avail_ == 0) {
                         refill();
                         if (avail_ == 0) throw std::runtime_error("TAK-X Rice stream truncated");
@@ -2651,15 +2651,10 @@ namespace takx {
             throw std::runtime_error("TAK-X unknown residual entropy mode");
         }
 
-        // Public int64_t and fast int32_t residual decoder entry points.
+        // Public int64_t residual decoder entry point.
         inline size_t decode_residuals(std::span<const uint8_t> data, int64_t *out, int len,
                                        const int64_t *parent_res = nullptr) {
             return decode_residuals_impl<int64_t>(data, out, len, parent_res);
-        }
-
-        inline size_t decode_residuals_i32(std::span<const uint8_t> data, int32_t *out, int len,
-                                           const int32_t *parent_res = nullptr) {
-            return decode_residuals_impl<int32_t>(data, out, len, parent_res);
         }
 
     } // namespace rans

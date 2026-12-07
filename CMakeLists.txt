@@ -180,7 +180,8 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_predictors.cpp
             tests/unit/test_bitstream.cpp
             tests/unit/test_headers_and_seek.cpp
-            tests/unit/test_security_hardening.cpp)
+            tests/unit/test_security_hardening.cpp
+            tests/unit/test_correctness_and_simd.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
