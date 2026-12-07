@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Turn decoder TAK_TRACE output into a bit budget.
 
 Usage: python trace_bits.py <trace file> [<trace file> ...]

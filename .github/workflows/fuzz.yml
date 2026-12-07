@@ -33,7 +33,7 @@ jobs:
           - target: fuzz_tak_decode
             seeds: "tests/fixtures/ref tests/data/decorrelation"
           - target: fuzz_io_containers
-            seeds: "tests/fixtures/wav tests/conformance/invalid"
+            seeds: "tests/fixtures/wavs tests/conformance/invalid"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Comprehensive cross-platform verification suite for multi-format lossless & lossy CLI support.
 Uses Python standard library only (zero external Python package dependencies)."""
 import array

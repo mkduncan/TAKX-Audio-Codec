@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#ifndef TAK_ENCODER_WORKER_POOL_HPP
-#define TAK_ENCODER_WORKER_POOL_HPP
+#ifndef TAKX_WORKER_POOL_HPP
+#define TAKX_WORKER_POOL_HPP
 
 #include <condition_variable>
 #include <cstddef>
@@ -12,14 +12,15 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-namespace takenc {
+namespace takx {
 
     /**
-     * @brief Persistent bounded-queue worker pool for parallel frame encoding.
+     * @brief Persistent bounded-queue worker pool for parallel frame processing.
      * Eliminates per-frame thread creation overhead, enforces bounded memory
      * via backpressure, propagates task exceptions cleanly via std::future,
      * and tears down deterministically on destruction.
@@ -109,6 +110,6 @@ namespace takenc {
         bool stopping_ = false;
     };
 
-} // namespace takenc
+} // namespace takx
 
-#endif // TAK_ENCODER_WORKER_POOL_HPP
+#endif // TAKX_WORKER_POOL_HPP

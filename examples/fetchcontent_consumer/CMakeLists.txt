@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 # Standalone consumer project verifying FetchContent consumption and top-level option gating.
 cmake_minimum_required(VERSION 3.16)
 project(takx_fetchcontent_consumer LANGUAGES CXX)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Reproducible compression & decode-throughput benchmark runner for TAKX Audio Codec.
 
 Uses only the Python 3 standard library. Measures corpus size, % of raw PCM,

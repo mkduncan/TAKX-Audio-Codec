@@ -12,10 +12,10 @@
 #include "tak_encoder/filter.hpp"
 #include "tak_encoder/frame_encoder.hpp"
 #include "tak_encoder/md5.hpp"
-#include "tak_encoder/psycho.hpp"
 #include "tak_encoder/subframe.hpp"
 #include "tak_encoder/wav_reader.hpp"
-#include "tak_encoder/worker_pool.hpp"
+#include "takx/psycho.hpp"
+#include "takx/worker_pool.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -34,6 +34,9 @@
 #include <vector>
 
 namespace takenc {
+    using takx::PsychoacousticProcessor;
+    using takx::PsychoStats;
+    using takx::WorkerPool;
     namespace {
         constexpr int64_t kMaxTotalSamples = (1LL << takdecomp::constants::SIZE_SAMPLES_NUM_BITS) - 1;
         constexpr int kMaxFrameNum = (1 << takdecomp::constants::FRAME_HEADER_NO_BITS) - 1;

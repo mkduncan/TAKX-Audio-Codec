@@ -205,19 +205,47 @@ jobs:
           cmake --build build --config Release --parallel
           cmake --install build --config Release --prefix "${{ matrix.install_prefix }}"
 
-      - name: Build and run installed find_package(takx CONFIG) consumer (POSIX)
+      - name: Build and run installed find_package(takx CONFIG) consumer & verify licenses + MIT-only component (POSIX)
         if: runner.os != 'Windows'
         run: |
+          test -f "${{ matrix.install_prefix }}/share/licenses/takx/LICENSE"
+          test -f "${{ matrix.install_prefix }}/share/licenses/takx/LICENSE-LGPL-2.1"
+          test -f "${{ matrix.install_prefix }}/share/licenses/takx/NOTICE"
           cmake -S examples/find_package_consumer -B build_fp -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ matrix.install_prefix }}"
           cmake --build build_fp --parallel
           ./build_fp/consumer_example
+          cmake --install build --component takx_mit --prefix "${{ matrix.install_prefix }}_mit"
+          test -f "${{ matrix.install_prefix }}_mit/share/licenses/takx/LICENSE"
+          test -f "${{ matrix.install_prefix }}_mit/share/licenses/takx/NOTICE"
+          test ! -e "${{ matrix.install_prefix }}_mit/share/licenses/takx/LICENSE-LGPL-2.1"
+          test ! -e "${{ matrix.install_prefix }}_mit/include/tak_decoder"
+          test ! -e "${{ matrix.install_prefix }}_mit/include/tak_encoder"
+          test ! -e "${{ matrix.install_prefix }}_mit/lib/libtakdec_core.a"
+          test ! -e "${{ matrix.install_prefix }}_mit/lib/libtakenc_core.a"
+          cmake -S examples/find_package_consumer -B build_fp_mit -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ matrix.install_prefix }}_mit"
+          cmake --build build_fp_mit --parallel
+          ./build_fp_mit/consumer_example
 
-      - name: Build and run installed find_package(takx CONFIG) consumer (Windows)
+      - name: Build and run installed find_package(takx CONFIG) consumer & verify licenses + MIT-only component (Windows)
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
+          foreach ($f in @("LICENSE", "LICENSE-LGPL-2.1", "NOTICE")) {
+            if (-not (Test-Path "${{ matrix.install_prefix }}/share/licenses/takx/$f")) { throw "Missing license file $f" }
+          }
           cmake -S examples/find_package_consumer -B build_fp -A x64 -DCMAKE_PREFIX_PATH="${{ matrix.install_prefix }}"
           cmake --build build_fp --config Release --parallel
           ./build_fp/Release/consumer_example.exe
+          cmake --install build --config Release --component takx_mit --prefix "${{ matrix.install_prefix }}_mit"
+          foreach ($f in @("LICENSE", "NOTICE")) {
+            if (-not (Test-Path "${{ matrix.install_prefix }}_mit/share/licenses/takx/$f")) { throw "Missing MIT license file $f" }
+          }
+          foreach ($bad in @("share/licenses/takx/LICENSE-LGPL-2.1", "include/tak_decoder", "include/tak_encoder", "lib/takdec_core.lib", "lib/takenc_core.lib")) {
+            if (Test-Path "${{ matrix.install_prefix }}_mit/$bad") { throw "LGPL artifact leaked into takx_mit install: $bad" }
+          }
+          cmake -S examples/find_package_consumer -B build_fp_mit -A x64 -DCMAKE_PREFIX_PATH="${{ matrix.install_prefix }}_mit"
+          cmake --build build_fp_mit --config Release --parallel
+          ./build_fp_mit/Release/consumer_example.exe
 
   consumer-fetchcontent:
     name: Library Consumer (FetchContent - ${{ matrix.name }})

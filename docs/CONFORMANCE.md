@@ -20,7 +20,7 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | Part A §3 (Build Warnings, Gating & CI) | 8 | 7 | 0 | 1 | 0 |
 | Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 22 | 17 | 0 | 0 |
 | Appendix 2 (Spec §§4–8: Entropy, Float, Sidecar & Rules) | 32 | 21 | 10 | 1 | 0 |
-| Appendix 3 (Product Claims, CLI, I/O, Compat & Licensing) | 46 | 11 | 0 | 1 | 34 |
+| Appendix 3 (Product Claims, CLI, I/O, Compat & Licensing) | 46 | 14 | 0 | 1 | 31 |
 
 ---
 
@@ -89,14 +89,14 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App1-B8 | Scalar dense LPC signed overflow (`takx_subframe.cpp:675`, `takx_lpc.cpp:547,846`) | Closed (code) | `53d708d` | `levinson_and_dense_lpc_signed_overflow_safe` | Exact `Int128` accumulation; spec updated in §5 |
 | App1-D1 | Remove `"TKX1"` from `is_takx_magic` / transcoder / header | Closed (code) | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | `"TKX2"` only |
 | App1-D2 | Legacy `run_nlms` encode direction retained solely as test helper | Closed (code) | `0a9b6c8` | `simd_vs_scalar_differential_all_kernels` | Used by differential & invertibility tests |
-| App1-E1 | Fix vacuous header tests in `test_headers_and_seek.cpp` (recompute CRC) | Closed (code) | §4 commit | `takx_malformed_header_and_chunk_rejection` | Recomputes CRC, asserts exact substrings, adds bps/lossyQ/bit6 |
-| App1-E2 | Container rejection unit tests with valid CRCs | Closed (code) | §4 commit | `container_rejection_with_valid_crcs` | Unknown chunks, caps, n_samples, footer, SeekTable, TagMeta |
-| App1-E3 | Frame-level rejection unit tests (`decode_int_frame` rules) | Closed (code) | §4 commit | `int_frame_level_rejection_rules` | Covers every rule in spec lines 191–311 with exact message checks |
-| App1-E4 | Known-answer arithmetic unit tests (PARCOR, Levinson, FIR, NLMS, Huber) | Closed (code) | §4 commit | `known_answer_predictor_arithmetic_from_spec` | Expected outputs generated independently by `tests/reference_decoder.py` |
+| App1-E1 | Fix vacuous header tests in `test_headers_and_seek.cpp` (recompute CRC) | Closed (code) | `160e413` | `takx_malformed_header_and_chunk_rejection` | Recomputes CRC, asserts exact substrings, adds bps/lossyQ/bit6 |
+| App1-E2 | Container rejection unit tests with valid CRCs | Closed (code) | `160e413` | `container_rejection_with_valid_crcs` | Unknown chunks, caps, n_samples, footer, SeekTable, TagMeta |
+| App1-E3 | Frame-level rejection unit tests (`decode_int_frame` rules) | Closed (code) | `160e413` | `int_frame_level_rejection_rules` | Covers every rule in spec lines 191–311 with exact message checks |
+| App1-E4 | Known-answer arithmetic unit tests (PARCOR, Levinson, FIR, NLMS, Huber) | Closed (code) | `160e413` | `known_answer_predictor_arithmetic_from_spec` | Expected outputs generated independently by `tests/reference_decoder.py` |
 | App1-E5 | Direct scalar vs AVX2 differential unit tests | Closed (code) | `0a9b6c8` | `simd_vs_scalar_differential_all_kernels` | Edge FIR, dense LPC, Huber, legacy NLMS, TAK subframe |
-| App1-E6 | Valid conformance vectors for all missing §§1–3 features | Closed (code) | §4 commit | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | 25 valid vectors covering every feature + automated feature verification |
+| App1-E6 | Valid conformance vectors for all missing §§1–3 features | Closed (code) | `160e413` | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | 25 valid vectors covering every feature + automated feature verification |
 | App1-E7 | Fix `test_predictors.cpp:159-166` (modes 1–3 with parent on mode 3) | Closed (code) | `0a9b6c8` | `nlms_legacy_and_v21_huber_nlms_exact_invertibility` | Iterates modes 1..3 with parent on mode 3 |
-| App1-E8 | `test_conformance.py` exact expected error text check | Closed (code) | §4 commit | `test_conformance.py` (414/414) | Asserts `returncode == 1` and `expected_error` in stderr |
+| App1-E8 | `test_conformance.py` exact expected error text check | Closed (code) | `160e413` | `test_conformance.py` (414/414) | Asserts `returncode == 1` and `expected_error` in stderr |
 | App1-F1 | Spec line 144: SeekTable cap `count <= 11,184,808` | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | Cap `11,184,808`; encoder omits table & clears `HasSeekTable` |
 | App1-F2 | Spec line 116: overflow-free `WaveMeta` check | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | `head_len <= PayloadLength - 16`, `tail_len == PayloadLength - 16 - head_len` |
 | App1-F3 | Spec §1.1 & line 386: `/` truncates toward zero | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§1.1, 3.5 | Defined in §1.1 and cited in legacy NLMS |
@@ -132,17 +132,17 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App2-B6 | Audio frame CRC verification order vs pseudocode | Closed (code) | `0a9b6c8` | `md5_rules_and_crc_before_header_checks` | CRC verified before header checks on audio & sidecar frames |
 | App2-B7 | `inspect_stream` 64 MiB cap for `TagMeta` | Closed (code) | `0a9b6c8` | `range_decode_integrity_and_fallback_and_write_errors` | Same as `App1-B6` |
 | App2-B8 | Footer MD5 zeros when `write_md5 == false` | Closed (code) | `0a9b6c8` | `md5_rules_and_crc_before_header_checks` | Same as `App1-B5` |
-| App2-D1 | Mode 4 conformance vectors (synthetic labeled clearly) | Closed (code) | §4 commit | `synthetic_v2_mode4_mod012_row3_15` (`synthetic: true`) | Covers `mod_mode` 0/1/2 and row `(3,15)` |
+| App2-D1 | Mode 4 conformance vectors (synthetic labeled clearly) | Closed (code) | `160e413` | `synthetic_v2_mode4_mod012_row3_15` (`synthetic: true`) | Covers `mod_mode` 0/1/2 and row `(3,15)` |
 | App2-D2 | `decode_residuals_i32` documented as test-only or removed | Closed (code) | `0a9b6c8` | `rans_roundtrip_all_modes_and_edge_lengths` | Removed silently truncating `decode_residuals_i32` |
 | App2-D3 | Remove `"TKX1"` acceptance | Closed (code) | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | Same as `App1-D1` |
-| App2-E1 | Invalid vectors for all 71+ §8 conditions with expected error text | Closed (code) | §4 commit | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | Complete `R8.1`–`R8.96` coverage (96 invalid vectors, exit code 1 + error text) |
-| App2-E2 | Invalid float vectors (mode, `exp_shift`, `mant_tz`, truncation) | Closed (code) | §4 commit | `r8_77`..`r8_81` in `tests/conformance/invalid/` | Verified by both `takc` and `reference_decoder.py` |
-| App2-E3 | Non-zero hybrid correction vector + Float32/64 hybrid + hybrid seek | Closed (code) | §4 commit | `hybrid_lossy3`, `hybrid_float32_lossy2`, `hybrid_float64_lossy2`, `hybrid_multiframe_seek` | Asserts `lossy_sha256 != lossless_sha256` on all 4 |
-| App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | Closed (code) | §4 commit | `test_conformance.py` (`detect_stream_features`) | Fails if any declared feature disappears on regeneration |
-| App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | Closed (code) | §4 commit | `takx_malformed_header_and_chunk_rejection` | Same as `App1-E1` |
-| App2-E6 | Expanded `test_rans.cpp` unit tests | Closed (code) | §4 commit | `rans_exhaustive_edge_and_rejection_cases` | All Mode 3/4/5 edge, escape, trajectory & underrun checks + Rice `q` |
-| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Pending heavy/CI | §4 commit | `tests/fuzz/` (4 targets + replay CTests), `tests/test_sanitizers.py`, `fuzz.yml` | Corpus replay verified locally; live ASan/UBSan run awaits heavy-resource approval |
-| App2-E8 | Sidecar rejection unit tests with repaired CRCs | Closed (code) | §4 commit | `sidecar_rejection_with_repaired_crcs` | All header/footer/alignment/swapped/unknown-chunk checks |
+| App2-E1 | Invalid vectors for all 71+ §8 conditions with expected error text | Closed (code) | `160e413` | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | Complete `R8.1`–`R8.96` coverage (96 invalid vectors, exit code 1 + error text) |
+| App2-E2 | Invalid float vectors (mode, `exp_shift`, `mant_tz`, truncation) | Closed (code) | `160e413` | `r8_77`..`r8_81` in `tests/conformance/invalid/` | Verified by both `takc` and `reference_decoder.py` |
+| App2-E3 | Non-zero hybrid correction vector + Float32/64 hybrid + hybrid seek | Closed (code) | `160e413` | `hybrid_lossy3`, `hybrid_float32_lossy2`, `hybrid_float64_lossy2`, `hybrid_multiframe_seek` | Asserts `lossy_sha256 != lossless_sha256` on all 4 |
+| App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | Closed (code) | `160e413` | `test_conformance.py` (`detect_stream_features`) | Fails if any declared feature disappears on regeneration |
+| App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | Closed (code) | `160e413` | `takx_malformed_header_and_chunk_rejection` | Same as `App1-E1` |
+| App2-E6 | Expanded `test_rans.cpp` unit tests | Closed (code) | `160e413` | `rans_exhaustive_edge_and_rejection_cases` | All Mode 3/4/5 edge, escape, trajectory & underrun checks + Rice `q` |
+| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Pending heavy/CI | `160e413` | `tests/fuzz/` (4 targets + replay CTests), `tests/test_sanitizers.py`, `fuzz.yml` | Corpus replay verified locally; live ASan/UBSan run awaits heavy-resource approval |
+| App2-E8 | Sidecar rejection unit tests with repaired CRCs | Closed (code) | `160e413` | `sidecar_rejection_with_repaired_crcs` | All header/footer/alignment/swapped/unknown-chunk checks |
 | App2-F1 | Normative rANS tables (`docs/takx_rans_tables.json` + SHA-256 + check) | Closed (spec) | `85f8dcb` | `tools/check_docs.py` (`check_rans_tables`), `docs/takx_rans_tables.json` | 7,680 values exported, SHA-256 verified against headers & spec |
 | App2-F2 | Mode 4 row `(3,15)` slots 4076..4095 triple definition | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §4.3 | Defined as `(sym=0, freq=1, bias=0)`, unreachable in valid streams |
 | App2-F3 | Explicit `[shape][lut_idx]` & consistent scale index naming | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§4.3, 4.4 | Unified `base_scale` / `scale` / `lut_idx` naming |
@@ -161,7 +161,7 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 
 | ID | Requirement Area | Status | Commit | Guarding Test / Vector | Decision / Notes |
 |---|---|---|---|---|---|
-| App3-A1 | Install license files (`LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`) + MIT component split | Open | — | — | — |
+| App3-A1 | Install license files (`LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`) + MIT component split | Closed (code) | §6-7 commit | `CMakeLists.txt` (`takx_mit` / `takx_compat`), `ci.yml` | Installs licenses into `share/licenses/takx`; verified zero LGPL files in `takx_mit` |
 | App3-A2 | Document CLI exit codes (`0` / `1`) in README + tests | Open | — | — | — |
 | App3-A3 | `docs/TAK_FORMAT.md`: "Extensions written by this implementation" | Open | — | — | — |
 | App3-A4 | Print APEv2 tags in `do_file_info` for `.tak` | Open | — | — | — |
@@ -172,7 +172,7 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-B4 | Reject `ch == 0` on G.711 WAV (`pcm_containers.cpp:343-346`) | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | Checked at `fmt ` parse |
 | App3-B5 | Cap `reserve()` in `native_flac.cpp:400` and `native_qoa.cpp:73` | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | Capped by `min(size * 16, 64 MiB)` |
 | App3-B6 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) & enforce `-Werror`/`/WX` | Closed (code) | `53d708d`, `4b13ec7` | `length_wrap_32bit_rejected`, `-DTAKX_WERROR=ON` | `seek_index.hpp` fixed; `TAKX_WERROR` enabled in CI |
-| App3-B7 | Split `simd_dot.hpp` (MIT -> `include/takx/simd_primitives.hpp`, TAK -> LGPL) | Open | — | — | + `worker_pool.hpp`, `psycho.hpp` move |
+| App3-B7 | Split `simd_dot.hpp` (MIT -> `include/takx/simd_primitives.hpp`, TAK -> LGPL) | Closed (code) | §6-7 commit | `tools/check_docs.py` (`check_mit_library_purity`), `takx_unit_tests` | `simd_dot.hpp` restored to LGPL; `simd_primitives.hpp`, `worker_pool.hpp`, `psycho.hpp` moved to `include/takx/` |
 | App3-B8 | Align `.tak` `-t` vs `-md5` documentation (`README.md:243`, `--help`) | Open | — | — | — |
 | App3-B9 | Non-zero exit on declined / non-interactive overwrite prompt (`takc.cpp:579`) | Open | — | — | — |
 | App3-B10 | Reject non-TAK output extension in encode mode unless `-tak`/`-x` explicit | Open | — | — | — |
@@ -184,17 +184,17 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-B16 | Unify `--max-decode-taps` range across help, parser, error | Open | — | — | — |
 | App3-B17 | Fix `docs/EXPERIMENTS.md` arithmetic/coverage/historical function names | Open | — | — | — |
 | App3-B18 | Fix `docs/TAK_FORMAT.md:44` ("50 coding modes + mode 0") | Open | — | — | — |
-| App3-B19 | Fix `NOTICE` & `README` SPDX wording + copyright lines on 22 files + QOA attribution | Open | — | — | — |
+| App3-B19 | Fix `NOTICE` & `README` SPDX wording + copyright lines on 22 files + QOA attribution | Closed (code) | §6-7 commit | `tools/check_docs.py` (`check_spdx`), `NOTICE`, `native_qoa.cpp` | Added all 22 copyright headers, QOA attribution, licensing evidence table, LGPL §6 notice |
 | App3-B20 | Clarify README `--extended` verification & threading notes | Open | — | — | — |
 | App3-C1 | `benchmark.py` TAK 2.3.3 column from real attempt instead of stub | Open | — | — | — |
 | App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Open | — | — | — |
 | App3-D1 | Wire or remove unreferenced `FrameEncoder` | Open | — | — | — |
 | App3-D2 | Remove stale `verify_lossy_encoded` declaration (`takc_cli.hpp:204`) | Open | — | — | — |
-| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Pending heavy/CI | §4 commit | `tests/fuzz/`, `tests/test_sanitizers.py`, `fuzz.yml` | Implemented & syntax/replay checked; ASan/UBSan run awaits heavy-resource approval |
+| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Pending heavy/CI | `160e413` | `tests/fuzz/`, `tests/test_sanitizers.py`, `fuzz.yml` | Implemented & syntax/replay checked; ASan/UBSan run awaits heavy-resource approval |
 | App3-E2 | TAK 2.3.3 `--seek` tests (`-st`, sync-search, hybrid `.tak`+`.takc`) | Open | — | — | — |
 | App3-E3 | Reference `Takc.exe` check on `-st` & `-lossy3` main stream | Open | — | — | — |
 | App3-E4 | TAK 2.3.3 thread determinism tests (`-tn1`, `-tn4`, `-tn8`) | Open | — | — | — |
-| App3-E5 | Non-zero hybrid conformance vector assertion | Closed (code) | §4 commit | `test_conformance.py`, `generate_vectors.py` | Same as `App2-E3` |
+| App3-E5 | Non-zero hybrid conformance vector assertion | Closed (code) | `160e413` | `test_conformance.py`, `generate_vectors.py` | Same as `App2-E3` |
 | App3-E6 | Presets `-p0e`..`-p4m`, `-pMax`, `-p5` round-trip tests | Open | — | — | — |
 | App3-E7 | Missing CLI option tests (`--in-format`, `-fsl#`, `-wm46`, `-c`, `-noc`, tags, 8/32-bit) | Open | — | — | — |
 | App3-E8 | `test_multiformat.py:389` explicit SKIP/fail when FFmpeg encoder missing | Open | — | — | — |

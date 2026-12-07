@@ -1020,7 +1020,7 @@ namespace takx::detail {
 
 #if TAK_X86_SIMD
         int const steady_gi = pos + k;
-        if (lpc.fits_i16 && lpc.sum_abs > 0 && takdecomp::simd::cpu_supports_avx2()) {
+        if (lpc.fits_i16 && lpc.sum_abs > 0 && takx::simd::cpu_supports_avx2()) {
             int64_t max_ab = 0;
             for (int idx = steady_gi - P; idx < pos + sf_len; ++idx) {
                 max_ab = std::max(max_ab, std::abs(full_x[idx] >> dshift));
@@ -1089,8 +1089,8 @@ namespace takx::detail {
             int const n = len - start;
             if (n <= 2) break;
             double num = 0.0, den = 0.0;
-            takdecomp::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m,
-                                             weights != nullptr ? (weights + start) : nullptr, n, num, den);
+            takx::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m,
+                                        weights != nullptr ? (weights + start) : nullptr, n, num, den);
             if (den <= 1e-18 || !std::isfinite(den)) break;
             double k = std::clamp(-2.0 * num / den, -0.99985, 0.99985);
             if (!std::isfinite(k)) break;
@@ -1101,7 +1101,7 @@ namespace takx::detail {
                 std::clamp(static_cast<double>(dequant_parcor_q15(m, qc, grid_mode)) / 32768.0, -0.9995, 0.9995);
 
             double const f_sq =
-                takdecomp::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k_q);
+                takx::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k_q);
             b_cur.swap(b_next);
             if (guide_err_out != nullptr && m == snap_m) {
                 *guide_err_out = f;
@@ -1143,7 +1143,7 @@ namespace takx::detail {
         }
 
         std::vector<double> r(static_cast<size_t>(max_order + 1), 0.0);
-        takdecomp::simd::autocorr_range_d_simd(w.data(), len, r.data(), 0, max_order);
+        takx::simd::autocorr_range_d_simd(w.data(), len, r.data(), 0, max_order);
         if (r[0] <= 1e-12) return;
         r[0] *= 1.000001;
 

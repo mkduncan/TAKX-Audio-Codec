@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Remove the SimpleWaveData (0x03) metadata block from a TAK file.
 
 Usage: strip_wave_data.py IN.tak OUT.tak

@@ -7,6 +7,9 @@ namespace takio::detail {
     namespace {
         // =====================================================================
         // Native Pure-C++20 QOA ("Quite OK Audio" .qoa) Lossy Encoder & Decoder
+        // Quantization, reciprocal, and dequantization lookup tables are defined
+        // by the QOA format specification by Dominic Szablewski (MIT License,
+        // https://qoaformat.org).
         // =====================================================================
         constexpr int kQoaQuantTab[17] = {7, 7, 7, 5, 5, 3, 3, 1, 0, 0, 2, 2, 4, 4, 6, 6, 6};
         constexpr int kQoaReciprocalTab[16] = {65536, 9363, 3121, 1457, 781, 475, 311, 216,

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 cmake_minimum_required(VERSION 3.16)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/include/takx/version.hpp" TAKX_VERSION_HPP_CONTENT)
@@ -83,14 +84,13 @@ add_library(takenc_core STATIC
     src/tak_compat/tak_encoder_entropy.cpp
     src/tak_compat/tak_encoder_decorrelate.cpp
     src/tak_compat/tak_encoder_md5.cpp
-    src/tak_compat/ape_tag.cpp
-    src/tak_compat/tak_crc.cpp)
+    src/tak_compat/ape_tag.cpp)
 add_library(takx::takenc_core ALIAS takenc_core)
 takx_apply_target_options(takenc_core)
 target_include_directories(takenc_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-target_link_libraries(takenc_core PRIVATE takx_core Threads::Threads)
+target_link_libraries(takenc_core PUBLIC takdec_core PRIVATE takx_core Threads::Threads)
 
 # --- TAK-X Core Codec (Standalone MIT) ---
 add_library(takx_core STATIC
@@ -141,27 +141,55 @@ if(TAKX_BUILD_EXAMPLES)
     target_link_libraries(takx_library_example PRIVATE takx::takx_core takx::tak_io)
 endif()
 
-# --- Install & Package Export Rules ---
+# --- Install & Package Export Rules (split into MIT vs LGPL components) ---
 if(TAKX_INSTALL)
     include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
 
-    install(TARGETS takx_core tak_io takdec_core takenc_core
-            EXPORT takxTargets
+    # Standalone MIT component (takx_core + tak_io + MIT headers + MIT/NOTICE licenses)
+    install(TARGETS takx_core tak_io
+            EXPORT takxMitTargets
+            COMPONENT takx_mit
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(DIRECTORY include/takx include/tak_io
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT takx_mit)
+    install(EXPORT takxMitTargets
+            FILE takxMitTargets.cmake
+            NAMESPACE takx::
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/takx
+            COMPONENT takx_mit)
+    install(FILES LICENSE NOTICE
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/takx
+            COMPONENT takx_mit)
+
+    # LGPL-2.1-or-later TAK 2.3.3 compatibility component (takdec_core + takenc_core + takc)
+    install(TARGETS takdec_core takenc_core
+            EXPORT takxCompatTargets
+            COMPONENT takx_compat
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     if(TAKX_BUILD_CLI)
         install(TARGETS takc
+                COMPONENT takx_compat
                 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
-    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-
-    install(EXPORT takxTargets
-            FILE takxTargets.cmake
+    install(DIRECTORY include/tak_decoder include/tak_encoder
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT takx_compat)
+    install(EXPORT takxCompatTargets
+            FILE takxCompatTargets.cmake
             NAMESPACE takx::
-            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/takx)
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/takx
+            COMPONENT takx_compat)
+    install(FILES LICENSE-LGPL-2.1
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/takx
+            COMPONENT takx_compat)
 
     configure_package_config_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/takxConfig.cmake.in"
@@ -176,7 +204,8 @@ if(TAKX_INSTALL)
     install(FILES
             "${CMAKE_CURRENT_BINARY_DIR}/takxConfig.cmake"
             "${CMAKE_CURRENT_BINARY_DIR}/takxConfigVersion.cmake"
-            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/takx)
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/takx
+            COMPONENT takx_mit)
 endif()
 
 # --- CTest Integration ---
@@ -224,7 +253,7 @@ if(TAKX_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/decorrelation)
         add_test(NAME fuzz_corpus_replay_io
                  COMMAND takx_fuzz_replay_io
-                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wav
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wavs
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
 
         if(TAKX_BUILD_FUZZERS)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#include "tak_decoder/simd_dot.hpp"
-#include "tak_encoder/psycho.hpp"
+#include "takx/psycho.hpp"
+#include "takx/simd_primitives.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include <limits>
 #include <vector>
 
-namespace takenc {
+namespace takx {
     namespace {
         constexpr double kPi = 3.14159265358979323846;
 
@@ -37,7 +37,7 @@ namespace takenc {
 
             int const order = std::min(24, n - 1);
             double r[25]{};
-            takdecomp::simd::autocorr_range_d_simd(x.data(), n, r, 0, order);
+            takx::simd::autocorr_range_d_simd(x.data(), n, r, 0, order);
             if (r[0] <= 0.0 || !std::isfinite(r[0])) return 7.0;
 
             std::array<double, 25> a{};
@@ -1261,4 +1261,4 @@ namespace takenc {
             }
         }
     }
-} // namespace takenc
+} // namespace takx

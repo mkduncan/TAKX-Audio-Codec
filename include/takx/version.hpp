@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
 #ifndef TAKX_VERSION_HPP
 #define TAKX_VERSION_HPP
 

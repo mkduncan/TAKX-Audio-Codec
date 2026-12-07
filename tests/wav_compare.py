@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Compare two WAV files by audio payload and format chunk.
 
 Usage: wav_compare.py A.wav B.wav [--strict]

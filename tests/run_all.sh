@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 # One entry point for full verification: TAK-X suite, multi-format CLI suite,
 # TAK 2.3.3 decorrelation/loud-stereo/roundtrip suites, and (when Reference Takc.exe
 # is available via TAKC_EXE or Reference/Applications/Takc.exe) the reference

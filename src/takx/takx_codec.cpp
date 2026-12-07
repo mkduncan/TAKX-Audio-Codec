@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
 #include "takx/takx_codec.hpp"
-#include "tak_encoder/psycho.hpp"
-#include "tak_encoder/worker_pool.hpp"
 #include "takx/byte_reader.hpp"
 #include "takx/md5.hpp"
+#include "takx/psycho.hpp"
 #include "takx/takx_rans.hpp"
+#include "takx/worker_pool.hpp"
 
 #include <algorithm>
 #include <array>
@@ -979,7 +980,7 @@ namespace takx {
         }
 
         // Psychoacoustic quantization helper converting raw PCM chunk -> perceptual raw PCM chunk.
-        void apply_psycho_to_raw_chunk(takenc::PsychoacousticProcessor &psycho, const std::vector<uint8_t> &orig_raw,
+        void apply_psycho_to_raw_chunk(takx::PsychoacousticProcessor &psycho, const std::vector<uint8_t> &orig_raw,
                                        SampleFormat fmt, int channels, int n_samples,
                                        std::vector<uint8_t> &lossy_raw_out) {
             std::vector<std::vector<int32_t>> pbuf(static_cast<size_t>(channels),
@@ -1291,18 +1292,18 @@ namespace takx {
             num_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
         }
 
-        std::unique_ptr<takenc::WorkerPool> pool;
+        std::unique_ptr<takx::WorkerPool> pool;
         if (num_threads > 1) {
-            pool = std::make_unique<takenc::WorkerPool>(static_cast<size_t>(num_threads));
+            pool = std::make_unique<takx::WorkerPool>(static_cast<size_t>(num_threads));
         }
 
-        std::unique_ptr<takenc::PsychoacousticProcessor> psycho;
+        std::unique_ptr<takx::PsychoacousticProcessor> psycho;
         if (is_lossy) {
             int const eff_psy_bps =
                 (wav.bits_per_sample == 8u || wav.bits_per_sample == 16u) ? static_cast<int>(wav.bits_per_sample) : 24;
-            psycho = std::make_unique<takenc::PsychoacousticProcessor>(static_cast<int>(wav.sample_rate),
-                                                                       static_cast<int>(wav.channels), eff_psy_bps,
-                                                                       std::clamp(cfg.lossy_quality, 0, 5));
+            psycho = std::make_unique<takx::PsychoacousticProcessor>(static_cast<int>(wav.sample_rate),
+                                                                     static_cast<int>(wav.channels), eff_psy_bps,
+                                                                     std::clamp(cfg.lossy_quality, 0, 5));
         }
 
         takx::Md5 main_md5_ctx;
@@ -2094,9 +2095,9 @@ namespace takx {
                 num_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
             }
         }
-        std::unique_ptr<takenc::WorkerPool> pool;
+        std::unique_ptr<takx::WorkerPool> pool;
         if (num_threads > 1) {
-            pool = std::make_unique<takenc::WorkerPool>(static_cast<size_t>(num_threads));
+            pool = std::make_unique<takx::WorkerPool>(static_cast<size_t>(num_threads));
         }
         size_t const max_in_flight = (pool != nullptr) ? static_cast<size_t>(num_threads * 2) : 1u;
 

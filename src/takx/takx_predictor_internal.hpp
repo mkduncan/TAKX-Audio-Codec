@@ -3,8 +3,8 @@
 #ifndef TAKX_PREDICTOR_INTERNAL_HPP
 #define TAKX_PREDICTOR_INTERNAL_HPP
 
-#include "tak_decoder/simd_dot.hpp"
 #include "takx/byte_reader.hpp"
+#include "takx/simd_primitives.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
 

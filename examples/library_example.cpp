@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
 // Minimal C++20 library consumer example for TAKX Audio Codec.
 // Links takx_core and tak_io, synthesizes a short 16-bit stereo WAV in a
 // temporary directory, encodes to .takx, inspects metadata, decodes with MD5

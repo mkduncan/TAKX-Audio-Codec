@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Comprehensive correctness & edge-case verification suite for TAK-X (.takx).
 Uses Python standard library only (zero external Python package dependencies)."""
 import array

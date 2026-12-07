@@ -203,9 +203,11 @@ def check_spdx(errors: list[str]) -> None:
                 files.append(p)
 
     for p in files:
-        head = p.read_text(encoding="utf-8", errors="replace")[:400]
+        head = p.read_text(encoding="utf-8", errors="replace")[:500]
         if "SPDX-License-Identifier:" not in head:
             errors.append(f"Missing SPDX-License-Identifier header: {p.relative_to(ROOT)}")
+        if "Copyright" not in head:
+            errors.append(f"Missing Copyright header: {p.relative_to(ROOT)}")
 
 
 def read_spdx(path: Path) -> str | None:
@@ -237,6 +239,11 @@ def check_mit_library_purity(errors: list[str]) -> None:
         if spdx != "MIT":
             errors.append(
                 f"MIT library purity violation: {cur.relative_to(ROOT)} (reached from {origin}) has SPDX '{spdx}', expected 'MIT'"
+            )
+        rel_str = str(cur.relative_to(ROOT)).replace("\\", "/")
+        if rel_str.startswith("include/tak_decoder/") or rel_str.startswith("include/tak_encoder/"):
+            errors.append(
+                f"MIT library directory boundary violation: {rel_str} (reached from {origin}) lies under LGPL header tree"
             )
         text = cur.read_text(encoding="utf-8", errors="replace")
         for m in inc_re.finditer(text):

@@ -645,7 +645,7 @@ namespace takx::detail {
                     return;
                 }
 #if TAK_X86_SIMD
-                if (takdecomp::simd::cpu_supports_avx2()) {
+                if (takx::simd::cpu_supports_avx2()) {
                     if (has_clamp) {
                         if (p.lpc.fits_i16 &&
                             lpc_inv_i16_avx2<true>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
@@ -846,10 +846,10 @@ namespace takx::detail {
             int const start = m + 1;
             int const n = len - start;
             double num = 0.0, den = 0.0;
-            takdecomp::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m, nullptr, n, num, den);
+            takx::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m, nullptr, n, num, den);
             if (den <= 1e-18) break;
             double const k = std::clamp(-2.0 * num / den, -0.9999, 0.9999);
-            (void)takdecomp::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k);
+            (void)takx::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k);
             b_cur.swap(b_next);
         }
         constexpr int kSeg = 64;

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#ifndef TAK_ENCODER_PSYCHO_HPP
-#define TAK_ENCODER_PSYCHO_HPP
+#ifndef TAKX_PSYCHO_HPP
+#define TAKX_PSYCHO_HPP
 
 #include <array>
 #include <cstdint>
 #include <vector>
 
-namespace takenc {
+namespace takx {
 
     struct PsychoStats {
         uint64_t total_samples = 0;  // per-channel sample count processed
@@ -20,20 +20,7 @@ namespace takenc {
 
     /**
      * @brief Human-auditory-system (HAS) psychoacoustic lossy preprocessor and
-     *        minimum-phase noise shaper for TAK 2.3.3.
-     *
-     * Produces 100% standard TAK 2.3.3 PCM streams playable in any TAK decoder
-     * (including reference Takc.exe and FFmpeg) by combining:
-     *   1. Short-window (10-12 ms) Bark critical-band simultaneous masking
-     *      (Schroeder spreading + SFM/peak tonality) and Terhardt ATH.
-     *   2. Zero-latency exact-COLA sine-windowed WOLA perceptual masked-bin
-     *      and ultrasonic attenuation with transient pre-echo protection and
-     *      high-frequency Mid/Side masked-side cleanup.
-     *   3. Minimum-phase Levinson-Durbin spectral-factorization noise shaping
-     *      matched to the inverse masking threshold, with hard per-bin NMR
-     *      verification, BMLD-safe correlated TPDF dither, anti-windup rail
-     *      clamping, and exact power-of-two quantization for TAK's native
-     *      per-frame/per-channel sample_shift.
+     *        minimum-phase noise shaper shared by TAK-X and TAK 2.3.3 hybrid modes.
      *
      * Quality levels:
      *   0 = Compact, 1 = Portable, 2 = Standard,
@@ -44,14 +31,6 @@ namespace takenc {
       public:
         PsychoacousticProcessor(int sample_rate, int channels, int bps, int quality);
 
-        /**
-         * @brief Process one frame of planar PCM samples in-place.
-         *
-         * @param cur   Current frame planar PCM [channels][n], modified in-place.
-         * @param next  Optional pointer to next frame's planar PCM for exact
-         *              seamless WOLA lookahead (nullptr on the final frame).
-         * @param next_n Number of samples in `next` (0 if nullptr).
-         */
         void process_frame(std::vector<std::vector<int32_t>> &cur, const std::vector<std::vector<int32_t>> *next,
                            int next_n);
 
@@ -90,7 +69,7 @@ namespace takenc {
         int hop_ = 256;
         int n_bins_ = 257;
         double full_scale_ = 32768.0;
-        double spl_ref_ = 92.0; // 0 dBFS = 92 dB SPL (conservative studio reference)
+        double spl_ref_ = 92.0; // 0 dBFS = 92 dB SPL
 
         QualityParams params_{};
         PsychoStats stats_{};
@@ -107,19 +86,14 @@ namespace takenc {
         std::vector<ChannelState> ch_state_;
         uint64_t rng_state_ = 0x9E3779B97F4A7C15ULL;
 
-        // Fast deterministic uniform [0, 1) -> TPDF [-1, 1]
         double next_uniform();
         double next_tpdf();
 
-        // Compute per-bin masking threshold (in full-scale power units) for one spectrum.
         void compute_masking_threshold(const double *power_bins, double *mask_bins) const;
-
-        // Design minimum-phase monic noise-shaping filter A(z) = 1 + sum_{k=1}^order a[k] z^-k
-        // matching target noise PSD mask_sample_var[0..n_bins-1], and compute max safe shift b.
         int design_noise_shaper(const double *mask_sample_var, int order, double dither_amp, double max_shape_db,
                                 std::array<double, kMaxOrder> &a_out) const;
     };
 
-} // namespace takenc
+} // namespace takx
 
-#endif // TAK_ENCODER_PSYCHO_HPP
+#endif // TAKX_PSYCHO_HPP

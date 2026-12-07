@@ -329,7 +329,7 @@ namespace takx::detail {
                 __m256i const p23 = _mm256_add_epi32(_mm256_madd_epi16(w2, x2), _mm256_madd_epi16(w3, x3));
                 __m256i const p32 = _mm256_add_epi32(p01, p23);
                 __m128i const p128 = _mm_add_epi32(_mm256_castsi256_si128(p32), _mm256_extracti128_si256(p32, 1));
-                int32_t const sum32 = 2048 + static_cast<int32_t>(takdecomp::simd::hsum_epi32_128(p128));
+                int32_t const sum32 = 2048 + static_cast<int32_t>(takx::simd::hsum_epi32_128(p128));
                 int64_t const pred =
                     static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(sum32 >> 12)) << nlms_shift);
 
@@ -452,7 +452,7 @@ namespace takx::detail {
     void run_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
                   const int64_t *parent_e) {
 #if TAK_X86_SIMD
-        if (takdecomp::simd::cpu_supports_avx2()) {
+        if (takx::simd::cpu_supports_avx2()) {
             run_nlms_avx2(is_encode, in_sig, out_sig, len, mode, nlms_shift, parent_e);
             return;
         }
@@ -1062,7 +1062,7 @@ namespace takx::detail {
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
                         const int64_t *parent_e) {
 #if TAK_X86_SIMD
-        if (takdecomp::simd::cpu_supports_avx2()) {
+        if (takx::simd::cpu_supports_avx2()) {
             int const B = huber_stage_block_size(st);
             bool const is_cross = kHuberIsCross[st.tap_code & 7u];
             bool const fast_shift = (st.shift_s >= 0 && st.shift_s < 15);

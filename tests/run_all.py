@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Cross-platform full verification runner for TAKX Audio Codec.
 
 Works identically on Windows (PowerShell/cmd), Linux, and macOS using only the

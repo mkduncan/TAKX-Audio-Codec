@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 # Standalone consumer project verifying `find_package(takx CONFIG REQUIRED)` against an installed prefix.
 cmake_minimum_required(VERSION 3.16)
 project(takx_find_package_consumer LANGUAGES CXX)

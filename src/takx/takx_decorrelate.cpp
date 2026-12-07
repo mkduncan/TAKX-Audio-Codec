@@ -228,7 +228,7 @@ namespace takx::detail {
             }
         } else if (lo_in < hi_in) {
 #if TAK_X86_SIMD
-            if (takdecomp::simd::cpu_supports_avx2() && (hi_in - lo_in) >= 16) {
+            if (takx::simd::cpu_supports_avx2() && (hi_in - lo_in) >= 16) {
                 apply_edge_fir_body_avx2<IsAdd>(pp, cp, lo_in, hi_in, d, half_w, nt, e.taps);
             } else
 #endif

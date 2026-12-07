@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 """Generate the WAV fixtures used by tests/takdecomp_matrix.sh.
 
 Usage: make_wavs.py OUTDIR
