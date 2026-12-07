@@ -18,9 +18,9 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | Part A §1 (Memory Safety & Hangs) | 11 | 11 | 0 | 0 | 0 |
 | Part A §2 (Decode Correctness & SIMD Parity) | 9 | 9 | 0 | 0 | 0 |
 | Part A §3 (Build Warnings, Gating & CI) | 8 | 7 | 0 | 1 | 0 |
-| Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 16 | 17 | 0 | 6 |
-| Appendix 2 (Spec §§4–8: Entropy, Float, Sidecar & Rules) | 32 | 14 | 10 | 0 | 8 |
-| Appendix 3 (Product Claims, CLI, I/O, Compat & Licensing) | 46 | 10 | 0 | 0 | 36 |
+| Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 22 | 17 | 0 | 0 |
+| Appendix 2 (Spec §§4–8: Entropy, Float, Sidecar & Rules) | 32 | 21 | 10 | 1 | 0 |
+| Appendix 3 (Product Claims, CLI, I/O, Compat & Licensing) | 46 | 11 | 0 | 1 | 34 |
 
 ---
 
@@ -89,31 +89,31 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App1-B8 | Scalar dense LPC signed overflow (`takx_subframe.cpp:675`, `takx_lpc.cpp:547,846`) | Closed (code) | `53d708d` | `levinson_and_dense_lpc_signed_overflow_safe` | Exact `Int128` accumulation; spec updated in §5 |
 | App1-D1 | Remove `"TKX1"` from `is_takx_magic` / transcoder / header | Closed (code) | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | `"TKX2"` only |
 | App1-D2 | Legacy `run_nlms` encode direction retained solely as test helper | Closed (code) | `0a9b6c8` | `simd_vs_scalar_differential_all_kernels` | Used by differential & invertibility tests |
-| App1-E1 | Fix vacuous header tests in `test_headers_and_seek.cpp` (recompute CRC) | Open | — | — | — |
-| App1-E2 | Container rejection unit tests with valid CRCs | Open | — | — | — |
-| App1-E3 | Frame-level rejection unit tests (`decode_int_frame` rules) | Open | — | — | — |
-| App1-E4 | Known-answer arithmetic unit tests (PARCOR, Levinson, FIR, NLMS, Huber) | Open | — | — | — |
+| App1-E1 | Fix vacuous header tests in `test_headers_and_seek.cpp` (recompute CRC) | Closed (code) | §4 commit | `takx_malformed_header_and_chunk_rejection` | Recomputes CRC, asserts exact substrings, adds bps/lossyQ/bit6 |
+| App1-E2 | Container rejection unit tests with valid CRCs | Closed (code) | §4 commit | `container_rejection_with_valid_crcs` | Unknown chunks, caps, n_samples, footer, SeekTable, TagMeta |
+| App1-E3 | Frame-level rejection unit tests (`decode_int_frame` rules) | Closed (code) | §4 commit | `int_frame_level_rejection_rules` | Covers every rule in spec lines 191–311 with exact message checks |
+| App1-E4 | Known-answer arithmetic unit tests (PARCOR, Levinson, FIR, NLMS, Huber) | Closed (code) | §4 commit | `known_answer_predictor_arithmetic_from_spec` | Expected outputs generated independently by `tests/reference_decoder.py` |
 | App1-E5 | Direct scalar vs AVX2 differential unit tests | Closed (code) | `0a9b6c8` | `simd_vs_scalar_differential_all_kernels` | Edge FIR, dense LPC, Huber, legacy NLMS, TAK subframe |
-| App1-E6 | Valid conformance vectors for all missing §§1–3 features | Open | — | — | — |
+| App1-E6 | Valid conformance vectors for all missing §§1–3 features | Closed (code) | §4 commit | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | 25 valid vectors covering every feature + automated feature verification |
 | App1-E7 | Fix `test_predictors.cpp:159-166` (modes 1–3 with parent on mode 3) | Closed (code) | `0a9b6c8` | `nlms_legacy_and_v21_huber_nlms_exact_invertibility` | Iterates modes 1..3 with parent on mode 3 |
-| App1-E8 | `test_conformance.py` exact expected error text check | Open | — | — | — |
-| App1-F1 | Spec line 144: SeekTable cap `count <= 11,184,808` | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | Cap `11,184,808`; encoder omits table & clears `HasSeekTable` |
-| App1-F2 | Spec line 116: overflow-free `WaveMeta` check | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | `head_len <= PayloadLength - 16`, `tail_len == PayloadLength - 16 - head_len` |
-| App1-F3 | Spec §1.1 & line 386: `/` truncates toward zero | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§1.1, 3.5 | Defined in §1.1 and cited in legacy NLMS |
-| App1-F4 | Spec lines 343–362, 459: Levinson & LPC overflow rules | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§3.4, 3.5 | Exact 128-bit/arbitrary precision; reject Levinson `\|a[k]\| > 2^44` & LPC `\|v\| > 2^42` |
-| App1-F5 | Spec line 383: normative 64-bit `E` in legacy NLMS | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §3.5 | Normative exact 64-bit unsigned sum across all architectures |
-| App1-F6 | Spec line 62: chunk order, multiplicity & `WaveMeta` placement | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2 | Canonical order, repeat semantics, `WaveMeta` before first frame |
-| App1-F7 | Spec lines 63, 137: trailing bytes after footer / `FrameBody` | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§2, 2.3 | Ignored on sequential decode; not emitted by encoders |
-| App1-F8 | Spec lines 78–79: `LossyQuality` & reserved header bytes | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2.1 | `LossyQuality` validated only when `Lossy` set; reserved ignored |
-| App1-F9 | Spec lines 89, 111–112: `ExactFile` reconstruction rule | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2.3 | `head \|\| PCM \|\| tail` vs synthesized WAV/RF64; `.takxc` precedence |
-| App1-F10 | Spec lines 175–178: range decode without usable SeekTable | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2.5 | Linear-scan fallback, scan CRC/type checks, non-seekable path |
-| App1-F11 | Spec lines 204, 216: Mode 6 edges' `parent`/`child` & planes | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §3.1 | Validated on parse, ignored on lifting steps; explicit plane mapping |
-| App1-F12 | Spec line 249: `all_zero` other `ch_hdr` bits | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §3.3 | Bits `1..7` ignored when `all_zero == 1` |
-| App1-F13 | Spec lines 224, 288–300: ignored bits (`is_direct`, `n_taps==0`, `nbytes` padding) | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§3.1, 3.3 | Documented explicitly |
-| App1-F14 | Spec line 406: `mu_q10`, `T`, `is_cross` definitions | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §3.5 | Explicit lookup definitions added |
-| App1-F15 | Spec line 454: progressive fallback wording | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §3.5 | Covers direct LPC and any subframe with `pos > 0` |
-| App1-F16 | Spec lines 100, 235: `0x11` rejected in `.takx`; safety limit placement | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§2.2, 3.1 | `0x11` explicitly rejected in `.takx`; safety limit covers both tap cases |
-| App1-F17 | Spec line 7: qualify/verify verbatim match claim | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` intro | Verified via conformance suite & independent reference decoder |
+| App1-E8 | `test_conformance.py` exact expected error text check | Closed (code) | §4 commit | `test_conformance.py` (414/414) | Asserts `returncode == 1` and `expected_error` in stderr |
+| App1-F1 | Spec line 144: SeekTable cap `count <= 11,184,808` | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | Cap `11,184,808`; encoder omits table & clears `HasSeekTable` |
+| App1-F2 | Spec line 116: overflow-free `WaveMeta` check | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | `head_len <= PayloadLength - 16`, `tail_len == PayloadLength - 16 - head_len` |
+| App1-F3 | Spec §1.1 & line 386: `/` truncates toward zero | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§1.1, 3.5 | Defined in §1.1 and cited in legacy NLMS |
+| App1-F4 | Spec lines 343–362, 459: Levinson & LPC overflow rules | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§3.4, 3.5 | Exact 128-bit/arbitrary precision; reject Levinson `\|a[k]\| > 2^44` & LPC `\|v\| > 2^42` |
+| App1-F5 | Spec line 383: normative 64-bit `E` in legacy NLMS | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.5 | Normative exact 64-bit unsigned sum across all architectures |
+| App1-F6 | Spec line 62: chunk order, multiplicity & `WaveMeta` placement | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2 | Canonical order, repeat semantics, `WaveMeta` before first frame |
+| App1-F7 | Spec lines 63, 137: trailing bytes after footer / `FrameBody` | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2, 2.3 | Ignored on sequential decode; not emitted by encoders |
+| App1-F8 | Spec lines 78–79: `LossyQuality` & reserved header bytes | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.1 | `LossyQuality` validated only when `Lossy` set; reserved ignored |
+| App1-F9 | Spec lines 89, 111–112: `ExactFile` reconstruction rule | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3 | `head \|\| PCM \|\| tail` vs synthesized WAV/RF64; `.takxc` precedence |
+| App1-F10 | Spec lines 175–178: range decode without usable SeekTable | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.5 | Linear-scan fallback, scan CRC/type checks, non-seekable path |
+| App1-F11 | Spec lines 204, 216: Mode 6 edges' `parent`/`child` & planes | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.1 | Validated on parse, ignored on lifting steps; explicit plane mapping |
+| App1-F12 | Spec line 249: `all_zero` other `ch_hdr` bits | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.3 | Bits `1..7` ignored when `all_zero == 1` |
+| App1-F13 | Spec lines 224, 288–300: ignored bits (`is_direct`, `n_taps==0`, `nbytes` padding) | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§3.1, 3.3 | Documented explicitly |
+| App1-F14 | Spec line 406: `mu_q10`, `T`, `is_cross` definitions | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.5 | Explicit lookup definitions added |
+| App1-F15 | Spec line 454: progressive fallback wording | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.5 | Covers direct LPC and any subframe with `pos > 0` |
+| App1-F16 | Spec lines 100, 235: `0x11` rejected in `.takx`; safety limit placement | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2.2, 3.1 | `0x11` explicitly rejected in `.takx`; safety limit covers both tap cases |
+| App1-F17 | Spec line 7: qualify/verify verbatim match claim | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` intro | Verified via conformance suite & independent reference decoder |
 
 ---
 
@@ -132,28 +132,28 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App2-B6 | Audio frame CRC verification order vs pseudocode | Closed (code) | `0a9b6c8` | `md5_rules_and_crc_before_header_checks` | CRC verified before header checks on audio & sidecar frames |
 | App2-B7 | `inspect_stream` 64 MiB cap for `TagMeta` | Closed (code) | `0a9b6c8` | `range_decode_integrity_and_fallback_and_write_errors` | Same as `App1-B6` |
 | App2-B8 | Footer MD5 zeros when `write_md5 == false` | Closed (code) | `0a9b6c8` | `md5_rules_and_crc_before_header_checks` | Same as `App1-B5` |
-| App2-D1 | Mode 4 conformance vectors (synthetic labeled clearly) | Open | — | — | — |
+| App2-D1 | Mode 4 conformance vectors (synthetic labeled clearly) | Closed (code) | §4 commit | `synthetic_v2_mode4_mod012_row3_15` (`synthetic: true`) | Covers `mod_mode` 0/1/2 and row `(3,15)` |
 | App2-D2 | `decode_residuals_i32` documented as test-only or removed | Closed (code) | `0a9b6c8` | `rans_roundtrip_all_modes_and_edge_lengths` | Removed silently truncating `decode_residuals_i32` |
 | App2-D3 | Remove `"TKX1"` acceptance | Closed (code) | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | Same as `App1-D1` |
-| App2-E1 | Invalid vectors for all 71+ §8 conditions with expected error text | Open | — | — | — |
-| App2-E2 | Invalid float vectors (mode, `exp_shift`, `mant_tz`, truncation) | Open | — | — | — |
-| App2-E3 | Non-zero hybrid correction vector + Float32/64 hybrid + hybrid seek | Open | — | — | — |
-| App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | Open | — | — | — |
-| App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | Open | — | — | Same as `App1-E1` |
-| App2-E6 | Expanded `test_rans.cpp` unit tests | Open | — | — | — |
-| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Open | — | — | — |
-| App2-E8 | Sidecar rejection unit tests with repaired CRCs | Open | — | — | — |
-| App2-F1 | Normative rANS tables (`docs/takx_rans_tables.json` + SHA-256 + check) | Closed (spec) | §5 commit | `tools/check_docs.py` (`check_rans_tables`), `docs/takx_rans_tables.json` | 7,680 values exported, SHA-256 verified against headers & spec |
-| App2-F2 | Mode 4 row `(3,15)` slots 4076..4095 triple definition | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §4.3 | Defined as `(sym=0, freq=1, bias=0)`, unreachable in valid streams |
-| App2-F3 | Explicit `[shape][lut_idx]` & consistent scale index naming | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§4.3, 4.4 | Unified `base_scale` / `scale` / `lut_idx` naming |
-| App2-F4 | Specify `.takxc` container layout (`WaveMeta`/`SeekTable`/order/caps) | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §6.1, `takx_codec.cpp` | Unknown `.takxc` chunks rejected on both sequential & `--seek` |
-| App2-F5 | Consistent MD5 rules across spec §§6.3, 7, 8 | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§1.4, 2.4, 6.4, 7, 8 | Matches §2 implementation across all sections |
-| App2-F6 | Overflow-free `WaveMeta` rule in spec line 116 | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §2.3 | Same as `App1-F2` |
-| App2-F7 | Float conventions (RNE, modular casts, trailing bytes) | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §5 | IEEE-754 RNE, modular `u32`/`u64`, trailing bytes ignored |
-| App2-F8 | Numbered complete §8 rejection checklist (incl. float/sidecar/meta) | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §8 (`R8.1`–`R8.96`) | 96 numbered rejection rules mapped to `reference_decoder.py` |
-| App2-F9 | Seek branch in spec §7 / §2.5 | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§2.5, 7 | Complete seek & fallback rules |
-| App2-F10 | Decoder memory bound & trailing data after footer | Closed (spec) | §5 commit | `docs/TAKX_FORMAT.md` §§2, 7 | Documented in-flight memory bound & trailing byte behavior |
-| PartB-Ref | Independent Python reference decoder (`tests/reference_decoder.py`) | Closed (code+spec) | §5 commit | `reference_decoder_conformance` CTest (19/19 PASS), `test_takx.py` | Zero shared code with `src/`; verifies full & seek bit-exactness |
+| App2-E1 | Invalid vectors for all 71+ §8 conditions with expected error text | Closed (code) | §4 commit | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | Complete `R8.1`–`R8.96` coverage (96 invalid vectors, exit code 1 + error text) |
+| App2-E2 | Invalid float vectors (mode, `exp_shift`, `mant_tz`, truncation) | Closed (code) | §4 commit | `r8_77`..`r8_81` in `tests/conformance/invalid/` | Verified by both `takc` and `reference_decoder.py` |
+| App2-E3 | Non-zero hybrid correction vector + Float32/64 hybrid + hybrid seek | Closed (code) | §4 commit | `hybrid_lossy3`, `hybrid_float32_lossy2`, `hybrid_float64_lossy2`, `hybrid_multiframe_seek` | Asserts `lossy_sha256 != lossless_sha256` on all 4 |
+| App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | Closed (code) | §4 commit | `test_conformance.py` (`detect_stream_features`) | Fails if any declared feature disappears on regeneration |
+| App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | Closed (code) | §4 commit | `takx_malformed_header_and_chunk_rejection` | Same as `App1-E1` |
+| App2-E6 | Expanded `test_rans.cpp` unit tests | Closed (code) | §4 commit | `rans_exhaustive_edge_and_rejection_cases` | All Mode 3/4/5 edge, escape, trajectory & underrun checks + Rice `q` |
+| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Pending heavy/CI | §4 commit | `tests/fuzz/` (4 targets + replay CTests), `tests/test_sanitizers.py`, `fuzz.yml` | Corpus replay verified locally; live ASan/UBSan run awaits heavy-resource approval |
+| App2-E8 | Sidecar rejection unit tests with repaired CRCs | Closed (code) | §4 commit | `sidecar_rejection_with_repaired_crcs` | All header/footer/alignment/swapped/unknown-chunk checks |
+| App2-F1 | Normative rANS tables (`docs/takx_rans_tables.json` + SHA-256 + check) | Closed (spec) | `85f8dcb` | `tools/check_docs.py` (`check_rans_tables`), `docs/takx_rans_tables.json` | 7,680 values exported, SHA-256 verified against headers & spec |
+| App2-F2 | Mode 4 row `(3,15)` slots 4076..4095 triple definition | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §4.3 | Defined as `(sym=0, freq=1, bias=0)`, unreachable in valid streams |
+| App2-F3 | Explicit `[shape][lut_idx]` & consistent scale index naming | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§4.3, 4.4 | Unified `base_scale` / `scale` / `lut_idx` naming |
+| App2-F4 | Specify `.takxc` container layout (`WaveMeta`/`SeekTable`/order/caps) | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §6.1, `takx_codec.cpp` | Unknown `.takxc` chunks rejected on both sequential & `--seek` |
+| App2-F5 | Consistent MD5 rules across spec §§6.3, 7, 8 | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§1.4, 2.4, 6.4, 7, 8 | Matches §2 implementation across all sections |
+| App2-F6 | Overflow-free `WaveMeta` rule in spec line 116 | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3 | Same as `App1-F2` |
+| App2-F7 | Float conventions (RNE, modular casts, trailing bytes) | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §5 | IEEE-754 RNE, modular `u32`/`u64`, trailing bytes ignored |
+| App2-F8 | Numbered complete §8 rejection checklist (incl. float/sidecar/meta) | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §8 (`R8.1`–`R8.96`) | 96 numbered rejection rules mapped to `reference_decoder.py` |
+| App2-F9 | Seek branch in spec §7 / §2.5 | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2.5, 7 | Complete seek & fallback rules |
+| App2-F10 | Decoder memory bound & trailing data after footer | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2, 7 | Documented in-flight memory bound & trailing byte behavior |
+| PartB-Ref | Independent Python reference decoder (`tests/reference_decoder.py`) | Closed (code+spec) | `85f8dcb` | `reference_decoder_conformance` CTest (19/19 PASS), `test_takx.py` | Zero shared code with `src/`; verifies full & seek bit-exactness |
 
 ---
 
@@ -190,11 +190,11 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Open | — | — | — |
 | App3-D1 | Wire or remove unreferenced `FrameEncoder` | Open | — | — | — |
 | App3-D2 | Remove stale `verify_lossy_encoded` declaration (`takc_cli.hpp:204`) | Open | — | — | — |
-| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Open | — | — | — |
+| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Pending heavy/CI | §4 commit | `tests/fuzz/`, `tests/test_sanitizers.py`, `fuzz.yml` | Implemented & syntax/replay checked; ASan/UBSan run awaits heavy-resource approval |
 | App3-E2 | TAK 2.3.3 `--seek` tests (`-st`, sync-search, hybrid `.tak`+`.takc`) | Open | — | — | — |
 | App3-E3 | Reference `Takc.exe` check on `-st` & `-lossy3` main stream | Open | — | — | — |
 | App3-E4 | TAK 2.3.3 thread determinism tests (`-tn1`, `-tn4`, `-tn8`) | Open | — | — | — |
-| App3-E5 | Non-zero hybrid conformance vector assertion | Open | — | — | Same as `App2-E3` |
+| App3-E5 | Non-zero hybrid conformance vector assertion | Closed (code) | §4 commit | `test_conformance.py`, `generate_vectors.py` | Same as `App2-E3` |
 | App3-E6 | Presets `-p0e`..`-p4m`, `-pMax`, `-p5` round-trip tests | Open | — | — | — |
 | App3-E7 | Missing CLI option tests (`--in-format`, `-fsl#`, `-wm46`, `-c`, `-noc`, tags, 8/32-bit) | Open | — | — | — |
 | App3-E8 | `test_multiformat.py:389` explicit SKIP/fail when FFmpeg encoder missing | Open | — | — | — |

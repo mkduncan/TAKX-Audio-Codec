@@ -79,63 +79,97 @@ TEST_CASE("takx_malformed_header_and_chunk_rejection") {
     std::string const valid = takx_out.str();
     CHECK(valid.size() > 83u);
 
-    auto expect_decode_fail = [](const std::string &stream_bytes) {
+    auto recompute_hdr_crc = [](std::string &m) {
+        uint32_t const crc = takx::detail::crc32_ieee(reinterpret_cast<const uint8_t *>(m.data()), 30u);
+        m[30] = static_cast<char>(crc & 0xFFu);
+        m[31] = static_cast<char>((crc >> 8) & 0xFFu);
+        m[32] = static_cast<char>((crc >> 16) & 0xFFu);
+        m[33] = static_cast<char>((crc >> 24) & 0xFFu);
+    };
+    auto expect_decode_fail = [](const std::string &stream_bytes, const std::string &needle) {
         std::istringstream iss(stream_bytes);
         TakxDecodeOptions opts;
         opts.verify_only = true;
-        CHECK_THROWS(TakxCodec::decode_stream(iss, nullptr, opts));
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(iss, nullptr, opts), needle);
     };
 
-    // 2. Bad magic
+    // 2. Bad magic (CRC recomputed so magic check fires first)
     {
         std::string m = valid;
         m[3] = '9';
-        expect_decode_fail(m);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "invalid file magic");
     }
-    // 3. Unsupported version byte (version != 2)
+    // 3. Unsupported version byte (version != 2, valid CRC)
     {
         std::string m = valid;
         m[4] = static_cast<char>(99);
-        expect_decode_fail(m);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "unsupported container version");
     }
-    // 4. Invalid sample format enum (> 5)
+    // 4. Reserved header flag bit 6 (0x40) and bit 7 (0x80) with valid CRC
+    for (uint8_t bit : {uint8_t{0x40u}, uint8_t{0x80u}}) {
+        std::string m = valid;
+        m[5] = static_cast<char>(static_cast<uint8_t>(m[5]) | bit);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "unknown reserved header flags");
+    }
+    // 5. Invalid sample format enum (> 5, valid CRC)
     {
         std::string m = valid;
         m[6] = static_cast<char>(9);
-        expect_decode_fail(m);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "unknown sample format");
     }
-    // 5. Invalid sample rate (0 and 768001)
+    // 6. BitsPerSample mismatch with SampleFormat (valid CRC)
+    {
+        std::string m = valid;
+        m[7] = static_cast<char>(24); // Int16 expects 16
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "bits_per_sample mismatch");
+    }
+    // 7. Invalid LossyQuality = 6 with Lossy flag set (valid CRC)
+    {
+        std::string m = valid;
+        m[5] = static_cast<char>(static_cast<uint8_t>(m[5]) | 0x20u);
+        m[26] = static_cast<char>(6);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "invalid lossy quality");
+    }
+    // 8. Invalid sample rate (0 and 768001, valid CRC)
     for (uint32_t bad_sr : {0u, 768001u}) {
         std::string m = valid;
         m[8] = static_cast<char>(bad_sr & 0xFFu);
         m[9] = static_cast<char>((bad_sr >> 8) & 0xFFu);
         m[10] = static_cast<char>((bad_sr >> 16) & 0xFFu);
         m[11] = static_cast<char>((bad_sr >> 24) & 0xFFu);
-        expect_decode_fail(m);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "stream parameters out of valid range");
     }
-    // 6. Invalid channel count (0 and 33)
+    // 9. Invalid channel count (0 and 33, valid CRC)
     for (uint16_t bad_ch : {uint16_t{0}, uint16_t{33}}) {
         std::string m = valid;
         m[12] = static_cast<char>(bad_ch & 0xFFu);
         m[13] = static_cast<char>((bad_ch >> 8) & 0xFFu);
-        expect_decode_fail(m);
+        recompute_hdr_crc(m);
+        expect_decode_fail(m, "stream parameters out of valid range");
     }
-    // 7. Corrupted header CRC-32 (bytes 30..33)
+    // 10. Corrupted header CRC-32 (bytes 30..33)
     {
         std::string m = valid;
         m[30] ^= static_cast<char>(0x01);
-        expect_decode_fail(m);
+        expect_decode_fail(m, "header CRC-32 mismatch");
     }
-    // 8. Corrupted payload byte inside chunk (breaks chunk CRC-32)
+    // 11. Corrupted payload byte inside chunk (breaks chunk CRC-32)
     {
         std::string m = valid;
         m[valid.size() / 2u] ^= static_cast<char>(0x80);
-        expect_decode_fail(m);
+        expect_decode_fail(m, "CRC-32 mismatch");
     }
-    // 9. Truncated footer
+    // 12. Truncated footer
     {
         std::string m = valid.substr(0u, valid.size() - 10u);
-        expect_decode_fail(m);
+        expect_decode_fail(m, "truncated");
     }
 }
 

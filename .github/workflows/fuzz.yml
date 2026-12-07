@@ -1,0 +1,74 @@
+name: Scheduled libFuzzer Fuzzing
+
+on:
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: 'Fuzzing duration per target (seconds)'
+        required: false
+        default: '120'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  libfuzzer:
+    name: libFuzzer (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: fuzz_takx_decode
+            seeds: "tests/conformance/vectors tests/conformance/invalid"
+          - target: fuzz_takxc_decode
+            seeds: "tests/conformance/vectors tests/conformance/invalid"
+          - target: fuzz_tak_decode
+            seeds: "tests/fixtures/ref tests/data/decorrelation"
+          - target: fuzz_io_containers
+            seeds: "tests/fixtures/wav tests/conformance/invalid"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang ninja-build
+
+      - name: Build libFuzzer target
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build_fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DENABLE_SANITIZERS=ON -DTAKX_BUILD_FUZZERS=ON -DTAKX_WERROR=ON
+          cmake --build build_fuzz --target ${{ matrix.target }} --parallel
+
+      - name: Run libFuzzer
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+          DUR: ${{ github.event.inputs.duration_seconds || '120' }}
+        run: |
+          mkdir -p fuzz_corpus fuzz_crashes
+          for d in ${{ matrix.seeds }}; do
+            cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
+          done
+          ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
+            -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
+            -artifact_prefix=fuzz_crashes/
+
+      - name: Upload crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d196a052 # v7.0.0
+        with:
+          name: fuzz-crashes-${{ matrix.target }}
+          path: fuzz_crashes/
+          if-no-files-found: ignore

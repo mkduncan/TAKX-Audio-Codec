@@ -26,6 +26,7 @@ option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer
 option(TAKX_WERROR "Treat compiler warnings as errors" OFF)
 option(TAKX_BUILD_CLI "Build the takc command-line executable" ${PROJECT_IS_TOP_LEVEL})
 option(TAKX_BUILD_TESTS "Register CTest verification suites" ${PROJECT_IS_TOP_LEVEL})
+option(TAKX_BUILD_FUZZERS "Build libFuzzer fuzzing targets (requires Clang -fsanitize=fuzzer)" OFF)
 option(TAKX_REQUIRE_PYTHON "Fail configure if Python3 is missing when TAKX_BUILD_TESTS=ON" OFF)
 option(TAKX_BUILD_EXAMPLES "Build C++20 library consumer example" ${PROJECT_IS_TOP_LEVEL})
 option(TAKX_INSTALL "Generate install and CMake package export rules" ${PROJECT_IS_TOP_LEVEL})
@@ -189,13 +190,59 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_bitstream.cpp
             tests/unit/test_headers_and_seek.cpp
             tests/unit/test_security_hardening.cpp
-            tests/unit/test_correctness_and_simd.cpp)
+            tests/unit/test_correctness_and_simd.cpp
+            tests/unit/test_conformance_rules_and_kat.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
             ${CMAKE_CURRENT_SOURCE_DIR}/src/io)
         target_link_libraries(takx_unit_tests PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
         add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
+
+        # Standalone corpus replay executables for all 4 fuzz targets (portable across GCC/Clang/MSVC)
+        function(takx_add_fuzz_replay name src link_targets)
+            add_executable(${name} tests/fuzz/fuzz_replay_main.cpp ${src})
+            takx_apply_target_options(${name})
+            target_include_directories(${name} PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/io)
+            target_link_libraries(${name} PRIVATE ${link_targets})
+        endfunction()
+
+        takx_add_fuzz_replay(takx_fuzz_replay_takx tests/fuzz/fuzz_takx_decode.cpp "takx::takx_core")
+        takx_add_fuzz_replay(takx_fuzz_replay_takxc tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
+        takx_add_fuzz_replay(takx_fuzz_replay_tak tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
+        takx_add_fuzz_replay(takx_fuzz_replay_io tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
+
+        add_test(NAME fuzz_corpus_replay_takx
+                 COMMAND takx_fuzz_replay_takx
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+        add_test(NAME fuzz_corpus_replay_tak
+                 COMMAND takx_fuzz_replay_tak
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ref
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/decorrelation)
+        add_test(NAME fuzz_corpus_replay_io
+                 COMMAND takx_fuzz_replay_io
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wav
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+
+        if(TAKX_BUILD_FUZZERS)
+            function(takx_add_libfuzzer name src link_targets)
+                add_executable(${name} ${src})
+                takx_apply_target_options(${name})
+                target_include_directories(${name} PRIVATE
+                    ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
+                    ${CMAKE_CURRENT_SOURCE_DIR}/src/io)
+                target_compile_options(${name} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+                target_link_options(${name} PRIVATE -fsanitize=fuzzer,address,undefined)
+                target_link_libraries(${name} PRIVATE ${link_targets})
+            endfunction()
+            takx_add_libfuzzer(fuzz_takx_decode tests/fuzz/fuzz_takx_decode.cpp "takx::takx_core")
+            takx_add_libfuzzer(fuzz_takxc_decode tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
+            takx_add_libfuzzer(fuzz_tak_decode tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
+            takx_add_libfuzzer(fuzz_io_containers tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
+        endif()
 
         if(TAKX_BUILD_EXAMPLES)
             add_test(NAME library_example COMMAND takx_library_example)

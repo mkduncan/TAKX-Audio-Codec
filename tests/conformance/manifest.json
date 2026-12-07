@@ -9,25 +9,39 @@
       "takx_bytes": 583,
       "expected_wav_sha256": "c3280440521f0eb5899e1c98cb752e6c6fa68ac984c4c9d8ce514a65a730857e",
       "expected_wav_bytes": 556,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "int8",
+        "mono"
+      ]
     },
     {
       "name": "int16_stereo_p2",
       "takx": "vectors/int16_stereo_p2.takx",
-      "takx_sha256": "e8e1401fa6f5a477540f4f95f09ad8373b0cdf5402b2997ae85093f653529a07",
-      "takx_bytes": 1142,
-      "expected_wav_sha256": "9e4e60641100a0eae007e531a96d3c3b30393598aaffa504f2fd58587b8c5af9",
+      "takx_sha256": "dc394fe140ef304dc002cc5b81bf0a7acbd7d82a750fcf98c59ac9063de9f67f",
+      "takx_bytes": 1133,
+      "expected_wav_sha256": "b2c99084fc65650be436aca448b76983b779b14c964a870189295d969ab5672a",
       "expected_wav_bytes": 8236,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "int16",
+        "stereo",
+        "res_mode_5"
+      ]
     },
     {
       "name": "int16_stereo_p4m_clip",
       "takx": "vectors/int16_stereo_p4m_clip.takx",
-      "takx_sha256": "8b210c48650ee69a51e46fa8a5900fee3f216af1155b066965857839e99dda53",
-      "takx_bytes": 4047,
-      "expected_wav_sha256": "251cbc7e8dcc2297be27d89c7b890328f0f7d1262ed5907ad5edf6540f9537f2",
+      "takx_sha256": "59199e32bb83006d30ff9b5b269a78c92ea69a585f900c9645e0f58de4925b4d",
+      "takx_bytes": 3729,
+      "expected_wav_sha256": "f3c70bc6497504f77c3b0e88c645fd5febe1129bbbaf82f207c62fda493b0c60",
       "expected_wav_bytes": 8236,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "int16",
+        "range_clamp",
+        "huber_nlms"
+      ]
     },
     {
       "name": "int24_stereo_p3",
@@ -36,7 +50,11 @@
       "takx_bytes": 1542,
       "expected_wav_sha256": "1f583ae997bbb5312a4fc1fe11b96fe5d562ce803338574e77c8a4affc7e1bf4",
       "expected_wav_bytes": 6188,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "int24",
+        "stereo"
+      ]
     },
     {
       "name": "int32_mono_p1",
@@ -45,25 +63,64 @@
       "takx_bytes": 1126,
       "expected_wav_sha256": "52370fb1b376d12b3d7d25cc7e4f7370ad35f13b112c1503ffcb20eeba5cde21",
       "expected_wav_bytes": 2092,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "int32",
+        "mono"
+      ]
     },
     {
       "name": "float32_special",
       "takx": "vectors/float32_special.takx",
-      "takx_sha256": "db39d30e1e03f9b87c477ca7b28a5a8e5e289eb4df6ea4c26ed352d9ba71be82",
-      "takx_bytes": 1594,
-      "expected_wav_sha256": "4340efd56bbf6ee1ba39938f88ecd41ebf736384822fa6d7190f6d726f034ae7",
+      "takx_sha256": "165c0b5be92b2dade3a67c87ee7cddd62c0337a13e994989e845bc14476cefa2",
+      "takx_bytes": 1637,
+      "expected_wav_sha256": "f26ced0ce0d3a7415993708da148ae0421a2827cb3c86b47b9d04483f75d6bf6",
       "expected_wav_bytes": 4140,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "float32",
+        "float_special_bits"
+      ]
     },
     {
       "name": "float64_special",
       "takx": "vectors/float64_special.takx",
-      "takx_sha256": "7d83b4a45653687249e44b1fd98a48a362df48d61f5de9b806a617e47a25adec",
-      "takx_bytes": 1813,
-      "expected_wav_sha256": "ffb9632504843a14c3eab7deba0bab2822a10dd77ea13e410a718f6076c4aec6",
+      "takx_sha256": "1fcc3f89fa5d07c54958097e3a15fe39b468a5f4a9245e37be3303101d0b36d1",
+      "takx_bytes": 1818,
+      "expected_wav_sha256": "c2ef7865fd9bde43ea6a740c7a4e49eb90a30ffe38eb186ce23659532f61493b",
       "expected_wav_bytes": 2092,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "float64",
+        "float_special_bits",
+        "float64_snan"
+      ]
+    },
+    {
+      "name": "float32_multiframe",
+      "takx": "vectors/float32_multiframe.takx",
+      "takx_sha256": "65c29c65b11785eb316d7b4e04776715efd9acfdd889e17791e609ec24f105ca",
+      "takx_bytes": 73468,
+      "expected_wav_sha256": "14aab6acb3a81c89bb822e2c0d12a2fe51083f193e0bc606e24e0e8ba2c4baa6",
+      "expected_wav_bytes": 96044,
+      "hybrid": false,
+      "features": [
+        "float32",
+        "multiframe"
+      ]
+    },
+    {
+      "name": "float64_multiframe",
+      "takx": "vectors/float64_multiframe.takx",
+      "takx_sha256": "6a5837e83ea160107c2e1bdf7dd0be71cd82386065dff538c6df6d0f54d41bc3",
+      "takx_bytes": 80386,
+      "expected_wav_sha256": "ac14f5a313db37fe385aa390147ae7768101bcb1de8907489bcb4880e95779ba",
+      "expected_wav_bytes": 96044,
+      "hybrid": false,
+      "features": [
+        "float64",
+        "multiframe"
+      ]
     },
     {
       "name": "multich_6ch_p2",
@@ -72,71 +129,1066 @@
       "takx_bytes": 1692,
       "expected_wav_sha256": "308026faed431d1e08fee7c650997af4808fba29029f9fd57c6f9c87babc79fa",
       "expected_wav_bytes": 12356,
-      "hybrid": false
+      "hybrid": false,
+      "features": [
+        "multich_6ch",
+        "decorr_4",
+        "all_zero_ch"
+      ]
     },
     {
       "name": "hybrid_lossy3",
       "takx": "vectors/hybrid_lossy3.takx",
-      "takx_sha256": "397498f5bae6d5229d2488c5e55cd3a9ef7f7f9dadb4fc5de1806d5bc8ff836f",
-      "takx_bytes": 1142,
-      "expected_wav_sha256": "9e4e60641100a0eae007e531a96d3c3b30393598aaffa504f2fd58587b8c5af9",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "takx_bytes": 2632,
+      "expected_wav_sha256": "154c2d570bb9799c5e274fe1abb37425ef98c46348b422657ce0f0d17d9a8793",
       "expected_wav_bytes": 8236,
       "hybrid": true,
+      "features": [
+        "hybrid_int16",
+        "nonzero_correction"
+      ],
       "takxc": "vectors/hybrid_lossy3.takxc",
-      "takxc_sha256": "f28a8888102a4e43bfa48496873395b0ebac99663c96887b4c5a77207b749308",
-      "takxc_bytes": 261,
-      "expected_lossy_wav_sha256": "9e4e60641100a0eae007e531a96d3c3b30393598aaffa504f2fd58587b8c5af9",
+      "takxc_sha256": "4661b0bb0fa9486da02f732ee43666b09f3000a4c5ef563aa47129bd9ac10b35",
+      "takxc_bytes": 5087,
+      "expected_lossy_wav_sha256": "e71ee60cca907e3547ff10601e19146cd79da6be67287d7978c926fde14b984f",
       "seek_range": "256:1280",
-      "expected_seek_pcm_sha256": "374cbe0dc235c89661dd2face418effe4ec4c7e799f0eb8c8c4c25a126dd9d91"
+      "expected_seek_pcm_sha256": "0de5276d73a11c5c8a865bcaacb06ef1485dfd5c94858c853c991b88a08716bb"
+    },
+    {
+      "name": "hybrid_float32_lossy2",
+      "takx": "vectors/hybrid_float32_lossy2.takx",
+      "takx_sha256": "047d98a36b7cf080fc393c2698f34a22e1469dfe0bea79c52036f2db358e44d8",
+      "takx_bytes": 2788,
+      "expected_wav_sha256": "88bf2e56ddcfc764b785f9ff4c0e172fff9b01c873064df72cb007929654c5a7",
+      "expected_wav_bytes": 16428,
+      "hybrid": true,
+      "features": [
+        "hybrid_float32",
+        "nonzero_correction"
+      ],
+      "takxc": "vectors/hybrid_float32_lossy2.takxc",
+      "takxc_sha256": "b0990e270eb58726040b355b425645bf88896a6d66b3a253918dc09ada3531dc",
+      "takxc_bytes": 13862,
+      "expected_lossy_wav_sha256": "10ddfa30bf2fb33afd04c4335205eca5eb46130b457cd3488a3d54b5320c7b9b"
+    },
+    {
+      "name": "hybrid_float64_lossy2",
+      "takx": "vectors/hybrid_float64_lossy2.takx",
+      "takx_sha256": "7e6380dca153528c9c3c3b72b1562effa29822fc96b80c43d9c5a3809d869fd7",
+      "takx_bytes": 1481,
+      "expected_wav_sha256": "4c7efd95ccbc268fef404062b61fdcc972ae5ce1f1f7f1b697410117f03ea3a5",
+      "expected_wav_bytes": 16428,
+      "hybrid": true,
+      "features": [
+        "hybrid_float64",
+        "nonzero_correction"
+      ],
+      "takxc": "vectors/hybrid_float64_lossy2.takxc",
+      "takxc_sha256": "e463f16b7ae165ec1eb63d3f3634127c27fda5311a3a5ba2584bca8519287695",
+      "takxc_bytes": 17593,
+      "expected_lossy_wav_sha256": "2ce19531fa09340490f1f17ba49a6f3215d030f3c548a2bed354ebbfb605acf0"
+    },
+    {
+      "name": "hybrid_multiframe_seek",
+      "takx": "vectors/hybrid_multiframe_seek.takx",
+      "takx_sha256": "d0c366fea09badec9eea585551682826e7dd023e2b72109238857994223e0003",
+      "takx_bytes": 21267,
+      "expected_wav_sha256": "7138d80b16eaa77a38e5cf9c1b5ef9eb856354bb31dfdfef8ec19868a5a93ce1",
+      "expected_wav_bytes": 72044,
+      "hybrid": true,
+      "features": [
+        "hybrid_int16",
+        "multiframe",
+        "seek_cross_frame",
+        "nonzero_correction"
+      ],
+      "takxc": "vectors/hybrid_multiframe_seek.takxc",
+      "takxc_sha256": "81ff7b4d44e0e6b590955dc937fd2e1bff0d7ce781148f1fff81a9b5a80a5620",
+      "takxc_bytes": 42822,
+      "expected_lossy_wav_sha256": "a41a3b1a28a264c980095b5a7a3513f5e322b27e8a30dea92967320a6b58a2a8",
+      "seek_range": "4000:12000",
+      "expected_seek_pcm_sha256": "91116489eebfa5f04424eafb263b8be30b546624202444f433a7f3185dd5ea65"
     },
     {
       "name": "seek_multiframe_p0",
       "takx": "vectors/seek_multiframe_p0.takx",
-      "takx_sha256": "9fae5a2a1425023263f6c45332ac86f06b6e092829bbde81c37f11fd6e3707d0",
-      "takx_bytes": 25779,
-      "expected_wav_sha256": "01e9d325f1da54596bac97197d7c47d5d7e303553f57c3d750f2fd6a2c78e4c8",
+      "takx_sha256": "9e3dde4b2bff89647c26a213d87cf4bb2a404f659286a986fa69edde2b3cd56d",
+      "takx_bytes": 25423,
+      "expected_wav_sha256": "ccb3c7bffcc794a54e596ac48de2f7ec8a349bcf98ed0038d29e01643b9c1104",
       "expected_wav_bytes": 72044,
       "hybrid": false,
+      "features": [
+        "multiframe",
+        "seek_cross_frame"
+      ],
       "seek_range": "4000:12000",
-      "expected_seek_pcm_sha256": "a167b2a298997fd92a50893531436fa7d31efedb953380af34cd5dc46d776e55"
+      "expected_seek_pcm_sha256": "b9249a228784d7b9ebf455bf87bcaf5fd2d46967e0eccbee64484ca2ca0fbc35"
+    },
+    {
+      "name": "feat_modes_012_wb_fdiff2",
+      "takx": "vectors/feat_modes_012_wb_fdiff2.takx",
+      "takx_sha256": "a535b298afd285c4af748cccf31e01affcda432da132961d6bae61a3393d3d9a",
+      "takx_bytes": 172,
+      "expected_wav_sha256": "ee047ac7f4abbe62db14339c5a10a3027a138c1448241ed7db6201bc994caf1b",
+      "expected_wav_bytes": 452,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "res_mode_0",
+        "res_mode_1",
+        "res_mode_2",
+        "common_wb",
+        "extra_wb",
+        "frame_diff_2"
+      ]
+    },
+    {
+      "name": "synthetic_v2_mode4_mod012_row3_15",
+      "takx": "vectors/synthetic_v2_mode4_mod012_row3_15.takx",
+      "takx_sha256": "c5a25905d02f9bfff9ae4c92cf573254ad983921010b3ab74b82ac6646d57c64",
+      "takx_bytes": 907,
+      "expected_wav_sha256": "9fd0bfe68b3cbe229cdb140bc9599417b29773d9c1d524d4613e370519069ccf",
+      "expected_wav_bytes": 1068,
+      "hybrid": false,
+      "synthetic": true,
+      "features": [
+        "res_mode_4",
+        "mode4_mod_0",
+        "mode4_mod_1",
+        "mode4_mod_2",
+        "mode4_row_3_15",
+        "decorr_1"
+      ]
+    },
+    {
+      "name": "feat_mode5_shapes_0_3",
+      "takx": "vectors/feat_mode5_shapes_0_3.takx",
+      "takx_sha256": "215ba01e09c92f15ae4d0829ff55d7469d332d570cfeffa4beee13a520275c08",
+      "takx_bytes": 510,
+      "expected_wav_sha256": "0bd00bb3ef0daaa8c58937576a083351b5de9f67ec4a9cbc380fa53ee6da8c67",
+      "expected_wav_bytes": 556,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "res_mode_5",
+        "mode5_shape_0",
+        "mode5_shape_3"
+      ]
+    },
+    {
+      "name": "feat_decorr_1_5_6_7_postfir",
+      "takx": "vectors/feat_decorr_1_5_6_7_postfir.takx",
+      "takx_sha256": "ed588989fc565771ddca82588784954521fb78ea12cfbff8640a22eeb35f5f88",
+      "takx_bytes": 720,
+      "expected_wav_sha256": "fbaed9a79ae66360848c20d8c350b6353597eed292d55d9b02f3ca967cdd7a39",
+      "expected_wav_bytes": 1068,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "decorr_1",
+        "decorr_5",
+        "decorr_6",
+        "decorr_7",
+        "post_fir"
+      ]
+    },
+    {
+      "name": "feat_sparse_dshift_grid3_clamp12",
+      "takx": "vectors/feat_sparse_dshift_grid3_clamp12.takx",
+      "takx_sha256": "e45511b1c841957c336a9c1449a93dc61e670b4ceec80f414f642487a0359945",
+      "takx_bytes": 249,
+      "expected_wav_sha256": "05df747a7a5cec0054d4ab7e6145648cb507421a2d74c6b19df89760d39db7df",
+      "expected_wav_bytes": 300,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "sparse_lpc",
+        "dshift",
+        "parcor_grid_3",
+        "range_clamp_1",
+        "range_clamp_2"
+      ]
+    },
+    {
+      "name": "synthetic_v2_legacy_nlms_123_sat64",
+      "takx": "vectors/synthetic_v2_legacy_nlms_123_sat64.takx",
+      "takx_sha256": "0937b528b6a255c43b790842405b5660e30b26d4ba1504b29825e0d5671ccc13",
+      "takx_bytes": 826,
+      "expected_wav_sha256": "3d86d9527a1ccad4ad8a78af1fda683a7bedb216994e29fde91e449d8f3ce587",
+      "expected_wav_bytes": 1580,
+      "hybrid": false,
+      "synthetic": true,
+      "features": [
+        "legacy_nlms_1",
+        "legacy_nlms_2",
+        "legacy_nlms_3"
+      ]
+    },
+    {
+      "name": "feat_huber_b4_cross_leak",
+      "takx": "vectors/feat_huber_b4_cross_leak.takx",
+      "takx_sha256": "de7e93e1210f4fe6e3643aa4d2c0400de89954ac352c4cc3d491e7292ef238b8",
+      "takx_bytes": 322,
+      "expected_wav_sha256": "c5c4ee6d385d65ede860776a8e0c6f6713c3668d18d5f0d24c5eeceb8c9bbb66",
+      "expected_wav_bytes": 428,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "huber_b4",
+        "huber_leak",
+        "huber_cross_32",
+        "huber_cross_64"
+      ]
+    },
+    {
+      "name": "feat_float32_zero_and_mant24",
+      "takx": "vectors/feat_float32_zero_and_mant24.takx",
+      "takx_sha256": "d3056b3ed2cfec5f2594c1f08f0a36af2f2f8314b556f6e3577f891cc989849f",
+      "takx_bytes": 176,
+      "expected_wav_sha256": "c2bc3aa18b6b1ff760c1debd0f9b7bb438fb5e5d9b21a01d2f034198149686af",
+      "expected_wav_bytes": 300,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "float32_mode_00",
+        "float32_mant_tz_24"
+      ]
+    },
+    {
+      "name": "feat_float64_zero_and_mant53",
+      "takx": "vectors/feat_float64_zero_and_mant53.takx",
+      "takx_sha256": "92820db449b967bbebf9e6cfdcd67dfefed7ef1191e95183a532e0646a388822",
+      "takx_bytes": 176,
+      "expected_wav_sha256": "bbfb31dceb98e2ff991ea758610086e97d9af19f7efec874ed4d9b4a47737f0d",
+      "expected_wav_bytes": 556,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "float64_mode_00",
+        "float64_mant_tz_53"
+      ]
+    },
+    {
+      "name": "feat_zero_samples_empty_seek_tags",
+      "takx": "vectors/feat_zero_samples_empty_seek_tags.takx",
+      "takx_sha256": "076eefed68dd60aee0d2e103069cecc9899f3f3399341e6366a13edf4002ced6",
+      "takx_bytes": 182,
+      "expected_wav_sha256": "991cd2a53281fab26a26b23f2b3d7a020e277b83978ea36796679e0952ae7575",
+      "expected_wav_bytes": 44,
+      "hybrid": false,
+      "synthetic": false,
+      "features": [
+        "zero_samples",
+        "empty_seek_table",
+        "tag_meta"
+      ]
     }
   ],
   "invalid": [
     {
-      "name": "bad_magic",
-      "takx": "invalid/bad_magic.takx",
-      "takx_sha256": "e3afa82771cd55c87fb3e7c3c531de5b3f2eb7c61761bf952ba9e1655f520d23",
-      "reason": "Invalid stream magic (TKX9 instead of TKX2)"
+      "name": "r8_1_truncated_header",
+      "spec_rule": "R8.1",
+      "takx": "invalid/r8_1_truncated_header.takx",
+      "takx_sha256": "c89455679e742626459b1df7c51377354ab91c701fa4c0fe2e04524c07be4e59",
+      "expected_error": "TAK-X: truncated container header",
+      "reason": "Truncated stream header (< 34 bytes)"
     },
     {
-      "name": "bad_header_crc",
-      "takx": "invalid/bad_header_crc.takx",
-      "takx_sha256": "13b2634eb5ecc693f5387aacaa24d713497d37f6ddf5c7b16baa74fa0536c0c8",
+      "name": "r8_2_bad_magic_tkx1",
+      "spec_rule": "R8.2",
+      "takx": "invalid/r8_2_bad_magic_tkx1.takx",
+      "takx_sha256": "c6a6fc86c647d5b8061b77060eb2f3633396554b24655675f2c4c752337d3232",
+      "expected_error": "TAK-X: invalid file magic (expected TKX2)",
+      "reason": "Invalid stream magic (TKX1 instead of TKX2)"
+    },
+    {
+      "name": "r8_3_bad_header_crc",
+      "spec_rule": "R8.3",
+      "takx": "invalid/r8_3_bad_header_crc.takx",
+      "takx_sha256": "956e5c9cc62f4df7c00ee76e4b950b95805c51962382373aadae5e0db96a6587",
+      "expected_error": "TAK-X: header CRC-32 mismatch",
       "reason": "Header CRC-32 mismatch"
     },
     {
-      "name": "reserved_header_flag",
-      "takx": "invalid/reserved_header_flag.takx",
-      "takx_sha256": "a218efa792ef054bf9b1150b0df2e2c7720345cb8db6489eb2f077d93dd15bcc",
-      "reason": "Reserved header flag bit 7 set with valid CRC"
+      "name": "r8_4_bad_version",
+      "spec_rule": "R8.4",
+      "takx": "invalid/r8_4_bad_version.takx",
+      "takx_sha256": "41eed2a9d26fec602563100ce55c9b73d87364c84c5f2c789ce6662fb5f406e6",
+      "expected_error": "TAK-X: unsupported container version",
+      "reason": "Unsupported container version (3 != 2)"
     },
     {
-      "name": "bad_chunk_crc",
-      "takx": "invalid/bad_chunk_crc.takx",
-      "takx_sha256": "31a09171e1857969e26f3a9046186d64961c5d408d982fb09b9d221cce732a52",
-      "reason": "Bit flip inside chunk payload breaking chunk CRC-32"
+      "name": "r8_5_reserved_header_flag",
+      "spec_rule": "R8.5",
+      "takx": "invalid/r8_5_reserved_header_flag.takx",
+      "takx_sha256": "955f28ef0cc5d9ea4e65c54dd1cf59f97bd5e25691c13aa9db532045a9e5ead1",
+      "expected_error": "TAK-X: unknown reserved header flags",
+      "reason": "Reserved header flag bit 6 set with valid CRC"
     },
     {
-      "name": "truncated_footer",
-      "takx": "invalid/truncated_footer.takx",
-      "takx_sha256": "d21636aaeafd1367f27a546643e6f5a584f53d89170e1599f685aa99b2f0c8b7",
+      "name": "r8_6_unknown_sample_format",
+      "spec_rule": "R8.6",
+      "takx": "invalid/r8_6_unknown_sample_format.takx",
+      "takx_sha256": "c3d053b731d97020d61d1571ef211d1286d6a434bb42cc28934f237260fd465d",
+      "expected_error": "TAK-X: unknown sample format",
+      "reason": "SampleFormat > 5 with valid CRC"
+    },
+    {
+      "name": "r8_7_bps_mismatch",
+      "spec_rule": "R8.7",
+      "takx": "invalid/r8_7_bps_mismatch.takx",
+      "takx_sha256": "b34eec4fa56b2fa79c3d97159a461adc4a35bcc2ed7e319b7cf10edc37775b47",
+      "expected_error": "TAK-X: bits_per_sample mismatch with format",
+      "reason": "BitsPerSample mismatch with SampleFormat"
+    },
+    {
+      "name": "r8_8_channels_out_of_range",
+      "spec_rule": "R8.8",
+      "takx": "invalid/r8_8_channels_out_of_range.takx",
+      "takx_sha256": "8e3a0a22865fe58686782e9eba1e5d9bcf3433929638e64b7776da462d736c6a",
+      "expected_error": "TAK-X: stream parameters out of valid range",
+      "reason": "Channels=33 outside 1..32"
+    },
+    {
+      "name": "r8_9_samplerate_out_of_range",
+      "spec_rule": "R8.9",
+      "takx": "invalid/r8_9_samplerate_out_of_range.takx",
+      "takx_sha256": "5ecb597b2bce298c167da2faea0ca935d432128360d4991d0cf3f9015d2d7742",
+      "expected_error": "TAK-X: stream parameters out of valid range",
+      "reason": "SampleRate=768001 outside 1..768000"
+    },
+    {
+      "name": "r8_10_lossy_quality_out_of_range",
+      "spec_rule": "R8.10",
+      "takx": "invalid/r8_10_lossy_quality_out_of_range.takx",
+      "takx_sha256": "e257fbef7d8467a3982361070ce974bcdbfeebaef10fcb7ce9307a3dbffe11a6",
+      "expected_error": "TAK-X: invalid lossy quality index",
+      "reason": "LossyQuality=6 with Lossy flag set"
+    },
+    {
+      "name": "r8_11_truncated_chunk_body",
+      "spec_rule": "R8.11",
+      "takx": "invalid/r8_11_truncated_chunk_body.takx",
+      "takx_sha256": "596ba1eb029851bb6330ac9aaeddc063e7a6c3eac0f5827c2e2f7fe30b91ac7f",
+      "expected_error": "TAK-X: truncated chunk body or CRC",
+      "reason": "Stream truncated inside chunk body"
+    },
+    {
+      "name": "r8_12_oversized_chunk_cap",
+      "spec_rule": "R8.12",
+      "takx": "invalid/r8_12_oversized_chunk_cap.takx",
+      "takx_sha256": "a1ce8917b2963d399b73db8c18e199762098062aef3c9b78c74fd589c9812bb7",
+      "expected_error": "TAK-X: chunk length exceeds safety limit",
+      "reason": "TagMeta chunk length exceeds 64 MiB safety cap"
+    },
+    {
+      "name": "r8_13_bad_chunk_crc",
+      "spec_rule": "R8.13",
+      "takx": "invalid/r8_13_bad_chunk_crc.takx",
+      "takx_sha256": "0cfc797ded72ad880b56fc4d9da61121c47bde51013e3fddeafb8e6df561b653",
+      "expected_error": "TAK-X: audio frame CRC-32 mismatch",
+      "reason": "Bit flip inside chunk payload breaking CRC-32"
+    },
+    {
+      "name": "r8_14_unknown_chunk_type_0x11",
+      "spec_rule": "R8.14",
+      "takx": "invalid/r8_14_unknown_chunk_type_0x11.takx",
+      "takx_sha256": "b3d306c61a05cf5ff3fd28d438ed2e45d03f32096a9359d9ec68a5adc9fdf3a4",
+      "expected_error": "TAK-X: unknown container chunk type",
+      "reason": "CorrFrame (0x11) chunk inside .takx stream"
+    },
+    {
+      "name": "r8_15_wavemeta_64bit_wrap",
+      "spec_rule": "R8.15",
+      "takx": "invalid/r8_15_wavemeta_64bit_wrap.takx",
+      "takx_sha256": "6913063235df3a797e3f1ce9b65619fb599c2abbc34c783e39b5ffb6af5a7c03",
+      "expected_error": "TAK-X: malformed WaveMeta sizes",
+      "reason": "WaveMeta head_len+tail_len 64-bit wrap"
+    },
+    {
+      "name": "r8_16_tagmeta_zero_key_len",
+      "spec_rule": "R8.16",
+      "takx": "invalid/r8_16_tagmeta_zero_key_len.takx",
+      "takx_sha256": "91a231f7c5a55b2422fa9e767552f1a24ddee144f2e7617c9b415516f43a43fa",
+      "expected_error": "TAK-X: invalid tag entry lengths",
+      "reason": "TagMeta entry with key_len=0"
+    },
+    {
+      "name": "r8_17_seektable_bad_len",
+      "spec_rule": "R8.17",
+      "takx": "invalid/r8_17_seektable_bad_len.takx",
+      "takx_sha256": "64ebd1d0cbc82658b37955884639438c5cdfdda97746af31170bd864f9a8febb",
+      "expected_error": "TAK-X: malformed empty seek table",
+      "reason": "Empty SeekTable with trailing byte (len=5)"
+    },
+    {
+      "name": "r8_18_audio_frame_too_small",
+      "spec_rule": "R8.18",
+      "takx": "invalid/r8_18_audio_frame_too_small.takx",
+      "takx_sha256": "22211d7cb5508a0633bf5903a5fc90f922af85d2ef8dbb404492c5f3b20ca5e5",
+      "expected_error": "TAK-X: audio frame chunk too small",
+      "reason": "AudioFrame payload shorter than 12 bytes"
+    },
+    {
+      "name": "r8_19_audio_frame_nsamples_65537",
+      "spec_rule": "R8.19",
+      "takx": "invalid/r8_19_audio_frame_nsamples_65537.takx",
+      "takx_sha256": "85cc0a4757d23e7ca192f4a3a69796573e519a6b3c47582977909ea8bce7eb51",
+      "expected_error": "TAK-X: invalid frame sample count",
+      "reason": "AudioFrame n_samples=65537 > 65536"
+    },
+    {
+      "name": "r8_20_non_contiguous_frame",
+      "spec_rule": "R8.20",
+      "takx": "invalid/r8_20_non_contiguous_frame.takx",
+      "takx_sha256": "f7ec8b5da055293863b4c62220d0e12654e8bcd478021f4b9b84d98b9dce5207",
+      "expected_error": "TAK-X: non-contiguous frame sample index",
+      "reason": "AudioFrame start_sample != expected_next_sample"
+    },
+    {
+      "name": "r8_21_truncated_footer",
+      "spec_rule": "R8.21",
+      "takx": "invalid/r8_21_truncated_footer.takx",
+      "takx_sha256": "ad59c0ff15baf76d042b27588695646eff4150ed2d5e5c941e005ab5a43f99c2",
+      "expected_error": "TAK-X: truncated stream footer",
       "reason": "Stream truncated inside 49-byte StreamFooter"
     },
     {
-      "name": "non_contiguous_frame",
-      "takx": "invalid/non_contiguous_frame.takx",
-      "takx_sha256": "8e97cffaf1a0c8301a160a8410b0981bfb995d0eb5a483617423e3c8657bef9c",
-      "reason": "AudioFrame start_sample != expected_next_sample"
+      "name": "r8_22_bad_footer_magic",
+      "spec_rule": "R8.22",
+      "takx": "invalid/r8_22_bad_footer_magic.takx",
+      "takx_sha256": "2ed33ed8691d9e981e90b7a92b95c78f430b1b900c40f8e8ef4b4430d0e217ae",
+      "expected_error": "TAK-X: invalid footer magic",
+      "reason": "Footer magic != 2XKT with valid CRC"
+    },
+    {
+      "name": "r8_23_bad_footer_crc",
+      "spec_rule": "R8.23",
+      "takx": "invalid/r8_23_bad_footer_crc.takx",
+      "takx_sha256": "935efee80f2037ef0b98ab2b0579124d9310bf5ed0f98935a4c5ae110ed7d317",
+      "expected_error": "TAK-X: footer CRC-32 mismatch",
+      "reason": "Footer CRC-32 mismatch"
+    },
+    {
+      "name": "r8_24_footer_total_samples_mismatch",
+      "spec_rule": "R8.24",
+      "takx": "invalid/r8_24_footer_total_samples_mismatch.takx",
+      "takx_sha256": "0f8d5e3670cdde3d4e13e1baf3835b971143c13d9cd87dcd08d40059a68efa52",
+      "expected_error": "TAK-X: decoded sample count does not match footer",
+      "reason": "Footer TotalSamples off by 1 with valid CRC"
+    },
+    {
+      "name": "r8_25_footer_total_frames_mismatch",
+      "spec_rule": "R8.25",
+      "takx": "invalid/r8_25_footer_total_frames_mismatch.takx",
+      "takx_sha256": "0329c72009073cf64eddbbbb409c73e273942f5f6913d1bc4a4a8b54157d6d44",
+      "expected_error": "TAK-X: decoded frame count does not match footer",
+      "reason": "Footer TotalFrames off by 1 with valid CRC"
+    },
+    {
+      "name": "r8_26_bad_pcm_md5",
+      "spec_rule": "R8.26",
+      "takx": "invalid/r8_26_bad_pcm_md5.takx",
+      "takx_sha256": "0bd8143ed8fa1fb135c1e9f68974fe2b8439367e96b81a4929bcb246477b4767",
+      "expected_error": "TAK-X: MD5 verification FAILED (decoded PCM differs from footer MD5)",
+      "reason": "Stale footer PCM MD5 with repaired footer CRC"
+    },
+    {
+      "name": "r8_27_seek_end_before_start",
+      "spec_rule": "R8.27",
+      "takx": "invalid/r8_27_seek_end_before_start.takx",
+      "takx_sha256": "9e3dde4b2bff89647c26a213d87cf4bb2a404f659286a986fa69edde2b3cd56d",
+      "expected_error": "invalid --seek range '5000:1000'.",
+      "reason": "Seek range end < start",
+      "seek": "5000:1000"
+    },
+    {
+      "name": "r8_28_seek_truncated_footer",
+      "spec_rule": "R8.28",
+      "takx": "invalid/r8_28_seek_truncated_footer.takx",
+      "takx_sha256": "e0602014b5533d37f5980351b2bbcf8f5b7a91fadc732e75c3a3c1f86e56cc1a",
+      "expected_error": "TAK-X: truncated metadata body",
+      "reason": "Seekable file shorter than header + footer (< 83 bytes)",
+      "seek": "0:100"
+    },
+    {
+      "name": "r8_29_seek_unknown_chunk",
+      "spec_rule": "R8.29",
+      "takx": "invalid/r8_29_seek_unknown_chunk.takx",
+      "takx_sha256": "26034bcdf0c9b65f6202af628a624604b571a4f4e17d56f1d7cd6b4b732a8a12",
+      "expected_error": "TAK-X: unknown container chunk type",
+      "reason": "Unknown chunk type encountered during --seek",
+      "seek": "0:32"
+    },
+    {
+      "name": "r8_30_seek_missed_start_sample",
+      "spec_rule": "R8.30",
+      "takx": "invalid/r8_30_seek_missed_start_sample.takx",
+      "takx_sha256": "bcbb5e0e70f5c851c10a586a5bf62c67f06d8e0b35a521a81300e16139d43ee0",
+      "expected_error": "TAK-X: seek range missed start sample",
+      "reason": "SeekTable points past range_start (f_start > range_start)",
+      "seek": "0:32"
+    },
+    {
+      "name": "r8_31_seek_non_contiguous",
+      "spec_rule": "R8.31",
+      "takx": "invalid/r8_31_seek_non_contiguous.takx",
+      "takx_sha256": "78be9a2ffaef92d467a847221ceac6059f5fdccf3088ce5b635dd81d839a00a2",
+      "expected_error": "TAK-X: non-contiguous frame sample index",
+      "reason": "Non-contiguous frame index during --seek",
+      "seek": "32:96"
+    },
+    {
+      "name": "r8_32_seek_short_stream",
+      "spec_rule": "R8.32",
+      "takx": "invalid/r8_32_seek_short_stream.takx",
+      "takx_sha256": "1bf7eca0c10e0b52422facbeb6fc1c248f1e914d4c655411aeb1bf9a350e42dd",
+      "expected_error": "TAK-X: truncated stream before end of seek range",
+      "reason": "Stream ends before want_samples during --seek",
+      "seek": "32:128"
+    },
+    {
+      "name": "r8_33_int_truncated_hdr",
+      "spec_rule": "R8.33",
+      "takx": "invalid/r8_33_int_truncated_hdr.takx",
+      "takx_sha256": "a606abfa0f33a50747b1bb214ba6eaea8100deb74f98a5bc6fedd1f9c2467df6",
+      "expected_error": "TAK-X truncated frame header",
+      "reason": "Truncated integer frame header (< 3 bytes)"
+    },
+    {
+      "name": "r8_34_int_hdr0_reserved",
+      "spec_rule": "R8.34",
+      "takx": "invalid/r8_34_int_hdr0_reserved.takx",
+      "takx_sha256": "7b3cd540cbbcc8cf22f20cb82bc7d94424c0989532021ecfdeae5f5e112a937a",
+      "expected_error": "TAK-X invalid frame header reserved bit",
+      "reason": "hdr0 reserved bit 7 set"
+    },
+    {
+      "name": "r8_35_int_frame_diff_3",
+      "spec_rule": "R8.35",
+      "takx": "invalid/r8_35_int_frame_diff_3.takx",
+      "takx_sha256": "b1834e0a8f98c94f272b37ea36c11dbdc8a92c6b25a415a0267a5c1e0874de77",
+      "expected_error": "TAK-X invalid frame_diff order",
+      "reason": "frame_diff == 3"
+    },
+    {
+      "name": "r8_36_int_decorr_type_8",
+      "spec_rule": "R8.36",
+      "takx": "invalid/r8_36_int_decorr_type_8.takx",
+      "takx_sha256": "305ab177d4e86f1c8fa9b24e39c18001e9be7a63d8139f9f589088ce35aa6e44",
+      "expected_error": "TAK-X unknown decorrelation type",
+      "reason": "decorr_type == 8"
+    },
+    {
+      "name": "r8_37_int_stereo_decorr_mono",
+      "spec_rule": "R8.37",
+      "takx": "invalid/r8_37_int_stereo_decorr_mono.takx",
+      "takx_sha256": "73f29e5b1be1c0ff75cead6ec743c7f16b3527ede41403a6a227bdfba584e37b",
+      "expected_error": "TAK-X stereo decorrelation on non-stereo stream",
+      "reason": "Stereo decorr_type=3 on mono stream"
+    },
+    {
+      "name": "r8_38_int_truncated_edge",
+      "spec_rule": "R8.38",
+      "takx": "invalid/r8_38_int_truncated_edge.takx",
+      "takx_sha256": "b89db59e61ce970b91b3531d467038f991e902bad50b2b49f06eb395afb32ca9",
+      "expected_error": "TAK-X truncated decorrelation edge",
+      "reason": "Truncated DecorrEdge record"
+    },
+    {
+      "name": "r8_39_int_edge_self_loop",
+      "spec_rule": "R8.39",
+      "takx": "invalid/r8_39_int_edge_self_loop.takx",
+      "takx_sha256": "c20a41de081909c0265513889d46c1646127001ca092edb429a44b5e8b65a1e8",
+      "expected_error": "TAK-X invalid decorrelation edge topology",
+      "reason": "DecorrEdge parent == child"
+    },
+    {
+      "name": "r8_40_int_edge_delay_13",
+      "spec_rule": "R8.40",
+      "takx": "invalid/r8_40_int_edge_delay_13.takx",
+      "takx_sha256": "d541ee16990888f4798bd29f45865a6aef9dc6828c7443dcc8ca0fee55e2b7d7",
+      "expected_error": "TAK-X invalid decorrelation delay",
+      "reason": "DecorrEdge delay=13 > 12"
+    },
+    {
+      "name": "r8_41_int_edge_bad_ntaps",
+      "spec_rule": "R8.41",
+      "takx": "invalid/r8_41_int_edge_bad_ntaps.takx",
+      "takx_sha256": "126a4bb5d23fd1080d330bec605941b95f31d529d68765c6f850f6443a963132",
+      "expected_error": "TAK-X invalid decorrelation tap count",
+      "reason": "DecorrEdge n_taps=2 invalid"
+    },
+    {
+      "name": "r8_42_int_mode6_bad_nedges",
+      "spec_rule": "R8.42",
+      "takx": "invalid/r8_42_int_mode6_bad_nedges.takx",
+      "takx_sha256": "932fc7c3c2df05dec66002477ec520bf0c6c2137d6d2c79088a6134dd492f80b",
+      "expected_error": "TAK-X mode 6 requires 3 lifting edges",
+      "reason": "Mode 6 n_edges=2 != 3"
+    },
+    {
+      "name": "r8_43_int_mode7_bad_dir",
+      "spec_rule": "R8.43",
+      "takx": "invalid/r8_43_int_mode7_bad_dir.takx",
+      "takx_sha256": "5b8d46f64f1b1459a1c771b2954a4e405dbe5a1d5d422fd039423716c8c6f440",
+      "expected_error": "TAK-X mode 7 invalid sub-block edge direction",
+      "reason": "Mode 7 edge parent!=0"
+    },
+    {
+      "name": "r8_44_int_forest_cycle",
+      "spec_rule": "R8.44",
+      "takx": "invalid/r8_44_int_forest_cycle.takx",
+      "takx_sha256": "338b38b5aadc82291add07ab9e772794a21d66f52452976150ac54f805394d6f",
+      "expected_error": "TAK-X cycle in forest edges",
+      "reason": "Mode 4 cyclic forest edges"
+    },
+    {
+      "name": "r8_45_int_post_fir_flag_2",
+      "spec_rule": "R8.45",
+      "takx": "invalid/r8_45_int_post_fir_flag_2.takx",
+      "takx_sha256": "0205d42030e93bbedc438dcfe86e58b3f6845103e61ad4580cdf729a8a28f8ef",
+      "expected_error": "TAK-X invalid post-FIR flag",
+      "reason": "post_fir_flag == 2"
+    },
+    {
+      "name": "r8_46_int_truncated_ch_hdr",
+      "spec_rule": "R8.46",
+      "takx": "invalid/r8_46_int_truncated_ch_hdr.takx",
+      "takx_sha256": "2879b588250f106ea426aa62c88d0ecdad0df506fd64acdfee9839b2ada46208",
+      "expected_error": "TAK-X truncated channel header",
+      "reason": "Truncated channel header"
+    },
+    {
+      "name": "r8_47_int_nlms_shift_25",
+      "spec_rule": "R8.47",
+      "takx": "invalid/r8_47_int_nlms_shift_25.takx",
+      "takx_sha256": "7254f2d695afabbedefa4493edf3a54a02767712db9c76d0b4e229029b1f2cbc",
+      "expected_error": "TAK-X invalid NLMS shift",
+      "reason": "Legacy nlms_shift=25 > 24"
+    },
+    {
+      "name": "r8_48_int_ext_nlms_reserved",
+      "spec_rule": "R8.48",
+      "takx": "invalid/r8_48_int_ext_nlms_reserved.takx",
+      "takx_sha256": "b3766453166630e83855b5e9bf3f3d3aab4d1a503d07e2e3c70fa422b5ceaca1",
+      "expected_error": "TAK-X invalid extended channel reserved bits",
+      "reason": "Extended nlms_hdr reserved bit set"
+    },
+    {
+      "name": "r8_49_int_huber_5_stages",
+      "spec_rule": "R8.49",
+      "takx": "invalid/r8_49_int_huber_5_stages.takx",
+      "takx_sha256": "6b886649239419f06af45e6578b016a49e7ccd43e8ea9f7240d7b4f22f59ceca",
+      "expected_error": "TAK-X invalid Huber-NLMS stage count",
+      "reason": "Huber n_stages=5 > 4"
+    },
+    {
+      "name": "r8_50_int_huber_shift_25",
+      "spec_rule": "R8.50",
+      "takx": "invalid/r8_50_int_huber_shift_25.takx",
+      "takx_sha256": "f095eabf8f6c241f4e72679f00f2b53a0964069565050228d436402d620b78b0",
+      "expected_error": "TAK-X invalid Huber-NLMS shift",
+      "reason": "Huber shift_s=25 > 24"
+    },
+    {
+      "name": "r8_51_int_range_clamp_ctype3",
+      "spec_rule": "R8.51",
+      "takx": "invalid/r8_51_int_range_clamp_ctype3.takx",
+      "takx_sha256": "e93ee89bae937a4dccedbd431df1d63fd15ce31c382a2623c76cf9408d870120",
+      "expected_error": "TAK-X invalid RangeClamp type",
+      "reason": "RangeClamp ctype=3 invalid"
+    },
+    {
+      "name": "r8_52_int_nsf_1",
+      "spec_rule": "R8.52",
+      "takx": "invalid/r8_52_int_nsf_1.takx",
+      "takx_sha256": "530ddcbeb5ed6cc23601a3cdadb9d4d3cdc05ff1dfafc74a7c99e31135007d18",
+      "expected_error": "TAK-X invalid subframe count",
+      "reason": "Multi-subframe n_sf=1 < 2"
+    },
+    {
+      "name": "r8_53_int_sf_len_zero",
+      "spec_rule": "R8.53",
+      "takx": "invalid/r8_53_int_sf_len_zero.takx",
+      "takx_sha256": "722815f20017dda90746df2a1586371d43bb20e942f5b7e3a98259dad5f96f03",
+      "expected_error": "TAK-X invalid subframe length",
+      "reason": "Subframe length sl=0"
+    },
+    {
+      "name": "r8_54_int_sf_flags_reserved",
+      "spec_rule": "R8.54",
+      "takx": "invalid/r8_54_int_sf_flags_reserved.takx",
+      "takx_sha256": "4c5383c554f5a788b28f5a027afaf97900066ae2f1fc93c6bfc6ee9a4e93b716",
+      "expected_error": "TAK-X invalid subframe reserved flags",
+      "reason": "sf_flags bit 7 set"
+    },
+    {
+      "name": "r8_55_int_dshift_13",
+      "spec_rule": "R8.55",
+      "takx": "invalid/r8_55_int_dshift_13.takx",
+      "takx_sha256": "1639a3f5113a3cf276f49c1a4ea428d6b900a1a460dafde65961cfdb3e46baae",
+      "expected_error": "TAK-X invalid subframe dshift",
+      "reason": "dshift=13 > 12"
+    },
+    {
+      "name": "r8_56_int_lpc_order_253",
+      "spec_rule": "R8.56",
+      "takx": "invalid/r8_56_int_lpc_order_253.takx",
+      "takx_sha256": "15f3393dc95a591808d74a43bb28d381dc9061b9de217395e7d8e358b4a24f8f",
+      "expected_error": "TAK-X invalid LPC order",
+      "reason": "LPC order P=253 > 252"
+    },
+    {
+      "name": "r8_57_int_lpc_nbytes_1025",
+      "spec_rule": "R8.57",
+      "takx": "invalid/r8_57_int_lpc_nbytes_1025.takx",
+      "takx_sha256": "a956296120e50640557d51c7916d4ea2697797fdace743e64e9b605df9381899",
+      "expected_error": "TAK-X truncated PARCOR payload",
+      "reason": "PARCOR nbytes=1025 > 1024"
+    },
+    {
+      "name": "r8_58_int_direct_lpc_code20",
+      "spec_rule": "R8.58",
+      "takx": "invalid/r8_58_int_direct_lpc_code20.takx",
+      "takx_sha256": "953a7abbb3beedea99b9039d71d5092370c1cc103f429be3f89d638fee44ed41",
+      "expected_error": "TAK-X invalid direct LPC group width",
+      "reason": "Direct LPC group code=20 > 19"
+    },
+    {
+      "name": "r8_59_int_parcor_code_exceeds_grid",
+      "spec_rule": "R8.59",
+      "takx": "invalid/r8_59_int_parcor_code_exceeds_grid.takx",
+      "takx_sha256": "a4fa8da01f790d1c7d90a6c7b12cd2303357388735522bae964c87aecd93417e",
+      "expected_error": "TAK-X PARCOR code out of range",
+      "reason": "PARCOR code 600 > grid 0 limit 511"
+    },
+    {
+      "name": "r8_60_int_levinson_overflow",
+      "spec_rule": "R8.60",
+      "takx": "invalid/r8_60_int_levinson_overflow.takx",
+      "takx_sha256": "79a2e3ca94b7cbc486f681bfe179fda9b95bcc8d3c3372cc772dd4dc40db6914",
+      "expected_error": "TAK-X PARCOR Levinson expansion overflow",
+      "reason": "Levinson expansion intermediate > 2^44"
+    },
+    {
+      "name": "r8_61_int_ltp_lag_31",
+      "spec_rule": "R8.61",
+      "takx": "invalid/r8_61_int_ltp_lag_31.takx",
+      "takx_sha256": "41f1721509034adcb7593be9a83a9e88342bdd54d8a5f17a5aa4afaf20f953b4",
+      "expected_error": "TAK-X invalid LTP pitch lag",
+      "reason": "LTP pitch_lag=31 < 32"
+    },
+    {
+      "name": "r8_62_int_sparse_count_9",
+      "spec_rule": "R8.62",
+      "takx": "invalid/r8_62_int_sparse_count_9.takx",
+      "takx_sha256": "29a34f6db60106a3c1742dd32ade670e77f2803a0aa5b9e8b34c0efa4e1138b0",
+      "expected_error": "TAK-X invalid sparse tap count",
+      "reason": "Sparse LPC k_sparse=9 > 8"
+    },
+    {
+      "name": "r8_63_int_res_len_wrap",
+      "spec_rule": "R8.63",
+      "takx": "invalid/r8_63_int_res_len_wrap.takx",
+      "takx_sha256": "21b26fa65efd5df06f5e6f7a20967d9968e7b8ff6ff5b12a29aa855e84305342",
+      "expected_error": "TAK-X truncated channel residual payload",
+      "reason": "Channel res_len=0xFFFFFFFF > remaining"
+    },
+    {
+      "name": "r8_64_int_cross_nlms_no_parent",
+      "spec_rule": "R8.64",
+      "takx": "invalid/r8_64_int_cross_nlms_no_parent.takx",
+      "takx_sha256": "eb1e78671cba21160ecd333e2389e04a4918d9ce1a67ba1df2ff42c812db41fc",
+      "expected_error": "TAK-X cross-channel NLMS missing parent channel",
+      "reason": "Legacy cross-channel NLMS mode 3 on mono"
+    },
+    {
+      "name": "r8_65_int_residual_int64_min",
+      "spec_rule": "R8.65",
+      "takx": "invalid/r8_65_int_residual_int64_min.takx",
+      "takx_sha256": "0a3bfa0be05f4316de065ae2349ea90ae791ed0de0fdac34075290f5048289d1",
+      "expected_error": "TAK-X decoded residual overflow",
+      "reason": "INT64_MIN residual exceeds 2^42 safety limit"
+    },
+    {
+      "name": "r8_66_int16_sample_out_of_range",
+      "spec_rule": "R8.66",
+      "takx": "invalid/r8_66_int16_sample_out_of_range.takx",
+      "takx_sha256": "8d49c8183ecd86faf49620b98cdd9b03b4da35f5f11a506462154fa14652a299",
+      "expected_error": "TAK-X: decoded 16-bit sample out of range",
+      "reason": "Reconstructed sample 40000 exceeds Int16 range"
+    },
+    {
+      "name": "r8_67_res_unknown_mode_6",
+      "spec_rule": "R8.67",
+      "takx": "invalid/r8_67_res_unknown_mode_6.takx",
+      "takx_sha256": "d69c6d0c3f8468b036578a2837162e15ffc9f93376ce33cbb993b49ca5154518",
+      "expected_error": "TAK-X unknown residual entropy mode",
+      "reason": "Unknown residual mode 6"
+    },
+    {
+      "name": "r8_68_res_mode1_truncated",
+      "spec_rule": "R8.68",
+      "takx": "invalid/r8_68_res_mode1_truncated.takx",
+      "takx_sha256": "07657546fc277277b1777df1bba2b88446677fbbd18f62bb38c6140339ecbc49",
+      "expected_error": "TAK-X truncated constant residual",
+      "reason": "Truncated Mode 1 Constant payload"
+    },
+    {
+      "name": "r8_69_res_rice_q_4097",
+      "spec_rule": "R8.69",
+      "takx": "invalid/r8_69_res_rice_q_4097.takx",
+      "takx_sha256": "ef5c7d21d0e4912ed7b32c6a3bfe020cedf0570fc7dd1151d481ad4a2de71e82",
+      "expected_error": "TAK-X Rice quotient overflow",
+      "reason": "Golomb-Rice unary quotient q=4097 > 4096"
+    },
+    {
+      "name": "r8_70_res_mode3_freq_sum_2047",
+      "spec_rule": "R8.70",
+      "takx": "invalid/r8_70_res_mode3_freq_sum_2047.takx",
+      "takx_sha256": "2feda9a7269be345de54792757f9d5c229d5afc20157938ba55fbeff5c8874f6",
+      "expected_error": "TAK-X rANS freq sum != 2048",
+      "reason": "Mode 3 frequency sum 2047 != 2048"
+    },
+    {
+      "name": "r8_71_res_mode5_init_state_65535",
+      "spec_rule": "R8.71",
+      "takx": "invalid/r8_71_res_mode5_init_state_65535.takx",
+      "takx_sha256": "16746353357b6a06b3b7499f7afb8c0238aafc9b0e906b4adbdf11ee4a802335",
+      "expected_error": "TAK-X invalid FastRans16 initial state",
+      "reason": "Mode 5 initial rANS state 65535 < 65536"
+    },
+    {
+      "name": "r8_72_res_mode4_reserved_flags",
+      "spec_rule": "R8.72",
+      "takx": "invalid/r8_72_res_mode4_reserved_flags.takx",
+      "takx_sha256": "ac0b4254a772b4189fdc907a150c424564bef084ffd108d6d6d4fe985339f3bf",
+      "expected_error": "TAK-X invalid ParametricGgdRans reserved flags",
+      "reason": "Mode 4 reserved flag bit set"
+    },
+    {
+      "name": "r8_73_res_mode5_reserved_flags",
+      "spec_rule": "R8.73",
+      "takx": "invalid/r8_73_res_mode5_reserved_flags.takx",
+      "takx_sha256": "40cc532c18867755545f753528f7b276d8548d7eae8d0b7808bba40bab9d6ef9",
+      "expected_error": "TAK-X invalid FastRans16 reserved flags",
+      "reason": "Mode 5 reserved flag bit set"
+    },
+    {
+      "name": "r8_74_res_mode5_par_gain_0",
+      "spec_rule": "R8.74",
+      "takx": "invalid/r8_74_res_mode5_par_gain_0.takx",
+      "takx_sha256": "f171a928e3b86e8a2c0983f343fc076f45e6a5b709000b86302a0a28522ec58f",
+      "expected_error": "TAK-X invalid zero FastRans16 par_gain",
+      "reason": "Mode 5 mod_mode=2 with par_gain=0"
+    },
+    {
+      "name": "r8_75_res_mode4_scale_116",
+      "spec_rule": "R8.75",
+      "takx": "invalid/r8_75_res_mode4_scale_116.takx",
+      "takx_sha256": "55cd0e15c04d09c69b07e761626cbd3d6006cac3644cfd2c3f846b989136c6d2",
+      "expected_error": "TAK-X invalid ParametricGgdRans init mode",
+      "reason": "Mode 4 initial segment scale 116 > 115"
+    },
+    {
+      "name": "r8_76_res_mode5_underrun",
+      "spec_rule": "R8.76",
+      "takx": "invalid/r8_76_res_mode5_underrun.takx",
+      "takx_sha256": "f9d95f05254f656ead42fa82020ce9bfe4964f25c6b602b84442df46cb6670c0",
+      "expected_error": "TAK-X FastRans16 underrun",
+      "reason": "Mode 5 rANS payload underrun"
+    },
+    {
+      "name": "r8_77_float32_unknown_mode",
+      "spec_rule": "R8.77",
+      "takx": "invalid/r8_77_float32_unknown_mode.takx",
+      "takx_sha256": "9e4fbc5b3898e639669549451665d969ac1a7ee29dfa6a5798678cf7c0f68bf8",
+      "expected_error": "TAK-X unknown float32 frame mode",
+      "reason": "Float32 unknown frame mode 0x05"
+    },
+    {
+      "name": "r8_78_float32_expshift_65",
+      "spec_rule": "R8.78",
+      "takx": "invalid/r8_78_float32_expshift_65.takx",
+      "takx_sha256": "d3def265f7bfcca84b11fcb7405e9276e8e51876f0b72695c02562ecf8ad3389",
+      "expected_error": "TAK-X invalid float32 exponent shift",
+      "reason": "Float32 exp_shift=65 > 64"
+    },
+    {
+      "name": "r8_79_float64_truncated_int_layer",
+      "spec_rule": "R8.79",
+      "takx": "invalid/r8_79_float64_truncated_int_layer.takx",
+      "takx_sha256": "0500091f283d55b30640f6739bac40df42b190984497e92416f7a15c18f2914d",
+      "expected_error": "TAK-X truncated float64 integer layer",
+      "reason": "Float64 truncated integer core layer"
+    },
+    {
+      "name": "r8_80_float32_mant_tz_25",
+      "spec_rule": "R8.80",
+      "takx": "invalid/r8_80_float32_mant_tz_25.takx",
+      "takx_sha256": "6a43467821c07e64b655b5ed5b11d373edfdeeca3c26abff8a6fc028ef43c21c",
+      "expected_error": "TAK-X invalid float32 mant_tz",
+      "reason": "Float32 mant_tz=25 > 24"
+    },
+    {
+      "name": "r8_81_float64_truncated_tail",
+      "spec_rule": "R8.81",
+      "takx": "invalid/r8_81_float64_truncated_tail.takx",
+      "takx_sha256": "167ee85f7730bce64c1c17c23abcab3128bfd4e41b42b159a3b05257f75cdc5d",
+      "expected_error": "TAK-X truncated float64 tail body",
+      "reason": "Float64 truncated mantissa tail"
+    },
+    {
+      "name": "r8_82_corr_bad_magic",
+      "spec_rule": "R8.82",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: invalid correction file magic (expected TKXC)",
+      "reason": "Sidecar header magic != TKXC",
+      "takxc": "invalid/r8_82_corr_bad_magic.takxc",
+      "takxc_sha256": "9164043c38fee1b10d4b5d07591d9fed076262fef2eb2c8d26abc256e266afb7"
+    },
+    {
+      "name": "r8_83_corr_bad_hdr_crc",
+      "spec_rule": "R8.83",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: correction header CRC-32 mismatch",
+      "reason": "Sidecar header CRC-32 mismatch",
+      "takxc": "invalid/r8_83_corr_bad_hdr_crc.takxc",
+      "takxc_sha256": "d4d02c55237a74f07f916efaebe3f544a3a261145929ca7493f3a362eb25812d"
+    },
+    {
+      "name": "r8_84_corr_bad_version",
+      "spec_rule": "R8.84",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: unsupported correction version or format",
+      "reason": "Sidecar version=3 != 2",
+      "takxc": "invalid/r8_84_corr_bad_version.takxc",
+      "takxc_sha256": "c5110170a37ce7393c4516914a64ed9598591893a7d4b1799a4a66935cc9d708"
+    },
+    {
+      "name": "r8_85_corr_sr_mismatch",
+      "spec_rule": "R8.85",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: .takxc correction stream format does not match .takx stream",
+      "reason": "Sidecar SampleRate mismatch vs .takx",
+      "takxc": "invalid/r8_85_corr_sr_mismatch.takxc",
+      "takxc_sha256": "5abc207c9fa0af84d7afd5aa6a694e2f60f5e30dff899dfe51681431a399399f"
+    },
+    {
+      "name": "r8_86_corr_wavemeta_64bit_wrap",
+      "spec_rule": "R8.86",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: malformed .takxc WaveMeta",
+      "reason": "Sidecar WaveMeta 64-bit head_len+tail_len wrap",
+      "takxc": "invalid/r8_86_corr_wavemeta_64bit_wrap.takxc",
+      "takxc_sha256": "32be67335e1ba5b102cbfd64f798d1ee5ee7548675181c6420f862876cfe8157"
+    },
+    {
+      "name": "r8_87_corr_unknown_chunk",
+      "spec_rule": "R8.87",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: unknown .takxc chunk type",
+      "reason": "Unknown chunk type 0x42 inside .takxc",
+      "takxc": "invalid/r8_87_corr_unknown_chunk.takxc",
+      "takxc_sha256": "1f1887b379ba4edc8533db811462ec36572d03a528b568985952180fca8518d9"
+    },
+    {
+      "name": "r8_88_corr_frame_too_small",
+      "spec_rule": "R8.88",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: .takxc frame chunk too small",
+      "reason": "Sidecar CorrFrame payload < 12 bytes",
+      "takxc": "invalid/r8_88_corr_frame_too_small.takxc",
+      "takxc_sha256": "12be000bc76c02c1081180461da1328a4fbaf1d73bcf2d03ca575cd86c5c6b81"
+    },
+    {
+      "name": "r8_89_corr_frame_alignment",
+      "spec_rule": "R8.89",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: .takxc frame alignment mismatch",
+      "reason": "Sidecar CorrFrame start_sample mismatch",
+      "takxc": "invalid/r8_89_corr_frame_alignment.takxc",
+      "takxc_sha256": "cc377b884eb594da1e99fe52826413c8bde19a6377e4ee126851155da6a4993b"
+    },
+    {
+      "name": "r8_90_corr_float32_truncated_ch",
+      "spec_rule": "R8.90",
+      "takx": "vectors/hybrid_float32_lossy2.takx",
+      "takx_sha256": "047d98a36b7cf080fc393c2698f34a22e1469dfe0bea79c52036f2db358e44d8",
+      "expected_error": "TAK-X: truncated float32 correction body",
+      "reason": "Sidecar Float32 correction channel truncated",
+      "takxc": "invalid/r8_90_corr_float32_truncated_ch.takxc",
+      "takxc_sha256": "efef656cfc2e93faedd6148d7ac0acf7f43c925a99fa43d8fcca318df56d02d8"
+    },
+    {
+      "name": "r8_91_corr_missing_footer",
+      "spec_rule": "R8.91",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: .takxc missing CXKT footer",
+      "reason": "Sidecar missing CXKT footer",
+      "takxc": "invalid/r8_91_corr_missing_footer.takxc",
+      "takxc_sha256": "36453eb20c3cd95a121a1d92033fd95ed50d71c3106416efaf0860336b6dc854"
+    },
+    {
+      "name": "r8_92_corr_bad_footer_magic",
+      "spec_rule": "R8.92",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: invalid correction footer magic",
+      "reason": "Sidecar footer magic != CXKT",
+      "takxc": "invalid/r8_92_corr_bad_footer_magic.takxc",
+      "takxc_sha256": "95d0ec11560bd4200a69861c4b6786f3488a0374dbe8e06b7fa7c2ec16bc24b6"
+    },
+    {
+      "name": "r8_93_corr_footer_count_mismatch",
+      "spec_rule": "R8.93",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X",
+      "reason": "Sidecar footer TotalSamples mismatch",
+      "takxc": "invalid/r8_93_corr_footer_count_mismatch.takxc",
+      "takxc_sha256": "3e7c8ce88ac72811afcab8dbf3f23d3c9d5ae04e4d02104df7345f355d018bb5"
+    },
+    {
+      "name": "r8_94_corr_swapped_lossy_md5",
+      "spec_rule": "R8.94",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: .takxc lossy MD5 mismatch (wrong correction file paired)",
+      "reason": "Wrong .takxc sidecar paired (LossyMD5 mismatch)",
+      "takxc": "invalid/r8_94_corr_swapped_lossy_md5.takxc",
+      "takxc_sha256": "38a8aa0cc8e3192f8dae7c5cb71dc007b089fb422cb3c5313eacfbc3854c5fea"
+    },
+    {
+      "name": "r8_95_corr_bad_orig_md5",
+      "spec_rule": "R8.95",
+      "takx": "vectors/hybrid_lossy3.takx",
+      "takx_sha256": "6bae802759cb96518f96db5eab4cd4aa61a11d40e0a88e354805d05f3244414c",
+      "expected_error": "TAK-X: hybrid lossless MD5 verification FAILED",
+      "reason": "Sidecar OrigMD5 mismatch with repaired footer CRC",
+      "takxc": "invalid/r8_95_corr_bad_orig_md5.takxc",
+      "takxc_sha256": "567e0c8f7172fe66dc5abe93c45e0a9edb2e87ff991f806623a0a4d29df2bdad"
+    },
+    {
+      "name": "r8_96_corr_restored_int16_overflow",
+      "spec_rule": "R8.96",
+      "takx": "invalid/r8_96_corr_restored_int16_overflow.takx",
+      "takx_sha256": "9fb11a293565b4232cdf236674776c5406c88581912623eb6ccefa0615ba84b9",
+      "expected_error": "TAK-X: decoded 16-bit sample out of range",
+      "reason": "Restored hybrid Int16 sample exceeds [-32768, 32767]",
+      "takxc": "invalid/r8_96_corr_restored_int16_overflow.takxc",
+      "takxc_sha256": "47c0ea862df2a8899be2a401405c8a05a97dbdcd2f05f190e8301475cbfd05db"
     }
   ]
 }
