@@ -38,9 +38,9 @@ Every table below is backed by JSON data under [docs/assets/](docs/assets/) and 
 
 **Measured environment (all three tables):**
 - **Host**: `11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz` (4 cores / 8 logical CPUs, AVX2/FMA, Windows AMD64)
-- **Tools**: `takc` `2.1.0` (Clang 23 Release, C++20), Reference `Takc.exe` `2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
-- **Timing & threading method**: Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads on the 4c/8t host for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
-- **Carry-over note**: The commercial studio-corpus figures below were measured on `takc 2.1.0` and carry over unchanged because the deterministic stream-hash manifest ([tests/conformance/stream_hashes.json](tests/conformance/stream_hashes.json)) confirms byte-identical encoder output across presets.
+- **Tools**: `takc` `2.1.0` (Table 1) / `takc` `2.2.0` (Tables 2–3, Clang 23 Release, C++20), Reference `Takc.exe` `2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
+- **Timing & threading method (Table 1)**: Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads on the 4c/8t host for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
+- **Carry-over note**: The commercial studio-corpus figures in Table 1 were measured on `takc 2.1.0` and carry over unchanged because the deterministic stream-hash manifest ([tests/conformance/stream_hashes.json](tests/conformance/stream_hashes.json)) confirms byte-identical encoder output across presets; Tables 2 and 3 were measured on `takc 2.2.0` with deterministic seeds and real codec probing.
 
 ### 1. Studio Music Corpus (8 Tracks, `22,842,000` B PCM) & 180 s WAV Decode (`31,752,000` B PCM)
 
@@ -98,21 +98,21 @@ python tests/generate_test_wavs.py
 python tools/benchmark.py --dir test_matrix --glob "44100_2ch_*_*.wav" --presets full --skip-decode
 ```
 
-| Codec | Corpus Size (Bytes) | Ratio (% PCM) | vs Ref TAK `-p4m` | vs FLAC `-8` (FFmpeg) | Encode Speed |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| TAK-X v2.1 `-p4m` | `178,771` | `4.79%` | `-9.64 pp` | `-13.53 pp` | `0.2x` RT |
-| TAK-X v2.1 `-p3` | `216,007` | `5.79%` | `-8.64 pp` | `-12.53 pp` | `1.0x` RT |
-| TAK-X v2.1 `-p2` | `262,621` | `7.04%` | `-7.39 pp` | `-11.28 pp` | `4.0x` RT |
-| TAK-X v2.1 `-p1` | `267,568` | `7.17%` | `-7.26 pp` | `-11.15 pp` | `13.9x` RT |
-| TAKX (TAK 2.3.3 mode) `-p4m` | `444,695` | `11.92%` | `-2.51 pp` | `-6.40 pp` | `1.7x` RT |
-| TAKX (TAK 2.3.3 mode) `-p2` | `474,491` | `12.72%` | `-1.71 pp` | `-5.60 pp` | `3.5x` RT |
-| TAK-X v2.1 `-p0` | `500,957` | `13.43%` | `-1.00 pp` | `-4.89 pp` | `49.5x` RT |
-| Reference TAK 2.3.3 `-p4m` | `538,345` | `14.43%` | `0.00 pp` | `-3.89 pp` | `30.9x` RT |
-| Reference TAK 2.3.3 `-p2` | `544,872` | `14.60%` | `+0.17 pp` | `-3.71 pp` | `40.8x` RT |
-| FLAC `-8` (FFmpeg) | `683,441` | `18.32%` | `+3.89 pp` | `0.00 pp` | `17.2x` RT |
-| WavPack `-hh` (FFmpeg) | `788,188` | `21.13%` | `+6.70 pp` | `+2.81 pp` | `2.9x` RT |
+| Codec | Corpus Size (Bytes) | Ratio (% PCM) | vs Ref TAK `-p4m` | vs FLAC `-8` (FFmpeg) |
+| :--- | ---: | ---: | ---: | ---: |
+| TAK-X v2.1 `-p4m` | `178,785` | `4.79%` | `-9.64 pp` | `-13.53 pp` |
+| TAK-X v2.1 `-p3` | `216,020` | `5.79%` | `-8.64 pp` | `-12.53 pp` |
+| TAK-X v2.1 `-p2` | `262,629` | `7.04%` | `-7.39 pp` | `-11.28 pp` |
+| TAK-X v2.1 `-p1` | `267,576` | `7.17%` | `-7.26 pp` | `-11.15 pp` |
+| TAKX (TAK 2.3.3 mode) `-p4m` | `444,686` | `11.92%` | `-2.51 pp` | `-6.40 pp` |
+| TAKX (TAK 2.3.3 mode) `-p2` | `474,482` | `12.72%` | `-1.71 pp` | `-5.60 pp` |
+| TAK-X v2.1 `-p0` | `500,959` | `13.43%` | `-1.00 pp` | `-4.89 pp` |
+| Reference TAK 2.3.3 `-p4m` | `538,331` | `14.43%` | `0.00 pp` | `-3.89 pp` |
+| Reference TAK 2.3.3 `-p2` | `544,910` | `14.61%` | `+0.18 pp` | `-3.71 pp` |
+| FLAC `-8` (FFmpeg) | `683,417` | `18.32%` | `+3.89 pp` | `0.00 pp` |
+| WavPack `-hh` (FFmpeg) | `783,472` | `21.00%` | `+6.57 pp` | `+2.68 pp` |
 
-> **Note:** Synthetic test signals (`sine`, `silence`, `impulse`) are far more predictable than recorded music. The Table 2 figures above were measured on `takc 2.1.0`; `tests/generate_test_wavs.py` now pins `anoisesrc=seed=42` so newly generated synthetic corpora are byte-reproducible across runs. Decode timing is omitted here (`--skip-decode`) because decoding 18 short files (`0.05–5.0 s`) measures per-process startup overhead rather than decoder throughput; pass `--long <track.wav>` (as in Table 1) to measure steady-state decode speed on a single longer track.
+> **Note:** Synthetic test signals (`sine`, `silence`, `impulse`) are far more predictable than recorded music. `tests/generate_test_wavs.py` pins `anoisesrc=seed=42`, so every compressed byte count above is deterministically reproducible to the byte on `takc 2.2.0` + `FFmpeg 9.0.2` (and all lossless outputs are verified bit-exact by `tools/benchmark.py`). Timing columns are omitted here (`--skip-decode`) because 18 short files (`0.05–5.0 s`) are dominated by per-process startup overhead; see Table 1 for steady-state encode and decode throughput.
 
 ### 3. Extended Mastering & High-Resolution Formats (Deterministic Synthetic Corpus)
 
@@ -125,14 +125,14 @@ python tools/benchmark.py --extended
 | Format | TAK-X v2.1 `-p2` | TAK-X v2.1 `-p4` | WavPack `-hh` (FFmpeg) | FLAC `-8` (FFmpeg) | TAK 2.3.3 |
 | :--- | ---: | ---: | ---: | ---: | :---: |
 | 32-bit Integer PCM (24->32 DAW) | `51.16%` | **`50.87%`** | `52.41%` | `54.74%` | Unsupported |
-| 32-bit IEEE Float (DAW stem) | `51.16%` | **`50.88%`** | `52.41%` | Unsupported | Unsupported |
+| 32-bit IEEE Float (DAW stem) | `51.16%` | **`50.88%`** | `52.41%` | `53.17%` | Unsupported |
 | 32-bit IEEE Float (`+3 dB` >0 dBFS) | `61.84%` | **`61.54%`** | `63.14%` | Unsupported | Unsupported |
-| 64-bit IEEE Double (DAW stem) | `25.58%` | **`25.44%`** | Unsupported | Unsupported | Unsupported |
+| 64-bit IEEE Double (DAW stem) | `25.58%` | **`25.44%`** | `26.20%` | `26.59%` | Unsupported |
 | 64-bit IEEE Double (`+3 dB` 53-bit) | `76.23%` | **`76.08%`** | Unsupported | Unsupported | Unsupported |
 | 16-Channel 48 kHz Multitrack | `65.88%` | **`65.72%`** | `68.56%` | Unsupported (`>8 ch`) | Unsupported |
 | 384 kHz 24-bit Stereo | `60.20%` | **`59.55%`** | `62.00%` | `62.09%` | Unsupported |
 
-> **Note on Table 3:** `tools/benchmark.py --extended` attempts encoding and bit-exact lossless decode verification across TAK-X, FFmpeg WavPack, FFmpeg FLAC, and TAK 2.3.3 (`takc -e -tak`), reporting `Unsupported` when a codec refuses the format or cannot round-trip bit-identical PCM.
+> **Note on Table 3:** `tools/benchmark.py --extended` attempts encoding and bit-exact lossless decode verification across TAK-X, FFmpeg WavPack, FFmpeg FLAC, and TAK 2.3.3 (`takc -e -tak`), reporting `Unsupported` only when a codec refuses the format or fails bit-exact PCM identity. Because the two `DAW stem` inputs contain exact in-range 24-bit integer multiples (`i / 2^23`), FFmpeg transparently converts them through 24-bit integer PCM (FLAC) or float32 (WavPack) and back bit-identically; out-of-range `+3 dB` float peaks (FLAC) and full 53-bit IEEE doubles (WavPack and FLAC) cannot round-trip bit-identically and report `Unsupported`.
 
 ---
 
@@ -308,7 +308,7 @@ auto dec = takx::TakxCodec::decode_file("output.takx", "restored.wav", dec_opts)
 
 ## Verification
 
-Run every registered local CTest target (all 11 targets when `ffmpeg` and `TAKX_BUILD_EXAMPLES=ON` are present):
+Run every registered local CTest target (all 17 targets when `ffmpeg` and `TAKX_BUILD_EXAMPLES=ON` are present):
 
 ```sh
 ctest --test-dir build -C Release --output-on-failure
@@ -343,8 +343,8 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 | `tests/test_conformance.py` | `414` | CTest (`ci.yml` AVX2 + `TAKX_DISABLE_SIMD=1`) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors (incl. non-zero hybrid & synthetic v2) + 96 numbered `R8.1`–`R8.96` invalid vectors asserting exact error text |
 | `tests/reference_decoder.py` | `128` | CTest (`ci.yml`) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid & 96 invalid vectors |
 | `tests/test_stream_hashes.py` | `74` | CTest (`ci.yml`) | Deterministic encoder stream-hash manifest (33 pinned SHA-256 hashes under `TAKX_DISABLE_SIMD=1`, thread determinism, round-trip) |
-| `tests/test_tak_compat_extended.py` | `76+` | CTest (`ci.yml`) | TAK 2.3.3 `--seek` (`-st` & sync-search & hybrid), `-tn1/-tn4/-tn8`, all 17 presets, CLI edge cases, atomic outputs, UTF-8 filenames |
-| `tests/test_takx.py` | `67+` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, reference decoder cross-check |
+| `tests/test_tak_compat_extended.py` | `79` | CTest (`ci.yml`) | TAK 2.3.3 `--seek` (`-st` & sync-search & hybrid), `-tn1/-tn4/-tn8`, all 17 presets, CLI edge cases, atomic outputs, UTF-8 filenames |
+| `tests/test_takx.py` | `69` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, reference decoder cross-check |
 | `tests/test_multiformat.py` | `61` (`42` native-only) | CTest (`ci.yml`) | Native FLAC/QOA/G.711/ADPCM/containers, `.tak` <-> `.takx` APEv2/TagMeta tags, pipes + FFmpeg bridge checks |
 | `tests/test_decorrelation_fixtures.py` | `4` | CTest (`ci.yml`) | Reference `Takc.exe` MD5 parity on stereo decorrelation modes 4–7 beyond `int16` |
 | `tests/test_loud_stereo.py` | `36` (`48` with `Takc.exe`) | CTest (`ci.yml`) + `matrix_compat.yml` | High-amplitude 16/24-bit stereo decorrelation regression across presets `-p0`/`-p2`/`-p4` |
@@ -352,8 +352,20 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 | `tests/test_decoder_matrix.py` | `270` | `matrix_compat.yml` (CTest w/ `TAKC_EXE`) | Reference `Takc.exe` encode -> `takc` decode bit-exact PCM & header check |
 | `tests/test_encoder_matrix.py` | `810` | `matrix_compat.yml` (3 shards) | `takc` encode (`-p0`/`-p2`/`-p4`) -> Reference `Takc.exe` decode bit-exact check |
 | `tests/takdecomp_matrix.sh` | `69` | `matrix_compat.yml` | Reference `Takc.exe` cross-check (incl. `-st` `TKST` and `-lossy3`), CRC/MD5 corruption rejection, exit codes, `-v`, `-fi`, `-ihs` |
-| `tests/fuzz/` + `tests/test_sanitizers.py` | 4 targets + structured fuzz | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 4 libFuzzer targets (`takx`, `takxc`, `tak`, `io`) with deterministic corpus replay on every push, scheduled libFuzzer runs, and ASan+UBSan structured container/stream mutation suite |
+| `tests/fuzz/` + `tests/test_sanitizers.py` | `34` (`300` fuzz streams) + `245` corpus replays | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 4 libFuzzer targets (`takx`, `takxc`, `tak`, `io`) with deterministic corpus replay (`126`/`15`/`104` inputs), scheduled libFuzzer runs, and ASan+UBSan structured mutation suite (0 sanitizer hits) |
 | `examples/library_example.cpp` | `1` | CTest (`ci.yml` + Linux/macOS/Windows consumer jobs) | C++20 `takx::takx_core` + `takx::tak_io` encode/inspect/decode round-trip (CTest, `find_package`, `FetchContent`, and MIT-only component install check) |
+
+### Source-Based Code Coverage (`llvm-cov`)
+
+Measured with Clang 23.1.6 (`-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`) across all 12 coverage CTest suites (excluding `tests/` and `examples/`), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json) and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+
+| Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `takx_core` (MIT) | `23` | `96.05%` (`13,000/13,535`) | `95.62%` (`349/365`) | `93.01%` (`7,891/8,484`) | `86.62%` (`5,349/6,175`) |
+| `tak_compat` (LGPL-2.1+) | `23` | `89.69%` (`7,669/8,551`) | `93.51%` (`245/262`) | `87.42%` (`4,864/5,564`) | `78.60%` (`3,316/4,219`) |
+| `tak_io` (MIT) | `7` | `80.66%` (`3,274/4,059`) | `97.44%` (`114/117`) | `79.80%` (`3,014/3,777`) | `65.24%` (`1,988/3,047`) |
+| `cli` (LGPL-2.1+) | `5` | `68.33%` (`2,022/2,959`) | `89.66%` (`52/58`) | `75.73%` (`1,810/2,390`) | `60.53%` (`1,138/1,880`) |
+| **Total (`include/` + `src/`)** | **`58`** | **`89.21%`** (`25,965/29,104`) | **`94.76%`** (`760/802`) | **`86.96%`** (`17,579/20,215`) | **`76.96%`** (`11,791/15,321`) |
 
 - **CI log visibility & coverage:** `Linux x64 (GCC)` runs `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks; `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.

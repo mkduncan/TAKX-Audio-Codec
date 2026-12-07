@@ -519,9 +519,9 @@ namespace takenc {
         }
 
         auto encode_frame_pair = [&main_frame_enc, &corr_frame_enc, info_interval_frames](
-                                     std::vector<std::vector<int32_t>> main_c, std::vector<std::vector<int32_t>> corr_c,
-                                     bool has_corr, int current_frame_samples, int f_num,
-                                     bool is_last) -> FramePairRes {
+                                     const std::vector<std::vector<int32_t>> &main_c,
+                                     const std::vector<std::vector<int32_t>> &corr_c, bool has_corr,
+                                     int current_frame_samples, int f_num, bool is_last) -> FramePairRes {
             bool const embed = (f_num == 0) || (info_interval_frames > 0 && (f_num % info_interval_frames) == 0);
             FramePairRes out;
             out.main = {main_frame_enc.encode_planar_frame(main_c, current_frame_samples, static_cast<uint32_t>(f_num),
@@ -766,8 +766,8 @@ namespace takenc {
                         write_frame_result(res);
                     }
                 } else {
-                    FramePairRes const res = encode_frame_pair(std::move(cur_rf.samples), std::move(err_samples),
-                                                               write_corr, cur_rf.n_samples, frame_num, was_last);
+                    FramePairRes const res = encode_frame_pair(cur_rf.samples, err_samples, write_corr,
+                                                               cur_rf.n_samples, frame_num, was_last);
                     write_frame_result(res);
                 }
 

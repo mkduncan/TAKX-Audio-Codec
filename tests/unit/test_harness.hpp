@@ -76,8 +76,8 @@ namespace takx_test {
 
 #define CHECK_EQ(lhs, rhs)                                                                                             \
     do {                                                                                                               \
-        const auto takx_lhs_ = (lhs);                                                                                  \
-        const auto takx_rhs_ = (rhs);                                                                                  \
+        const auto &takx_lhs_ = (lhs);                                                                                 \
+        const auto &takx_rhs_ = (rhs);                                                                                 \
         if (!(takx_lhs_ == takx_rhs_)) {                                                                               \
             std::ostringstream takx_oss_;                                                                              \
             takx_oss_ << "got ";                                                                                       \

@@ -1,23 +1,23 @@
 {
   "title": "Reproducible Synthetic Corpus Compression (% of Raw PCM)",
-  "corpus": "18 stereo 44.1 kHz synthetic WAVs from tests/generate_test_wavs.py (44100_2ch_*_*.wav, 8/16/24-bit across sine, silence, noise, long, short, impulse)",
+  "corpus": "18 stereo 44.1 kHz synthetic WAVs from tests/generate_test_wavs.py with anoisesrc=seed=42 (44100_2ch_*_*.wav, 8/16/24-bit across sine, silence, noise, long, short, impulse)",
   "host": "Intel Core i5-1135G7 (4c/8t, AVX2/FMA, Windows x64)",
-  "tools": "takc 2.1.0 (Clang 23 Release, C++20), Reference Takc.exe 2.3.3, FFmpeg 9.0.2",
-  "note": "Measured on takc 2.1.0; tests/generate_test_wavs.py now seeds anoisesrc=seed=42 for byte-reproducible noise tracks on regeneration.",
+  "tools": "takc 2.2.0 (Clang 23 Release, C++20), Reference Takc.exe 2.3.3, FFmpeg 9.0.2",
+  "note": "Measured on takc 2.2.0 against deterministic anoisesrc=seed=42 tracks from tests/generate_test_wavs.py; all lossless outputs verified bit-exact by tools/benchmark.py.",
   "pcm_bytes": 3730860,
   "ref_tak_codec": "Reference TAK 2.3.3 -p4m",
   "flac_codec": "FLAC -8 (FFmpeg)",
   "rows": [
-    {"codec": "TAK-X v2.1 -p4m", "bytes": 178771, "encode_rt": 0.2},
-    {"codec": "TAK-X v2.1 -p3", "bytes": 216007, "encode_rt": 1.0},
-    {"codec": "TAK-X v2.1 -p2", "bytes": 262621, "encode_rt": 4.0},
-    {"codec": "TAK-X v2.1 -p1", "bytes": 267568, "encode_rt": 13.9},
-    {"codec": "TAKX (TAK 2.3.3 mode) -p4m", "bytes": 444695, "encode_rt": 1.7},
-    {"codec": "TAKX (TAK 2.3.3 mode) -p2", "bytes": 474491, "encode_rt": 3.5},
-    {"codec": "TAK-X v2.1 -p0", "bytes": 500957, "encode_rt": 49.5},
-    {"codec": "Reference TAK 2.3.3 -p4m", "bytes": 538345, "encode_rt": 30.9},
-    {"codec": "Reference TAK 2.3.3 -p2", "bytes": 544872, "encode_rt": 40.8},
-    {"codec": "FLAC -8 (FFmpeg)", "bytes": 683441, "encode_rt": 17.2},
-    {"codec": "WavPack -hh (FFmpeg)", "bytes": 788188, "encode_rt": 2.9}
+    {"codec": "TAK-X v2.1 -p4m", "bytes": 178785},
+    {"codec": "TAK-X v2.1 -p3", "bytes": 216020},
+    {"codec": "TAK-X v2.1 -p2", "bytes": 262629},
+    {"codec": "TAK-X v2.1 -p1", "bytes": 267576},
+    {"codec": "TAKX (TAK 2.3.3 mode) -p4m", "bytes": 444686},
+    {"codec": "TAKX (TAK 2.3.3 mode) -p2", "bytes": 474482},
+    {"codec": "TAK-X v2.1 -p0", "bytes": 500959},
+    {"codec": "Reference TAK 2.3.3 -p4m", "bytes": 538331},
+    {"codec": "Reference TAK 2.3.3 -p2", "bytes": 544910},
+    {"codec": "FLAC -8 (FFmpeg)", "bytes": 683417},
+    {"codec": "WavPack -hh (FFmpeg)", "bytes": 783472}
   ]
 }

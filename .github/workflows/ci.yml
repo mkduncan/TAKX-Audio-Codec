@@ -355,7 +355,7 @@ jobs:
           CC: clang
           CXX: clang++
         run: |
-          cmake -B build_cov -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+          cmake -B build_cov -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON \
             -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
             -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate -fcoverage-mapping"

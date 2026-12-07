@@ -13,15 +13,15 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 
 ## Summary Totals
 
-| Section / Appendix | Total Items | Closed (code / code+spec) | Closed (spec) | Pending heavy/CI | Open |
+| Section / Appendix | Total Items | Closed (code / code+spec / verified) | Closed (spec) | Pending CI re-enable | Open |
 |---|---:|---:|---:|---:|---:|
 | Part A §1 (Memory Safety & Hangs) | 11 | 11 | 0 | 0 | 0 |
 | Part A §2 (Decode Correctness & SIMD Parity) | 9 | 9 | 0 | 0 | 0 |
 | Part A §3 (Build Warnings, Gating & CI) | 8 | 7 | 0 | 1 | 0 |
 | Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 22 | 17 | 0 | 0 |
-| Appendix 2 (Spec §§4–8 & Part B Ref Decoder) | 33 | 22 | 10 | 1 | 0 |
-| Appendix 3 (Product Claims, CLI, I/O, Compat, Licensing & Release) | 50 | 39 | 10 | 1 | 0 |
-| **Total** | **150** | **110** | **37** | **3** | **0** |
+| Appendix 2 (Spec §§4–8 & Part B Ref Decoder) | 33 | 23 | 10 | 0 | 0 |
+| Appendix 3 (Product Claims, CLI, I/O, Compat, Licensing & Release) | 50 | 40 | 10 | 0 | 0 |
+| **Total** | **150** | **112** | **37** | **1** | **0** |
 
 ---
 
@@ -66,9 +66,9 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | A3-03 | `release.yml` pre-flight check, least-privilege publish, attestations, `workflow_dispatch` | Closed (code) | `4b13ec7` | YAML validation (`release.yml`) | Checks CI/Compat/CodeQL on SHA; `actions/attest-build-provenance` v4.2.2; LGPL §6 note |
 | A3-04 | Pin Chocolatey `ffmpeg` version (`ci.yml`) & `subprocess` timeout (`test_sanitizers.py`) | Closed (code) | `4b13ec7` | `ci.yml`, `test_sanitizers.py` | Pinned `ffmpeg --version=9.0.2`; `timeout_sec=15` in `run_san` |
 | A3-05 | Shard `test_encoder_matrix.py` across 3 jobs in `matrix_compat.yml` | Closed (code) | `4b13ec7` | `test_encoder_matrix.py --shard I/N`, `matrix_compat.yml` | Keeps all 810 checks across 3 parallel shards (`0/3`, `1/3`, `2/3`) |
-| A3-06 | Expand `.clang-tidy` (`src/io` + narrowing/widening checks) | Closed (code) | `4b13ec7` | `clang-tidy -p build src/io/pcm_containers.cpp` (0 warnings) | `io` & narrowing enabled; widening checks finish cleanly in §7/§11 header splits |
-| A3-07 | Windows/macOS `find_package` + `FetchContent` + `TAKX_REQUIRE_PYTHON` + README build cmds | Closed (code) | `4b13ec7` | Local `-DTAKX_REQUIRE_PYTHON=ON`, `ci.yml` | Added Windows/macOS consumer matrices & README CLI builds in `code-quality` |
-| A3-08 | Branch protection & repo settings `gh api` commands prepared | Pending heavy/CI | `4b13ec7` | Delivered in Final Report | Owner execution once GitHub Actions CI is re-enabled |
+| A3-06 | Expand `.clang-tidy` (`src/io` + narrowing/widening checks) | Closed (verified) | `4b13ec7` | Full 44-TU `clang-tidy -p build --quiet --warnings-as-errors='*'` sweep (44/44 clean) | Fixed 2 `performance-unnecessary-*` diagnostics in `tak_encoder.cpp` & `test_harness.hpp` |
+| A3-07 | Windows/macOS `find_package` + `FetchContent` + `TAKX_REQUIRE_PYTHON` + README build cmds | Closed (verified) | `4b13ec7` | Local full + `--component takx_mit` `find_package`, `FetchContent`, single-cmd `clang++`, `-DTAKX_REQUIRE_PYTHON=ON` | All consumer & README build flows verified locally on Windows; CI matrix ready |
+| A3-08 | Branch protection & repo settings `gh api` commands prepared | Pending heavy/CI | `4b13ec7` | Delivered in Final Report | Intentionally deferred until owner re-enables GitHub Actions CI |
 
 ---
 
@@ -142,7 +142,7 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | Closed (code) | `160e413` | `test_conformance.py` (`detect_stream_features`) | Fails if any declared feature disappears on regeneration |
 | App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | Closed (code) | `160e413` | `takx_malformed_header_and_chunk_rejection` | Same as `App1-E1` |
 | App2-E6 | Expanded `test_rans.cpp` unit tests | Closed (code) | `160e413` | `rans_exhaustive_edge_and_rejection_cases` | All Mode 3/4/5 edge, escape, trajectory & underrun checks + Rice `q` |
-| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Pending heavy/CI | `160e413` | `tests/fuzz/` (4 targets + replay CTests), `tests/test_sanitizers.py`, `fuzz.yml` | Corpus replay verified locally; live ASan/UBSan run awaits heavy-resource approval |
+| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Closed (verified) | `160e413` | Local Clang 23 ASan+UBSan: `cpp_unit_tests` (40/40), `conformance_vectors` (414/414), `fuzz_corpus_replay_{takx,tak,io}` (245/245), `test_sanitizers.py` (34/34, 300 fuzz streams, `san_hits=0`) | Live ASan+UBSan fully verified locally; remote CI remains disabled per owner directive |
 | App2-E8 | Sidecar rejection unit tests with repaired CRCs | Closed (code) | `160e413` | `sidecar_rejection_with_repaired_crcs` | All header/footer/alignment/swapped/unknown-chunk checks |
 | App2-F1 | Normative rANS tables (`docs/takx_rans_tables.json` + SHA-256 + check) | Closed (spec) | `85f8dcb` | `tools/check_docs.py` (`check_rans_tables`), `docs/takx_rans_tables.json` | 7,680 values exported, SHA-256 verified against headers & spec |
 | App2-F2 | Mode 4 row `(3,15)` slots 4076..4095 triple definition | Closed (spec) | `85f8dcb` | `docs/TAKX_FORMAT.md` §4.3 | Defined as `(sym=0, freq=1, bias=0)`, unreachable in valid streams |
@@ -187,11 +187,11 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-B18 | Fix `docs/TAK_FORMAT.md:44` ("50 coding modes + mode 0") | Closed (spec) | `4caec89` | `docs/TAK_FORMAT.md` | Updated wording and removed evaluative phrasing |
 | App3-B19 | Fix `NOTICE` & `README` SPDX wording + copyright lines on 22 files + QOA attribution | Closed (code) | `bc90b58`, `4caec89` | `tools/check_docs.py` (`check_spdx`), `NOTICE`, `README.md`, `native_qoa.cpp` | Added all 22 copyright headers, QOA attribution, licensing evidence table, LGPL §6 notice |
 | App3-B20 | Clarify README `--extended` verification & threading notes | Closed (spec) | `4caec89` | `README.md` | States auto-threading for encode speeds and real codec probing for Table 3 |
-| App3-C1 | `benchmark.py` TAK 2.3.3 column from real attempt instead of stub | Closed (code) | `103d747` | `tools/benchmark.py` (`_probe_tak233_lossless`) | Actually invokes `takc -e -tak` + decode verification; reports `Unsupported` only on refusal/mismatch |
-| App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Closed (code) | `103d747` | `tools/benchmark.py` (`--json`, `_probe_ffmpeg_lossless`), `docs/assets/benchmark_*.json`, `tools/check_docs.py` | Removes `wv_ok`/`flac_ok` stubs; adds `--json`; seeds `anoisesrc=seed=42` |
+| App3-C1 | `benchmark.py` TAK 2.3.3 column from real attempt instead of stub | Closed (verified) | `103d747` | Local `tools/benchmark.py --extended --json` (7/7 verified bit-exact) | Invokes `takc -e -tak` + decode verification; reports `Unsupported` only on refusal/mismatch |
+| App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Closed (verified) | `103d747` | Local `tools/benchmark.py --extended` & seeded `anoisesrc=seed=42` synthetic benchmark, `docs/assets/benchmark_*.json`, `tools/check_docs.py` | Real probing caught bit-exact FFmpeg FLAC/WavPack DAW-stem round-trips; updated Table 2 & Table 3 JSON/README |
 | App3-D1 | Wire or remove unreferenced `FrameEncoder` | Closed (code) | `4caec89` | `tak233_frame_encoder_roundtrip_and_validation`, `tak_encoder.cpp` | Wired `FrameEncoder` into `encode_stream_impl`, slices channels & rejects short non-last frame |
 | App3-D2 | Remove stale `verify_lossy_encoded` declaration (`takc_cli.hpp:204`) | Closed (code) | `4caec89` | `src/cli/takc_cli.hpp` | Removed stale declaration |
-| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Pending heavy/CI | `160e413` | `tests/fuzz/`, `tests/test_sanitizers.py`, `fuzz.yml` | Implemented & syntax/replay checked; ASan/UBSan run awaits heavy-resource approval |
+| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Closed (verified) | `160e413` | Local Clang 23 ASan+UBSan: `test_sanitizers.py` (34/34, 300 fuzz streams, `san_hits=0`), 245 corpus replays, 414 conformance, 40 unit tests | Verified locally with zero ASan/UBSan findings; `fuzz.yml` ready when CI resumes |
 | App3-E2 | TAK 2.3.3 `--seek` tests (`-st`, sync-search, hybrid `.tak`+`.takc`) | Closed (code) | `103d747` | `tests/test_tak_compat_extended.py` (`tak_compat_extended` CTest) | Tests inside-first, cross-frame, end-of-stream, `-st`, sync-search, and hybrid seek |
 | App3-E3 | Reference `Takc.exe` check on `-st` & `-lossy3` main stream | Closed (code) | `103d747` | `tests/takdecomp_matrix.sh`, verified locally against Reference `Takc.exe` 2.3.3 | Verified `Takc.exe -t` & `-d` accept `-st` (`TKST`), `-lossy3`, and `-p5` with bit-identical PCM |
 | App3-E4 | TAK 2.3.3 thread determinism tests (`-tn1`, `-tn4`, `-tn8`) | Closed (code) | `103d747` | `tests/test_tak_compat_extended.py` | Byte-identical `.tak` encode across `-tn1/-tn4/-tn8` and `.wav` decode `-tn1/-tn8` |
@@ -208,7 +208,7 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-F4 | `SECURITY.md` non-absolute wording | Closed (code) | `53d708d` | `SECURITY.md` | Same as `A1-11` |
 | App3-F5 | `EXPERIMENTS.md:581` define "bit-identical" as decoded PCM | Closed (spec) | `103d747` | `docs/EXPERIMENTS.md` | Same as `App3-B17` |
 | App3-Misc-1 | Fixture provenance script (`tests/regenerate_ref_fixtures.py`) & `NOTICE` evidence table | Closed (code) | `bc90b58` | `tests/regenerate_ref_fixtures.py`, `tests/fixtures/README.md`, `NOTICE` | Pinned `Takc.exe` SHA-256; all 11 ref `.tak` regenerated from MIT WAVs |
-| App3-Misc-2 | Deterministic stream-hash manifest & CI `llvm-cov` coverage job | Closed (code) | `103d747` | `tests/test_stream_hashes.py`, `tests/conformance/stream_hashes.json`, `.github/workflows/ci.yml` (`coverage`) | 33 pinned hashes (`TAKX_DISABLE_SIMD=1 -tn1`); `coverage` job ready for CI |
-| App3-Misc-3 | Windows `SearchPathW` & UTF-8 CLI (`wmain` + manifest), README polish (<90w intro + badges + macOS x64), neutral comments, `trace.hpp` path | Closed (code) | `4caec89` | `test_tak_compat_extended.py` (UTF-8 filename), `tools/check_docs.py` (`check_promotional_phrases`), `ffmpeg_bridge.cpp` | All §10 & §11 polish items complete |
-| App3-Misc-4 | Pure-move split of `takx_rans.hpp`, `tak_encoder.cpp`, `takx_codec.cpp` | Closed (code) | `10dd280` | `stream_hash_manifest` (74/74), `cpp_unit_tests` (40/40), `test_conformance.py` (414/414) | Split along clean module seams; zero bitstream drift |
-| A12-Release | Prepare `2.2.0` (`version.hpp`, `CHANGELOG.md` Security & spec notes, `README.md`, `check_docs.py --tag v2.2.0`) | Closed (code) | `348a597` | `tools/check_docs.py --tag v2.2.0` | Ready on `work/2.2.0-conformance-and-hardening`; merge/tag & CI re-enable await explicit owner approval |
+| App3-Misc-2 | Deterministic stream-hash manifest & `llvm-cov` coverage reporting + README drift check | Closed (verified) | `103d747` | `tests/test_stream_hashes.py` (74/74), local Clang 23 `llvm-cov` (12/12 CTest: 89.21% lines / 94.76% funcs / 86.96% regions / 76.96% branches; `takx_core` 96.05% lines), `docs/assets/coverage_summary.json`, `tools/check_docs.py` | Switched `ci.yml` `coverage` job to `RelWithDebInfo` after local `-O0` run caught 1500s CTest timeout; published figures in `README.md` with drift check |
+| App3-Misc-3 | Windows `SearchPathW` & UTF-8 CLI (`wmain` + manifest), README polish (<90w intro + badges + macOS x64), neutral comments, `trace.hpp` path | Closed (code) | `4caec89` | `test_tak_compat_extended.py` (79/79 incl. UTF-8 filename), `tools/check_docs.py` (`check_promotional_phrases`), `ffmpeg_bridge.cpp` | All §10 & §11 polish items complete |
+| App3-Misc-4 | Pure-move split of `takx_rans.hpp`, `tak_encoder.cpp`, `takx_codec.cpp` | Closed (verified) | `10dd280` | `stream_hash_manifest` (74/74), `cpp_unit_tests` (40/40), `test_conformance.py` (414/414), `test_decoder_matrix.py` (270/270), `test_roundtrip.py` (810/810), `test_encoder_matrix.py` (810/810), `takdecomp_matrix.sh` (69/69), `test_loud_stereo.py` (48/48) | Split along clean module seams; zero bitstream drift across all 2,007 TAK 2.3.3 reference & round-trip checks |
+| A12-Release | Prepare `2.2.0` (`version.hpp`, `CHANGELOG.md` Security & spec notes, `README.md`, `check_docs.py --tag v2.2.0`) | Closed (verified) | `348a597` | `tools/check_docs.py --tag v2.2.0` + full local verification suite (ASan+UBSan, 44/44 clang-tidy, 12/12 llvm-cov, 2,007 ref/roundtrip matrix checks, consumers, benchmarks) | Complete on `work/2.2.0-conformance-and-hardening`; merge/tag & CI re-enable await explicit owner approval |

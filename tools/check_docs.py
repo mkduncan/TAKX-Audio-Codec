@@ -194,6 +194,21 @@ def check_benchmarks(errors: list[str]) -> None:
         errors.append("Missing docs/assets/benchmark_extended.json")
     else:
         ext_json = json.loads(ext_json_path.read_text(encoding="utf-8"))
+        for r in ext_json["rows"]:
+            pcm_b = int(r["pcm_bytes"])
+            for key_b, key_s in (
+                ("takx_p2_bytes", "takx_p2"),
+                ("takx_p4_bytes", "takx_p4"),
+                ("wavpack_bytes", "wavpack"),
+                ("flac_bytes", "flac"),
+                ("tak233_bytes", "tak233"),
+            ):
+                if r.get(key_b) is not None:
+                    exp_s = f"{100.0 * int(r[key_b]) / pcm_b:.2f}%"
+                    if r[key_s] != exp_s:
+                        errors.append(
+                            f"benchmark_extended.json [{r['format']}] {key_s}='{r[key_s]}' != expected '{exp_s}'"
+                        )
         exp_ext = [
             [r["format"], r["takx_p2"], r["takx_p4"], r["wavpack"], r["flac"], r["tak233"]]
             for r in ext_json["rows"]
@@ -393,6 +408,46 @@ def check_rans_tables(errors: list[str]) -> None:
             errors.append(f"docs/takx_rans_tables.json kFastGgdFreqs differs from {fast_header.relative_to(ROOT)}")
 
 
+def check_coverage(errors: list[str]) -> None:
+    cov_path = ROOT / "docs" / "assets" / "coverage_summary.json"
+    if not cov_path.is_file():
+        errors.append("Missing docs/assets/coverage_summary.json")
+        return
+    cov = json.loads(cov_path.read_text(encoding="utf-8"))
+    metrics = ("lines", "functions", "regions", "branches")
+
+    comps = cov.get("components", [])
+    totals = cov.get("totals", {})
+    if sum(int(c["files"]) for c in comps) != int(totals.get("files", -1)):
+        errors.append("coverage_summary.json component file counts do not sum to totals.files")
+    for m in metrics:
+        c_cov = sum(int(c[m]["covered"]) for c in comps)
+        c_tot = sum(int(c[m]["count"]) for c in comps)
+        if (c_cov, c_tot) != (int(totals[m]["covered"]), int(totals[m]["count"])):
+            errors.append(f"coverage_summary.json {m} component sums ({c_cov}/{c_tot}) != totals")
+
+    def fmt_cell(obj: dict) -> str:
+        c = int(obj["covered"])
+        n = int(obj["count"])
+        pct = 100.0 * c / n if n else 0.0
+        return f"{pct:.2f}% ({c:,}/{n:,})"
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    rows = parse_table_after(readme, "### Source-Based Code Coverage")
+    expected_rows: list[list[str]] = []
+    for c in comps:
+        lic = "LGPL-2.1+" if "LGPL" in c["license"] else c["license"]
+        expected_rows.append(
+            [f"{c['component']} ({lic})", str(int(c["files"]))] + [fmt_cell(c[m]) for m in metrics]
+        )
+    expected_rows.append(
+        ["Total (include/ + src/)", str(int(totals["files"]))] + [fmt_cell(totals[m]) for m in metrics]
+    )
+    got_rows = [[strip_md(cell) for cell in row] for row in rows]
+    if got_rows != expected_rows:
+        errors.append("README.md Source-Based Code Coverage table differs from docs/assets/coverage_summary.json")
+
+
 def check_promotional_phrases(errors: list[str]) -> None:
     banned = [
         "zero heap allocs!",
@@ -428,6 +483,7 @@ def main() -> int:
     errors: list[str] = []
     ver = check_versions(args.tag, errors)
     check_benchmarks(errors)
+    check_coverage(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
     check_rans_tables(errors)
@@ -442,7 +498,7 @@ def main() -> int:
         return 1
 
     print(
-        f"PASS [check_docs]: version={ver}, benchmark math, charts, MIT fixtures, SPDX headers, and MIT library purity all verified."
+        f"PASS [check_docs]: version={ver}, benchmark math, coverage, charts, MIT fixtures, SPDX headers, and MIT library purity all verified."
     )
     return 0
 
