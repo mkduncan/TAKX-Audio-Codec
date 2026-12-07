@@ -168,7 +168,7 @@ def check_benchmarks(errors: list[str]) -> None:
         errors.append(f"README Table 1 rows/bytes differ from docs/assets/benchmark_studio.json")
 
     t2 = parse_table_after(readme, "### 2. Reproducible Synthetic Corpus")
-    check_table_math(
+    t2_bytes = check_table_math(
         "README Table 2",
         t2,
         pcm_bytes=3_730_860,
@@ -177,6 +177,64 @@ def check_benchmarks(errors: list[str]) -> None:
         flac_name_match="FLAC -8 (FFmpeg)",
         errors=errors,
     )
+    syn_json_path = ROOT / "docs" / "assets" / "benchmark_synthetic.json"
+    if not syn_json_path.is_file():
+        errors.append("Missing docs/assets/benchmark_synthetic.json")
+    else:
+        syn_json = json.loads(syn_json_path.read_text(encoding="utf-8"))
+        syn_bytes = {r["codec"]: int(r["bytes"]) for r in syn_json["rows"]}
+        if int(syn_json["pcm_bytes"]) != 3_730_860:
+            errors.append("benchmark_synthetic.json pcm_bytes != 3730860")
+        if t2_bytes != syn_bytes:
+            errors.append("README Table 2 rows/bytes differ from docs/assets/benchmark_synthetic.json")
+
+    t3 = parse_table_after(readme, "### 3. Extended Mastering")
+    ext_json_path = ROOT / "docs" / "assets" / "benchmark_extended.json"
+    if not ext_json_path.is_file():
+        errors.append("Missing docs/assets/benchmark_extended.json")
+    else:
+        ext_json = json.loads(ext_json_path.read_text(encoding="utf-8"))
+        exp_ext = [
+            [r["format"], r["takx_p2"], r["takx_p4"], r["wavpack"], r["flac"], r["tak233"]]
+            for r in ext_json["rows"]
+        ]
+        got_ext = [[strip_md(c) for c in row] for row in t3]
+        if got_ext != exp_ext:
+            errors.append("README Table 3 rows differ from docs/assets/benchmark_extended.json")
+
+    e01 = parse_table_after(exp, "## E001")
+    e01_ours = sum(int(strip_md(r[1]).replace(" ", "")) for r in e01)
+    e01_ref = sum(int(strip_md(r[2]).replace(" ", "")) for r in e01)
+    if e01_ours != 723_972 or e01_ref != 575_581:
+        errors.append(f"EXPERIMENTS.md E001 column sums ({e01_ours}, {e01_ref}) != expected (723972, 575581)")
+    e01_pct = f"{100.0 * (e01_ours - e01_ref) / e01_ref:.1f}%"
+    e01_sec = exp[exp.find("## E001") : exp.find("## E002")]
+    if f"**{e01_pct}" not in e01_sec:
+        errors.append(f"EXPERIMENTS.md E001 total percentage mismatch (expected {e01_pct})")
+
+    e08 = parse_table_after(exp, "## E008")
+    e08_data = [r for r in e08 if strip_md(r[0]).lower() != "total"]
+    e08_tot = [r for r in e08 if strip_md(r[0]).lower() == "total"]
+    if len(e08_tot) != 1:
+        errors.append("EXPERIMENTS.md E008 missing total row")
+    else:
+        b_sum = sum(int(strip_md(r[1]).replace(" ", "")) for r in e08_data)
+        a_sum = sum(int(strip_md(r[2]).replace(" ", "")) for r in e08_data)
+        r_sum = sum(int(strip_md(r[4]).replace(" ", "")) for r in e08_data)
+        tr = e08_tot[0]
+        got_b = int(strip_md(tr[1]).replace(" ", ""))
+        got_a = int(strip_md(tr[2]).replace(" ", ""))
+        got_r = int(strip_md(tr[4]).replace(" ", ""))
+        if (got_b, got_a, got_r) != (b_sum, a_sum, r_sum):
+            errors.append(
+                f"EXPERIMENTS.md E008 total row ({got_b}, {got_a}, {got_r}) != column sums ({b_sum}, {a_sum}, {r_sum})"
+            )
+        exp_delta = f"{100.0 * (a_sum - b_sum) / b_sum:+.1f}%"
+        exp_vs_ref = f"{100.0 * (a_sum - r_sum) / r_sum:+.1f}%"
+        if strip_md(tr[3]) != exp_delta:
+            errors.append(f"EXPERIMENTS.md E008 total delta '{strip_md(tr[3])}' != expected '{exp_delta}'")
+        if strip_md(tr[5]) != exp_vs_ref:
+            errors.append(f"EXPERIMENTS.md E008 total vs-official '{strip_md(tr[5])}' != expected '{exp_vs_ref}'")
 
     e10 = parse_table_after(exp, "## E010")
     check_table_math(

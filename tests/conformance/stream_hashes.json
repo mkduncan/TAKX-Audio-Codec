@@ -1,0 +1,179 @@
+{
+  "corpus": {
+    "float32_stereo": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248",
+    "int16_stereo": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc",
+    "int24_stereo": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac",
+    "int8_mono": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+  },
+  "determinism_note": "Generated with TAKX_DISABLE_SIMD=1 (portable scalar IEEE-754 path without FMA contraction) and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. If a host libm std::log2 differs by 1 ULP on a tie-break, pin to the CI x64 Clang runner.",
+  "entries": {
+    "tak233/int16_stereo/p0": {
+      "bytes": 9557,
+      "sha256": "015d32ffbe8feaade14fcef2156c48854622eabeec66f188e548016dc0bbe011",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "tak233/int16_stereo/p2": {
+      "bytes": 9041,
+      "sha256": "72871ec4c887ded86adcf7485b9749eb1825f3c46629693bbcddfa4e1c230498",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "tak233/int16_stereo/p4m": {
+      "bytes": 9007,
+      "sha256": "acd6004a1b6f4d51baad55e53d6acb11b823102562d1c54c66532b62f874af87",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "tak233/int24_stereo/p0": {
+      "bytes": 13676,
+      "sha256": "ae31ec29b1b81e9b7265caf0ba39b2b0a350eda50ee3b0bd9e1715aa566ab70b",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "tak233/int24_stereo/p2": {
+      "bytes": 13359,
+      "sha256": "65ae07b9b7de39e917f33eb0ee2eb9c66b15b87e1f57cb2f35e1ec48fe0123db",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "tak233/int24_stereo/p4m": {
+      "bytes": 13264,
+      "sha256": "1bc8facbf40abf8c23aaf54b73ba5c8aaf27dc17d4033d903fa97fcd21c5b7cc",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "tak233/int8_mono/p0": {
+      "bytes": 2547,
+      "sha256": "4cd90b49d570dda0ad5322ccca3e18c140cd2f6dccb9d4c22fed7791c6adab02",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "tak233/int8_mono/p2": {
+      "bytes": 2437,
+      "sha256": "ba2abe77b8ec5f9eeee8493f6ca2236a6572cb8bad5a55aef0ed4229f9401fe1",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "tak233/int8_mono/p4m": {
+      "bytes": 2426,
+      "sha256": "6ea6d71a32a6db67936d6e3f533fe86b5d20e30b91fa636b13cfe74c11ea5250",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/float32_stereo/p0": {
+      "bytes": 20309,
+      "sha256": "a0571d50a0e8a3de23aaa5aa26a9e09bf6253be8e41c48513b04ce5dd44239af",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
+    "takx/float32_stereo/p1": {
+      "bytes": 15655,
+      "sha256": "48d0cd6949f07fcdb79cad0e9dadde9a44c739ebc6a9458c285677bf29a48622",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
+    "takx/float32_stereo/p2": {
+      "bytes": 14757,
+      "sha256": "e69f4bf06f219e4ca95d672257d0987ed6c61e16899ec13c33ba4dec1d8f99ad",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
+    "takx/float32_stereo/p3": {
+      "bytes": 14671,
+      "sha256": "e6f1c63de0c883f538f9f6071ee977c304a76ec84ea2120f121394ed29e24712",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
+    "takx/float32_stereo/p4": {
+      "bytes": 13613,
+      "sha256": "1ff9406e9adb42118d7ea978b5db9fb3b0ea82a676e823466f789828aa6e537a",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
+    "takx/float32_stereo/p4m": {
+      "bytes": 13633,
+      "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
+    "takx/int16_stereo/p0": {
+      "bytes": 9758,
+      "sha256": "c99fcb011e5c472e0ccb13574ebacf9d80e23fc4e31555c9b65d2627335584c0",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int16_stereo/p1": {
+      "bytes": 9400,
+      "sha256": "815b3e1c3d3c07424f1655728f364130142410ec73cb8184c82d626c06d92ce2",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int16_stereo/p2": {
+      "bytes": 9076,
+      "sha256": "3afb78f2d3f2286ddeb53f32f8c43aa25edc66c6778baaaff46b1f90c47009d1",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int16_stereo/p3": {
+      "bytes": 9039,
+      "sha256": "073f4c76a2e1c2b9b9ad0770e0c84f0559cf14c0073bfc2cf854c955ad174550",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int16_stereo/p4": {
+      "bytes": 9061,
+      "sha256": "bfaee79799aa262b92c74e62cb0665aa1004d036959721c5ab629e57bf6526e4",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int16_stereo/p4m": {
+      "bytes": 9040,
+      "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int24_stereo/p0": {
+      "bytes": 15176,
+      "sha256": "478e3bfd080de3153681090b3700bc3bc13082cf9bbd94b5e789169c01ef0034",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "takx/int24_stereo/p1": {
+      "bytes": 13592,
+      "sha256": "ede83df5a1b0d1c40d53949bbf1ef10baa7b64b3e749cbb133bb8299e41d0a3c",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "takx/int24_stereo/p2": {
+      "bytes": 13347,
+      "sha256": "528600cccd0142ae5e02af263144ca00179e9f23af9858f8ce72252b4dbc57f8",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "takx/int24_stereo/p3": {
+      "bytes": 13308,
+      "sha256": "e844c3247a27894ac9985ab55ff3273ac5ff21543df73917bed73d151e92438f",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "takx/int24_stereo/p4": {
+      "bytes": 13364,
+      "sha256": "82f5c4f6d7efc390597f4480ea06c2e32660b24016f5752ce5a9182763843d49",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "takx/int24_stereo/p4m": {
+      "bytes": 13300,
+      "sha256": "6825391838783b453abc800c757e569b57efaa691779baedf744c0a285475424",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
+    "takx/int8_mono/p0": {
+      "bytes": 2627,
+      "sha256": "69fc8d3b578dfcf91d78b314d8401d9b7c0e96b0382108ca732b1d5b3774bf89",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/int8_mono/p1": {
+      "bytes": 2611,
+      "sha256": "565bbf0db150fe01435383cc8ec401c0d19355f294438c1d03c025c67f63f2b3",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/int8_mono/p2": {
+      "bytes": 2479,
+      "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/int8_mono/p3": {
+      "bytes": 2479,
+      "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/int8_mono/p4": {
+      "bytes": 2479,
+      "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/int8_mono/p4m": {
+      "bytes": 2477,
+      "sha256": "f49529a6dbda12be251f6ebec37ac7743ec98fc509b12d7570aa885e789825de",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    }
+  },
+  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.1.1) | TAKX Audio Codec 2.1.1, 64 bit",
+  "mode": "TAKX_DISABLE_SIMD=1 -tn1",
+  "schema_version": 1
+}

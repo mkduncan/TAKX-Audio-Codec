@@ -399,6 +399,30 @@ else
         fi
     fi
 
+    # Reference Takc.exe acceptance of this implementation's TAK 2.3.3 extensions:
+    # -st (TKST seek table in metadata type 0x02) and -lossy3 main stream.
+    if [ -n "$TAKC_EXE" ] && [ -f "$TAKC_EXE" ]; then
+        if "$T" -e -tak -p2 -st -silent -overwrite "$SRC" "$INT/ext_st.tak" >/dev/null 2>&1 \
+           && run_ref -t -silent "$INT/ext_st.tak" >/dev/null 2>&1 \
+           && run_ref -d -overwrite -silent "$INT/ext_st.tak" "$INT/ext_st_ref.wav" >/dev/null 2>&1 \
+           && "$T" -d -overwrite -silent "$INT/ext_st.tak" "$INT/ext_st_ours.wav" >/dev/null 2>&1 \
+           && cmp -s "$INT/ext_st_ref.wav" "$INT/ext_st_ours.wav"; then
+            echo "ref acceptance (-st TKST): Takc.exe -t and -d match our decoder"; pass=$((pass+1))
+        else
+            echo "ref acceptance (-st TKST): FAILED"; fail=$((fail+1))
+        fi
+
+        if "$T" -e -tak -p2 -lossy3 -silent -overwrite "$SRC" "$INT/ext_lossy3.tak" >/dev/null 2>&1 \
+           && run_ref -t -silent "$INT/ext_lossy3.tak" >/dev/null 2>&1 \
+           && run_ref -d -overwrite -silent "$INT/ext_lossy3.tak" "$INT/ext_lossy3_ref.wav" >/dev/null 2>&1 \
+           && "$T" -d -noc -overwrite -silent "$INT/ext_lossy3.tak" "$INT/ext_lossy3_ours.wav" >/dev/null 2>&1 \
+           && cmp -s "$INT/ext_lossy3_ref.wav" "$INT/ext_lossy3_ours.wav"; then
+            echo "ref acceptance (-lossy3 main): Takc.exe -t and -d match our decoder"; pass=$((pass+1))
+        else
+            echo "ref acceptance (-lossy3 main): FAILED"; fail=$((fail+1))
+        fi
+    fi
+
     # No sidecar may be left behind, whether the decode succeeded or failed.
     if ls "$INT"/*.tmp >/dev/null 2>&1; then
         echo "sidecar output left behind"; fail=$((fail+1))

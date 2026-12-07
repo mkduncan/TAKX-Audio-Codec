@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+"""Extended TAK 2.3.3 compatibility, seeking, threading, preset, and CLI option tests.
+
+Covers:
+  - App3-E2: TAK 2.3.3 --seek=A:B with -st (TKST seek table) and without -st (sync search),
+             inside first frame, across frames, at end, plus hybrid .tak + .takc seek.
+  - App3-E4: TAK 2.3.3 multi-threaded encoder (-tn1/-tn4/-tn8) and decoder (-tn1/-tn8)
+             byte-for-byte determinism.
+  - App3-E6: All presets -p0..-p4m, -pMax, -p5 in both TAK 2.3.3 and TAK-X modes
+             (plus Reference Takc.exe verification when TAKC_EXE is available).
+  - App3-E7: CLI options --in-format, -fsl#, -wm46, -c=path & -noc on .tak,
+             .takx -> .tak tag propagation, 8-bit & 32-bit containers, and .ape/.shn probe.
+
+Usage:
+    python tests/test_tak_compat_extended.py --takc build/bin/takc.exe
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def resolve_takc(explicit: str | None) -> Path:
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit))
+    if os.environ.get("TAKC_BIN"):
+        candidates.append(Path(os.environ["TAKC_BIN"]))
+    for rel in ("build/bin/takc.exe", "build/bin/Release/takc.exe", "build/bin/takc", "takc.exe", "takc"):
+        candidates.append(ROOT / rel)
+    for p in candidates:
+        if p.is_file():
+            return p.resolve()
+    raise FileNotFoundError("Could not find takc binary; pass --takc or set TAKC_BIN")
+
+
+def resolve_ref_takc() -> Path | None:
+    for cand in (os.environ.get("TAKC_EXE"), str(ROOT / "Reference" / "Applications" / "Takc.exe")):
+        if cand and Path(cand).is_file():
+            return Path(cand).resolve()
+    return None
+
+
+def write_wav(path: Path, pcm: bytes, sr: int, ch: int, bps: int) -> None:
+    ba = ch * (bps // 8)
+    br = sr * ba
+    dlen = len(pcm)
+    pad = b"\x00" if (dlen & 1) else b""
+    riff_sz = 4 + 24 + 8 + dlen + len(pad)
+    hdr = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        riff_sz,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        ch,
+        sr,
+        br,
+        ba,
+        bps,
+        b"data",
+        dlen,
+    )
+    path.write_bytes(hdr + pcm + pad)
+
+
+def read_wav_pcm(path: Path) -> bytes:
+    raw = path.read_bytes()
+    pos = 12
+    while pos + 8 <= len(raw):
+        cid = raw[pos : pos + 4]
+        csz = struct.unpack_from("<I", raw, pos + 4)[0]
+        pos += 8
+        if cid == b"data":
+            return raw[pos : pos + csz]
+        pos += csz + (csz & 1)
+    raise ValueError(f"No data chunk in {path}")
+
+
+def make_stereo16_pcm(n_samples: int, sr: int = 44100) -> bytes:
+    out = bytearray()
+    st = 0x51525354
+    for i in range(n_samples):
+        st = (st * 1103515245 + 12345) & 0x7FFFFFFF
+        n1 = ((st >> 16) & 511) - 256
+        st = (st * 1103515245 + 12345) & 0x7FFFFFFF
+        n2 = ((st >> 16) & 511) - 256
+        t = 2.0 * math.pi * i / sr
+        env = 0.65 + 0.30 * math.sin(2.0 * math.pi * 1.5 * i / sr)
+        base = env * (14000.0 * math.sin(370.0 * t) + 5200.0 * math.sin(1110.0 * t + 0.3) + 2100.0 * math.cos(2900.0 * t))
+        lv = max(-32768, min(32767, int(base + n1)))
+        rv = max(-32768, min(32767, int(0.82 * base - 3100.0 * math.sin(740.0 * t) + n2)))
+        out += struct.pack("<hh", lv, rv)
+    return bytes(out)
+
+
+def run_cmd(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=120)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Extended TAK 2.3.3 compatibility and CLI option test suite.")
+    parser.add_argument("--takc", help="Path to takc binary.")
+    args = parser.parse_args()
+
+    takc = str(resolve_takc(args.takc))
+    ref_takc = resolve_ref_takc()
+    has_ffmpeg = shutil.which("ffmpeg") is not None
+
+    passed = 0
+    failed = 0
+    skipped = 0
+
+    def check(cond: bool, label: str, detail: str = "") -> None:
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  [PASS] {label}" + (f" ({detail})" if detail else ""))
+        else:
+            failed += 1
+            print(f"  [FAIL] {label}" + (f" ({detail})" if detail else ""))
+
+    def skip(label: str, reason: str) -> None:
+        nonlocal skipped
+        skipped += 1
+        print(f"  [SKIP] {label} ({reason})")
+
+    with tempfile.TemporaryDirectory(prefix="takx_compat_ext_") as tmp_s:
+        tmp = Path(tmp_s)
+
+        # Multi-frame 30,000-sample stereo WAV (~3 TAK frames of 11,025 samples)
+        pcm_multi = make_stereo16_pcm(30000, 44100)
+        w_multi = tmp / "multi30k.wav"
+        write_wav(w_multi, pcm_multi, 44100, 2, 16)
+
+        # Compact 2,048-sample stereo WAV for exhaustive preset sweep
+        pcm_short = make_stereo16_pcm(2048, 44100)
+        w_short = tmp / "short2k.wav"
+        write_wav(w_short, pcm_short, 44100, 2, 16)
+
+        # === 1. App3-E2: TAK 2.3.3 --seek=A:B (with -st, without -st, and hybrid .tak+.takc) ===
+        print("\n=== 1. TAK 2.3.3 Seeking (-st seek table, sync search, hybrid .tak+.takc) ===")
+        tak_st = tmp / "seek_st.tak"
+        tak_nost = tmp / "seek_nost.tak"
+        r_st = run_cmd([takc, "-e", "-tak", "-p1", "-st", "-md5", "-overwrite", "-q", str(w_multi), str(tak_st)])
+        r_nost = run_cmd([takc, "-e", "-tak", "-p1", "-md5", "-overwrite", "-q", str(w_multi), str(tak_nost)])
+        check(r_st.returncode == 0 and r_nost.returncode == 0, "Encode multi-frame .tak with and without -st")
+
+        for mode_label, src_tak in [("with -st (TKST table)", tak_st), ("without -st (sync search)", tak_nost)]:
+            for rng_label, a, b in [
+                ("inside first frame", 100, 2500),
+                ("across frame boundaries", 9000, 22000),
+                ("at stream end", 25000, 30000),
+            ]:
+                out_w = tmp / f"seek_{src_tak.stem}_{a}_{b}.wav"
+                rs = run_cmd([takc, "-d", f"--seek={a}:{b}", "-overwrite", "-q", str(src_tak), str(out_w)])
+                ok = rs.returncode == 0 and out_w.is_file() and read_wav_pcm(out_w) == pcm_multi[a * 4 : b * 4]
+                check(ok, f"TAK 2.3.3 --seek={a}:{b} ({rng_label}, {mode_label})")
+
+        # Hybrid .tak + .takc seek
+        tak_hyb = tmp / "seek_hyb.tak"
+        takc_custom = tmp / "custom_sidecar.takc"
+        r_hyb = run_cmd(
+            [takc, "-e", "-tak", "-p1", "-st", "-lossy2", f"-c={takc_custom}", "-overwrite", "-q", str(w_multi), str(tak_hyb)]
+        )
+        check(r_hyb.returncode == 0 and tak_hyb.is_file() and takc_custom.is_file(), "Encode hybrid .tak + explicit -c=path .takc")
+
+        out_hyb_ll = tmp / "seek_hyb_ll.wav"
+        out_hyb_lossy = tmp / "seek_hyb_lossy.wav"
+        r_hl = run_cmd([takc, "-d", f"-c={takc_custom}", "--seek=9000:22000", "-overwrite", "-q", str(tak_hyb), str(out_hyb_ll)])
+        r_hlo = run_cmd([takc, "-d", "-noc", "--seek=9000:22000", "-overwrite", "-q", str(tak_hyb), str(out_hyb_lossy)])
+        ll_pcm = read_wav_pcm(out_hyb_ll) if r_hl.returncode == 0 and out_hyb_ll.is_file() else b""
+        lo_pcm = read_wav_pcm(out_hyb_lossy) if r_hlo.returncode == 0 and out_hyb_lossy.is_file() else b""
+        exp_slice = pcm_multi[9000 * 4 : 22000 * 4]
+        check(r_hl.returncode == 0 and ll_pcm == exp_slice, "Hybrid .tak + -c=path --seek=9000:22000 lossless exact")
+        check(
+            r_hlo.returncode == 0 and len(lo_pcm) == len(exp_slice) and lo_pcm != exp_slice,
+            "Hybrid .tak -noc --seek=9000:22000 standalone lossy (differs from lossless)",
+        )
+
+        # === 2. App3-E4: TAK 2.3.3 thread determinism ===
+        print("\n=== 2. TAK 2.3.3 Thread Determinism (-tn1 / -tn4 / -tn8) ===")
+        t1 = tmp / "det_tn1.tak"
+        t4 = tmp / "det_tn4.tak"
+        t8 = tmp / "det_tn8.tak"
+        re1 = run_cmd([takc, "-e", "-tak", "-p2", "-md5", "-tn1", "-overwrite", "-q", str(w_multi), str(t1)])
+        re4 = run_cmd([takc, "-e", "-tak", "-p2", "-md5", "-tn4", "-overwrite", "-q", str(w_multi), str(t4)])
+        re8 = run_cmd([takc, "-e", "-tak", "-p2", "-md5", "-tn8", "-overwrite", "-q", str(w_multi), str(t8)])
+        check(
+            re1.returncode == 0 and re4.returncode == 0 and re8.returncode == 0
+            and t1.read_bytes() == t4.read_bytes() and t1.read_bytes() == t8.read_bytes(),
+            "TAK 2.3.3 encode byte-identical across -tn1, -tn4, -tn8",
+        )
+        d1 = tmp / "det_dec_tn1.wav"
+        d8 = tmp / "det_dec_tn8.wav"
+        rd1 = run_cmd([takc, "-d", "-md5", "-tn1", "-overwrite", "-q", str(t1), str(d1)])
+        rd8 = run_cmd([takc, "-d", "-md5", "-tn8", "-overwrite", "-q", str(t1), str(d8)])
+        check(
+            rd1.returncode == 0 and rd8.returncode == 0
+            and d1.read_bytes() == d8.read_bytes() and read_wav_pcm(d1) == pcm_multi,
+            "TAK 2.3.3 decode byte-identical across -tn1 and -tn8",
+        )
+
+        # === 3. App3-E6: All presets -p0..-p4m, -pMax, -p5 ===
+        print("\n=== 3. Preset Sweep (-p0..-p4m, -pMax, -p5) ===")
+        presets = [
+            "p0", "p0e", "p0m",
+            "p1", "p1e", "p1m",
+            "p2", "p2e", "p2m",
+            "p3", "p3e", "p3m",
+            "p4", "p4e", "p4m",
+            "pMax", "p5",
+        ]
+        ref_check_presets = {"p0e", "p2m", "p4m", "pMax", "p5"}
+        ref_prefix = ([str(ref_takc)] if os.name == "nt" else ["wine", str(ref_takc)]) if ref_takc else None
+        ref_env = {**os.environ, "WINEDEBUG": "-all"}
+
+        for pr in presets:
+            t_out = tmp / f"pr_{pr}.tak"
+            t_dec = tmp / f"pr_{pr}_tak.wav"
+            rt_e = run_cmd([takc, "-e", "-tak", f"-{pr}", "-md5", "-overwrite", "-q", str(w_short), str(t_out)])
+            rt_d = run_cmd([takc, "-d", "-md5", "-overwrite", "-q", str(t_out), str(t_dec)])
+            check(
+                rt_e.returncode == 0 and rt_d.returncode == 0 and read_wav_pcm(t_dec) == pcm_short,
+                f"TAK 2.3.3 -{pr} roundtrip",
+            )
+            if ref_prefix and pr in ref_check_presets:
+                ref_w = tmp / f"pr_{pr}_ref.wav"
+                rr = run_cmd(ref_prefix + ["-d", "-overwrite", "-silent", str(t_out), str(ref_w)], env=ref_env)
+                check(
+                    rr.returncode == 0 and ref_w.is_file() and read_wav_pcm(ref_w) == pcm_short,
+                    f"Reference Takc.exe decodes TAK 2.3.3 -{pr}",
+                )
+
+            x_out = tmp / f"pr_{pr}.takx"
+            x_dec = tmp / f"pr_{pr}_takx.wav"
+            rx_e = run_cmd([takc, "-e", "-x", f"-{pr}", "-overwrite", "-q", str(w_short), str(x_out)])
+            rx_d = run_cmd([takc, "-d", "-md5", "-overwrite", "-q", str(x_out), str(x_dec)])
+            check(
+                rx_e.returncode == 0 and rx_d.returncode == 0 and read_wav_pcm(x_dec) == pcm_short,
+                f"TAK-X -{pr} roundtrip",
+            )
+
+        # === 4. App3-E7: Previously untested CLI options & 8/32-bit containers ===
+        print("\n=== 4. CLI Options (--in-format, -fsl#, -wm46, tags, 8/32-bit containers, .ape/.shn) ===")
+        # --in-format=wav with non-WAV extension
+        mystery_in = tmp / "audio_blob.dat"
+        mystery_in.write_bytes(w_short.read_bytes())
+        inf_out = tmp / "from_in_format.takx"
+        inf_dec = tmp / "from_in_format.wav"
+        ri1 = run_cmd([takc, "-e", "-x", "-p0", "--in-format=wav", "-overwrite", "-q", str(mystery_in), str(inf_out)])
+        ri2 = run_cmd([takc, "-d", "-overwrite", "-q", str(inf_out), str(inf_dec)])
+        check(
+            ri1.returncode == 0 and ri2.returncode == 0 and read_wav_pcm(inf_dec) == pcm_short,
+            "--in-format=wav decodes extensionless/unknown-extension WAV input",
+        )
+
+        # -fsl4096 and -fsl8192
+        for fsl in (4096, 8192):
+            fsl_tak = tmp / f"fsl_{fsl}.tak"
+            fsl_dec = tmp / f"fsl_{fsl}.wav"
+            rf1 = run_cmd([takc, "-e", "-tak", "-p1", f"-fsl{fsl}", "-overwrite", "-q", str(w_multi), str(fsl_tak)])
+            rf2 = run_cmd([takc, "-d", "-overwrite", "-q", str(fsl_tak), str(fsl_dec)])
+            fi = run_cmd([takc, "-fi", str(fsl_tak)]).stdout.decode(errors="replace")
+            check(
+                rf1.returncode == 0 and rf2.returncode == 0 and read_wav_pcm(fsl_dec) == pcm_multi
+                and f"{fsl} samples per frame" in fi,
+                f"-fsl{fsl} sets frame size and round-trips exact",
+            )
+
+        # -wm46 (46-byte wave metadata cap)
+        wm_tak = tmp / "wm46.tak"
+        wm_dec = tmp / "wm46.wav"
+        rw1 = run_cmd([takc, "-e", "-tak", "-p1", "-wm46", "-overwrite", "-q", str(w_short), str(wm_tak)])
+        rw2 = run_cmd([takc, "-d", "-overwrite", "-q", str(wm_tak), str(wm_dec)])
+        check(
+            rw1.returncode == 0 and rw2.returncode == 0 and read_wav_pcm(wm_dec) == pcm_short,
+            "-wm46 wave metadata cap round-trips exact PCM",
+        )
+
+        # .takx -> .tak tag propagation
+        tag_takx = tmp / "tagged_src.takx"
+        tag_tak = tmp / "tagged_dst.tak"
+        rtg1 = run_cmd([takc, "-e", "-x", "-p0", "-tt", "ARTIST=CompatArtist", "-tt", "TITLE=CompatTitle",
+                        "-overwrite", "-q", str(w_short), str(tag_takx)])
+        rtg2 = run_cmd([takc, "-p0", "-overwrite", "-q", str(tag_takx), str(tag_tak)])
+        raw_tak = tag_tak.read_bytes() if tag_tak.is_file() else b""
+        check(
+            rtg1.returncode == 0 and rtg2.returncode == 0
+            and b"APETAGEX" in raw_tak and b"CompatArtist" in raw_tak and b"CompatTitle" in raw_tak,
+            ".takx -> .tak propagates TagMeta into APEv2 footer",
+        )
+
+        # 8-bit and 32-bit native containers through .takx
+        pcm8 = bytes([(128 + int(60 * math.sin(2 * math.pi * 440 * i / 44100))) & 0xFF for i in range(1024)])
+        w8 = tmp / "u8_mono.wav"
+        write_wav(w8, pcm8, 44100, 1, 8)
+        tkx8 = tmp / "u8_mono.takx"
+        check(run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(w8), str(tkx8)]).returncode == 0, "Encode 8-bit WAV -> .takx")
+        for cname, ext in [("8-bit AIFF", ".aiff"), ("8-bit CAF", ".caf"), ("8-bit AU", ".au"), ("8-bit FLAC", ".flac")]:
+            cf = tmp / f"c8{ext}"
+            rt_x = tmp / f"c8_{ext[1:]}.takx"
+            rt_w = tmp / f"c8_{ext[1:]}.wav"
+            c1 = run_cmd([takc, "-d", "--backend=native", "-overwrite", "-q", str(tkx8), str(cf)])
+            c2 = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(cf), str(rt_x)])
+            c3 = run_cmd([takc, "-d", "-overwrite", "-q", str(rt_x), str(rt_w)])
+            check(c1.returncode == 0 and c2.returncode == 0 and c3.returncode == 0 and read_wav_pcm(rt_w) == pcm8,
+                  f"Native {cname} bidirectional bit-exact")
+
+        pcm32 = b"".join(struct.pack("<ii", int(600000000 * math.sin(2 * math.pi * 440 * i / 48000)),
+                                     int(500000000 * math.cos(2 * math.pi * 880 * i / 48000))) for i in range(1024))
+        w32 = tmp / "i32_st.wav"
+        write_wav(w32, pcm32, 48000, 2, 32)
+        tkx32 = tmp / "i32_st.takx"
+        check(run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(w32), str(tkx32)]).returncode == 0, "Encode 32-bit WAV -> .takx")
+        for cname, ext in [("32-bit AIFF", ".aiff"), ("32-bit CAF", ".caf"), ("32-bit AU", ".au"), ("32-bit FLAC", ".flac")]:
+            cf = tmp / f"c32{ext}"
+            rt_x = tmp / f"c32_{ext[1:]}.takx"
+            rt_w = tmp / f"c32_{ext[1:]}.wav"
+            c1 = run_cmd([takc, "-d", "--backend=native", "-overwrite", "-q", str(tkx32), str(cf)])
+            c2 = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(cf), str(rt_x)])
+            c3 = run_cmd([takc, "-d", "-overwrite", "-q", str(rt_x), str(rt_w)])
+            check(c1.returncode == 0 and c2.returncode == 0 and c3.returncode == 0 and read_wav_pcm(rt_w) == pcm32,
+                  f"Native {cname} bidirectional bit-exact")
+
+        # .ape / .shn FFmpeg decode-input probe (FFmpeg ships decoders but no encoders; check explicitly)
+        if has_ffmpeg:
+            enc_list = run_cmd(["ffmpeg", "-hide_banner", "-encoders"]).stdout.decode(errors="replace")
+            for fmt_name, enc_key, ext in [("Monkey's Audio (.ape)", " ape ", ".ape"), ("Shorten (.shn)", " shorten ", ".shn")]:
+                if enc_key in enc_list:
+                    sf = tmp / f"src{ext}"
+                    out_tkx = tmp / f"src_{ext[1:]}.takx"
+                    out_w = tmp / f"src_{ext[1:]}.wav"
+                    r_f = run_cmd(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(w_short), "-c:a", enc_key.strip(), str(sf)])
+                    r_e = run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(sf), str(out_tkx)])
+                    r_d = run_cmd([takc, "-d", "-overwrite", "-q", str(out_tkx), str(out_w)])
+                    check(r_f.returncode == 0 and r_e.returncode == 0 and r_d.returncode == 0 and read_wav_pcm(out_w) == pcm_short,
+                          f"{fmt_name} input via FFmpeg bridge")
+                else:
+                    skip(f"{fmt_name} input via FFmpeg bridge", f"FFmpeg has no '{enc_key.strip()}' encoder to generate test fixture")
+        else:
+            skip(".ape / .shn input via FFmpeg bridge", "ffmpeg not on PATH")
+
+    print(f"\nSUMMARY [tak_compat_extended]: PASS={passed}, FAIL={failed}, SKIP={skipped}, TOTAL={passed + failed}")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

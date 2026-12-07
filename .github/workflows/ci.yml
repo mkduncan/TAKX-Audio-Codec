@@ -337,3 +337,61 @@ jobs:
           /tmp/takc_gcc -e -x -p0 -overwrite tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_g.takx
           /tmp/takc_gcc -d -overwrite /tmp/smoke_g.takx /tmp/smoke_g.wav
           cmp tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_g.wav
+
+  coverage:
+    name: Code Coverage (Linux Clang llvm-cov)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang llvm ffmpeg
+
+      - name: Configure and build with source-based coverage
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build_cov -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate -fcoverage-mapping"
+          cmake --build build_cov --parallel
+
+      - name: Run CTest suites with profile collection
+        env:
+          LLVM_PROFILE_FILE: "${{ github.workspace }}/build_cov/prof/%p-%m.profraw"
+        run: |
+          mkdir -p build_cov/prof
+          ctest --test-dir build_cov -V \
+            -R "^(cpp_unit_tests|library_example|conformance_vectors|stream_hash_manifest|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
+            --output-on-failure
+
+      - name: Generate llvm-cov report and JSON summary
+        run: |
+          llvm-profdata merge -sparse build_cov/prof/*.profraw -o build_cov/takx.profdata
+          llvm-cov report \
+            build_cov/bin/takc \
+            -object=build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takx_library_example \
+            -instr-profile=build_cov/takx.profdata \
+            -ignore-filename-regex='tests/|examples/' \
+            | tee build_cov/coverage_report.txt
+          llvm-cov export --summary-only \
+            build_cov/bin/takc \
+            -object=build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takx_library_example \
+            -instr-profile=build_cov/takx.profdata \
+            -ignore-filename-regex='tests/|examples/' \
+            > build_cov/coverage_summary.json
+
+      - name: Upload coverage report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: llvm-cov-report
+          path: |
+            build_cov/coverage_report.txt
+            build_cov/coverage_summary.json

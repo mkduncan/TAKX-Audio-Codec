@@ -24,7 +24,7 @@ decoder and comparing the resulting WAVs byte for byte with the source.
 Hosts / toolchains by entry:
 - **E001–E008:** Windows, LLVM Clang 20, Ninja Release (`-O3` CMake defaults).
 - **E009–E010:** Windows (`11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz`, 4c/8t AVX2), LLVM Clang 23 Release, C++20.
-- **[README.md](../README.md#benchmarks) (current canonical numbers):** Rerun on the same `i5-1135G7` host via `tools/benchmark.py` with `takc 2.1.0` (Clang 23 Release), `Takc.exe 2.3.3`, and `FFmpeg 9.0.2`.
+- **[README.md](../README.md#benchmarks) (current canonical numbers):** Measured on the same `i5-1135G7` host via `tools/benchmark.py` with `takc 2.1.0` (Clang 23 Release), `Takc.exe 2.3.3`, and `FFmpeg 9.0.2`. These studio-corpus byte totals carry over to `2.2.0` because the deterministic stream-hash manifest (`tests/conformance/stream_hashes.json`) confirms identical encoder output.
 
 ---
 
@@ -48,7 +48,7 @@ ladders differ; see E002).
 | my_s24_44_st | 188 675 | 127 367 | +48.1% |
 | quiet_st | 21 889 | 19 800 | +10.6% |
 
-Totals: 723 972 bytes here vs 575 581 bytes for the reference, i.e. **21.1%
+Totals: 723 972 bytes here vs 575 581 bytes for the reference, i.e. **25.8%
 larger** in aggregate at `-p2`. Encode time for `my_s16_44_st` (88 200 samples,
 stereo, 44.1 kHz): 1.39 s here vs 0.022 s reference; decode time 0.028 s vs
 0.028 s.
@@ -89,8 +89,8 @@ and the quantized-coefficient coordinate descent should close much of it.
 
 **Conclusion rejected the hypothesis.** From the largest order/preset jump
 (orders 4-8 to orders up to 256 with coefficient descent) the gains are 0.6%,
-9.1% and 0.5% — real but far from the 21% aggregate gap, and the 24-bit case
-still finishes 37% above the reference. Predictor order and coefficient
+9.1% and 0.5% — real but far from the 25.8% aggregate gap, and the 24-bit case
+still finishes 34.7% above the reference. Predictor order and coefficient
 precision are therefore not the dominant term. The likely dominant terms are
 the residue representation (windowed/adaptive modelling) and frame/subframe
 segmentation. E003 attacks the first.
@@ -110,7 +110,7 @@ shrink streams without any decoder-side cost.
 
 **Change.**
 `src/tak_compat/tak_encoder_entropy.cpp` (then `takdecomp/src/core/tak_encoder_entropy.cpp`): replaced the unused
-`plan_residues_partition` with `plan_residues`, an exact dynamic program over
+historical `plan_residues_partition` function with `plan_residues`, an exact dynamic program over
 (window, mode) that mirrors `decode_residues`'s window layout
 (`uval = base_align << shift`, last-window `rval` adjustment) and transition
 costs, plus `write_residues`, which emits whichever of the two forms is
@@ -173,7 +173,7 @@ predate this change.
 **Correctness coverage for E003.** `tests/takdecomp_matrix.sh`: `failures: 0`
 (reference cross-check, integrity, `-v`, `-ihs`, encoder validation). Vendored
 `test_encoder_matrix.py` was also run to completion against the changed
-encoder: **810/810 passed**, covering 8/16/24-bit, 1, 2, and 6 channels, 8 kHz-192 kHz,
+encoder: **810/810 passed**, covering 8/16/24-bit, 1, 2, and 6 channels, 44.1 kHz-192 kHz,
 and presets p0/p2/p4, with every stream decoded by both this decoder and the
 reference decoder. The full `tests/run_all.sh` has not been rerun since the
 change (it additionally runs the roundtrip, loud-stereo and decorrelation
@@ -227,8 +227,9 @@ encoder already spends *less* on them than the reference.
 
 The residue modes are the tell: ours pile up on mode **34**, which is exactly
 the ceiling of every search loop (`kMaxResidueMode = 34` in
-`tak_encoder_entropy.cpp`, and `m <= 34` in `evaluate_subframe`,
-`evaluate_filter_cost`, `estimate_lpc_cost`, `estimate_entropy_fast`), while
+`tak_encoder_entropy.cpp`, and `m <= 34` in `evaluate_subframe` plus the
+historical E005 helper functions `evaluate_filter_cost`, `estimate_lpc_cost`,
+and `estimate_entropy_fast`, since refactored), while
 the reference lives in 30-41. A stream choosing its boundary mode is a capped
 stream, not an optimised one.
 
@@ -509,7 +510,7 @@ per candidate, and the same hoisting speeds up the `-pMax` coordinate descent.
 | my_s16_8k_mono | 17 549 | 17 549 | 0 | 17 399 | +0.9% |
 | my_s24_44_st | 141 006 | 134 691 | -4.5% | 127 367 | +5.7% |
 | quiet_st | 21 713 | 21 713 | 0 | 19 800 | +9.7% |
-| **total** | **654 929** | **618 754** | **-5.5%** | 585 581 | +5.7% |
+| **total** | **654 929** | **618 754** | **-5.5%** | **575 581** | **+7.5%** |
 
 The six 16-bit fixtures alone go from +14.7% to +8.0% of the reference
 (513 923 -> 484 063 vs 448 214). Other presets move too: `-p0`
@@ -570,7 +571,7 @@ The table below records the initial ad-hoc timing session on the 180.0 s 16-bit/
 | Reference TAK 2.3.3 `-p4m` (`Takc.exe`) | `518.0 ms` (`347.5x` RT) | N/A |
 | WavPack `-hh` (FFmpeg) | `1,668.8 ms` (`107.9x` RT) | `693.7 ms` (`259.5x` RT) |
 
-**Conclusion.** Across both the initial E009 timing pass and the standardized `v2.1.0` `tools/benchmark.py` run in `README.md`, multi-threaded TAK 2.3.3 `-p2` (`1,352x` RT in `README.md`) closely tracks `FLAC -8 (FFmpeg)` (`1,398x` RT), TAK-X v2.1 `-p0` (`1,025x` RT) and TAK 2.3.3 `-p4m` (`988x` RT) decode near `1,000x` RT, and TAK-X v2.1 `-p1`/`-p2` (`505x–768x` RT) decode faster than both `WavPack -hh (FFmpeg)` (`368x` RT) and single-threaded Reference `Takc.exe` (`361x` RT). AVX2 and scalar decode paths are verified bit-exact across the test suites under `tests/` and in CI (including non-AVX2 x86/ARM64 targets).
+**Conclusion.** Across both the initial E009 timing pass and the standardized `v2.1.0` `tools/benchmark.py` run in `README.md`, multi-threaded TAK 2.3.3 `-p2` (`1,352x` RT in `README.md`) closely tracks `FLAC -8 (FFmpeg)` (`1,398x` RT), TAK-X v2.1 `-p0` (`1,025x` RT) and TAK 2.3.3 `-p4m` (`988x` RT) decode near `1,000x` RT, and TAK-X v2.1 `-p1`/`-p2` (`505x–768x` RT) decode faster than both `WavPack -hh (FFmpeg)` (`368x` RT) and single-threaded Reference `Takc.exe` (`361x` RT). AVX2 and scalar decode paths are verified bit-exact across the test suites under `tests/` and in CI (including Linux x86 `-m32` SSE2, ARM64, and explicit scalar `TAKX_DISABLE_SIMD=1` runs).
 
 ---
 
@@ -578,7 +579,7 @@ The table below records the initial ad-hoc timing session on the 180.0 s 16-bit/
 
 **Changes.**
 - **TAK-X v2.1 (`src/takx/takx_predictor.cpp`, `src/takx/takx_codec.cpp`, `include/takx/takx_rans.hpp`)**: Exact causal Covariance Cholesky IRLS-L1 estimator with Q15 PARCOR & Direct Q15 LPC (`sf_flags` bits 5–6), hard-clipping `RangeClamp` (`nlms_hdr` bit 3), Cascaded Block-Tiled Division-Free Q15 Huber-NLMS (`0..4` stages, `16..512` temporal + `32/64` cross-channel taps), up to 31-tap pre-whitened stereo FIR, up to 16 DP subframes, Mode 5 `FastRans16` with `{16, 32, 64, 128}` partitions, and extended adaptive frame sizes (`8192..49152`). Backwards-compatible with all `TKX2` v2 streams.
-- **TAK 2.3.3 Compatibility (`src/tak_compat/tak_encoder_decorrelate.cpp`, `src/tak_compat/tak_encoder_filter.cpp`)**: Added order-8 LPC-prewhitened cross-channel FIR & scale factor candidates (modes 4–7) and exact causal Covariance Cholesky IRLS-L1 -> Levinson step-down PARCOR. Verified bit-identical against Reference `Takc.exe` 2.3.3 across the CI cross-check suites (810 encoder-matrix, 270 decoder-matrix, 48 loud-stereo, and 65 `takdecomp_matrix.sh` checks) plus FFmpeg decode verification; exhaustive conformance with undocumented edge cases of the proprietary binary is not claimed.
+- **TAK 2.3.3 Compatibility (`src/tak_compat/tak_encoder_decorrelate.cpp`, `src/tak_compat/tak_encoder_filter.cpp`)**: Added order-8 LPC-prewhitened cross-channel FIR & scale factor candidates (modes 4–7) and exact causal Covariance Cholesky IRLS-L1 -> Levinson step-down PARCOR. Verified bit-identical (decoded PCM identical in both directions) against Reference `Takc.exe` 2.3.3 across the CI cross-check suites (810 encoder-matrix, 270 decoder-matrix, 48 loud-stereo, and 65 `takdecomp_matrix.sh` checks) plus FFmpeg decode verification; exhaustive conformance with undocumented edge cases of the proprietary binary is not claimed.
 
 **Result (8-track real-music studio corpus, 16-bit/44.1 kHz & 24-bit/48 kHz, `22,842,000` B PCM).**
 
@@ -605,7 +606,7 @@ Items raised in earlier experiments (E001–E008) that have since been resolved:
 - **Compression gap vs Reference `Takc.exe` (resolved in E010):** TAK 2.3.3 compatibility mode now beats Reference `Takc.exe` on the 8-track studio corpus at both `-p2` (`60.34%` vs `61.19%`) and `-p4m` (`59.96%` vs `60.55%`), and TAK-X v2.1 `-p4m` reaches `59.42%` (`-1.14 pp` below Reference TAK `-p4m`, `-3.15 pp` below `FLAC -8 (FFmpeg)`).
 - **Preset evaluation suffixes (resolved):** `-p#e` and `-p#m` (as well as `-pMax` and `-p5`) are now parsed and implemented in both TAK 2.3.3 and TAK-X modes.
 - **Studio-music corpus & reproducibility (resolved):** E009/E010 evaluated an 8-track 16-bit/44.1 kHz & 24-bit/48 kHz studio corpus plus a 180 s decode track; `tools/benchmark.py` reproduces the studio tables on any local WAV directory and provides deterministic synthetic and `--extended` benchmarks for any reader.
-- **Standalone MIT library packaging (resolved in 2.1.1):** `takx::takx_core` and `takx::tak_io` are decoupled from `takenc_core` with a standalone RFC 1321 MIT MD5 header (`include/takx/md5.hpp`) and MIT-licensed shared runtime helpers (`simd_dot.hpp`, `psycho.hpp`, `worker_pool.hpp`, `src/takx/takx_psycho.cpp`), enforced in CI by `tools/check_docs.py`.
+- **Standalone MIT library packaging (resolved in 2.1.1 / split in 2.2.0):** `takx::takx_core` and `takx::tak_io` are decoupled from `takenc_core` and `takdec_core` with standalone MIT headers under `include/takx/` (`md5.hpp`, `simd_primitives.hpp`, `psycho.hpp`, `worker_pool.hpp`) and `src/takx/takx_psycho.cpp`, separate CMake `takx_mit` / `takx_compat` install components, and automated purity enforcement in `tools/check_docs.py`.
 
 Remaining open questions:
 1. **High-preset encode throughput.** While `-p0` encodes at `115.9x` RT (TAK-X v2.1) and `-p1` at `9.5x` RT, maximum-compression presets (`-p3` at `0.8x` RT, `-p4m` at `0.2x` RT on the 8-track studio corpus) remain far slower than Reference `Takc.exe` (`60.9x` RT at `-p4m`) because of exhaustive IRLS-L1, multi-stage Huber-NLMS, and DP candidate search. Pruning low-value search candidates without sacrificing compression ratio is still open.

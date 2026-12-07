@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import json
 import math
 import os
 import platform
@@ -332,6 +333,7 @@ def bench_corpus(
     skip_decode: bool,
     verify: bool,
     time_all_decodes: bool,
+    json_out: dict | None = None,
 ) -> int:
     wav_paths = sorted(p for p in wav_dir.glob(glob_pat) if p.is_file())
     if not wav_paths:
@@ -498,12 +500,56 @@ def bench_corpus(
         print("| " + " | ".join(vals) + " |")
 
     print(f"\nAll lossless outputs verified bit-exact: {'yes' if verify else 'skipped'}")
+    if json_out is not None:
+        json_out["versions"] = versions
+        json_out["corpus"] = {
+            "pcm_bytes": total_pcm,
+            "total_duration_s": round(total_dur, 6),
+            "files": [
+                {
+                    "name": m.path.name,
+                    "format": m.fmt_label,
+                    "duration_s": round(m.duration_s, 6),
+                    "pcm_bytes": m.pcm_bytes,
+                }
+                for m in metas
+            ],
+            "long_file": (
+                {
+                    "name": long_meta.path.name,
+                    "format": long_meta.fmt_label,
+                    "duration_s": round(long_meta.duration_s, 6),
+                    "pcm_bytes": long_meta.pcm_bytes,
+                }
+                if long_meta
+                else None
+            ),
+            "ref_tak_codec": "Reference TAK 2.3.3 -p4m" if ref_p4m_ratio is not None else None,
+            "flac_codec": "FLAC -8 (FFmpeg)" if flac_ratio is not None else None,
+            "verified": verify,
+            "rows": [
+                {
+                    "codec": r["name"].replace("`", ""),
+                    "key": r["key"],
+                    "bytes": r["bytes"],
+                    "ratio_pct": round(r["ratio"], 6),
+                    "vs_ref_pp": round(r["ratio"] - ref_p4m_ratio, 6) if ref_p4m_ratio is not None else None,
+                    "vs_flac_pp": round(r["ratio"] - flac_ratio, 6) if flac_ratio is not None else None,
+                    "encode_rt": round(r["enc_rt"], 3),
+                    "decode_1t_ms": round(r["dec1_ms"], 3) if r["dec1_ms"] is not None else None,
+                    "decode_1t_rt": round(r["dec1_rt"], 3) if r["dec1_rt"] is not None else None,
+                    "decode_auto_ms": round(r["deca_ms"], 3) if r["deca_ms"] is not None else None,
+                    "decode_auto_rt": round(r["deca_rt"], 3) if r["deca_rt"] is not None else None,
+                }
+                for r in rows
+            ],
+        }
     return 0
 
 
-def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]:
+def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path]]:
     """Deterministically generate 7 extended high-res/float/multichannel WAVs.
-    Returns list of (label, wav_path, wavpack_supported, flac_supported)."""
+    Returns list of (label, wav_path)."""
     sr = 44100
     n = sr * 2
     two_pi = 2.0 * math.pi
@@ -531,7 +577,7 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
             a.byteswap()
         return a.tobytes()
 
-    cases: list[tuple[str, Path, bool, bool]] = []
+    cases: list[tuple[str, Path]] = []
 
     # 1. 32-bit Integer PCM (24-bit DAW stem left-shifted into 32-bit container)
     i32_vals = []
@@ -540,7 +586,7 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
         i32_vals.append(int(round(r_v * 8388607.0)) << 8)
     p1 = out_dir / "ext_int32_24in32.wav"
     write_wav(p1, to_bytes("i", i32_vals), sr, 2, 32, is_float=False)
-    cases.append(("32-bit Integer PCM (24->32 DAW)", p1, True, True))
+    cases.append(("32-bit Integer PCM (24->32 DAW)", p1))
 
     # 2. 32-bit IEEE Float (24-bit origin DAW stem)
     f32_24 = []
@@ -549,7 +595,7 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
         f32_24.append(round(r_v * 8388607.0) / 8388608.0)
     p2 = out_dir / "ext_float32_daw.wav"
     write_wav(p2, to_bytes("f", f32_24), sr, 2, 32, is_float=True)
-    cases.append(("32-bit IEEE Float (DAW stem)", p2, True, False))
+    cases.append(("32-bit IEEE Float (DAW stem)", p2))
 
     # 3. 32-bit IEEE Float (+3 dB >0 dBFS peaks)
     f32_hot = []
@@ -559,12 +605,12 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
         f32_hot.append(r_v * gain)
     p3 = out_dir / "ext_float32_plus3db.wav"
     write_wav(p3, to_bytes("f", f32_hot), sr, 2, 32, is_float=True)
-    cases.append(("32-bit IEEE Float (`+3 dB` >0 dBFS)", p3, True, False))
+    cases.append(("32-bit IEEE Float (`+3 dB` >0 dBFS)", p3))
 
     # 4. 64-bit IEEE Double (24-bit origin DAW stem)
     p4 = out_dir / "ext_float64_daw.wav"
     write_wav(p4, to_bytes("d", f32_24), sr, 2, 64, is_float=True)
-    cases.append(("64-bit IEEE Double (DAW stem)", p4, False, False))
+    cases.append(("64-bit IEEE Double (DAW stem)", p4))
 
     # 5. 64-bit IEEE Double (+3 dB full 53-bit precision)
     f64_hot = []
@@ -573,7 +619,7 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
         f64_hot.append(r_v * gain * 0.9999998765432)
     p5 = out_dir / "ext_float64_plus3db.wav"
     write_wav(p5, to_bytes("d", f64_hot), sr, 2, 64, is_float=True)
-    cases.append(("64-bit IEEE Double (`+3 dB` 53-bit)", p5, False, False))
+    cases.append(("64-bit IEEE Double (`+3 dB` 53-bit)", p5))
 
     # 6. 16-Channel 48 kHz 16-bit Multitrack (1.0 s)
     n16 = 48000
@@ -593,7 +639,7 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
         m16.byteswap()
     p6 = out_dir / "ext_16ch_48k.wav"
     write_wav(p6, m16.tobytes(), 48000, 16, 16, is_float=False)
-    cases.append(("16-Channel 48 kHz Multitrack", p6, True, False))
+    cases.append(("16-Channel 48 kHz Multitrack", p6))
 
     # 7. 384 kHz 24-bit Stereo (0.5 s)
     n384 = 192000
@@ -608,12 +654,96 @@ def generate_extended_cases(out_dir: Path) -> list[tuple[str, Path, bool, bool]]
         raw24[i * 6 + 3 : i * 6 + 6] = (rv & 0xFFFFFF).to_bytes(3, "little")
     p7 = out_dir / "ext_384k_24b.wav"
     write_wav(p7, bytes(raw24), 384000, 2, 24, is_float=False)
-    cases.append(("384 kHz 24-bit Stereo", p7, True, True))
+    cases.append(("384 kHz 24-bit Stereo", p7))
 
     return cases
 
 
-def bench_extended(takc: Path, has_ffmpeg: bool, verify: bool) -> int:
+def _probe_ffmpeg_lossless(
+    wp: Path,
+    meta: WavMeta,
+    orig_pcm: bytes,
+    out_path: Path,
+    enc_args: list[str],
+    dec_path: Path,
+    verify: bool,
+) -> tuple[int | None, str]:
+    """Attempt lossless encode (and bit-exact decode verification) via FFmpeg.
+    Returns (encoded_bytes_or_None, display_string). Reports 'Unsupported' when
+    FFmpeg refuses the format OR cannot round-trip exact PCM bit-for-bit."""
+    try:
+        run_timed(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(wp)] + enc_args + [str(out_path)])
+    except RuntimeError:
+        return None, "Unsupported (`>8 ch`)" if meta.channels > 8 and "flac" in enc_args else "Unsupported"
+
+    if verify:
+        try:
+            run_timed(
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-y",
+                    "-v",
+                    "error",
+                    "-i",
+                    str(out_path),
+                    "-f",
+                    "wav",
+                    "-c:a",
+                    meta.ffmpeg_pcm_codec,
+                    str(dec_path),
+                ]
+            )
+            _dm, dpcm = parse_wav_meta_and_pcm(dec_path, need_pcm=True)
+            dec_path.unlink(missing_ok=True)
+            if dpcm != orig_pcm:
+                return None, "Unsupported"
+        except (RuntimeError, ValueError):
+            dec_path.unlink(missing_ok=True)
+            return None, "Unsupported"
+
+    sz = out_path.stat().st_size
+    return sz, f"`{100.0 * sz / meta.pcm_bytes:.2f}%`"
+
+
+def _probe_tak233_lossless(
+    takc: Path,
+    wp: Path,
+    meta: WavMeta,
+    orig_pcm: bytes,
+    out_path: Path,
+    dec_path: Path,
+    verify: bool,
+) -> tuple[int | None, str]:
+    """Attempt TAK 2.3.3 lossless encode (and bit-exact decode verification).
+    Reports 'Unsupported' only when takc refuses the format or fails bit-exact check."""
+    try:
+        run_timed([str(takc), "-e", "-tak", "-p2", "-overwrite", "-q", str(wp), str(out_path)])
+    except RuntimeError:
+        out_path.unlink(missing_ok=True)
+        return None, "Unsupported"
+
+    if verify:
+        try:
+            run_timed([str(takc), "-d", "-overwrite", "-q", str(out_path), str(dec_path)])
+            _dm, dpcm = parse_wav_meta_and_pcm(dec_path, need_pcm=True)
+            dec_path.unlink(missing_ok=True)
+            if dpcm != orig_pcm:
+                return None, "Unsupported"
+        except (RuntimeError, ValueError):
+            dec_path.unlink(missing_ok=True)
+            return None, "Unsupported"
+
+    sz = out_path.stat().st_size
+    return sz, f"`{100.0 * sz / meta.pcm_bytes:.2f}%`"
+
+
+def bench_extended(
+    takc: Path,
+    has_ffmpeg: bool,
+    verify: bool,
+    json_out: dict | None = None,
+) -> int:
     versions = get_tool_versions(takc, None, has_ffmpeg)
     print("## Extended Mastering & High-Resolution Formats (Synthetic Deterministic Corpus)\n")
     for k, v in versions.items():
@@ -624,14 +754,15 @@ def bench_extended(takc: Path, has_ffmpeg: bool, verify: bool) -> int:
     print("| Format | TAK-X v2.1 `-p2` | TAK-X v2.1 `-p4` | WavPack `-hh` (FFmpeg) | FLAC `-8` (FFmpeg) | TAK 2.3.3 |")
     print("| :--- | ---: | ---: | ---: | ---: | :---: |")
 
+    ext_rows: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="takx_ext_") as tmp_s:
         tmp = Path(tmp_s)
         cases = generate_extended_cases(tmp)
-        for label, wp, wv_ok, flac_ok in cases:
+        for label, wp in cases:
             meta, orig_pcm = parse_wav_meta_and_pcm(wp, need_pcm=verify)
             pcm_b = meta.pcm_bytes
 
-            def enc_takx(preset: str) -> str:
+            def enc_takx(preset: str) -> tuple[int, str]:
                 out_f = tmp / f"{wp.stem}_{preset}.takx"
                 run_timed([str(takc), "-e", "-x", f"-{preset}", "-overwrite", "-q", str(wp), str(out_f)])
                 if verify:
@@ -641,35 +772,73 @@ def bench_extended(takc: Path, has_ffmpeg: bool, verify: bool) -> int:
                     if dpcm != orig_pcm:
                         raise RuntimeError(f"Extended verify failed on {label} ({preset})")
                     dec_f.unlink(missing_ok=True)
-                return f"`{100.0 * out_f.stat().st_size / pcm_b:.2f}%`"
+                sz = out_f.stat().st_size
+                return sz, f"`{100.0 * sz / pcm_b:.2f}%`"
 
-            p2_str = enc_takx("p2")
-            p4_str = enc_takx("p4")
+            p2_b, p2_str = enc_takx("p2")
+            p4_b, p4_str = enc_takx("p4")
 
-            if has_ffmpeg and wv_ok:
-                wv_f = tmp / f"{wp.stem}.wv"
-                run_timed(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(wp), "-c:a", "wavpack", "-compression_level", "6", str(wv_f)])
-                wv_str = f"`{100.0 * wv_f.stat().st_size / pcm_b:.2f}%`"
+            if has_ffmpeg:
+                wv_b, wv_str = _probe_ffmpeg_lossless(
+                    wp,
+                    meta,
+                    orig_pcm,
+                    tmp / f"{wp.stem}.wv",
+                    ["-c:a", "wavpack", "-compression_level", "6"],
+                    tmp / f"{wp.stem}_wv_dec.wav",
+                    verify,
+                )
+                fl_args = ["-c:a", "flac", "-compression_level", "8"]
+                if meta.bits_per_sample == 32 and not meta.is_float:
+                    fl_args += ["-strict", "-2"]
+                fl_b, fl_str = _probe_ffmpeg_lossless(
+                    wp,
+                    meta,
+                    orig_pcm,
+                    tmp / f"{wp.stem}.flac",
+                    fl_args,
+                    tmp / f"{wp.stem}_fl_dec.wav",
+                    verify,
+                )
             else:
-                wv_str = "Unsupported" if not wv_ok else "N/A (no ffmpeg)"
+                wv_b, wv_str = None, "N/A (no ffmpeg)"
+                fl_b, fl_str = None, "N/A (no ffmpeg)"
 
-            if has_ffmpeg and flac_ok:
-                fl_f = tmp / f"{wp.stem}.flac"
-                fl_cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(wp), "-c:a", "flac", "-compression_level", "8"]
-                if meta.bits_per_sample == 32:
-                    fl_cmd += ["-strict", "-2"]
-                fl_cmd.append(str(fl_f))
-                try:
-                    run_timed(fl_cmd)
-                    fl_str = f"`{100.0 * fl_f.stat().st_size / pcm_b:.2f}%`"
-                except RuntimeError:
-                    fl_str = "Unsupported"
-            else:
-                fl_str = "Unsupported (`>8 ch`)" if "16-Channel" in label else ("Unsupported" if not flac_ok else "N/A (no ffmpeg)")
+            tak_b, tak_str = _probe_tak233_lossless(
+                takc,
+                wp,
+                meta,
+                orig_pcm,
+                tmp / f"{wp.stem}.tak",
+                tmp / f"{wp.stem}_tak_dec.wav",
+                verify,
+            )
 
-            print(f"| {label} | {p2_str} | **{p4_str}** | {wv_str} | {fl_str} | Unsupported |")
+            print(f"| {label} | {p2_str} | **{p4_str}** | {wv_str} | {fl_str} | {tak_str} |")
+            ext_rows.append(
+                {
+                    "format": label.replace("`", ""),
+                    "pcm_bytes": pcm_b,
+                    "takx_p2_bytes": p2_b,
+                    "takx_p2_ratio_pct": round(100.0 * p2_b / pcm_b, 6),
+                    "takx_p4_bytes": p4_b,
+                    "takx_p4_ratio_pct": round(100.0 * p4_b / pcm_b, 6),
+                    "wavpack_bytes": wv_b,
+                    "wavpack_ratio_pct": round(100.0 * wv_b / pcm_b, 6) if wv_b is not None else None,
+                    "wavpack_status": wv_str.replace("`", ""),
+                    "flac_bytes": fl_b,
+                    "flac_ratio_pct": round(100.0 * fl_b / pcm_b, 6) if fl_b is not None else None,
+                    "flac_status": fl_str.replace("`", ""),
+                    "tak233_bytes": tak_b,
+                    "tak233_ratio_pct": round(100.0 * tak_b / pcm_b, 6) if tak_b is not None else None,
+                    "tak233_status": tak_str.replace("`", ""),
+                }
+            )
 
-    print(f"\nAll TAK-X outputs verified bit-exact: {'yes' if verify else 'skipped'}")
+    print(f"\nAll supported lossless outputs verified bit-exact: {'yes' if verify else 'skipped'}")
+    if json_out is not None:
+        json_out.setdefault("versions", versions)
+        json_out["extended"] = {"verified": verify, "rows": ext_rows}
     return 0
 
 
@@ -687,6 +856,7 @@ def main() -> int:
     parser.add_argument("--skip-decode", action="store_true", help="Skip WAV decode timing.")
     parser.add_argument("--time-all-decodes", action="store_true", help="Measure decode speed for every preset including -p3/-p4m.")
     parser.add_argument("--no-verify", action="store_true", help="Skip bit-exact PCM verification.")
+    parser.add_argument("--json", type=Path, dest="json_path", help="Write structured benchmark results to JSON file.")
     args = parser.parse_args()
 
     if not args.dir and not args.extended:
@@ -696,6 +866,7 @@ def main() -> int:
     ref_takc = None if args.no_ref else resolve_ref_takc(args.ref_takc)
     has_ffmpeg = shutil.which("ffmpeg") is not None
 
+    json_data: dict | None = {} if args.json_path else None
     rc = 0
     if args.dir:
         rc |= bench_corpus(
@@ -710,11 +881,17 @@ def main() -> int:
             skip_decode=args.skip_decode,
             verify=not args.no_verify,
             time_all_decodes=args.time_all_decodes,
+            json_out=json_data,
         )
     if args.extended:
         if args.dir:
             print()
-        rc |= bench_extended(takc=takc, has_ffmpeg=has_ffmpeg, verify=not args.no_verify)
+        rc |= bench_extended(takc=takc, has_ffmpeg=has_ffmpeg, verify=not args.no_verify, json_out=json_data)
+
+    if args.json_path and json_data is not None:
+        args.json_path.parent.mkdir(parents=True, exist_ok=True)
+        args.json_path.write_text(json.dumps(json_data, indent=2) + "\n", encoding="utf-8")
+        print(f"\nWrote JSON results to {args.json_path}")
     return rc
 
 

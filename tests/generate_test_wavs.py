@@ -28,7 +28,7 @@ BIT_DEPTHS = [8, 16, 24]
 SIGNALS: dict[str, tuple[str, float]] = {
     "sine":     ("sine=frequency=1000",  0.5),   # standard 1kHz tone
     "silence":  ("aevalsrc=0",           0.5),   # all-zeros — edge case for encoder
-    "noise":    ("anoisesrc",            0.5),   # white noise — maximum entropy
+    "noise":    ("anoisesrc=seed=42",    0.5),   # deterministic white noise — maximum entropy
     "long":     ("sine=frequency=1000",  5.0),   # multi-frame stress test
     "short":    ("sine=frequency=1000",  0.05),  # ~2205 samples @ 44.1kHz, partial frame
     "impulse":  ("aevalsrc=not(n)",      0.5),   # 1 at n=0, 0 elsewhere (no commas in expr)

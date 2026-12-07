@@ -47,6 +47,7 @@ HAS_FFMPEG = (shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is 
 
 passed = 0
 failed = 0
+skipped = 0
 
 
 def check(cond: bool, label: str, detail: str = "") -> None:
@@ -57,6 +58,12 @@ def check(cond: bool, label: str, detail: str = "") -> None:
     else:
         failed += 1
         print(f"  [FAIL] {label}" + (f" ({detail})" if detail else ""))
+
+
+def skip_test(label: str, reason: str) -> None:
+    global skipped
+    skipped += 1
+    print(f"  [SKIP] {label} ({reason})")
 
 
 def run(args, stdin_bytes=None, env=None):
@@ -388,6 +395,8 @@ def main() -> int:
                 ("Windows Media Audio (.wma)", ".wma", ["-b=192k"], 20.0, " wmav2 "),
             ]:
                 if req_enc not in enc_list:
+                    skip_test(f"{lname} bidirectional (.takx -> {ext} -> .tak + .takx)",
+                              f"FFmpeg missing encoder '{req_enc.strip()}'")
                     continue
                 lfile = os.path.join(tmp, f"ff_lossy_{lname[:10].replace(' ', '_')}{ext}")
                 tk_out = lfile + ".tak"
@@ -475,8 +484,8 @@ def main() -> int:
               read_wav_pcm(piped_rt_wav) == pcm16,
               "Foreign FLAC stdin -> TAK-X stdout -> Native FLAC stdout pipe 100% bit-exact")
 
-    print(f"\nMULTI-FORMAT VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
-    print(f"SUMMARY [test_multiformat]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}"
+    print(f"\nMULTI-FORMAT VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}, SKIP={skipped}")
+    print(f"SUMMARY [test_multiformat]: PASS={passed}, FAIL={failed}, SKIP={skipped}, TOTAL={passed + failed}"
           f" (ffmpeg={'yes' if HAS_FFMPEG else 'no'})")
     return 0 if failed == 0 else 1
 

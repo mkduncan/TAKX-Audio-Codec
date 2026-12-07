@@ -298,6 +298,16 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_decoder.py
                                  --check-conformance ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance)
 
+                add_test(NAME stream_hash_manifest
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stream_hashes.py)
+                set_tests_properties(stream_hash_manifest PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+                add_test(NAME tak_compat_extended
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tak_compat_extended.py)
+                set_tests_properties(tak_compat_extended PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
                 add_test(NAME decorrelation_fixtures
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
                 set_tests_properties(decorrelation_fixtures PROPERTIES
