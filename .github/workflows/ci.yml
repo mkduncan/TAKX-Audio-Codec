@@ -163,7 +163,7 @@ jobs:
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
-        run: ctest --test-dir build_san -V -R "^(cpp_unit_tests|conformance_vectors|fuzz_corpus_replay_takx|fuzz_corpus_replay_tak|fuzz_corpus_replay_io|sanitizer_fuzz_suite)$" --output-on-failure
+        run: ctest --test-dir build_san -V -R "^(cpp_unit_tests|conformance_vectors|fuzz_corpus_replay_takx|fuzz_corpus_replay_takxc|fuzz_corpus_replay_tak|fuzz_corpus_replay_io|sanitizer_fuzz_suite)$" --output-on-failure
 
   consumer-find-package:
     name: Library Consumer (find_package - ${{ matrix.name }})

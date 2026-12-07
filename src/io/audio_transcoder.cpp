@@ -799,13 +799,8 @@ namespace takio {
                 std::error_code ec;
                 std::filesystem::rename(tmp_path, output_path, ec);
                 if (ec) {
-                    std::filesystem::remove(output_path, ec);
-                    ec.clear();
-                    std::filesystem::rename(tmp_path, output_path, ec);
-                    if (ec) {
-                        throw std::runtime_error("Failed to finalize output audio file '" + output_path +
-                                                 "': " + ec.message());
-                    }
+                    throw std::runtime_error("Failed to finalize output audio file '" + output_path +
+                                             "': " + ec.message());
                 }
                 guard.committed = true;
             }

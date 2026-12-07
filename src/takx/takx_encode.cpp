@@ -106,12 +106,7 @@ namespace takx {
             std::error_code ec;
             std::filesystem::rename(src, dst, ec);
             if (ec) {
-                std::filesystem::remove(dst, ec);
-                ec.clear();
-                std::filesystem::rename(src, dst, ec);
-                if (ec) {
-                    throw std::runtime_error("TAK-X: failed to finalize output file '" + dst + "': " + ec.message());
-                }
+                throw std::runtime_error("TAK-X: failed to finalize output file '" + dst + "': " + ec.message());
             }
         };
         atomic_rename(tmp_takx_path, takx_path);

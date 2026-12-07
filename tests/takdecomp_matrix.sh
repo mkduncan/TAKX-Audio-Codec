@@ -420,7 +420,7 @@ else
 
     # Reference Takc.exe acceptance of this implementation's TAK 2.3.3 extensions:
     # -st (TKST seek table in metadata type 0x02) and -lossy3 main stream.
-    if [ -n "$TAKC_EXE" ] && [ -f "$TAKC_EXE" ]; then
+    if [ -n "$REF" ] && [ -f "$REF" ]; then
         if "$T" -e -tak -p2 -st -silent -overwrite "$SRC" "$INT/ext_st.tak" >/dev/null 2>&1 \
            && run_ref -t -silent "$INT/ext_st.tak" >/dev/null 2>&1 \
            && run_ref -d -overwrite -silent "$INT/ext_st.tak" "$INT/ext_st_ref.wav" >/dev/null 2>&1 \

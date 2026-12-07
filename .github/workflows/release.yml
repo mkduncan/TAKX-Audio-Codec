@@ -65,11 +65,15 @@ jobs:
           runs = json.loads(out).get("workflow_runs", [])
           missing = []
           for wf in required:
-              ok = any(
-                  r.get("name") == wf and r.get("status") == "completed" and r.get("conclusion") == "success"
-                  for r in runs
+              matching = [r for r in runs if r.get("name") == wf]
+              matching.sort(key=lambda r: (r.get("created_at", ""), int(r.get("id", 0))), reverse=True)
+              latest = matching[0] if matching else None
+              ok = (
+                  latest is not None
+                  and latest.get("status") == "completed"
+                  and latest.get("conclusion") == "success"
               )
-              print(f"  [{'PASS' if ok else 'FAIL'}] required workflow on {sha[:12]}: {wf}")
+              print(f"  [{'PASS' if ok else 'FAIL'}] latest required workflow on {sha[:12]}: {wf}")
               if not ok:
                   missing.append(wf)
           if missing:
@@ -185,7 +189,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: build-release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

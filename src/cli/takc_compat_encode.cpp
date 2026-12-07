@@ -309,33 +309,54 @@ namespace takc_cli {
 
                 PartialOutputFile out_guard;
                 PartialOutputFile corr_guard;
-                std::ofstream file_out;
-                std::ofstream corr_out;
-                std::ostream *out_ptr = &std::cout;
-                std::ostream *corr_ptr = nullptr;
+                std::string tmp_out_path;
+                std::string tmp_corr_path;
+                {
+                    std::ofstream file_out;
+                    std::ofstream corr_out;
+                    std::ostream *out_ptr = &std::cout;
+                    std::ostream *corr_ptr = nullptr;
 
+                    if (!to_stdout) {
+                        tmp_out_path = make_sibling_temp_path(output_file);
+                        file_out.open(tmp_out_path, std::ios::binary | std::ios::trunc);
+                        if (!file_out) throw std::runtime_error("Could not open TAK file for writing");
+                        out_guard.track(tmp_out_path);
+                        out_ptr = &file_out;
+                    }
+                    if (eff_cfg.write_correction) {
+                        if (corr_path.empty() || corr_path == "-") {
+                            throw std::runtime_error("Specify -c=<path> when writing a hybrid .takc correction file");
+                        }
+                        if (!to_stdout && corr_path == output_file) {
+                            throw std::runtime_error(
+                                "Hybrid correction file path cannot equal the main TAK output path");
+                        }
+                        tmp_corr_path = make_sibling_temp_path(corr_path);
+                        corr_out.open(tmp_corr_path, std::ios::binary | std::ios::trunc);
+                        if (!corr_out) throw std::runtime_error("Could not open TAKC correction file for writing");
+                        corr_guard.track(tmp_corr_path);
+                        corr_ptr = &corr_out;
+                    }
+
+                    result = takenc::Encoder::encode_stream(*in_ptr, *out_ptr, eff_cfg, progress, corr_ptr);
+                    if (!to_stdout) {
+                        file_out.flush();
+                        if (!file_out) throw std::runtime_error("Failed writing TAK output file");
+                    }
+                    if (corr_ptr != nullptr) {
+                        corr_out.flush();
+                        if (!corr_out) throw std::runtime_error("Failed writing TAKC correction file");
+                    }
+                }
                 if (!to_stdout) {
-                    file_out.open(output_file, std::ios::binary);
-                    if (!file_out) throw std::runtime_error("Could not open TAK file for writing");
-                    out_guard.track(output_file);
-                    out_ptr = &file_out;
+                    atomic_replace_file(tmp_out_path, output_file);
+                    out_guard.keep();
                 }
                 if (eff_cfg.write_correction) {
-                    if (corr_path.empty() || corr_path == "-") {
-                        throw std::runtime_error("Specify -c=<path> when writing a hybrid .takc correction file");
-                    }
-                    if (!to_stdout && corr_path == output_file) {
-                        throw std::runtime_error("Hybrid correction file path cannot equal the main TAK output path");
-                    }
-                    corr_out.open(corr_path, std::ios::binary);
-                    if (!corr_out) throw std::runtime_error("Could not open TAKC correction file for writing");
-                    corr_guard.track(corr_path);
-                    corr_ptr = &corr_out;
+                    atomic_replace_file(tmp_corr_path, corr_path);
+                    corr_guard.keep();
                 }
-
-                result = takenc::Encoder::encode_stream(*in_ptr, *out_ptr, eff_cfg, progress, corr_ptr);
-                out_guard.keep();
-                corr_guard.keep();
             }
 
             if (!quiet) {

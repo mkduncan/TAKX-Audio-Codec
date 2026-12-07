@@ -108,12 +108,7 @@ namespace takc_cli {
         std::error_code ec;
         std::filesystem::rename(tmp_path, dest_path, ec);
         if (ec) {
-            std::filesystem::remove(dest_path, ec);
-            ec.clear();
-            std::filesystem::rename(tmp_path, dest_path, ec);
-            if (ec) {
-                throw std::runtime_error("failed to finalize output file '" + dest_path + "': " + ec.message());
-            }
+            throw std::runtime_error("failed to finalize output file '" + dest_path + "': " + ec.message());
         }
     }
 

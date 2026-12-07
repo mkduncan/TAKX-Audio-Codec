@@ -308,7 +308,7 @@ auto dec = takx::TakxCodec::decode_file("output.takx", "restored.wav", dec_opts)
 
 ## Verification
 
-Run every registered local CTest target (all 17 targets when `ffmpeg` and `TAKX_BUILD_EXAMPLES=ON` are present):
+Run every registered local CTest target (all 18 targets when `ffmpeg` and `TAKX_BUILD_EXAMPLES=ON` are present):
 
 ```sh
 ctest --test-dir build -C Release --output-on-failure
@@ -340,10 +340,10 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 | Suite | Executed Checks | Where It Runs | Coverage |
 | :--- | ---: | :--- | :--- |
 | `tests/unit/` (`cpp_unit_tests`) | `40` | CTest (`ci.yml` + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, SIMD-vs-scalar differential kernels, security hardening, `FrameEncoder`, KATs & malformed headers |
-| `tests/test_conformance.py` | `414` | CTest (`ci.yml` AVX2 + `TAKX_DISABLE_SIMD=1`) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors (incl. non-zero hybrid & synthetic v2) + 96 numbered `R8.1`–`R8.96` invalid vectors asserting exact error text |
+| `tests/test_conformance.py` | `446` | CTest (`ci.yml` AVX2 + `TAKX_DISABLE_SIMD=1`) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors + 96 `R8.1`–`R8.96` invalid vectors + 16 pinned `v2.1.1` (`31a6b3b`) backwards-compat vectors |
 | `tests/reference_decoder.py` | `128` | CTest (`ci.yml`) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid & 96 invalid vectors |
 | `tests/test_stream_hashes.py` | `74` | CTest (`ci.yml`) | Deterministic encoder stream-hash manifest (33 pinned SHA-256 hashes under `TAKX_DISABLE_SIMD=1`, thread determinism, round-trip) |
-| `tests/test_tak_compat_extended.py` | `79` | CTest (`ci.yml`) | TAK 2.3.3 `--seek` (`-st` & sync-search & hybrid), `-tn1/-tn4/-tn8`, all 17 presets, CLI edge cases, atomic outputs, UTF-8 filenames |
+| `tests/test_tak_compat_extended.py` | `81` | CTest (`ci.yml`) | TAK 2.3.3 `--seek` (`-st` & sync-search & hybrid), `-tn1/-tn4/-tn8`, all 17 presets, 8-bit 96 kHz hybrid, CLI edge cases, atomic outputs, UTF-8 filenames |
 | `tests/test_takx.py` | `69` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, reference decoder cross-check |
 | `tests/test_multiformat.py` | `61` (`42` native-only) | CTest (`ci.yml`) | Native FLAC/QOA/G.711/ADPCM/containers, `.tak` <-> `.takx` APEv2/TagMeta tags, pipes + FFmpeg bridge checks |
 | `tests/test_decorrelation_fixtures.py` | `4` | CTest (`ci.yml`) | Reference `Takc.exe` MD5 parity on stereo decorrelation modes 4–7 beyond `int16` |
@@ -352,7 +352,7 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 | `tests/test_decoder_matrix.py` | `270` | `matrix_compat.yml` (CTest w/ `TAKC_EXE`) | Reference `Takc.exe` encode -> `takc` decode bit-exact PCM & header check |
 | `tests/test_encoder_matrix.py` | `810` | `matrix_compat.yml` (3 shards) | `takc` encode (`-p0`/`-p2`/`-p4`) -> Reference `Takc.exe` decode bit-exact check |
 | `tests/takdecomp_matrix.sh` | `69` | `matrix_compat.yml` | Reference `Takc.exe` cross-check (incl. `-st` `TKST` and `-lossy3`), CRC/MD5 corruption rejection, exit codes, `-v`, `-fi`, `-ihs` |
-| `tests/fuzz/` + `tests/test_sanitizers.py` | `34` (`300` fuzz streams) + `245` corpus replays | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 4 libFuzzer targets (`takx`, `takxc`, `tak`, `io`) with deterministic corpus replay (`126`/`15`/`104` inputs), scheduled libFuzzer runs, and ASan+UBSan structured mutation suite (0 sanitizer hits) |
+| `tests/fuzz/` + `tests/test_sanitizers.py` | `34` (`320` fuzz streams) + `371` corpus replays | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 4 libFuzzer targets (`takx`, `takxc`, `tak`, `io`) with deterministic corpus replay (`126`/`126`/`15`/`104` inputs), scheduled libFuzzer runs, and ASan+UBSan structured mutation suite (0 sanitizer hits) |
 | `examples/library_example.cpp` | `1` | CTest (`ci.yml` + Linux/macOS/Windows consumer jobs) | C++20 `takx::takx_core` + `takx::tak_io` encode/inspect/decode round-trip (CTest, `find_package`, `FetchContent`, and MIT-only component install check) |
 
 ### Source-Based Code Coverage (`llvm-cov`)

@@ -65,9 +65,7 @@ namespace takio::detail {
         out.kind = PcmKind::Int16;
         uint64_t decoded_frames = 0;
 
-        while (!br.eof()) {
-            if (!br.has(8u)) throw std::runtime_error("Truncated QOA frame header");
-            size_t const frame_start = br.pos();
+        while (br.has(8u) && (total_samples == 0u || decoded_frames < total_samples)) {
             uint8_t const ch = br.read_u8("Truncated QOA frame header");
             uint32_t const sr = br.read_u24_be("Truncated QOA frame header");
             uint16_t const fsamples = br.read_u16_be("Truncated QOA frame header");
@@ -126,7 +124,6 @@ namespace takio::detail {
                 }
             }
             decoded_frames += fsamples;
-            (void)frame_start;
         }
         if (decoded_frames == 0ULL) throw std::runtime_error("QOA stream contains no valid audio frames");
         out.num_frames = decoded_frames;

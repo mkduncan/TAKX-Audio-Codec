@@ -448,6 +448,16 @@ def check_coverage(errors: list[str]) -> None:
         errors.append("README.md Source-Based Code Coverage table differs from docs/assets/coverage_summary.json")
 
 
+def check_line_endings(errors: list[str]) -> None:
+    try:
+        out = subprocess.check_output(["git", "ls-files", "--eol"], cwd=str(ROOT), text=True)
+    except Exception:
+        return
+    bad = [line.split("\t", 1)[1] for line in out.splitlines() if "i/crlf" in line]
+    if bad:
+        errors.append(f"CRLF line endings found in git index ({len(bad)} file(s)): {', '.join(bad[:10])}")
+
+
 def check_promotional_phrases(errors: list[str]) -> None:
     banned = [
         "zero heap allocs!",
@@ -487,6 +497,7 @@ def main() -> int:
     check_spdx(errors)
     check_mit_library_purity(errors)
     check_rans_tables(errors)
+    check_line_endings(errors)
     check_promotional_phrases(errors)
     run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
     run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)

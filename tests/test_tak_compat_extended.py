@@ -454,6 +454,32 @@ def main() -> int:
             "UTF-8 non-ASCII filename round-trip (café_αβγ_テスト)",
         )
 
+        # D5 regression: 8-bit >65536 Hz hybrid -p4 -lossy2 -c keeps main and correction frame sizes aligned
+        pcm8_96k = bytes([(128 + int(80 * math.sin(2 * math.pi * 1000 * i / 96000))) & 0xFF for i in range(20000)])
+        w8_96k = tmp / "u8_96k.wav"
+        write_wav(w8_96k, pcm8_96k, 96000, 1, 8)
+        hyb8_tak = tmp / "u8_96k_hyb.tak"
+        hyb8_dec = tmp / "u8_96k_hyb_dec.wav"
+        rh1 = run_cmd([takc, "-e", "-tak", "-p4", "-lossy2", "-c", "-overwrite", "-q", str(w8_96k), str(hyb8_tak)])
+        rh2 = run_cmd([takc, "-d", "-c", "-overwrite", "-q", str(hyb8_tak), str(hyb8_dec)])
+        check(
+            rh1.returncode == 0 and rh2.returncode == 0 and read_wav_pcm(hyb8_dec) == pcm8_96k,
+            "D5: 8-bit 96 kHz -p4 -lossy2 -c hybrid round-trips bit-exact",
+        )
+
+        # D10 regression: failed TAK encode with -overwrite preserves pre-existing destination file
+        trunc_wav = tmp / "trunc_mid.wav"
+        good_wav_bytes = w_short.read_bytes()
+        trunc_wav.write_bytes(good_wav_bytes[:64])  # claims full data size in header, truncated mid-sample
+        keep_tak = tmp / "keep_existing.tak"
+        sentinel = b"EXISTING-TAK-SENTINEL-DO-NOT-CLOBBER"
+        keep_tak.write_bytes(sentinel)
+        r_trunc = run_cmd([takc, "-e", "-tak", "-p0", "-overwrite", "-q", str(trunc_wav), str(keep_tak)])
+        check(
+            r_trunc.returncode != 0 and keep_tak.is_file() and keep_tak.read_bytes() == sentinel,
+            "D10: failed TAK -overwrite preserves pre-existing destination file",
+        )
+
     print(f"\nSUMMARY [tak_compat_extended]: PASS={passed}, FAIL={failed}, SKIP={skipped}, TOTAL={passed + failed}")
     return 0 if failed == 0 else 1
 

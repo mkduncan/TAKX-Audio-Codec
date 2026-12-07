@@ -394,6 +394,39 @@ def main() -> int:
                 f"rc={p_dec.returncode}, exp='{exp_err}', stderr='{p_dec.stderr.strip()}'",
             )
 
+        # Verify pinned v2.1.1 (31a6b3b) backwards-compatibility conformance vectors.
+        v211_dir = CONF_DIR / "v2_1_1"
+        v211_manifest_path = v211_dir / "manifest.json"
+        if v211_manifest_path.is_file():
+            v211 = json.loads(v211_manifest_path.read_text(encoding="utf-8"))
+            for entry in v211.get("valid", []):
+                name = str(entry["name"])
+                tpath = v211_dir / str(entry["takx"])
+                check(f"v2.1.1/{name}: vector sha256", tpath.is_file() and sha256_file(tpath) == entry["takx_sha256"])
+                out_w = tmp / f"v211_{name}.wav"
+                p_d = subprocess.run(
+                    [str(takc), "-d", "-overwrite", str(tpath), str(out_w)],
+                    capture_output=True,
+                    text=True,
+                )
+                ok_w = p_d.returncode == 0 and out_w.is_file() and sha256_file(out_w) == entry["expected_wav_sha256"]
+                check(f"v2.1.1/{name}: decode matches original 2.1.1 WAV sha256", ok_w, p_d.stderr.strip())
+            for entry in v211.get("invalid", []):
+                name = str(entry["name"])
+                ipath = v211_dir / str(entry["takx"])
+                check(f"v2.1.1/invalid/{name}: vector sha256", ipath.is_file() and sha256_file(ipath) == entry["takx_sha256"])
+                out_w = tmp / f"v211_inv_{name}.wav"
+                p_d = subprocess.run(
+                    [str(takc), "-d", "-overwrite", str(ipath), str(out_w)],
+                    capture_output=True,
+                    text=True,
+                )
+                check(
+                    f"v2.1.1/invalid/{name}: rejected with exit 1",
+                    p_d.returncode == 1,
+                    f"rc={p_d.returncode}, stderr='{p_d.stderr.strip()}'",
+                )
+
     total = passed + failed
     print(f"SUMMARY [test_conformance]: PASS={passed}, FAIL={failed}, TOTAL={total}")
     return 0 if failed == 0 and total > 0 else 1

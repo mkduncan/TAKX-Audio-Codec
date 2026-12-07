@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -61,15 +63,10 @@ namespace takx {
             return decode_stream(ifs, nullptr, opts, corr_ptr);
         }
 
-        std::error_code ex_ec;
-        bool const dest_exists = std::filesystem::exists(wav_out_path, ex_ec);
-        std::string const write_path = dest_exists ? (wav_out_path + ".takx_tmp") : wav_out_path;
-
-        std::vector<char> out_io_buf(512u * 1024u);
-        std::ofstream ofs;
-        ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
-        ofs.open(write_path, std::ios::binary | std::ios::trunc);
-        if (!ofs) throw std::runtime_error("TAK-X: cannot create output WAV file: " + wav_out_path);
+        static std::atomic<uint64_t> tmp_seq{0};
+        std::string const write_path =
+            wav_out_path + ".takx_tmp_" + std::to_string(++tmp_seq) + "_" +
+            std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
         struct DecodeCleanupGuard {
             std::ofstream *f = nullptr;
@@ -83,18 +80,25 @@ namespace takx {
                 }
             }
         };
-        DecodeCleanupGuard guard{&ofs, write_path, false};
-        TakxDecodeResult res = decode_stream(ifs, &ofs, opts, corr_ptr);
-        ofs.close();
-        if (dest_exists) {
-            std::error_code ec;
-            std::filesystem::rename(write_path, wav_out_path, ec);
-            if (ec) {
-                std::filesystem::remove(wav_out_path, ec);
-                ec.clear();
-                std::filesystem::rename(write_path, wav_out_path, ec);
-                if (ec) throw std::runtime_error("TAK-X: failed to finalize output WAV file");
-            }
+        TakxDecodeResult res;
+        DecodeCleanupGuard guard{nullptr, write_path, false};
+        {
+            std::vector<char> out_io_buf(512u * 1024u);
+            std::ofstream ofs;
+            ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+            ofs.open(write_path, std::ios::binary | std::ios::trunc);
+            if (!ofs) throw std::runtime_error("TAK-X: cannot create output WAV file: " + wav_out_path);
+            guard.f = &ofs;
+            res = decode_stream(ifs, &ofs, opts, corr_ptr);
+            ofs.flush();
+            if (!ofs) throw std::runtime_error("TAK-X: failed writing output WAV file: " + wav_out_path);
+            guard.f = nullptr;
+        }
+        std::error_code ec;
+        std::filesystem::rename(write_path, wav_out_path, ec);
+        if (ec) {
+            throw std::runtime_error("TAK-X: failed to finalize output WAV file '" + wav_out_path +
+                                     "': " + ec.message());
         }
         guard.committed = true;
         return res;
@@ -165,7 +169,11 @@ namespace takx {
                         uint8_t crc_b[4]{};
                         if (read_exact(takx_in, st_buf.data(), st_buf.size()) && read_exact(takx_in, crc_b, 4u) &&
                             detail::crc32_chunk(kChunkSeekTable, plen, st_buf.data()) == read_u32(crc_b)) {
-                            parse_seek_table_payload(st_buf, info.seek_table);
+                            try {
+                                parse_seek_table_payload(st_buf, info.seek_table);
+                            } catch (const std::exception &) {
+                                info.seek_table.clear();
+                            }
                             if (!info.seek_table.empty()) {
                                 auto it = std::upper_bound(info.seek_table.begin(), info.seek_table.end(), range_start,
                                                            [](uint64_t target, const SeekEntry &se) {
@@ -201,7 +209,9 @@ namespace takx {
                     throw std::runtime_error("TAK-X: failed to read .takxc footer");
                 }
                 parse_corr_footer(cfbytes, corr_info);
-                if (info.has_md5 && corr_info.lossy_md5 != info.md5) {
+                bool const main_md5_nonzero =
+                    std::any_of(info.md5.begin(), info.md5.end(), [](uint8_t b) { return b != 0u; });
+                if ((info.has_md5 || main_md5_nonzero) && corr_info.lossy_md5 != info.md5) {
                     throw std::runtime_error("TAK-X: .takxc lossy MD5 mismatch (wrong correction file)");
                 }
                 bool cjumped = false;
@@ -219,7 +229,11 @@ namespace takx {
                                 read_exact(*corr_in, ccrc, 4u) &&
                                 detail::crc32_chunk(kChunkSeekTable, cplen, cst_buf.data()) == read_u32(ccrc)) {
                                 std::vector<SeekEntry> ctable;
-                                parse_seek_table_payload(cst_buf, ctable);
+                                try {
+                                    parse_seek_table_payload(cst_buf, ctable);
+                                } catch (const std::exception &) {
+                                    ctable.clear();
+                                }
                                 auto cit = std::upper_bound(ctable.begin(), ctable.end(), range_start,
                                                             [](uint64_t target, const SeekEntry &se) {
                                                                 return target < se.start_sample + se.n_samples;
@@ -273,7 +287,7 @@ namespace takx {
                         }
                         continue;
                     }
-                    if (cplen < 12ULL || cplen > kMaxFrameChunkBytes) {
+                    if (cplen > kMaxFrameChunkBytes) {
                         throw std::runtime_error("TAK-X: invalid .takxc frame size");
                     }
                     cpayload.resize(static_cast<size_t>(cplen));
@@ -283,6 +297,9 @@ namespace takx {
                     }
                     if (detail::crc32_chunk(ctype, cplen, cpayload.data()) != read_u32(ccrc)) {
                         throw std::runtime_error("TAK-X: .takxc frame CRC-32 mismatch");
+                    }
+                    if (cplen < 12ULL) {
+                        throw std::runtime_error("TAK-X: invalid .takxc frame size");
                     }
                     uint64_t const cs = read_u64(cpayload.data());
                     uint32_t const cn = read_u32(cpayload.data() + 8u);
@@ -389,6 +406,8 @@ namespace takx {
                 } else {
                     detail::decode_int_frame(fspan, info.channels, static_cast<int>(f_n), int_planar);
                     if (use_corr) {
+                        std::vector<uint8_t> lossy_check_buf;
+                        pack_pcm_int(int_planar, info.format, info.channels, 0, static_cast<int>(f_n), lossy_check_buf);
                         apply_correction_int(std::span<const uint8_t>(corr_payload).subspan(12u), info.channels,
                                              static_cast<int>(f_n), int_planar);
                     }
@@ -501,6 +520,7 @@ namespace takx {
         TakxDecodeResult res;
         res.used_correction = use_corr;
         bool saw_footer = false;
+        bool saw_audio_frame = false;
         uint64_t expected_next_sample = 0;
         uint64_t written_range_samples = 0;
 
@@ -624,7 +644,7 @@ namespace takx {
                     auto tspan = wm.read_span_u64(tlen, "TAK-X: malformed WaveMeta sizes");
 
                     if (!use_corr && !opts.verify_only && wav_out != nullptr && opts.restore_wave_meta &&
-                        info.exact_file_reconstructible && !opts.has_range && !wrote_wav_header) {
+                        info.exact_file_reconstructible && !opts.has_range && !wrote_wav_header && !saw_audio_frame) {
                         if (!hspan.empty()) {
                             wav_out->write(reinterpret_cast<const char *>(hspan.data()),
                                            static_cast<std::streamsize>(hspan.size()));
@@ -645,6 +665,7 @@ namespace takx {
                 continue;
             }
 
+            saw_audio_frame = true;
             if (detail::crc32_chunk(kChunkAudioFrame, plen, payload.data()) != stored_crc) {
                 throw std::runtime_error("TAK-X: audio frame CRC-32 mismatch");
             }

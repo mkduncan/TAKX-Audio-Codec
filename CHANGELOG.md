@@ -44,7 +44,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Exported both rANS frequency tables to `docs/takx_rans_tables.json` and specified cumulative sum ordering and Mode 4 row `(3,15)` slots `4076..4095` `(sym=0, freq=1, bias=0)`.
 - Unified per-sample scale index naming (`base_scale` / `scale` / `lut_idx`) and explicit `[shape][lut_idx]` indexing.
 - Documented the `.takxc` container layout (`WaveMeta`, `SeekTable`, chunk order, caps, zero header digests when unseekable, unknown chunk rejection).
-- Specified exact 64-bit legacy NLMS energy `E`, truncating signed division, exact 128-bit `expand_parcor_levinson` with `2^42` tap bound, IEEE-754 round-to-nearest-even float conventions, modular `u32`/`u64` casts, trailing-byte behavior, unified MD5 verification rules, frame CRC-before-header check order, `--seek` fallback semantics, in-flight decoder memory bound, and numbered rejection checklist `R8.1`–`R8.96`.
+- Specified exact 64-bit legacy NLMS energy `E`, truncating signed division, exact 128-bit `expand_parcor_levinson` with `2^44` tap bound, IEEE-754 round-to-nearest-even float conventions, modular `u32`/`u64` casts, trailing-byte behavior, unified MD5 verification rules, frame CRC-before-header check order, `--seek` fallback semantics, in-flight decoder memory bound, and numbered rejection checklist `R8.1`–`R8.96`.
 - Added "Extensions Written by This Implementation" (`TKST` `0x02` seek table, 43-byte `TAKC` wrapper, `-lossy`, encoder limits `1..6` ch / `6..192` kHz, and verified `Takc.exe` 2.3.3 behavior) to `docs/TAK_FORMAT.md` and fixed mode count wording ("50 coding modes plus mode 0").
 
 ### Changed

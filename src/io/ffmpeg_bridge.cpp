@@ -716,12 +716,7 @@ namespace takio::detail {
             std::error_code ec;
             std::filesystem::rename(file_tmp.path, output_path, ec);
             if (ec) {
-                std::filesystem::remove(output_path, ec);
-                ec.clear();
-                std::filesystem::rename(file_tmp.path, output_path, ec);
-                if (ec) {
-                    throw std::runtime_error("Failed to finalize FFmpeg output '" + output_path + "': " + ec.message());
-                }
+                throw std::runtime_error("Failed to finalize FFmpeg output '" + output_path + "': " + ec.message());
             }
             file_tmp.path.clear();
         }

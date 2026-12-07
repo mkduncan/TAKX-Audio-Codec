@@ -272,7 +272,7 @@ TEST_CASE("sidecar_seek_skip_oversized_length_no_hang") {
 TEST_CASE("length_wrap_32bit_rejected") {
     using namespace takx;
 
-    // 1. decode_int_frame with res_len = 0xFFFFFFF0 (wraps on 32-bit if added to off).
+    // 1. decode_int_frame with res_len = 0xFFFFFFFF (wraps on 32-bit if added to off).
     std::vector<uint8_t> int_frame = {
         0x00u,                     // hdr0
         0x00u,                     // decorr_type = 0
@@ -281,7 +281,7 @@ TEST_CASE("length_wrap_32bit_rejected") {
         0x00u,                     // legacy nlms_hdr (mode 0, shift 0)
         0x00u,                     // sf_flags (0)
         0x00u,                     // P = 0
-        0xF0u, 0xFFu, 0xFFu, 0xFFu // res_len = 0xFFFFFFF0
+        0xFFu, 0xFFu, 0xFFu, 0xFFu // res_len = 0xFFFFFFFF
     };
     std::vector<std::vector<int64_t>> planar;
     CHECK_THROWS_CONTAINS(detail::decode_int_frame(int_frame, 1, 16, planar), "truncated channel residual payload");
@@ -296,13 +296,13 @@ TEST_CASE("length_wrap_32bit_rejected") {
     std::vector<std::vector<uint64_t>> f64_out;
     CHECK_THROWS_CONTAINS(detail::decode_float64_frame(f64_wrap, 1, 16, f64_out), "truncated float64 integer layer");
 
-    // 4. TKST seek index 32-bit wrap: 12 + 0x15555556 * 12 == 24 (mod 2^32) for body_len == 24.
+    // 4. TKST seek index 32-bit wrap: 12 + 0x40000001 * 12 == 24 (mod 2^32) for body_len == 24.
     std::vector<uint8_t> tkst;
     put_str(tkst, "TKST", 4);
     tkst.push_back(1u);                              // version
     tkst.push_back(0u);                              // flags
     put_le16(tkst, 1u);                              // interval
-    put_le32(tkst, 0x15555556u);                     // cnt wrapping cnt * 12 on 32-bit
+    put_le32(tkst, 0x40000001u);                     // cnt wrapping 12 + cnt * 12 == 24 on 32-bit
     for (int i = 0; i < 12; ++i) tkst.push_back(0u); // 12 bytes -> body_len = 24
     uint32_t const crc = takdecomp::compute_crc24(tkst.data(), tkst.size());
     tkst.push_back(static_cast<uint8_t>((crc >> 16) & 0xFFu));
@@ -578,5 +578,47 @@ TEST_CASE("io_containers_memory_safety_and_hangs") {
         auto qdec = decode_qoa_bytes(reinterpret_cast<const uint8_t *>(qbytes.data()), qbytes.size());
         CHECK_EQ(qdec.num_frames, uint64_t{256});
         CHECK_EQ(qdec.channels, uint16_t{2});
+
+        // QOA with 3 trailing padding bytes must decode cleanly (matching reference qoa.h).
+        std::string qbytes_pad = qbytes;
+        qbytes_pad.push_back('\x00');
+        qbytes_pad.push_back('\x11');
+        qbytes_pad.push_back('\x22');
+        auto qdec_pad = decode_qoa_bytes(reinterpret_cast<const uint8_t *>(qbytes_pad.data()), qbytes_pad.size());
+        CHECK_EQ(qdec_pad.num_frames, uint64_t{256});
+        CHECK(qdec_pad.wav_pcm == qdec.wav_pcm);
+    }
+
+    // 9. MS-ADPCM crafted max delta (32767) with 0x88 nibbles must not overflow signed int.
+    {
+        std::vector<uint8_t> wav;
+        put_str(wav, "RIFF", 4);
+        put_le32(wav, 0u);
+        put_str(wav, "WAVE", 4);
+        put_str(wav, "fmt ", 4);
+        put_le32(wav, 50u); // 18 + 32 extra bytes (7 MS-ADPCM coeff pairs)
+        put_le16(wav, 2u);  // WAVE_FORMAT_ADPCM (MS-ADPCM)
+        put_le16(wav, 1u);  // mono
+        put_le32(wav, 44100u);
+        put_le32(wav, 22050u);
+        put_le16(wav, 23u); // block_align: 7-byte header + 16 nibble bytes
+        put_le16(wav, 4u);  // bits_per_sample
+        put_le16(wav, 32u); // cbSize
+        put_le16(wav, 34u); // samples_per_block
+        put_le16(wav, 7u);  // num_coeff
+        static constexpr int16_t kCoeffs[14] = {256, 0, 512, -256, 0, 0, 192, 64, 240, 0, 460, -208, 392, -232};
+        for (int16_t c : kCoeffs) put_le16(wav, static_cast<uint16_t>(c));
+        put_str(wav, "data", 4);
+        put_le32(wav, 23u);
+        wav.push_back(1u);                                     // bpred = 1 (coeff1=512, coeff2=-256)
+        put_le16(wav, static_cast<uint16_t>(int16_t{32767}));  // delta = 32767
+        put_le16(wav, static_cast<uint16_t>(int16_t{32767}));  // s1
+        put_le16(wav, static_cast<uint16_t>(int16_t{-32768})); // s2
+        for (int i = 0; i < 16; ++i) wav.push_back(0x88u);     // repeated max-adapt (-8) nibbles
+        uint32_t const riff_sz = static_cast<uint32_t>(wav.size() - 8u);
+        wr_le32(wav.data() + 4u, riff_sz);
+        auto dec = read_wav_bytes_any(wav.data(), wav.size());
+        CHECK_EQ(dec.channels, uint16_t{1});
+        CHECK_EQ(dec.num_frames, uint64_t{34});
     }
 }

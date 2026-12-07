@@ -234,6 +234,7 @@ if(TAKX_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/src/io)
         target_link_libraries(takx_unit_tests PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
         add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
+        set_tests_properties(cpp_unit_tests PROPERTIES TIMEOUT 60)
 
         # Standalone corpus replay executables for all 4 fuzz targets (portable across GCC/Clang/MSVC)
         function(takx_add_fuzz_replay name src link_targets)
@@ -252,6 +253,10 @@ if(TAKX_BUILD_TESTS)
 
         add_test(NAME fuzz_corpus_replay_takx
                  COMMAND takx_fuzz_replay_takx
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+        add_test(NAME fuzz_corpus_replay_takxc
+                 COMMAND takx_fuzz_replay_takxc
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
         add_test(NAME fuzz_corpus_replay_tak

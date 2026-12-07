@@ -16,16 +16,20 @@
 #include "takx/worker_pool.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -70,33 +74,70 @@ namespace takenc {
             }
         }
 
-        std::ofstream os(tak_path, std::ios::binary);
-        if (!os) throw std::runtime_error("Could not open TAK file for writing");
-        // A failed encode must not leave a .tak/.takc behind that looks usable.
+        static std::atomic<uint64_t> tmp_seq{0};
+        std::string const tmp_suffix =
+            ".tak_tmp_" + std::to_string(++tmp_seq) + "_" +
+            std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::string const tmp_tak_path = std::string(tak_path) + tmp_suffix;
+        std::string const tmp_corr_path = cfg.write_correction ? (corr_path + tmp_suffix) : std::string{};
+
+        // Write to unique sibling temporary files and rename on success so a failed encode
+        // never leaves a partial output or clobbers a pre-existing destination file.
         struct OutputGuard {
-            std::ofstream &stream;
-            const char *path;
+            std::ofstream *stream = nullptr;
+            std::string path;
             bool active = true;
             bool committed = false;
-            ~OutputGuard() {
+            ~OutputGuard() noexcept {
                 if (active && !committed) {
-                    stream.close();
-                    std::remove(path);
+                    if (stream != nullptr) stream->close();
+                    std::error_code ec;
+                    if (!path.empty()) std::filesystem::remove(path, ec);
                 }
             }
-        } guard{os, tak_path, true, false};
+        };
 
-        std::ofstream corr_os;
-        if (cfg.write_correction) {
-            corr_os.open(corr_path, std::ios::binary);
-            if (!corr_os) throw std::runtime_error("Could not open TAKC correction file for writing");
+        EncodeResult res;
+        OutputGuard guard{nullptr, tmp_tak_path, true, false};
+        OutputGuard corr_guard{nullptr, tmp_corr_path, cfg.write_correction, false};
+        {
+            std::ofstream os(tmp_tak_path, std::ios::binary | std::ios::trunc);
+            if (!os) throw std::runtime_error("Could not open TAK file for writing");
+            guard.stream = &os;
+
+            std::ofstream corr_os;
+            if (cfg.write_correction) {
+                corr_os.open(tmp_corr_path, std::ios::binary | std::ios::trunc);
+                if (!corr_os) throw std::runtime_error("Could not open TAKC correction file for writing");
+                corr_guard.stream = &corr_os;
+            }
+
+            res = encode_stream_impl(is, os, std::move(wav), cfg, progress, cfg.write_correction ? &corr_os : nullptr);
+            os.flush();
+            if (!os) throw std::runtime_error("Failed writing TAK output file");
+            if (cfg.write_correction) {
+                corr_os.flush();
+                if (!corr_os) throw std::runtime_error("Failed writing TAKC correction file");
+            }
+            guard.stream = nullptr;
+            corr_guard.stream = nullptr;
         }
-        OutputGuard corr_guard{corr_os, corr_path.c_str(), cfg.write_correction, false};
 
-        EncodeResult res =
-            encode_stream_impl(is, os, std::move(wav), cfg, progress, cfg.write_correction ? &corr_os : nullptr);
+        std::error_code ec;
+        std::filesystem::rename(tmp_tak_path, tak_path, ec);
+        if (ec) {
+            throw std::runtime_error("Failed to finalize TAK output file '" + std::string(tak_path) +
+                                     "': " + ec.message());
+        }
         guard.committed = true;
-        corr_guard.committed = true;
+        if (cfg.write_correction) {
+            std::filesystem::rename(tmp_corr_path, corr_path, ec);
+            if (ec) {
+                throw std::runtime_error("Failed to finalize TAKC correction file '" + corr_path +
+                                         "': " + ec.message());
+            }
+            corr_guard.committed = true;
+        }
         return res;
     }
 
@@ -437,8 +478,7 @@ namespace takenc {
             corr_cfg.lossy_quality = -1;
             corr_cfg.write_md5 = true;
             corr_cfg.wave_metadata_mode = 0;
-            corr_cfg.frame_size_limit =
-                (cfg.frame_size_limit > 0) ? cfg.frame_size_limit : ((use_lossy && bps >= 16) ? frame_samples : 0);
+            corr_cfg.frame_size_limit = frame_samples;
             corr_cfg.threads = cfg.threads;
 
             uint8_t const takc_placeholder[43] = {0};

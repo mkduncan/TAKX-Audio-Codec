@@ -469,12 +469,15 @@ namespace takio::detail {
                             for (int shift : {4, 0}) {
                                 uint8_t const u4 = (byte >> shift) & 0x0Fu;
                                 int const snib = (u4 >= 8u) ? (static_cast<int>(u4) - 16) : static_cast<int>(u4);
-                                int pred =
-                                    ((s1[cur_c] * coeff1[bpred[cur_c]]) + (s2[cur_c] * coeff2[bpred[cur_c]])) / 256;
-                                pred = std::clamp(pred + snib * delta[cur_c], -32768, 32767);
+                                int64_t const pred_base = (static_cast<int64_t>(s1[cur_c]) * coeff1[bpred[cur_c]] +
+                                                           static_cast<int64_t>(s2[cur_c]) * coeff2[bpred[cur_c]]) /
+                                                          256;
+                                int const pred = static_cast<int>(std::clamp<int64_t>(
+                                    pred_base + static_cast<int64_t>(snib) * delta[cur_c], -32768, 32767));
                                 s2[cur_c] = s1[cur_c];
                                 s1[cur_c] = pred;
-                                delta[cur_c] = std::max(16, (kAdaptTable[u4] * delta[cur_c]) / 256);
+                                int64_t const next_delta = (static_cast<int64_t>(kAdaptTable[u4]) * delta[cur_c]) / 256;
+                                delta[cur_c] = static_cast<int>(std::clamp<int64_t>(next_delta, 16, 32767));
                                 push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(pred)));
                                 cur_c = static_cast<uint16_t>((cur_c + 1u) % ch);
                             }

@@ -347,9 +347,9 @@ def main() -> int:
         base_tkx_f32 = bytearray(open(tkx_f32, "rb").read())
         base_tkx_f64 = bytearray(open(tkx_f64, "rb").read())
         for seed_name, seed_blob, n_mut in [
-            ("v21_p2", base_tkx, 30),
-            ("v21_p3", base_tkx_p3, 20),
-            ("v21_clip", base_tkx_clip, 20),
+            ("v21_p2", base_tkx, 40),
+            ("v21_p3", base_tkx_p3, 25),
+            ("v21_clip", base_tkx_clip, 25),
             ("v21_f32", base_tkx_f32, 20),
             ("v21_f64", base_tkx_f64, 20),
         ]:
