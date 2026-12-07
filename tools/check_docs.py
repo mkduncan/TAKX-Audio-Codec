@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -254,6 +255,79 @@ def check_mit_library_purity(errors: list[str]) -> None:
                     errors.append(f"CMakeLists.txt links MIT target '{tgt}' against LGPL target '{forbidden}'")
 
 
+def _parse_cpp_3d_array(path: Path, var_name: str, d0: int, d1: int, d2: int) -> list[list[list[int]]]:
+    txt = path.read_text(encoding="utf-8")
+    m = re.search(rf"{var_name}\s*\[{d0}\]\s*\[{d1}\]\s*\[{d2}\]\s*=\s*\{{", txt)
+    if not m:
+        raise ValueError(f"Could not find {var_name}[{d0}][{d1}][{d2}] in {path}")
+    start = m.end() - 1
+    depth = 0
+    end = -1
+    for i in range(start, len(txt)):
+        c = txt[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    body = re.sub(r"//.*", "", txt[start:end])
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+    nums = [int(x) for x in re.findall(r"\d+", body)]
+    if len(nums) != d0 * d1 * d2:
+        raise ValueError(f"{var_name} in {path}: expected {d0*d1*d2} values, found {len(nums)}")
+    out: list[list[list[int]]] = []
+    idx = 0
+    for _ in range(d0):
+        mat: list[list[int]] = []
+        for _ in range(d1):
+            mat.append(nums[idx : idx + d2])
+            idx += d2
+        out.append(mat)
+    return out
+
+
+def check_rans_tables(errors: list[str]) -> None:
+    json_path = ROOT / "docs" / "takx_rans_tables.json"
+    if not json_path.is_file():
+        errors.append("Missing normative table file docs/takx_rans_tables.json")
+        return
+    raw = json_path.read_bytes()
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    doc = json.loads(raw.decode("utf-8"))
+
+    spec_text = (ROOT / "docs" / "TAKX_FORMAT.md").read_text(encoding="utf-8")
+    if actual_sha not in spec_text:
+        errors.append(f"docs/TAKX_FORMAT.md does not cite docs/takx_rans_tables.json SHA-256 ({actual_sha})")
+
+    ref_dec = (ROOT / "tests" / "reference_decoder.py").read_text(encoding="utf-8")
+    if actual_sha not in ref_dec:
+        errors.append(f"tests/reference_decoder.py K_TABLES_SHA256 does not match {actual_sha}")
+
+    # Search for kParamGgdFreqs and kFastGgdFreqs under include/takx/
+    param_header = None
+    fast_header = None
+    for p in sorted((ROOT / "include" / "takx").glob("*.hpp")):
+        txt = p.read_text(encoding="utf-8")
+        if "kParamGgdFreqs[4][16][45]" in txt:
+            param_header = p
+        if "kFastGgdFreqs[8][24][25]" in txt:
+            fast_header = p
+    if param_header is None:
+        errors.append("Could not locate kParamGgdFreqs[4][16][45] under include/takx/")
+    else:
+        hdr_param = _parse_cpp_3d_array(param_header, "kParamGgdFreqs", 4, 16, 45)
+        if doc["kParamGgdFreqs"]["values"] != hdr_param:
+            errors.append(f"docs/takx_rans_tables.json kParamGgdFreqs differs from {param_header.relative_to(ROOT)}")
+    if fast_header is None:
+        errors.append("Could not locate kFastGgdFreqs[8][24][25] under include/takx/")
+    else:
+        hdr_fast = _parse_cpp_3d_array(fast_header, "kFastGgdFreqs", 8, 24, 25)
+        if doc["kFastGgdFreqs"]["values"] != hdr_fast:
+            errors.append(f"docs/takx_rans_tables.json kFastGgdFreqs differs from {fast_header.relative_to(ROOT)}")
+
+
 def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
     if proc.returncode != 0:
@@ -270,6 +344,7 @@ def main() -> int:
     check_benchmarks(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
+    check_rans_tables(errors)
     run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
     run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)
 

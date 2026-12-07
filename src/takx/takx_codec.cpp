@@ -2193,6 +2193,9 @@ namespace takx {
                     throw std::runtime_error("TAK-X: truncated .takxc chunk body");
                 }
                 if (ctype != kChunkCorrFrame) {
+                    if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
+                        throw std::runtime_error("TAK-X: unknown .takxc chunk type");
+                    }
                     if (detail::crc32_chunk(ctype, cplen, body.data()) != read_u32(ccrc_b)) {
                         throw std::runtime_error("TAK-X: .takxc chunk CRC-32 mismatch");
                     }
@@ -2380,7 +2383,11 @@ namespace takx {
                 if (!read_exact(*corr_in, clen_b, 8u))
                     throw std::runtime_error("TAK-X: truncated .takxc trailing chunk");
                 uint64_t const cplen = read_u64(clen_b);
-                if (cplen > kMaxFrameChunkBytes) throw std::runtime_error("TAK-X: oversized .takxc trailing chunk");
+                uint64_t const max_allowed = (ctype == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
+                if (cplen > max_allowed) throw std::runtime_error("TAK-X: oversized .takxc trailing chunk");
+                if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
+                    throw std::runtime_error("TAK-X: unknown .takxc trailing chunk type");
+                }
                 std::vector<uint8_t> body(static_cast<size_t>(cplen));
                 uint8_t ccrc_b[4]{};
                 if (!read_exact(*corr_in, body.data(), body.size()) || !read_exact(*corr_in, ccrc_b, 4u)) {

@@ -218,6 +218,10 @@ if(TAKX_BUILD_TESTS)
                 set_tests_properties(conformance_vectors PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
 
+                add_test(NAME reference_decoder_conformance
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_decoder.py
+                                 --check-conformance ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance)
+
                 add_test(NAME decorrelation_fixtures
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
                 set_tests_properties(decorrelation_fixtures PROPERTIES

@@ -14,6 +14,9 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.path.join(ROOT, "tests") not in sys.path:
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+import reference_decoder as ref_dec
 
 
 def resolve_takc():
@@ -639,6 +642,14 @@ def main():
         check(r24e.returncode == 0 and r24d.returncode == 0 and sha256_file(out_24dw) == sha256_file(p_24odd),
               "TAK-X v2.1 -p3 odd-length 24-bit/48kHz stereo SHA-256 exact",
               f"{os.path.getsize(out_24tx)} B")
+
+        # Cross-check freshly encoded v2.1 streams with the independent Python reference decoder
+        ref_24 = ref_dec.decode_takx_bytes(open(out_24tx, "rb").read())
+        check(hashlib.sha256(ref_24.wav_bytes).hexdigest() == sha256_file(p_24odd),
+              "Independent reference decoder matches -p3 24-bit odd-length stereo bit-for-bit")
+        ref_clip = ref_dec.decode_takx_bytes(open(os.path.join(tmp, "v21_p2.takx"), "rb").read())
+        check(hashlib.sha256(ref_clip.wav_bytes).hexdigest() == clip_sha,
+              "Independent reference decoder matches -p2 clipped stereo (RangeClamp + Huber) bit-for-bit")
 
     print(f"\nTAK-X VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
     print(f"SUMMARY [test_takx]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
