@@ -283,11 +283,17 @@ namespace takio::detail {
     }
 
     DecodedAudio read_wav_bytes_any(const uint8_t *data, size_t size) {
-        if (size < 12u || (std::memcmp(data, "RIFF", 4) != 0 && std::memcmp(data, "RF64", 4) != 0) ||
-            std::memcmp(data + 8u, "WAVE", 4) != 0) {
+        takx::ByteReader br(data, size);
+        if (!br.has(12u) || (!br.match_bytes("RIFF", 4u) && !br.match_bytes("RF64", 4u))) {
             throw std::runtime_error("Invalid RIFF/RF64 WAVE header");
         }
-        bool const is_rf64 = (std::memcmp(data, "RF64", 4) == 0);
+        bool const is_rf64 = br.match_bytes("RF64", 4u);
+        br.skip(8u, "Invalid RIFF/RF64 WAVE header");
+        if (!br.match_bytes("WAVE", 4u)) {
+            throw std::runtime_error("Invalid RIFF/RF64 WAVE header");
+        }
+        br.skip(4u, "Invalid RIFF/RF64 WAVE header");
+
         uint64_t ds64_data_sz = 0ULL;
         bool got_ds64 = false;
         bool got_fmt = false;
@@ -296,33 +302,47 @@ namespace takio::detail {
         std::vector<uint8_t> fmt_extra;
 
         DecodedAudio out;
-        size_t pos = 12u;
-        while (pos + 8u <= size) {
-            const uint8_t *cid = data + pos;
-            uint32_t const csz32 = rd_le32(data + pos + 4u);
-            pos += 8u;
+        while (br.has(8u)) {
+            auto cid = br.read_span(4u, "Truncated WAV chunk header");
+            uint32_t const csz32 = br.read_u32_le("Truncated WAV chunk header");
             uint64_t csz = csz32;
-            if (std::memcmp(cid, "data", 4) == 0) {
+            if (std::memcmp(cid.data(), "data", 4) == 0) {
                 if (!got_fmt) throw std::runtime_error("WAV data chunk before fmt chunk");
-                if (is_rf64 && csz32 == 0xFFFFFFFFu && got_ds64)
+                if (ch == 0u || ch > 32u || sr == 0u) {
+                    throw std::runtime_error("Invalid WAV format parameters");
+                }
+                if (is_rf64 && csz32 == 0xFFFFFFFFu && got_ds64) {
+                    if (ds64_data_sz > static_cast<uint64_t>(br.remaining())) {
+                        throw std::runtime_error("RF64 ds64 data size exceeds file size");
+                    }
                     csz = ds64_data_sz;
-                else if (csz32 == 0xFFFFFFFFu || pos + csz > size)
-                    csz = size - pos;
+                } else if (csz32 == 0xFFFFFFFFu || csz > static_cast<uint64_t>(br.remaining())) {
+                    csz = br.remaining();
+                }
 
-                const uint8_t *dptr = data + pos;
-                size_t const dlen = static_cast<size_t>(csz);
+                auto dspan = br.read_span_u64(csz, "Truncated WAV data chunk");
+                const uint8_t *dptr = dspan.data();
+                size_t const dlen = dspan.size();
                 out.sample_rate = sr;
                 out.channels = ch;
                 out.channel_mask = ch_mask;
 
                 uint16_t eff_tag = fmt_tag;
-                if (fmt_tag == 0xFFFEu && fmt_extra.size() >= 22u) {
+                if (fmt_tag == 0xFFFEu) {
+                    if (fmt_extra.size() < 22u) {
+                        throw std::runtime_error("Invalid WAVEFORMATEXTENSIBLE fmt chunk");
+                    }
                     eff_tag = rd_le16(fmt_extra.data() + 6u);
                 }
 
                 if (eff_tag == 1u || eff_tag == 3u) {
                     if (eff_tag == 3u) {
-                        out.kind = (bps == 64u) ? PcmKind::Float64 : PcmKind::Float32;
+                        if (bps == 32u)
+                            out.kind = PcmKind::Float32;
+                        else if (bps == 64u)
+                            out.kind = PcmKind::Float64;
+                        else
+                            throw std::runtime_error("Unsupported WAV IEEE float bit depth");
                     } else {
                         if (bps == 8u)
                             out.kind = PcmKind::Int8;
@@ -335,7 +355,10 @@ namespace takio::detail {
                         else
                             throw std::runtime_error("Unsupported WAV PCM bit depth");
                     }
-                    if (ba == 0u) throw std::runtime_error("Invalid WAV block_align");
+                    uint32_t const expected_ba = static_cast<uint32_t>(ch) * static_cast<uint32_t>(bps / 8u);
+                    if (ba == 0u || static_cast<uint32_t>(ba) != expected_ba) {
+                        throw std::runtime_error("Invalid WAV block_align");
+                    }
                     out.num_frames = dlen / ba;
                     out.wav_pcm.assign(dptr, dptr + static_cast<size_t>(out.num_frames) * ba);
                     return out;
@@ -353,28 +376,31 @@ namespace takio::detail {
                 }
                 if (eff_tag == 0x0011u) {
                     // IMA / DVI ADPCM WAV -> 16-bit PCM.
-                    if (ba < static_cast<uint16_t>(4u * ch) || ch == 0u) {
+                    uint32_t const hdr_bytes = 4u * static_cast<uint32_t>(ch);
+                    if (static_cast<uint32_t>(ba) < hdr_bytes) {
                         throw std::runtime_error("Invalid IMA-ADPCM WAV block_align");
                     }
                     out.kind = PcmKind::Int16;
                     size_t const n_blocks = dlen / ba;
                     std::vector<uint8_t> pcm16;
-                    pcm16.reserve(dlen * 4u);
+                    size_t const cap_bytes = std::min<size_t>(dlen, 16u * 1024u * 1024u) * 4u;
+                    pcm16.reserve(cap_bytes);
                     std::vector<int> pred(ch, 0);
                     std::vector<int> sidx(ch, 0);
                     for (size_t b = 0; b < n_blocks; ++b) {
                         const uint8_t *bp = dptr + b * ba;
                         for (uint16_t c = 0; c < ch; ++c) {
-                            pred[c] = static_cast<int16_t>(rd_le16(bp + c * 4u));
-                            sidx[c] = std::clamp<int>(bp[c * 4u + 2u], 0, 88);
+                            pred[c] = static_cast<int16_t>(rd_le16(bp + static_cast<size_t>(c) * 4u));
+                            sidx[c] = std::clamp<int>(bp[static_cast<size_t>(c) * 4u + 2u], 0, 88);
                             push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(pred[c])));
                         }
-                        size_t boff = static_cast<size_t>(4u * ch);
-                        while (boff + static_cast<size_t>(4u * ch) <= ba) {
+                        size_t boff = static_cast<size_t>(hdr_bytes);
+                        while (static_cast<size_t>(ba) - boff >= static_cast<size_t>(hdr_bytes)) {
                             int16_t sub_s[8][32]{};
                             for (uint16_t c = 0; c < ch; ++c) {
                                 for (int k = 0; k < 4; ++k) {
-                                    uint8_t const byte = bp[boff + c * 4u + static_cast<size_t>(k)];
+                                    uint8_t const byte =
+                                        bp[boff + static_cast<size_t>(c) * 4u + static_cast<size_t>(k)];
                                     sub_s[k * 2][c] = ima_decode_nibble(byte & 0x0Fu, pred[c], sidx[c]);
                                     sub_s[k * 2 + 1][c] = ima_decode_nibble((byte >> 4) & 0x0Fu, pred[c], sidx[c]);
                                 }
@@ -384,7 +410,7 @@ namespace takio::detail {
                                     push_le16(pcm16, static_cast<uint16_t>(sub_s[s][c]));
                                 }
                             }
-                            boff += static_cast<size_t>(4u * ch);
+                            boff += static_cast<size_t>(hdr_bytes);
                         }
                     }
                     out.num_frames = pcm16.size() / (static_cast<size_t>(ch) * 2u);
@@ -393,7 +419,7 @@ namespace takio::detail {
                 }
                 if (eff_tag == 0x0002u) {
                     // Microsoft ADPCM (0x0002) -> 16-bit PCM.
-                    if (ba < static_cast<uint16_t>(7u * ch) || ch == 0u || ch > 2u) {
+                    if (ch > 2u || static_cast<uint32_t>(ba) < 7u * static_cast<uint32_t>(ch)) {
                         throw std::runtime_error("Unsupported MS-ADPCM WAV layout");
                     }
                     static constexpr int kAdaptTable[16] = {230, 230, 230, 230, 307, 409, 512, 614,
@@ -415,7 +441,8 @@ namespace takio::detail {
                     out.kind = PcmKind::Int16;
                     size_t const n_blocks = dlen / ba;
                     std::vector<uint8_t> pcm16;
-                    pcm16.reserve(dlen * 4u);
+                    size_t const cap_bytes = std::min<size_t>(dlen, 16u * 1024u * 1024u) * 4u;
+                    pcm16.reserve(cap_bytes);
                     for (size_t b = 0; b < n_blocks; ++b) {
                         const uint8_t *bp = dptr + b * ba;
                         int bpred[2]{}, delta[2]{}, s1[2]{}, s2[2]{};
@@ -461,20 +488,24 @@ namespace takio::detail {
                 throw std::runtime_error("Unsupported compressed WAV format tag");
             }
 
-            if (pos + csz > size) break;
-            if (std::memcmp(cid, "ds64", 4) == 0 && csz >= 28u) {
-                ds64_data_sz = rd_le64(data + pos + 8u);
+            if (!br.has_u64(csz)) break;
+            auto body = br.read_span_u64(csz, "Truncated WAV chunk");
+            if (std::memcmp(cid.data(), "ds64", 4) == 0 && body.size() >= 28u) {
+                ds64_data_sz = rd_le64(body.data() + 8u);
                 got_ds64 = true;
-            } else if (std::memcmp(cid, "fmt ", 4) == 0 && csz >= 16u) {
-                const uint8_t *f = data + pos;
+            } else if (std::memcmp(cid.data(), "fmt ", 4) == 0 && body.size() >= 16u) {
+                const uint8_t *f = body.data();
                 fmt_tag = rd_le16(f);
                 ch = rd_le16(f + 2u);
                 sr = rd_le32(f + 4u);
                 ba = rd_le16(f + 12u);
                 bps = rd_le16(f + 14u);
-                if (csz > 18u) {
+                if (ch == 0u || ch > 32u) {
+                    throw std::runtime_error("Invalid WAV channel count");
+                }
+                if (body.size() > 18u) {
                     uint16_t const cb = rd_le16(f + 16u);
-                    size_t const avail = std::min<size_t>(cb, static_cast<size_t>(csz - 18u));
+                    size_t const avail = std::min<size_t>(cb, body.size() - 18u);
                     fmt_extra.assign(f + 18u, f + 18u + avail);
                     if (fmt_tag == 0xFFFEu && avail >= 22u) {
                         ch_mask = rd_le32(fmt_extra.data() + 2u);
@@ -482,7 +513,9 @@ namespace takio::detail {
                 }
                 got_fmt = true;
             }
-            pos += static_cast<size_t>(csz) + static_cast<size_t>(csz & 1ULL);
+            if ((csz & 1ULL) != 0ULL && !br.eof()) {
+                br.skip(1u, "Truncated WAV pad byte");
+            }
         }
         throw std::runtime_error("WAV file missing data chunk");
     }
@@ -607,11 +640,17 @@ namespace takio::detail {
     // Native Apple AIFF / AIFF-C, Sony Wave64, Apple CAF, Sun AU & Raw I/O
     // =====================================================================
     DecodedAudio decode_aiff_bytes(const uint8_t *data, size_t size) {
-        if (size < 12u || std::memcmp(data, "FORM", 4) != 0 ||
-            (std::memcmp(data + 8u, "AIFF", 4) != 0 && std::memcmp(data + 8u, "AIFC", 4) != 0)) {
+        takx::ByteReader br(data, size);
+        if (!br.has(12u) || !br.match_bytes("FORM", 4u)) {
             throw std::runtime_error("Invalid AIFF/AIFC header");
         }
-        bool const is_aifc = (std::memcmp(data + 8u, "AIFC", 4) == 0);
+        br.skip(8u, "Invalid AIFF/AIFC header");
+        if (!br.match_bytes("AIFF", 4u) && !br.match_bytes("AIFC", 4u)) {
+            throw std::runtime_error("Invalid AIFF/AIFC header");
+        }
+        bool const is_aifc = br.match_bytes("AIFC", 4u);
+        br.skip(4u, "Invalid AIFF/AIFC header");
+
         bool got_comm = false;
         uint16_t ch = 0, bps = 0;
         uint32_t n_frames = 0, sr = 44100;
@@ -619,32 +658,35 @@ namespace takio::detail {
         const uint8_t *ssnd_ptr = nullptr;
         size_t ssnd_len = 0;
 
-        size_t pos = 12u;
-        while (pos + 8u <= size) {
-            const uint8_t *cid = data + pos;
-            uint32_t const csz = rd_be32(data + pos + 4u);
-            pos += 8u;
-            if (pos + csz > size) break;
-            if (std::memcmp(cid, "COMM", 4) == 0 && csz >= 18u) {
-                ch = rd_be16(data + pos);
-                n_frames = rd_be32(data + pos + 2u);
-                bps = rd_be16(data + pos + 6u);
-                double const fs = decode_apple_ext80(data + pos + 8u);
+        while (br.has(8u)) {
+            auto cid = br.read_span(4u, "Truncated AIFF chunk header");
+            uint32_t const csz = br.read_u32_be("Truncated AIFF chunk header");
+            if (!br.has(static_cast<size_t>(csz))) break;
+            auto body = br.read_span(static_cast<size_t>(csz), "Truncated AIFF chunk body");
+            if (std::memcmp(cid.data(), "COMM", 4) == 0 && body.size() >= 18u) {
+                ch = rd_be16(body.data());
+                if (ch == 0u || ch > 32u) throw std::runtime_error("Invalid AIFF channel count");
+                n_frames = rd_be32(body.data() + 2u);
+                bps = rd_be16(body.data() + 6u);
+                double const fs = decode_apple_ext80(body.data() + 8u);
                 sr = (fs >= 1.0 && fs <= 768000.0) ? static_cast<uint32_t>(std::llround(fs)) : 44100u;
-                if (is_aifc && csz >= 22u) {
-                    comp.assign(reinterpret_cast<const char *>(data + pos + 18u), 4u);
+                if (is_aifc && body.size() >= 22u) {
+                    comp.assign(reinterpret_cast<const char *>(body.data() + 18u), 4u);
                 }
                 got_comm = true;
-            } else if (std::memcmp(cid, "SSND", 4) == 0 && csz >= 8u) {
-                uint32_t const offset = rd_be32(data + pos);
-                if (8u + offset <= csz) {
-                    ssnd_ptr = data + pos + 8u + offset;
-                    ssnd_len = static_cast<size_t>(csz - 8u - offset);
+            } else if (std::memcmp(cid.data(), "SSND", 4) == 0 && body.size() >= 8u) {
+                uint32_t const offset = rd_be32(body.data());
+                if (static_cast<size_t>(offset) > body.size() - 8u) {
+                    throw std::runtime_error("Invalid AIFF SSND offset");
                 }
+                ssnd_ptr = body.data() + 8u + static_cast<size_t>(offset);
+                ssnd_len = body.size() - 8u - static_cast<size_t>(offset);
             }
-            pos += static_cast<size_t>(csz) + static_cast<size_t>(csz & 1u);
+            if ((csz & 1u) != 0u && !br.eof()) {
+                br.skip(1u, "Truncated AIFF pad byte");
+            }
         }
-        if (!got_comm || ssnd_ptr == nullptr || ch == 0u) {
+        if (!got_comm || ssnd_ptr == nullptr || ch == 0u || ch > 32u) {
             throw std::runtime_error("Incomplete AIFF/AIFC file (missing COMM or SSND)");
         }
 
@@ -812,50 +854,85 @@ namespace takio::detail {
                                           0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
 
     DecodedAudio decode_w64_bytes(const uint8_t *data, size_t size) {
-        if (size < 40u || std::memcmp(data, kW64GuidRiff, 16) != 0 || std::memcmp(data + 24u, kW64GuidWave, 16) != 0) {
+        takx::ByteReader br(data, size);
+        if (!br.has(40u) || !br.match_bytes(kW64GuidRiff, 16u)) {
             throw std::runtime_error("Invalid Sony Wave64 (.w64) header");
         }
+        br.skip(24u, "Invalid Sony Wave64 (.w64) header");
+        if (!br.match_bytes(kW64GuidWave, 16u)) {
+            throw std::runtime_error("Invalid Sony Wave64 (.w64) header");
+        }
+        br.skip(16u, "Invalid Sony Wave64 (.w64) header");
+
         bool got_fmt = false;
         uint16_t fmt_tag = 0, ch = 0, ba = 0, bps = 0;
         uint32_t sr = 0, mask = 0;
-        size_t pos = 40u;
-        while (pos + 24u <= size) {
-            const uint8_t *guid = data + pos;
-            uint64_t const csz = rd_le64(data + pos + 16u);
+        while (br.has(24u)) {
+            size_t const chunk_start = br.pos();
+            auto guid = br.read_span(16u, "Truncated Wave64 chunk header");
+            uint64_t const csz = br.read_u64_le("Truncated Wave64 chunk header");
             if (csz < 24ULL) break;
             uint64_t const body = csz - 24ULL;
-            if (std::memcmp(guid, kW64GuidFmt, 16) == 0 && body >= 16ULL && pos + 24u + 16u <= size) {
-                const uint8_t *f = data + pos + 24u;
+            if (std::memcmp(guid.data(), kW64GuidFmt, 16) == 0) {
+                if (body < 16ULL || !br.has(16u)) {
+                    throw std::runtime_error("Truncated Wave64 fmt chunk");
+                }
+                const uint8_t *f = br.cur();
                 fmt_tag = rd_le16(f);
                 ch = rd_le16(f + 2u);
                 sr = rd_le32(f + 4u);
                 ba = rd_le16(f + 12u);
                 bps = rd_le16(f + 14u);
-                if (fmt_tag == 0xFFFEu && body >= 40ULL && pos + 24u + 40u <= size) {
+                if (fmt_tag == 0xFFFEu) {
+                    if (body < 40ULL || !br.has(40u)) {
+                        throw std::runtime_error("Truncated Wave64 WAVEFORMATEXTENSIBLE fmt chunk");
+                    }
                     mask = rd_le32(f + 20u);
                     fmt_tag = rd_le16(f + 24u);
                 }
+                if (ch == 0u || ch > 32u || sr == 0u) {
+                    throw std::runtime_error("Invalid Wave64 channel count or sample rate");
+                }
+                if (fmt_tag != 1u && fmt_tag != 3u) {
+                    throw std::runtime_error("Unsupported Wave64 format tag");
+                }
+                if (fmt_tag == 3u) {
+                    if (bps != 32u && bps != 64u) throw std::runtime_error("Unsupported Wave64 float bit depth");
+                } else {
+                    if (bps != 8u && bps != 16u && bps != 24u && bps != 32u) {
+                        throw std::runtime_error("Unsupported Wave64 PCM bit depth");
+                    }
+                }
+                uint32_t const expected_ba = static_cast<uint32_t>(ch) * static_cast<uint32_t>(bps / 8u);
+                if (ba == 0u || static_cast<uint32_t>(ba) != expected_ba) {
+                    throw std::runtime_error("Invalid Wave64 block_align");
+                }
                 got_fmt = true;
-            } else if (std::memcmp(guid, kW64GuidData, 16) == 0) {
+            } else if (std::memcmp(guid.data(), kW64GuidData, 16) == 0) {
                 if (!got_fmt || ba == 0u) throw std::runtime_error("Wave64 data before fmt");
-                size_t const avail = std::min<size_t>(static_cast<size_t>(body), size - (pos + 24u));
+                uint64_t const avail_u64 = std::min<uint64_t>(body, static_cast<uint64_t>(br.remaining()));
+                auto dspan = br.read_span_u64(avail_u64, "Truncated Wave64 data");
                 DecodedAudio out;
                 out.sample_rate = sr;
                 out.channels = ch;
                 out.channel_mask = mask;
-                if (fmt_tag == 3u)
+                if (fmt_tag == 3u) {
                     out.kind = (bps == 64u) ? PcmKind::Float64 : PcmKind::Float32;
-                else
+                } else {
                     out.kind = (bps == 8u)
                                    ? PcmKind::Int8
                                    : ((bps == 16u) ? PcmKind::Int16 : ((bps == 24u) ? PcmKind::Int24 : PcmKind::Int32));
-                out.num_frames = avail / ba;
-                out.wav_pcm.assign(data + pos + 24u, data + pos + 24u + static_cast<size_t>(out.num_frames) * ba);
+                }
+                out.num_frames = dspan.size() / ba;
+                out.wav_pcm.assign(dspan.data(), dspan.data() + static_cast<size_t>(out.num_frames) * ba);
                 return out;
             }
-            uint64_t const adv = (csz + 7ULL) & ~7ULL;
-            if (pos + adv > size || adv == 0ULL) break;
-            pos += static_cast<size_t>(adv);
+            uint64_t const rem_from_chunk = static_cast<uint64_t>(size - chunk_start);
+            if (csz > rem_from_chunk) break;
+            uint64_t const rem_after = rem_from_chunk - csz;
+            uint64_t const pad = (8ULL - (csz & 7ULL)) & 7ULL;
+            if (pad > rem_after) break;
+            br.seek(chunk_start + static_cast<size_t>(csz + pad), "Wave64 chunk seek out of bounds");
         }
         throw std::runtime_error("Wave64 file missing data chunk");
     }
@@ -910,31 +987,40 @@ namespace takio::detail {
 
     // Apple Core Audio Format (.caf)
     DecodedAudio decode_caf_bytes(const uint8_t *data, size_t size) {
-        if (size < 8u || std::memcmp(data, "caff", 4) != 0 || rd_be16(data + 4u) != 1u) {
+        takx::ByteReader br(data, size);
+        if (!br.has(8u) || !br.match_bytes("caff", 4u)) {
             throw std::runtime_error("Invalid Apple CAF header");
         }
+        br.skip(4u, "Invalid Apple CAF header");
+        if (br.read_u16_be("Invalid Apple CAF header") != 1u) {
+            throw std::runtime_error("Invalid Apple CAF header");
+        }
+        br.skip(2u, "Invalid Apple CAF header");
+
         bool got_desc = false;
         uint32_t sr = 44100, flags = 0, bpp = 0, ch = 0, bpc = 0;
         std::string fmt_id;
-        size_t pos = 8u;
-        while (pos + 12u <= size) {
-            const uint8_t *ctype = data + pos;
-            int64_t const csz = static_cast<int64_t>(rd_be64(data + pos + 4u));
-            pos += 12u;
-            size_t const body = (csz < 0) ? (size - pos) : std::min<size_t>(static_cast<size_t>(csz), size - pos);
-            if (std::memcmp(ctype, "desc", 4) == 0 && body >= 32u) {
-                double const fs = std::bit_cast<double>(rd_be64(data + pos));
+        while (br.has(12u)) {
+            auto ctype = br.read_span(4u, "Truncated CAF chunk header");
+            int64_t const csz = br.read_i64_be("Truncated CAF chunk header");
+            size_t const body_len = (csz < 0) ? br.remaining()
+                                              : static_cast<size_t>(std::min<uint64_t>(
+                                                    static_cast<uint64_t>(csz), static_cast<uint64_t>(br.remaining())));
+            auto body = br.read_span(body_len, "Truncated CAF chunk body");
+            if (std::memcmp(ctype.data(), "desc", 4) == 0 && body.size() >= 32u) {
+                double const fs = std::bit_cast<double>(rd_be64(body.data()));
                 sr = (fs >= 1.0 && fs <= 768000.0) ? static_cast<uint32_t>(std::llround(fs)) : 44100u;
-                fmt_id.assign(reinterpret_cast<const char *>(data + pos + 8u), 4u);
-                flags = rd_be32(data + pos + 12u);
-                bpp = rd_be32(data + pos + 16u);
-                ch = rd_be32(data + pos + 24u);
-                bpc = rd_be32(data + pos + 28u);
+                fmt_id.assign(reinterpret_cast<const char *>(body.data() + 8u), 4u);
+                flags = rd_be32(body.data() + 12u);
+                bpp = rd_be32(body.data() + 16u);
+                ch = rd_be32(body.data() + 24u);
+                bpc = rd_be32(body.data() + 28u);
+                if (ch == 0u || ch > 32u) throw std::runtime_error("Invalid CAF channel count");
                 got_desc = true;
-            } else if (std::memcmp(ctype, "data", 4) == 0 && body >= 4u) {
+            } else if (std::memcmp(ctype.data(), "data", 4) == 0 && body.size() >= 4u) {
                 if (!got_desc || ch == 0u || ch > 32u) throw std::runtime_error("CAF data before valid desc");
-                const uint8_t *sp = data + pos + 4u;
-                size_t const dlen = body - 4u;
+                const uint8_t *sp = body.data() + 4u;
+                size_t const dlen = body.size() - 4u;
                 DecodedAudio out;
                 out.sample_rate = sr;
                 out.channels = static_cast<uint16_t>(ch);
@@ -952,8 +1038,18 @@ namespace takio::detail {
                 if (fmt_id != "lpcm") throw std::runtime_error("Unsupported CAF codec: " + fmt_id);
                 bool const is_flt = (flags & 1u) != 0u;
                 bool const is_le = (flags & 2u) != 0u;
+                if (is_flt) {
+                    if (bpc != 32u && bpc != 64u) throw std::runtime_error("Invalid CAF float bit depth");
+                } else {
+                    if (bpc != 8u && bpc != 16u && bpc != 24u && bpc != 32u) {
+                        throw std::runtime_error("Invalid CAF lpcm bit depth");
+                    }
+                }
                 size_t const sb = bpc / 8u;
-                if (sb == 0u || bpp == 0u) throw std::runtime_error("Invalid CAF lpcm sample size");
+                uint64_t const expected_bpp = static_cast<uint64_t>(ch) * static_cast<uint64_t>(sb);
+                if (bpp == 0u || static_cast<uint64_t>(bpp) != expected_bpp) {
+                    throw std::runtime_error("Invalid CAF bytes-per-packet");
+                }
                 out.kind = is_flt ? ((bpc == 64u) ? PcmKind::Float64 : PcmKind::Float32)
                                   : ((bpc == 8u) ? PcmKind::Int8
                                                  : ((bpc == 16u) ? PcmKind::Int16
@@ -974,7 +1070,6 @@ namespace takio::detail {
                 return out;
             }
             if (csz < 0) break;
-            pos += body;
         }
         throw std::runtime_error("CAF file missing data chunk");
     }
@@ -1035,17 +1130,21 @@ namespace takio::detail {
 
     // Sun / NeXT AU (.au / .snd)
     DecodedAudio decode_au_bytes(const uint8_t *data, size_t size) {
-        if (size < 24u || std::memcmp(data, ".snd", 4) != 0) throw std::runtime_error("Invalid Sun/NeXT AU header");
-        uint32_t const doff = rd_be32(data + 4u);
-        uint32_t const dsz = rd_be32(data + 8u);
-        uint32_t const enc = rd_be32(data + 12u);
-        uint32_t const sr = rd_be32(data + 16u);
-        uint32_t const ch = rd_be32(data + 20u);
-        if (doff < 24u || doff > size || ch == 0u || ch > 32u || sr == 0u) {
+        takx::ByteReader br(data, size);
+        if (!br.has(24u) || !br.match_bytes(".snd", 4u)) throw std::runtime_error("Invalid Sun/NeXT AU header");
+        br.skip(4u, "Invalid Sun/NeXT AU header");
+        uint32_t const doff = br.read_u32_be("Invalid Sun/NeXT AU header");
+        uint32_t const dsz = br.read_u32_be("Invalid Sun/NeXT AU header");
+        uint32_t const enc = br.read_u32_be("Invalid Sun/NeXT AU header");
+        uint32_t const sr = br.read_u32_be("Invalid Sun/NeXT AU header");
+        uint32_t const ch = br.read_u32_be("Invalid Sun/NeXT AU header");
+        if (doff < 24u || static_cast<size_t>(doff) > size || ch == 0u || ch > 32u || sr == 0u) {
             throw std::runtime_error("Invalid AU header parameters");
         }
-        size_t const avail = (dsz == 0xFFFFFFFFu) ? (size - doff) : std::min<size_t>(dsz, size - doff);
-        const uint8_t *sp = data + doff;
+        br.seek(static_cast<size_t>(doff), "Invalid AU data offset");
+        size_t const avail = (dsz == 0xFFFFFFFFu) ? br.remaining() : std::min<size_t>(dsz, br.remaining());
+        auto dspan = br.read_span(avail, "Truncated AU data");
+        const uint8_t *sp = dspan.data();
         DecodedAudio out;
         out.sample_rate = sr;
         out.channels = static_cast<uint16_t>(ch);

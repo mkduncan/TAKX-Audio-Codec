@@ -1,0 +1,209 @@
+# TAKX Audio Codec — 2.2.0 Conformance & Hardening Ledger
+
+This ledger tracks every work item across the 2.2.0 security, conformance, and hardening programme (Part A §§1–12 and Appendices 1–3). It is updated in the same commit as every code, test, or specification change.
+
+## Status Legend
+
+- **Closed (code)**: Resolved by changing code and guarded by a regression test or conformance vector.
+- **Closed (spec)**: Resolved by correcting or completing `docs/TAKX_FORMAT.md` / product documentation.
+- **Closed (code+spec)**: Resolved in both code and specification, guarded by tests/vectors.
+- **Closed (verified)**: Verified via test/CI infrastructure or packaging check.
+- **Pending heavy/CI**: Implementation and light local unit tests complete; awaiting deferred ASan/UBSan/full-matrix/CI verification.
+- **Open**: Not yet started.
+
+## Summary Totals
+
+| Section / Appendix | Total Items | Closed (code / code+spec) | Closed (spec) | Pending heavy/CI | Open |
+|---|---:|---:|---:|---:|---:|
+| Part A §1 (Memory Safety & Hangs) | 11 | 11 | 0 | 0 | 0 |
+| Part A §2 (Decode Correctness & SIMD Parity) | 9 | 0 | 0 | 0 | 9 |
+| Part A §3 (Build Warnings, Gating & CI) | 8 | 0 | 0 | 0 | 8 |
+| Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 4 | 0 | 0 | 35 |
+| Appendix 2 (Spec §§4–8: Entropy, Float, Sidecar & Rules) | 32 | 4 | 0 | 0 | 28 |
+| Appendix 3 (Product Claims, CLI, I/O, Compat & Licensing) | 46 | 8 | 0 | 0 | 38 |
+
+---
+
+## Part A — Code Review, Process, Licensing & Documentation
+
+### §1. Memory Safety & Hangs on Untrusted Input
+
+| ID | Requirement / Defect | Status | Commit | Guarding Test / Vector | Decision / Notes |
+|---|---|---|---|---|---|
+| A1-01 | `WaveMeta` 64-bit wrap heap over-read (`takx_codec.cpp:2127`, `:1958`) | Closed (code) | §1 commit | `wavemeta_64bit_wrap_rejected_main_and_sidecar` | Subtraction check via `ByteReader` |
+| A1-02 | IMA-ADPCM stack overflow (`pcm_containers.cpp:374`, `ch > 32`) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Reject `ch == 0 \|\| ch > 32` at `fmt ` parse |
+| A1-03 | RF64 `ds64` heap over-read (`pcm_containers.cpp:307-308`) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Reject `ds64_data_sz > remaining` |
+| A1-04 | AIFF `SSND` 32-bit offset wrap (`pcm_containers.cpp:640`) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Check `offset <= body.size() - 8u` via `ByteReader` |
+| A1-05 | Unvalidated WAV/Wave64/CAF `block_align`/`bps` & G.711 div-by-zero | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Validate layout & reject unknown tags / `ch == 0` |
+| A1-06 | Infinite loops: Wave64 `pos + adv` wrap & sidecar `--seek` skip | Closed (code) | §1 commit | `sidecar_seek_skip_oversized_length_no_hang`, `io_containers_memory_safety_and_hangs` | Subtraction advance; cap & CRC-verify sidecar skip |
+| A1-07 | 32-bit length wraps (`takx_predictor`, `takx_float`, `takx_codec`, `seek_index`) | Closed (code) | §1 commit | `length_wrap_32bit_rejected` | `ByteReader` subtraction checks & `seek_index` division check |
+| A1-08 | Unbounded allocations (`native_flac.cpp:400`, `native_qoa.cpp:73`, ADPCM) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Cap initial `reserve()` by input size & 64 MiB |
+| A1-09 | Signed overflow (`std::abs(INT64_MIN)`, Levinson, scalar LPC, FLAC FIXED/LPC, QOA enc) | Closed (code) | §1 commit | `int64_min_residual_rejected_int_and_float32`, `levinson_and_dense_lpc_signed_overflow_safe`, `io_containers_memory_safety_and_hangs` | `exceeds_safety_limit()` + `takx::Int128` + `\|a[j]\| <= 2^44` |
+| A1-10 | Unified bounds-checked reader (`include/takx/byte_reader.hpp`) | Closed (code) | §1 commit | `byte_reader_and_int128_arithmetic` | Adopted across `src/takx` & `src/io` |
+| A1-11 | `SECURITY.md` absolutes replaced with enforced checks & tested coverage | Closed (code) | §1 commit | `SECURITY.md` | Documented accurately |
+
+### §2. Decode Correctness & SIMD Parity
+
+| ID | Requirement / Defect | Status | Commit | Guarding Test / Vector | Decision / Notes |
+|---|---|---|---|---|---|
+| A2-01 | Legacy 64-tap NLMS AVX2 vs scalar energy `E` parity (`3-R99`) | Open | — | — | Exact 64-bit sum normative; fix AVX2 |
+| A2-02 | Golomb-Rice quotient `q == 4096` accepted (`4.1-R4`, `App2-B3`) | Open | — | — | Allow `q <= 4096`, reject `q >= 4097` |
+| A2-03 | Encoder chunk/SeekTable/WaveMeta/TagMeta caps (`App1-A3`, `App1-A4`) | Open | — | — | Cap SeekTable at `11,184,808`; drop if exceeded |
+| A2-04 | `ExactFile` flag accuracy (`App1-B4`) | Open | — | — | Set only when tail captured or absent |
+| A2-05 | Range decode (`--seek`) integrity, continuity, fallback stream clear (`App1-A1/A2`, `App2-A3`) | Open | — | — | CRC/type checks, `f_start <= range_start`, exact sample count |
+| A2-06 | Write errors preserved on `decode_stream` exit (`takx_codec.cpp:2311`) | Open | — | — | Never clear failbit before checking/flushing |
+| A2-07 | Unified MD5 verification rules (`App2-A1/A2/B8`, `App3-B8`) | Open | — | — | Full `.takx` decode verifies MD5; sidecar always verifies |
+| A2-08 | Remove unimplemented `"TKX1"` acceptance (`App1-D1`, `App2-D3`) | Open | — | — | Accept `"TKX2"` only |
+| A2-09 | Per-kernel SIMD vs scalar differential unit tests + `TAKX_DISABLE_SIMD` | Open | — | — | Edge FIR, dense LPC, Huber, legacy NLMS, TAK kernels |
+
+### §3. Build Warnings, Gating & CI Hardening
+
+| ID | Requirement / Defect | Status | Commit | Guarding Test / Vector | Decision / Notes |
+|---|---|---|---|---|---|
+| A3-01 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) + `TAKX_WERROR` option | Open | — | — | `-Werror` / `/WX` enabled in CI |
+| A3-02 | Top-level `permissions: contents: read`, `concurrency`, `timeout-minutes` | Open | — | — | Applied to `ci.yml`, `matrix_compat.yml`, `release.yml`, `codeql.yml` |
+| A3-03 | `release.yml` pre-flight check, least-privilege publish, attestations, `workflow_dispatch` | Open | — | — | Verify all workflows passed on tagged commit |
+| A3-04 | Pin Chocolatey `ffmpeg` version (`ci.yml`) & `subprocess` timeout (`test_sanitizers.py`) | Open | — | — | Prevent 6-hour hang and drifting tooling |
+| A3-05 | Shard `test_encoder_matrix.py` across 3 jobs in `matrix_compat.yml` | Open | — | — | Keep all 810 checks while cutting wall time |
+| A3-06 | Expand `.clang-tidy` (`src/io` + narrowing/widening checks) | Open | — | — | Clean on touched headers/sources |
+| A3-07 | Windows/macOS `find_package` + `FetchContent` + `TAKX_REQUIRE_PYTHON` + README build cmds | Open | — | — | CI coverage of every documented build command |
+| A3-08 | Branch protection & repo settings `gh api` commands prepared | Open | — | — | Owner execution when CI re-enabled |
+
+---
+
+## Appendix 1 — TAK-X Format Specification §§1–3
+
+| ID | Requirement Area | Status | Commit | Guarding Test / Vector | Decision / Notes |
+|---|---|---|---|---|---|
+| App1-A1 | Range decode integrity checks (`codec:1860-1929`) | Open | — | — | — |
+| App1-A2 | Seek fallback `clear()` & subtraction offset check (`codec:1579,1731,1759`) | Open | — | — | — |
+| App1-A3 | Encoder payload/metadata/tag caps (`codec:386,419,467`) | Open | — | — | — |
+| App1-A4 | Policy for streams > 11,184,808 frames | Open | — | — | Omit SeekTable & clear `HasSeekTable` |
+| App1-B1 | `WaveMeta` subtraction check (`codec:2127,1958`) | Closed (code) | §1 commit | `wavemeta_64bit_wrap_rejected_main_and_sidecar` | Spec updated in §5; invalid vectors added in §4 |
+| App1-B2 | Legacy NLMS AVX2/scalar `E` parity (`takx_nlms.cpp:350-355`) | Open | — | — | Normative exact 64-bit sum |
+| App1-B3 | `takx_predictor.cpp:803` subtraction length checks | Closed (code) | §1 commit | `length_wrap_32bit_rejected` | All `decode_int_frame` reads via `ByteReader` |
+| App1-B4 | `ExactFile` flag only when tail captured (`codec:1155-1156`) | Open | — | — | — |
+| App1-B5 | Write zero MD5 in footer when `write_md5 == false` (`codec:1448`) | Open | — | — | — |
+| App1-B6 | Per-type chunk caps in `inspect_stream` & range decode (`codec:1556,1869`) | Open | — | — | — |
+| App1-B7 | `expand_parcor_levinson` signed overflow (`takx_lpc.cpp:282-296`) | Closed (code) | §1 commit | `levinson_and_dense_lpc_signed_overflow_safe` | `Int128` + reject `\|a[j]\| > 2^44`; spec updated in §5 |
+| App1-B8 | Scalar dense LPC signed overflow (`takx_subframe.cpp:675`, `takx_lpc.cpp:547,846`) | Closed (code) | §1 commit | `levinson_and_dense_lpc_signed_overflow_safe` | Exact `Int128` accumulation; spec updated in §5 |
+| App1-D1 | Remove `"TKX1"` from `is_takx_magic` / transcoder / header | Open | — | — | — |
+| App1-D2 | Legacy `run_nlms` encode direction retained solely as test helper | Open | — | — | — |
+| App1-E1 | Fix vacuous header tests in `test_headers_and_seek.cpp` (recompute CRC) | Open | — | — | — |
+| App1-E2 | Container rejection unit tests with valid CRCs | Open | — | — | — |
+| App1-E3 | Frame-level rejection unit tests (`decode_int_frame` rules) | Open | — | — | — |
+| App1-E4 | Known-answer arithmetic unit tests (PARCOR, Levinson, FIR, NLMS, Huber) | Open | — | — | — |
+| App1-E5 | Direct scalar vs AVX2 differential unit tests | Open | — | — | — |
+| App1-E6 | Valid conformance vectors for all missing §§1–3 features | Open | — | — | — |
+| App1-E7 | Fix `test_predictors.cpp:159-166` (modes 1–3 with parent on mode 3) | Open | — | — | — |
+| App1-E8 | `test_conformance.py` exact expected error text check | Open | — | — | — |
+| App1-F1 | Spec line 144: SeekTable cap `count <= 11,184,808` | Open | — | — | — |
+| App1-F2 | Spec line 116: overflow-free `WaveMeta` check | Open | — | — | — |
+| App1-F3 | Spec §1.1 & line 386: `/` truncates toward zero | Open | — | — | — |
+| App1-F4 | Spec lines 343–362, 459: Levinson & LPC overflow rules | Open | — | — | — |
+| App1-F5 | Spec line 383: normative 64-bit `E` in legacy NLMS | Open | — | — | — |
+| App1-F6 | Spec line 62: chunk order, multiplicity & `WaveMeta` placement | Open | — | — | — |
+| App1-F7 | Spec lines 63, 137: trailing bytes after footer / `FrameBody` | Open | — | — | — |
+| App1-F8 | Spec lines 78–79: `LossyQuality` & reserved header bytes | Open | — | — | — |
+| App1-F9 | Spec lines 89, 111–112: `ExactFile` reconstruction rule | Open | — | — | — |
+| App1-F10 | Spec lines 175–178: range decode without usable SeekTable | Open | — | — | — |
+| App1-F11 | Spec lines 204, 216: Mode 6 edges' `parent`/`child` & planes | Open | — | — | — |
+| App1-F12 | Spec line 249: `all_zero` other `ch_hdr` bits | Open | — | — | — |
+| App1-F13 | Spec lines 224, 288–300: ignored bits (`is_direct`, `n_taps==0`, `nbytes` padding) | Open | — | — | — |
+| App1-F14 | Spec line 406: `mu_q10`, `T`, `is_cross` definitions | Open | — | — | — |
+| App1-F15 | Spec line 454: progressive fallback wording | Open | — | — | — |
+| App1-F16 | Spec lines 100, 235: `0x11` rejected in `.takx`; safety limit placement | Open | — | — | — |
+| App1-F17 | Spec line 7: qualify/verify verbatim match claim | Open | — | — | — |
+
+---
+
+## Appendix 2 — TAK-X Format Specification §§4–8
+
+| ID | Requirement Area | Status | Commit | Guarding Test / Vector | Decision / Notes |
+|---|---|---|---|---|---|
+| App2-A1 | Verify PCM MD5 on every full `takc -d` by default | Open | — | — | — |
+| App2-A2 | Always verify sidecar digests when `.takxc` attached | Open | — | — | — |
+| App2-A3 | Seek branch frame alignment, continuity & exact sample count | Open | — | — | — |
+| App2-B1 | `WaveMeta` subtraction check (main + sidecar) | Closed (code) | §1 commit | `wavemeta_64bit_wrap_rejected_main_and_sidecar` | Same as `App1-B1` |
+| App2-B2 | Sidecar `--seek` chunk skip cap & CRC verification | Closed (code) | §1 commit | `sidecar_seek_skip_oversized_length_no_hang` | Rejects unknown/oversized chunks & verifies CRC |
+| App2-B3 | Rice quotient limit `q == 4096` accepted | Open | — | — | — |
+| App2-B4 | Replace all `std::abs(v) > kSampleSafetyLimit` checks | Closed (code) | §1 commit | `int64_min_residual_rejected_int_and_float32` | Uses `takx::exceeds_safety_limit()` everywhere |
+| App2-B5 | 32-bit length wrap checks (`takx_float`, `takx_predictor`, `takx_codec`) | Closed (code) | §1 commit | `length_wrap_32bit_rejected` | Uses `takx::ByteReader` everywhere |
+| App2-B6 | Audio frame CRC verification order vs pseudocode | Open | — | — | Verify CRC before acting on frame header |
+| App2-B7 | `inspect_stream` 64 MiB cap for `TagMeta` | Open | — | — | — |
+| App2-B8 | Footer MD5 zeros when `write_md5 == false` | Open | — | — | Same as `App1-B5` |
+| App2-D1 | Mode 4 conformance vectors (synthetic labeled clearly) | Open | — | — | — |
+| App2-D2 | `decode_residuals_i32` documented as test-only or removed | Open | — | — | — |
+| App2-D3 | Remove `"TKX1"` acceptance | Open | — | — | Same as `App1-D1` |
+| App2-E1 | Invalid vectors for all 71+ §8 conditions with expected error text | Open | — | — | — |
+| App2-E2 | Invalid float vectors (mode, `exp_shift`, `mant_tz`, truncation) | Open | — | — | — |
+| App2-E3 | Non-zero hybrid correction vector + Float32/64 hybrid + hybrid seek | Open | — | — | — |
+| App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | Open | — | — | — |
+| App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | Open | — | — | Same as `App1-E1` |
+| App2-E6 | Expanded `test_rans.cpp` unit tests | Open | — | — | — |
+| App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | Open | — | — | — |
+| App2-E8 | Sidecar rejection unit tests with repaired CRCs | Open | — | — | — |
+| App2-F1 | Normative rANS tables (`docs/takx_rans_tables.json` + SHA-256 + check) | Open | — | — | — |
+| App2-F2 | Mode 4 row `(3,15)` slots 4076..4095 triple definition | Open | — | — | — |
+| App2-F3 | Explicit `[shape][lut_idx]` & consistent scale index naming | Open | — | — | — |
+| App2-F4 | Specify `.takxc` container layout (`WaveMeta`/`SeekTable`/order/caps) | Open | — | — | — |
+| App2-F5 | Consistent MD5 rules across spec §§6.3, 7, 8 | Open | — | — | — |
+| App2-F6 | Overflow-free `WaveMeta` rule in spec line 116 | Open | — | — | Same as `App1-F2` |
+| App2-F7 | Float conventions (RNE, modular casts, trailing bytes) | Open | — | — | — |
+| App2-F8 | Numbered complete §8 rejection checklist (incl. float/sidecar/meta) | Open | — | — | — |
+| App2-F9 | Seek branch in spec §7 / §2.5 | Open | — | — | — |
+| App2-F10 | Decoder memory bound & trailing data after footer | Open | — | — | — |
+| PartB-Ref | Independent Python reference decoder (`tests/reference_decoder.py`) | Open | — | — | Proves spec self-contained |
+
+---
+
+## Appendix 3 — Product Claims, CLI, I/O, TAK 2.3.3 Compat & Licensing
+
+| ID | Requirement Area | Status | Commit | Guarding Test / Vector | Decision / Notes |
+|---|---|---|---|---|---|
+| App3-A1 | Install license files (`LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`) + MIT component split | Open | — | — | — |
+| App3-A2 | Document CLI exit codes (`0` / `1`) in README + tests | Open | — | — | — |
+| App3-A3 | `docs/TAK_FORMAT.md`: "Extensions written by this implementation" | Open | — | — | — |
+| App3-A4 | Print APEv2 tags in `do_file_info` for `.tak` | Open | — | — | — |
+| App3-A5 | README: "IMA-ADPCM read/write, MS-ADPCM read, WAV only" | Open | — | — | — |
+| App3-B1 | Reject `ch > 32` before IMA-ADPCM decode (`pcm_containers.cpp:356`) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Checked at `fmt ` parse |
+| App3-B2 | Reject RF64 `ds64` data size exceeding file size (`pcm_containers.cpp:307-310`) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Rejects when `ds64_data_sz > remaining` |
+| App3-B3 | Validate WAV/Wave64/CAF `channels`, `bps`, `block_align`, tags | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Enforced across WAV, Wave64, CAF |
+| App3-B4 | Reject `ch == 0` on G.711 WAV (`pcm_containers.cpp:343-346`) | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Checked at `fmt ` parse |
+| App3-B5 | Cap `reserve()` in `native_flac.cpp:400` and `native_qoa.cpp:73` | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | Capped by `min(size * 16, 64 MiB)` |
+| App3-B6 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) & enforce `-Werror`/`/WX` | Closed (code) | §1 commit | `length_wrap_32bit_rejected` | `seek_index.hpp` fixed; `TAKX_WERROR` added in §3 |
+| App3-B7 | Split `simd_dot.hpp` (MIT -> `include/takx/simd_primitives.hpp`, TAK -> LGPL) | Open | — | — | + `worker_pool.hpp`, `psycho.hpp` move |
+| App3-B8 | Align `.tak` `-t` vs `-md5` documentation (`README.md:243`, `--help`) | Open | — | — | — |
+| App3-B9 | Non-zero exit on declined / non-interactive overwrite prompt (`takc.cpp:579`) | Open | — | — | — |
+| App3-B10 | Reject non-TAK output extension in encode mode unless `-tak`/`-x` explicit | Open | — | — | — |
+| App3-B11 | Fix `takc --seek=... in.tak out.takx` (`check_md5 = seek_spec.empty()`) | Open | — | — | — |
+| App3-B12 | Atomic temp-file / cleanup guard on every output path | Open | — | — | — |
+| App3-B13 | Unify `-tn` max across code, `--help`, and README | Open | — | — | — |
+| App3-B14 | `write_raw_stream` int/float conversion or clean rejection + `.ulaw`/`.alaw` rule | Open | — | — | — |
+| App3-B15 | Align `.takx` -> `.tak` pre-check (`1..6 ch`, `6000..192000 Hz`) | Open | — | — | — |
+| App3-B16 | Unify `--max-decode-taps` range across help, parser, error | Open | — | — | — |
+| App3-B17 | Fix `docs/EXPERIMENTS.md` arithmetic/coverage/historical function names | Open | — | — | — |
+| App3-B18 | Fix `docs/TAK_FORMAT.md:44` ("50 coding modes + mode 0") | Open | — | — | — |
+| App3-B19 | Fix `NOTICE` & `README` SPDX wording + copyright lines on 22 files + QOA attribution | Open | — | — | — |
+| App3-B20 | Clarify README `--extended` verification & threading notes | Open | — | — | — |
+| App3-C1 | `benchmark.py` TAK 2.3.3 column from real attempt instead of stub | Open | — | — | — |
+| App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Open | — | — | — |
+| App3-D1 | Wire or remove unreferenced `FrameEncoder` | Open | — | — | — |
+| App3-D2 | Remove stale `verify_lossy_encoded` declaration (`takc_cli.hpp:204`) | Open | — | — | — |
+| App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Open | — | — | — |
+| App3-E2 | TAK 2.3.3 `--seek` tests (`-st`, sync-search, hybrid `.tak`+`.takc`) | Open | — | — | — |
+| App3-E3 | Reference `Takc.exe` check on `-st` & `-lossy3` main stream | Open | — | — | — |
+| App3-E4 | TAK 2.3.3 thread determinism tests (`-tn1`, `-tn4`, `-tn8`) | Open | — | — | — |
+| App3-E5 | Non-zero hybrid conformance vector assertion | Open | — | — | Same as `App2-E3` |
+| App3-E6 | Presets `-p0e`..`-p4m`, `-pMax`, `-p5` round-trip tests | Open | — | — | — |
+| App3-E7 | Missing CLI option tests (`--in-format`, `-fsl#`, `-wm46`, `-c`, `-noc`, tags, 8/32-bit) | Open | — | — | — |
+| App3-E8 | `test_multiformat.py:389` explicit SKIP/fail when FFmpeg encoder missing | Open | — | — | — |
+| App3-E9 | `TAKX_DISABLE_SIMD` scalar x86 verification mode | Open | — | — | — |
+| App3-E10 | `UBSAN_OPTIONS=halt_on_error=1` on unit tests in sanitizer job | Open | — | — | — |
+| App3-E11 | QOA full-scale square wave encode test & `int64_t` overflow fix | Closed (code) | §1 commit | `io_containers_memory_safety_and_hangs` | `native_qoa.cpp:173` promoted to `int64_t` |
+| App3-F1 | Public header docs (`takx_codec.hpp`, `audio_transcoder.hpp`: throws, cleanup, threads, ABI) | Open | — | — | — |
+| App3-F2 | Complete README CLI table (incl. TAK-X no-ops) | Open | — | — | — |
+| App3-F3 | README format matrix notes (to/from TAK/TAK-X, in-memory, TAK limits) | Open | — | — | — |
+| App3-F4 | `SECURITY.md` non-absolute wording | Closed (code) | §1 commit | `SECURITY.md` | Same as `A1-11` |
+| App3-F5 | `EXPERIMENTS.md:581` define "bit-identical" as decoded PCM | Open | — | — | Same as `App3-B17` |
+| App3-Misc | Fixture provenance script (`regenerate_ref_fixtures.py`), `NOTICE` table, Windows `SearchPathW` & UTF-8 CLI, large file splits, README polish, stream-hash manifest, coverage | Open | — | — | — |

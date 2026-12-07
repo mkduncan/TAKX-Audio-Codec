@@ -179,9 +179,12 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_rans.cpp
             tests/unit/test_predictors.cpp
             tests/unit/test_bitstream.cpp
-            tests/unit/test_headers_and_seek.cpp)
+            tests/unit/test_headers_and_seek.cpp
+            tests/unit/test_security_hardening.cpp)
         takx_apply_target_options(takx_unit_tests)
-        target_include_directories(takx_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/takx)
+        target_include_directories(takx_unit_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/io)
         target_link_libraries(takx_unit_tests PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
         add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
 

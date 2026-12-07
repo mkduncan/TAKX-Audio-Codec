@@ -98,21 +98,21 @@ namespace takx::detail {
 
     size_t unpack_parcor_codes(std::span<const uint8_t> data, size_t off, uint8_t grid_mode,
                                std::vector<int32_t> &q_out) {
-        if (off >= data.size()) throw std::runtime_error("TAK-X truncated LPC order");
-        int const P = static_cast<int>(data[off++]);
+        ByteReader r(data);
+        r.seek(off, "TAK-X truncated LPC order");
+        int const P = static_cast<int>(r.read_u8("TAK-X truncated LPC order"));
         if (P > kMaxLpcOrder) throw std::runtime_error("TAK-X invalid LPC order");
         q_out.assign(static_cast<size_t>(P), 0);
-        if (P == 0) return off;
+        if (P == 0) return r.pos();
 
-        if (off >= data.size()) throw std::runtime_error("TAK-X truncated PARCOR byte length");
-        size_t nbytes = data[off++];
+        size_t nbytes = r.read_u8("TAK-X truncated PARCOR byte length");
         if ((nbytes & 0x80u) != 0u) {
-            if (off >= data.size()) throw std::runtime_error("TAK-X truncated PARCOR byte length hi");
-            nbytes = (nbytes & 0x7Fu) | (static_cast<size_t>(data[off++]) << 7);
+            nbytes = (nbytes & 0x7Fu) | (static_cast<size_t>(r.read_u8("TAK-X truncated PARCOR byte length hi")) << 7);
         }
-        if (nbytes > 1024u || off + nbytes > data.size()) throw std::runtime_error("TAK-X truncated PARCOR payload");
+        if (nbytes > 1024u) throw std::runtime_error("TAK-X truncated PARCOR payload");
+        auto packed = r.read_span(nbytes, "TAK-X truncated PARCOR payload");
 
-        rans::FastBitReader br(data.subspan(off, nbytes));
+        rans::FastBitReader br(packed);
         for (int g = 0; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
             bool const small_hdr = (parcor_code_limit(g, grid_mode) <= 127);
@@ -131,7 +131,7 @@ namespace takx::detail {
                 q_out[static_cast<size_t>(g + j)] = val;
             }
         }
-        return off + nbytes;
+        return r.pos();
     }
 
     int estimate_parcor_pack_bits(const std::vector<int32_t> &q, uint8_t grid_mode) noexcept {
@@ -188,20 +188,19 @@ namespace takx::detail {
     }
 
     size_t unpack_direct_lpc_q15(std::span<const uint8_t> data, size_t off, std::vector<int32_t> &c_lag_out) {
-        if (off >= data.size()) throw std::runtime_error("TAK-X truncated direct LPC order");
-        int const P = static_cast<int>(data[off++]);
+        ByteReader r(data);
+        r.seek(off, "TAK-X truncated direct LPC order");
+        int const P = static_cast<int>(r.read_u8("TAK-X truncated direct LPC order"));
         if (P > kMaxLpcOrder) throw std::runtime_error("TAK-X invalid direct LPC order");
         c_lag_out.assign(static_cast<size_t>(P), 0);
-        if (P == 0) return off;
-        if (off >= data.size()) throw std::runtime_error("TAK-X truncated direct LPC length");
-        size_t nbytes = data[off++];
+        if (P == 0) return r.pos();
+        size_t nbytes = r.read_u8("TAK-X truncated direct LPC length");
         if ((nbytes & 0x80u) != 0u) {
-            if (off >= data.size()) throw std::runtime_error("TAK-X truncated direct LPC length hi");
-            nbytes = (nbytes & 0x7Fu) | (static_cast<size_t>(data[off++]) << 7);
+            nbytes = (nbytes & 0x7Fu) | (static_cast<size_t>(r.read_u8("TAK-X truncated direct LPC length hi")) << 7);
         }
-        if (nbytes > 1024u || off + nbytes > data.size())
-            throw std::runtime_error("TAK-X truncated direct LPC payload");
-        rans::FastBitReader br(data.subspan(off, nbytes));
+        if (nbytes > 1024u) throw std::runtime_error("TAK-X truncated direct LPC payload");
+        auto packed = r.read_span(nbytes, "TAK-X truncated direct LPC payload");
+        rans::FastBitReader br(packed);
         for (int g = 0; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
             uint32_t const code = static_cast<uint32_t>(br.read_bits(5));
@@ -216,7 +215,7 @@ namespace takx::detail {
                 c_lag_out[static_cast<size_t>(g + j)] = val;
             }
         }
-        return off + nbytes;
+        return r.pos();
     }
 
     int estimate_direct_lpc_pack_bits(const std::vector<int32_t> &c_lag) noexcept {
@@ -257,9 +256,10 @@ namespace takx::detail {
         build_lpc_i16_split(out);
     }
 
-    // Exact 64-bit integer Levinson-Durbin expansion (Q15 K_m -> Q20 internal -> Q13 or Q15 direct taps).
-    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
-                                ExpandedLpc &out, int qbits) {
+    // Exact integer Levinson-Durbin expansion (Q15 K_m -> Q20 internal -> Q13 or Q15 direct taps).
+    // Uses exact 128-bit intermediate products and rejects any intermediate |a[j]| > 2^44 (kLevinsonSafetyLimit).
+    bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                    ExpandedLpc &out, int qbits) noexcept {
         int P = static_cast<int>(q.size());
         while (P > 0 && q[static_cast<size_t>(P - 1)] == 0) --P;
         out.order = P;
@@ -269,7 +269,7 @@ namespace takx::detail {
         out.sum_abs = 0;
         out.max_abs = 0;
         out.prog_rev.clear();
-        if (P == 0) return;
+        if (P == 0) return true;
 
         int const q_shift = 20 - qbits;               // 7 for Q13, 5 for Q15
         int64_t const q_round = 1LL << (q_shift - 1); // 64 for Q13, 16 for Q15
@@ -278,6 +278,15 @@ namespace takx::detail {
             out.prog_rev.resize(static_cast<size_t>(P));
         }
 
+        auto step_update = [](int64_t base, int64_t km, int64_t other, int64_t &dst) noexcept -> bool {
+            Int128 term = Int128::mul(km, other);
+            term += Int128(16384LL);
+            Int128 const next = Int128(base) + term.shr(15);
+            if (next.exceeds_abs_limit(kLevinsonSafetyLimit)) return false;
+            dst = next.to_i64();
+            return true;
+        };
+
         std::array<int64_t, kMaxLpcOrder> a{}; // Q20
         for (int m = 0; m < P; ++m) {
             int64_t const Km = static_cast<int64_t>(dequant_parcor_q15(m, q[static_cast<size_t>(m)], grid_mode));
@@ -285,13 +294,26 @@ namespace takx::detail {
             for (int j = 0; j < half_m; ++j) {
                 int64_t const aj = a[static_cast<size_t>(j)];
                 int64_t const am = a[static_cast<size_t>(m - 1 - j)];
-                a[static_cast<size_t>(j)] = aj + ((Km * am + 16384LL) >> 15);
-                a[static_cast<size_t>(m - 1 - j)] = am + ((Km * aj + 16384LL) >> 15);
+                int64_t nj = 0;
+                int64_t nm = 0;
+                if (!step_update(aj, Km, am, nj) || !step_update(am, Km, aj, nm)) {
+                    out.order = 0;
+                    out.prog_rev.clear();
+                    return false;
+                }
+                a[static_cast<size_t>(j)] = nj;
+                a[static_cast<size_t>(m - 1 - j)] = nm;
             }
             if ((m & 1) != 0) {
                 int const mid = m / 2;
                 int64_t const amid = a[static_cast<size_t>(mid)];
-                a[static_cast<size_t>(mid)] = amid + ((Km * amid + 16384LL) >> 15);
+                int64_t nmid = 0;
+                if (!step_update(amid, Km, amid, nmid)) {
+                    out.order = 0;
+                    out.prog_rev.clear();
+                    return false;
+                }
+                a[static_cast<size_t>(mid)] = nmid;
             }
             a[static_cast<size_t>(m)] = Km << 5; // Q15 -> Q20
 
@@ -319,6 +341,14 @@ namespace takx::detail {
         out.sum_abs = sum_abs;
         out.max_abs = max_abs;
         build_lpc_i16_split(out);
+        return true;
+    }
+
+    void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                ExpandedLpc &out, int qbits) {
+        if (!try_expand_parcor_levinson(q, grid_mode, need_progressive, out, qbits)) {
+            throw std::runtime_error("TAK-X PARCOR Levinson expansion overflow");
+        }
     }
 
 #if TAK_X86_SIMD
@@ -542,14 +572,10 @@ namespace takx::detail {
 
         auto finish_scalar_fallback = [&](int from_gi) {
             for (int g = from_gi; g < end_gi; ++g) {
-                int64_t sum = bias;
+                Int128 sum(bias);
                 const int64_t *xp = full_dst + (g - P);
-                for (int m = 0; m < P; ++m) sum += static_cast<int64_t>(c_rev32[m]) * (xp[m] >> dshift);
-                int64_t pred = sum >> rshift;
-                if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
-                int64_t const sv = full_dst[g] + pred;
-                if (std::abs(sv) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
-                full_dst[g] = sv;
+                for (int m = 0; m < P; ++m) sum.add_mul(static_cast<int64_t>(c_rev32[m]), xp[m] >> dshift);
+                full_dst[g] = lpc_finish_sample_i128<HasClamp>(full_dst[g], sum, rshift, clamp);
             }
         };
 
@@ -722,8 +748,8 @@ namespace takx::detail {
                     if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                     int64_t const sample = full_dst[gi + k] + pred;
                     int64_t const s_sh = sample >> dshift;
-                    if (static_cast<uint64_t>(s_sh + 32768LL) > 65535ULL) [[unlikely]] {
-                        if (std::abs(sample) > kSampleSafetyLimit)
+                    if (static_cast<uint64_t>(s_sh) + 32768ULL > 65535ULL) [[unlikely]] {
+                        if (exceeds_safety_limit(sample, kSampleSafetyLimit))
                             throw std::runtime_error("TAK-X dense LPC IIR overflow");
                         full_dst[gi + k] = sample;
                         finish_scalar_fallback(gi + k + 1);
@@ -789,8 +815,9 @@ namespace takx::detail {
                 if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                 int64_t const sample = full_dst[gi] + pred;
                 int64_t const s_sh = sample >> dshift;
-                if (static_cast<uint64_t>(s_sh + 32768LL) > 65535ULL) [[unlikely]] {
-                    if (std::abs(sample) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                if (static_cast<uint64_t>(s_sh) + 32768ULL > 65535ULL) [[unlikely]] {
+                    if (exceeds_safety_limit(sample, kSampleSafetyLimit))
+                        throw std::runtime_error("TAK-X dense LPC IIR overflow");
                     full_dst[gi] = sample;
                     finish_scalar_fallback(gi + 1);
                     return true;
@@ -841,14 +868,10 @@ namespace takx::detail {
 
         auto finish_scalar_fallback = [&](int from_gi) {
             for (int g = from_gi; g < end_gi; ++g) {
-                int64_t s64 = bias;
+                Int128 sum(bias);
                 const int64_t *xp = full_dst + (g - P);
-                for (int m = 0; m < P; ++m) s64 += static_cast<int64_t>(cr[m]) * (xp[m] >> dshift);
-                int64_t pred = s64 >> rshift;
-                if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
-                int64_t const sv = full_dst[g] + pred;
-                if (std::abs(sv) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
-                full_dst[g] = sv;
+                for (int m = 0; m < P; ++m) sum.add_mul(static_cast<int64_t>(cr[m]), xp[m] >> dshift);
+                full_dst[g] = lpc_finish_sample_i128<HasClamp>(full_dst[g], sum, rshift, clamp);
             }
         };
 
@@ -890,7 +913,8 @@ namespace takx::detail {
                     int64_t pred = pk >> rshift;
                     if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                     int64_t const sample = full_dst[gi + k] + pred;
-                    if (std::abs(sample) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                    if (exceeds_safety_limit(sample, kSampleSafetyLimit))
+                        throw std::runtime_error("TAK-X dense LPC IIR overflow");
                     full_dst[gi + k] = sample;
                     int64_t const s_sh = sample >> dshift;
                     if (s_sh < -2147483647LL || s_sh > 2147483647LL) [[unlikely]] {
@@ -922,7 +946,8 @@ namespace takx::detail {
                 int64_t pred = s64 >> rshift;
                 if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                 int64_t const sample = full_dst[gi] + pred;
-                if (std::abs(sample) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                if (exceeds_safety_limit(sample, kSampleSafetyLimit))
+                    throw std::runtime_error("TAK-X dense LPC IIR overflow");
                 full_dst[gi] = sample;
                 int64_t const s_sh = sample >> dshift;
                 if (s_sh < -2147483647LL || s_sh > 2147483647LL) [[unlikely]] {
@@ -1385,8 +1410,8 @@ namespace takx::detail {
                         int32_t const nv = orig + delta;
                         if (nv < -lim || nv > lim) continue;
                         q[static_cast<size_t>(m)] = nv;
-                        expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits);
-                        if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
+                        if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
+                            !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
                             q[static_cast<size_t>(m)] = orig;
                             continue;
                         }
@@ -1430,8 +1455,8 @@ namespace takx::detail {
                 }
             }
             if (!touched) continue;
-            expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits);
-            if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
+                !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g + j)] = saved[j];
                 continue;
             }

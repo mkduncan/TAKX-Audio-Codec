@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#include "audio_transcoder_internal.hpp"
+#include "tak_decoder/seek_index.hpp"
+#include "takx/byte_reader.hpp"
+#include "takx/takx_codec.hpp"
+#include "takx_predictor_internal.hpp"
+#include "test_harness.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+    void put_le16(std::vector<uint8_t> &b, uint16_t v) {
+        b.push_back(static_cast<uint8_t>(v & 0xFFu));
+        b.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    }
+
+    void put_le32(std::vector<uint8_t> &b, uint32_t v) {
+        b.push_back(static_cast<uint8_t>(v & 0xFFu));
+        b.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        b.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        b.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    }
+
+    void put_le64(std::vector<uint8_t> &b, uint64_t v) {
+        for (int i = 0; i < 8; ++i) b.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFFu));
+    }
+
+    void put_be16(std::vector<uint8_t> &b, uint16_t v) {
+        b.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        b.push_back(static_cast<uint8_t>(v & 0xFFu));
+    }
+
+    void put_be32(std::vector<uint8_t> &b, uint32_t v) {
+        b.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+        b.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        b.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        b.push_back(static_cast<uint8_t>(v & 0xFFu));
+    }
+
+    void put_be64(std::vector<uint8_t> &b, uint64_t v) {
+        for (int i = 7; i >= 0; --i) b.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFFu));
+    }
+
+    void put_str(std::vector<uint8_t> &b, const char *s, size_t n) {
+        b.insert(b.end(), reinterpret_cast<const uint8_t *>(s), reinterpret_cast<const uint8_t *>(s) + n);
+    }
+
+    void append_takx_chunk(std::vector<uint8_t> &out, uint8_t type, const std::vector<uint8_t> &payload) {
+        out.push_back(type);
+        put_le64(out, static_cast<uint64_t>(payload.size()));
+        out.insert(out.end(), payload.begin(), payload.end());
+        uint32_t const crc = takx::detail::crc32_chunk(type, static_cast<uint64_t>(payload.size()), payload.data());
+        put_le32(out, crc);
+    }
+
+    std::vector<uint8_t> build_takx_header(uint8_t flags, uint8_t fmt = 1u, uint8_t bps = 16u, uint32_t sr = 44100u,
+                                           uint16_t ch = 2u) {
+        std::vector<uint8_t> h;
+        put_str(h, "TKX2", 4);
+        h.push_back(2u); // version
+        h.push_back(flags);
+        h.push_back(fmt);
+        h.push_back(bps);
+        put_le32(h, sr);
+        put_le16(h, ch);
+        put_le32(h, 0u); // channel_mask
+        put_le64(h, 0ULL);
+        h.push_back(2u); // preset
+        h.push_back(0u); // lossy_quality
+        h.push_back(0u);
+        h.push_back(0u);
+        uint32_t const crc = takx::detail::crc32_ieee(h.data(), h.size());
+        put_le32(h, crc);
+        return h;
+    }
+
+    std::vector<uint8_t> build_takx_footer(uint64_t total_samples = 0ULL, uint64_t total_frames = 0ULL,
+                                           uint64_t seek_off = 0ULL) {
+        std::vector<uint8_t> f;
+        f.push_back(0xFFu);
+        put_le64(f, total_samples);
+        put_le64(f, total_frames);
+        put_le64(f, seek_off);
+        for (int i = 0; i < 16; ++i) f.push_back(0u); // md5
+        put_str(f, "XEND", 4);
+        uint32_t const crc = takx::detail::crc32_ieee(f.data(), f.size());
+        put_le32(f, crc);
+        return f;
+    }
+
+    std::vector<uint8_t> build_takxc_header(uint8_t flags = 0x05u, uint8_t fmt = 1u, uint8_t bps = 16u,
+                                            uint32_t sr = 44100u, uint16_t ch = 2u) {
+        std::vector<uint8_t> h;
+        put_str(h, "TKXC", 4);
+        h.push_back(2u); // version
+        h.push_back(fmt);
+        h.push_back(bps);
+        h.push_back(flags);
+        put_le32(h, sr);
+        put_le16(h, ch);
+        put_le64(h, 0ULL);
+        for (int i = 0; i < 32; ++i) h.push_back(0u); // lossy_md5 + orig_md5
+        put_le32(h, 0u);                              // reserved
+        uint32_t const crc = takx::detail::crc32_ieee(h.data(), h.size());
+        put_le32(h, crc);
+        return h;
+    }
+
+    std::vector<uint8_t> build_takxc_footer(uint64_t total_samples = 0ULL, uint64_t total_frames = 0ULL,
+                                            uint64_t seek_off = 0ULL) {
+        std::vector<uint8_t> f;
+        f.push_back(0xFFu);
+        put_le64(f, total_samples);
+        put_le64(f, total_frames);
+        put_le64(f, seek_off);
+        for (int i = 0; i < 32; ++i) f.push_back(0u); // lossy_md5 + orig_md5
+        put_str(f, "CEND", 4);
+        uint32_t const crc = takx::detail::crc32_ieee(f.data(), f.size());
+        put_le32(f, crc);
+        return f;
+    }
+
+    std::string to_str(const std::vector<uint8_t> &v) {
+        return std::string(reinterpret_cast<const char *>(v.data()), v.size());
+    }
+
+} // namespace
+
+TEST_CASE("byte_reader_and_int128_arithmetic") {
+    using namespace takx;
+
+    // Overflow-free safety limit checks including INT64_MIN / INT64_MAX.
+    CHECK(exceeds_safety_limit(std::numeric_limits<int64_t>::min()));
+    CHECK(exceeds_safety_limit(std::numeric_limits<int64_t>::max()));
+    CHECK(!exceeds_safety_limit(1LL << 42));
+    CHECK(!exceeds_safety_limit(-(1LL << 42)));
+    CHECK(exceeds_safety_limit((1LL << 42) + 1LL));
+    CHECK(exceeds_safety_limit(-(1LL << 42) - 1LL));
+
+    // ByteReader subtraction checks against huge lengths.
+    std::array<uint8_t, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    ByteReader r(buf);
+    CHECK_EQ(r.read_u32_le("err"), 0x04030201u);
+    CHECK_THROWS_CONTAINS(r.skip(std::numeric_limits<size_t>::max(), "overflow skip"), "overflow skip");
+    CHECK_THROWS_CONTAINS(r.skip_u64(std::numeric_limits<uint64_t>::max(), "overflow u64"), "overflow u64");
+    CHECK_THROWS_CONTAINS((void)r.read_span(0xFFFFFFFFu, "wrap span"), "wrap span");
+    CHECK_EQ(r.remaining(), size_t{4});
+
+    // Int128 portable multiplication cross-check against native __int128 (when available) and known values.
+    const std::array<int64_t, 9> vals = {0LL,
+                                         1LL,
+                                         -1LL,
+                                         16777215LL,
+                                         -16777215LL,
+                                         (1LL << 42),
+                                         -(1LL << 42),
+                                         std::numeric_limits<int64_t>::max(),
+                                         std::numeric_limits<int64_t>::min()};
+    for (int64_t a : vals) {
+        for (int64_t b : vals) {
+            Int128 const p_port = Int128::mul_portable(a, b);
+            Int128 const p_nat = Int128::mul(a, b);
+            CHECK(p_port == p_nat);
+        }
+    }
+    // (1LL << 42) * 16777215 >> 15 == 16777215 * (1LL << 27)
+    Int128 const big = Int128::mul(16777215LL, 1LL << 42).shr(15);
+    CHECK(big.fits_i64());
+    CHECK_EQ(big.to_i64(), 16777215LL * (1LL << 27));
+    Int128 const neg_big = Int128::mul(-16777215LL, 1LL << 42).shr(15);
+    CHECK(neg_big.fits_i64());
+    CHECK_EQ(neg_big.to_i64(), -16777215LL * (1LL << 27));
+}
+
+TEST_CASE("wavemeta_64bit_wrap_rejected_main_and_sidecar") {
+    using namespace takx;
+
+    // 1. Main .takx with ExactFile flag (0x04) and 16-byte WaveMeta where 16 + hlen + tlen wraps to 16.
+    std::vector<uint8_t> stream = build_takx_header(0x05u);
+    std::vector<uint8_t> wm_payload;
+    put_le64(wm_payload, 4096ULL);
+    put_le64(wm_payload, 0ULL - 4096ULL); // wraps 16 + 4096 + (2^64 - 4096) == 16
+    append_takx_chunk(stream, 0x01u, wm_payload);
+    auto footer = build_takx_footer();
+    stream.insert(stream.end(), footer.begin(), footer.end());
+
+    std::istringstream iss(to_str(stream));
+    std::ostringstream wav_out;
+    TakxDecodeOptions opts;
+    opts.verify_only = false;
+    opts.restore_wave_meta = true;
+    CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(iss, &wav_out, opts), "malformed WaveMeta");
+    CHECK_EQ(wav_out.str().size(), size_t{0});
+
+    // 2. Sidecar .takxc with the same wrapped WaveMeta.
+    std::vector<uint8_t> main_ok = build_takx_header(0x09u); // HasMd5 | Lossy
+    main_ok.insert(main_ok.end(), footer.begin(), footer.end());
+
+    std::vector<uint8_t> sidecar = build_takxc_header(0x04u); // ExactFile
+    append_takx_chunk(sidecar, 0x01u, wm_payload);
+    auto cfooter = build_takxc_footer();
+    sidecar.insert(sidecar.end(), cfooter.begin(), cfooter.end());
+
+    std::istringstream main_in(to_str(main_ok));
+    std::istringstream corr_in(to_str(sidecar));
+    std::ostringstream wav_out2;
+    CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(main_in, &wav_out2, opts, &corr_in), "malformed .takxc WaveMeta");
+    CHECK_EQ(wav_out2.str().size(), size_t{0});
+}
+
+TEST_CASE("sidecar_seek_skip_oversized_length_no_hang") {
+    using namespace takx;
+
+    // Encode a valid tiny hybrid pair so the main stream has a real audio frame to seek into.
+    std::vector<uint8_t> wav;
+    put_str(wav, "RIFF", 4);
+    put_le32(wav, 36u + 64u * 4u);
+    put_str(wav, "WAVEfmt ", 8);
+    put_le32(wav, 16u);
+    put_le16(wav, 1u);
+    put_le16(wav, 2u);
+    put_le32(wav, 44100u);
+    put_le32(wav, 44100u * 4u);
+    put_le16(wav, 4u);
+    put_le16(wav, 16u);
+    put_str(wav, "data", 4);
+    put_le32(wav, 64u * 4u);
+    for (int i = 0; i < 64 * 2; ++i) put_le16(wav, static_cast<uint16_t>(i * 100));
+
+    std::istringstream wav_in(to_str(wav));
+    std::ostringstream main_out;
+    std::ostringstream corr_out;
+    TakxConfig cfg;
+    cfg.preset = 0;
+    cfg.threads = 1;
+    cfg.lossy_quality = 3;
+    cfg.write_correction = true;
+    cfg.write_seek_table = false;
+    (void)TakxCodec::encode_stream(wav_in, main_out, cfg, wav.size(), &corr_out);
+
+    // Craft a sidecar matching the main header/footer, with a WaveMeta chunk declaring length 0xFFFFFFFFFFFFFFF3
+    // right after the 62-byte header (previously caused seekg(-9, cur) infinite loop).
+    std::string corr_str = corr_out.str();
+    CHECK(corr_str.size() > 62u + 65u);
+    std::string crafted_corr = corr_str.substr(0u, 62u);
+    crafted_corr.push_back(static_cast<char>(0x01u)); // WaveMeta chunk type
+    uint64_t const evil_len = 0xFFFFFFFFFFFFFFF3ULL;
+    for (int i = 0; i < 8; ++i) {
+        crafted_corr.push_back(static_cast<char>((evil_len >> (8 * i)) & 0xFFu));
+    }
+    crafted_corr.append(corr_str.substr(corr_str.size() - 65u)); // valid footer with matching lossy_md5
+
+    std::istringstream main_in(main_out.str());
+    std::istringstream evil_corr_in(crafted_corr);
+    std::ostringstream dec_out;
+    TakxDecodeOptions opts;
+    opts.has_range = true;
+    opts.start_sample = 0u;
+    opts.has_end_sample = true;
+    opts.end_sample = 16u;
+    CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(main_in, &dec_out, opts, &evil_corr_in), "oversized .takxc chunk");
+}
+
+TEST_CASE("length_wrap_32bit_rejected") {
+    using namespace takx;
+
+    // 1. decode_int_frame with res_len = 0xFFFFFFF0 (wraps on 32-bit if added to off).
+    std::vector<uint8_t> int_frame = {
+        0x00u,                     // hdr0
+        0x00u,                     // decorr_type = 0
+        0x00u,                     // post_fir_flag = 0
+        0x00u,                     // ch0 hdr (single subframe, not all-zero)
+        0x00u,                     // legacy nlms_hdr (mode 0, shift 0)
+        0x00u,                     // sf_flags (0)
+        0x00u,                     // P = 0
+        0xF0u, 0xFFu, 0xFFu, 0xFFu // res_len = 0xFFFFFFF0
+    };
+    std::vector<std::vector<int64_t>> planar;
+    CHECK_THROWS_CONTAINS(detail::decode_int_frame(int_frame, 1, 16, planar), "truncated channel residual payload");
+
+    // 2. decode_float32_frame with int_len = 0xFFFFFFFF.
+    std::vector<uint8_t> f32_wrap = {0x02u, 0x00u, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+    std::vector<std::vector<uint32_t>> f32_out;
+    CHECK_THROWS_CONTAINS(detail::decode_float32_frame(f32_wrap, 1, 16, f32_out), "truncated float32 integer layer");
+
+    // 3. decode_float64_frame with int_len = 0xFFFFFFFF.
+    std::vector<uint8_t> f64_wrap = {0x01u, 0x00u, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+    std::vector<std::vector<uint64_t>> f64_out;
+    CHECK_THROWS_CONTAINS(detail::decode_float64_frame(f64_wrap, 1, 16, f64_out), "truncated float64 integer layer");
+
+    // 4. TKST seek index 32-bit wrap: 12 + 0x15555556 * 12 == 24 (mod 2^32) for body_len == 24.
+    std::vector<uint8_t> tkst;
+    put_str(tkst, "TKST", 4);
+    tkst.push_back(1u);                              // version
+    tkst.push_back(0u);                              // flags
+    put_le16(tkst, 1u);                              // interval
+    put_le32(tkst, 0x15555556u);                     // cnt wrapping cnt * 12 on 32-bit
+    for (int i = 0; i < 12; ++i) tkst.push_back(0u); // 12 bytes -> body_len = 24
+    uint32_t const crc = takdecomp::compute_crc24(tkst.data(), tkst.size());
+    tkst.push_back(static_cast<uint8_t>((crc >> 16) & 0xFFu));
+    tkst.push_back(static_cast<uint8_t>((crc >> 8) & 0xFFu));
+    tkst.push_back(static_cast<uint8_t>(crc & 0xFFu));
+    takdecomp::SeekIndex idx;
+    CHECK(!idx.parse_tkst(tkst.data(), tkst.size()));
+}
+
+TEST_CASE("int64_min_residual_rejected_int_and_float32") {
+    using namespace takx;
+
+    // 1-channel integer frame with Mode 1 (Constant) residual = INT64_MIN (0x8000000000000000).
+    std::vector<uint8_t> int_frame = {
+        0x00u,                                                 // hdr0
+        0x00u,                                                 // decorr_type = 0
+        0x00u,                                                 // post_fir_flag = 0
+        0x00u,                                                 // ch0 hdr
+        0x00u,                                                 // nlms_hdr = 0
+        0x00u,                                                 // sf_flags = 0
+        0x00u,                                                 // P = 0
+        9u,    0u,    0u,    0u,                               // res_len = 9
+        0x01u,                                                 // ResidualMode::Constant
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x80u // INT64_MIN
+    };
+    std::vector<std::vector<int64_t>> planar;
+    CHECK_THROWS_CONTAINS(detail::decode_int_frame(int_frame, 1, 8, planar), "decoded residual overflow");
+
+    // Same payload wrapped inside a Float32 frame (mode 0x02).
+    std::vector<uint8_t> f32_frame;
+    f32_frame.push_back(0x02u);
+    f32_frame.push_back(0x00u); // exp_shift = 0
+    put_le32(f32_frame, static_cast<uint32_t>(int_frame.size()));
+    f32_frame.insert(f32_frame.end(), int_frame.begin(), int_frame.end());
+    f32_frame.push_back(24u); // mant_tz = 24
+    std::vector<std::vector<uint32_t>> f32_out;
+    CHECK_THROWS_CONTAINS(detail::decode_float32_frame(f32_frame, 1, 8, f32_out), "decoded residual overflow");
+}
+
+TEST_CASE("levinson_and_dense_lpc_signed_overflow_safe") {
+    using namespace takx::detail;
+
+    // 1. 64 codes of +2047 in grid 2 previously triggered signed 64-bit overflow UB in expand_parcor_levinson.
+    std::vector<int32_t> q64(64u, 2047);
+    ExpandedLpc lpc;
+    CHECK_THROWS_CONTAINS(expand_parcor_levinson(q64, 2u, false, lpc, 15), "Levinson expansion overflow");
+    CHECK(!try_expand_parcor_levinson(q64, 2u, false, lpc, 15));
+
+    // 2. Scalar dense LPC with max taps (+16777215) and history at +(1LL << 42) (unclamped -> clean throw, no UB).
+    DecodedSubframeParams p{};
+    p.lpc.order = 8;
+    p.lpc.qbits = 15;
+    p.lpc.fits_i16 = false;
+    for (int j = 0; j < 8; ++j) p.lpc.c_rev32[static_cast<size_t>(j)] = 16777215;
+    p.dshift = 0;
+
+    std::vector<int64_t> buf(16u, 0LL);
+    for (int i = 0; i < 8; ++i) buf[static_cast<size_t>(i)] = (1LL << 42);
+    RangeClamp no_clamp{};
+    CHECK_THROWS_CONTAINS(invert_subframe_predictor(buf.data(), 8, 8, p, no_clamp), "dense LPC IIR overflow");
+
+    // 3. Same extreme history & taps with RangeClamp active: must clamp cleanly with zero UB.
+    std::vector<int64_t> buf_clamped(16u, 0LL);
+    for (int i = 0; i < 8; ++i) buf_clamped[static_cast<size_t>(i)] = (1LL << 42);
+    RangeClamp clamp{};
+    clamp.active = true;
+    clamp.lo = -32768LL;
+    clamp.hi = 32767LL;
+    invert_subframe_predictor(buf_clamped.data(), 8, 8, p, clamp);
+    CHECK_EQ(buf_clamped[8], 32767LL);
+
+    // 4. Small-order (P == 4) extreme history & taps: zero UB.
+    DecodedSubframeParams p4{};
+    p4.lpc.order = 4;
+    p4.lpc.qbits = 15;
+    for (int j = 0; j < 4; ++j) p4.lpc.c_rev32[static_cast<size_t>(j)] = -16777215;
+    std::vector<int64_t> buf4(8u, 0LL);
+    for (int i = 0; i < 4; ++i) buf4[static_cast<size_t>(i)] = (1LL << 42);
+    CHECK_THROWS_CONTAINS(invert_subframe_predictor(buf4.data(), 4, 4, p4, no_clamp), "dense LPC IIR overflow");
+}
+
+TEST_CASE("io_containers_memory_safety_and_hangs") {
+    using namespace takio::detail;
+
+    // 1. 64-channel IMA-ADPCM WAV (previously overflowed int16_t sub_s[8][32] on stack).
+    {
+        std::vector<uint8_t> wav;
+        put_str(wav, "RIFF", 4);
+        put_le32(wav, 36u + 512u);
+        put_str(wav, "WAVEfmt ", 8);
+        put_le32(wav, 16u);
+        put_le16(wav, 0x0011u); // IMA-ADPCM
+        put_le16(wav, 64u);     // 64 channels > 32
+        put_le32(wav, 44100u);
+        put_le32(wav, 44100u * 512u);
+        put_le16(wav, 512u);
+        put_le16(wav, 4u);
+        put_str(wav, "data", 4);
+        put_le32(wav, 512u);
+        wav.resize(wav.size() + 512u, 0u);
+        CHECK_THROWS_CONTAINS((void)read_wav_bytes_any(wav.data(), wav.size()), "channel count");
+    }
+
+    // 2. RF64 with ds64 data size exceeding buffer size (previously heap over-read).
+    {
+        std::vector<uint8_t> rf64;
+        put_str(rf64, "RF64", 4);
+        put_le32(rf64, 0xFFFFFFFFu);
+        put_str(rf64, "WAVEds64", 8);
+        put_le32(rf64, 28u);
+        put_le64(rf64, 0x100000000ULL); // riffSize
+        put_le64(rf64, 0x100000000ULL); // dataSize >> file size
+        put_le64(rf64, 0x040000000ULL); // sampleCount
+        put_le32(rf64, 0u);
+        put_str(rf64, "fmt ", 4);
+        put_le32(rf64, 16u);
+        put_le16(rf64, 1u);
+        put_le16(rf64, 2u);
+        put_le32(rf64, 44100u);
+        put_le32(rf64, 44100u * 4u);
+        put_le16(rf64, 4u);
+        put_le16(rf64, 16u);
+        put_str(rf64, "data", 4);
+        put_le32(rf64, 0xFFFFFFFFu);
+        rf64.resize(rf64.size() + 16u, 0u);
+        CHECK_THROWS_CONTAINS((void)read_wav_bytes_any(rf64.data(), rf64.size()), "ds64 data size exceeds");
+    }
+
+    // 3. WAV with bad block_align, invalid float bps, and 0-channel G.711 mu-law.
+    {
+        std::vector<uint8_t> bad_ba;
+        put_str(bad_ba, "RIFF", 4);
+        put_le32(bad_ba, 44u);
+        put_str(bad_ba, "WAVEfmt ", 8);
+        put_le32(bad_ba, 16u);
+        put_le16(bad_ba, 1u);
+        put_le16(bad_ba, 2u);
+        put_le32(bad_ba, 44100u);
+        put_le32(bad_ba, 44100u * 4u);
+        put_le16(bad_ba, 3u); // != 2 * 2
+        put_le16(bad_ba, 16u);
+        put_str(bad_ba, "data", 4);
+        put_le32(bad_ba, 8u);
+        bad_ba.resize(bad_ba.size() + 8u, 0u);
+        CHECK_THROWS_CONTAINS((void)read_wav_bytes_any(bad_ba.data(), bad_ba.size()), "block_align");
+
+        std::vector<uint8_t> ulaw0 = bad_ba;
+        ulaw0[20] = 7u; // mu-law
+        ulaw0[22] = 0u; // 0 channels
+        CHECK_THROWS_CONTAINS((void)read_wav_bytes_any(ulaw0.data(), ulaw0.size()), "channel count");
+    }
+
+    // 4. AIFF SSND offset 32-bit wrap (8 + 0xFFFFFFFC wraps to 4 <= csz=16).
+    {
+        std::vector<uint8_t> aiff;
+        put_str(aiff, "FORM", 4);
+        put_be32(aiff, 50u);
+        put_str(aiff, "AIFFCOMM", 8);
+        put_be32(aiff, 18u);
+        put_be16(aiff, 1u);  // ch
+        put_be32(aiff, 4u);  // n_frames
+        put_be16(aiff, 16u); // bps
+        for (int i = 0; i < 10; ++i) aiff.push_back(0u);
+        put_str(aiff, "SSND", 4);
+        put_be32(aiff, 16u);
+        put_be32(aiff, 0xFFFFFFFCu); // wraps 8 + offset in 32-bit
+        put_be32(aiff, 0u);
+        for (int i = 0; i < 8; ++i) aiff.push_back(0u);
+        CHECK_THROWS_CONTAINS((void)decode_aiff_bytes(aiff.data(), aiff.size()), "SSND offset");
+    }
+
+    // 5. Wave64 infinite loop (chunk size 0xFFFFFFFFFFFFFFF8) and unknown format tag.
+    {
+        static constexpr uint8_t kRiff[16] = {'r',  'i',  'f',  'f',  0x2E, 0x91, 0xCF, 0x11,
+                                              0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00};
+        static constexpr uint8_t kWave[16] = {'w',  'a',  'v',  'e',  0xF3, 0xAC, 0xD3, 0x11,
+                                              0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
+        static constexpr uint8_t kFmt[16] = {'f',  'm',  't',  ' ',  0xF3, 0xAC, 0xD3, 0x11,
+                                             0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
+        std::vector<uint8_t> w64;
+        w64.insert(w64.end(), kRiff, kRiff + 16);
+        put_le64(w64, 64ULL);
+        w64.insert(w64.end(), kWave, kWave + 16);
+        // Dummy chunk with wrapping size 0xFFFFFFFFFFFFFFF8ULL
+        for (int i = 0; i < 16; ++i) w64.push_back(0xAAu);
+        put_le64(w64, 0xFFFFFFFFFFFFFFF8ULL);
+        CHECK_THROWS_CONTAINS((void)decode_w64_bytes(w64.data(), w64.size()), "missing data chunk");
+
+        // Unknown format tag in Wave64 fmt chunk
+        std::vector<uint8_t> w64_bad;
+        w64_bad.insert(w64_bad.end(), kRiff, kRiff + 16);
+        put_le64(w64_bad, 80ULL);
+        w64_bad.insert(w64_bad.end(), kWave, kWave + 16);
+        w64_bad.insert(w64_bad.end(), kFmt, kFmt + 16);
+        put_le64(w64_bad, 40ULL);
+        put_le16(w64_bad, 0x9999u); // unsupported tag
+        put_le16(w64_bad, 2u);
+        put_le32(w64_bad, 44100u);
+        put_le32(w64_bad, 44100u * 4u);
+        put_le16(w64_bad, 4u);
+        put_le16(w64_bad, 16u);
+        CHECK_THROWS_CONTAINS((void)decode_w64_bytes(w64_bad.data(), w64_bad.size()), "Unsupported Wave64 format tag");
+    }
+
+    // 6. CAF invalid bpp (does not match ch * bpc / 8).
+    {
+        std::vector<uint8_t> caf;
+        put_str(caf, "caff", 4);
+        put_be16(caf, 1u);
+        put_be16(caf, 0u);
+        put_str(caf, "desc", 4);
+        put_be64(caf, 32ULL);
+        put_be64(caf, std::bit_cast<uint64_t>(44100.0));
+        put_str(caf, "lpcm", 4);
+        put_be32(caf, 2u); // LE int
+        put_be32(caf, 1u); // bogus bpp != 2 * 2
+        put_be32(caf, 1u);
+        put_be32(caf, 2u);  // ch
+        put_be32(caf, 16u); // bpc
+        put_str(caf, "data", 4);
+        put_be64(caf, 12ULL);
+        put_be32(caf, 0u);
+        for (int i = 0; i < 8; ++i) caf.push_back(0u);
+        CHECK_THROWS_CONTAINS((void)decode_caf_bytes(caf.data(), caf.size()), "bytes-per-packet");
+    }
+
+    // 7. FLAC with max 36-bit STREAMINFO total_samples (previously huge reserve OOM).
+    {
+        std::vector<uint8_t> flac;
+        put_str(flac, "fLaC", 4);
+        flac.push_back(0x80u); // last=1, type=0 (STREAMINFO)
+        flac.push_back(0u);
+        flac.push_back(0u);
+        flac.push_back(34u);
+        for (int i = 0; i < 10; ++i) flac.push_back(0u);
+        // sr=44100 (20b), ch-1=1 (3b), bps-1=15 (5b), total_samples=(1<<36)-1 (36b)
+        uint64_t const x = (44100ULL << 44) | (1ULL << 41) | (15ULL << 36) | 0xFFFFFFFFFULL;
+        put_be64(flac, x);
+        for (int i = 0; i < 16; ++i) flac.push_back(0u); // md5 = 0
+        // No frames -> decodes 0 samples cleanly without allocating gigabytes.
+        auto dec = decode_flac_bytes(flac.data(), flac.size());
+        CHECK_EQ(dec.num_frames, uint64_t{0});
+    }
+
+    // 8. QOA huge total_samples rejected on malformed frame + QOA encoder full-scale square wave (no int overflow UB).
+    {
+        std::vector<uint8_t> qoa;
+        put_str(qoa, "qoaf", 4);
+        put_be32(qoa, 0xFFFFFFFFu); // huge total_samples
+        qoa.push_back(2u);          // ch
+        qoa.push_back(0u);
+        qoa.push_back(0xACu);
+        qoa.push_back(0x44u); // 44100 Hz
+        put_be16(qoa, 100u);  // fsamples
+        put_be16(qoa, 1000u); // fsize > remaining
+        CHECK_THROWS_CONTAINS((void)decode_qoa_bytes(qoa.data(), qoa.size()), "Invalid or truncated QOA frame");
+
+        // Full-scale +-32767 square wave QOA encode & decode round-trip (previously overflowed 32-bit int multiply).
+        DecodedAudio sq;
+        sq.kind = PcmKind::Int16;
+        sq.sample_rate = 44100u;
+        sq.channels = 2u;
+        sq.num_frames = 256u;
+        sq.wav_pcm.resize(256u * 4u);
+        for (size_t i = 0; i < 256u; ++i) {
+            int16_t const v = ((i & 1u) == 0u) ? int16_t{32767} : int16_t{-32768};
+            wr_le16(sq.wav_pcm.data() + i * 4u, static_cast<uint16_t>(v));
+            wr_le16(sq.wav_pcm.data() + i * 4u + 2u, static_cast<uint16_t>(-v - 1));
+        }
+        std::ostringstream qoa_out;
+        write_qoa_stream(qoa_out, sq);
+        std::string const qbytes = qoa_out.str();
+        auto qdec = decode_qoa_bytes(reinterpret_cast<const uint8_t *>(qbytes.data()), qbytes.size());
+        CHECK_EQ(qdec.num_frames, uint64_t{256});
+        CHECK_EQ(qdec.channels, uint16_t{2});
+    }
+}

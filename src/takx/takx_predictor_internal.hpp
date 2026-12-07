@@ -4,6 +4,7 @@
 #define TAKX_PREDICTOR_INTERNAL_HPP
 
 #include "tak_decoder/simd_dot.hpp"
+#include "takx/byte_reader.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
 
@@ -33,12 +34,33 @@ namespace takx::detail {
     constexpr int kNlmsTaps = 64;
     constexpr int kMaxHuberStages = 4;
     constexpr int64_t kSampleSafetyLimit = (1LL << 42);
+    constexpr int64_t kLevinsonSafetyLimit = (1LL << 44);
 
     struct RangeClamp {
         bool active = false;
         int64_t lo = -32768LL;
         int64_t hi = 32767LL;
     };
+
+    // Exact 128-bit LPC prediction extraction: right-shifts `sum`, applies optional RangeClamp,
+    // adds residual `res`, and checks the 2^42 safety limit with zero signed overflow UB.
+    template <bool HasClamp>
+    inline int64_t lpc_finish_sample_i128(int64_t res, const Int128 &sum, int rshift, const RangeClamp &clamp,
+                                          const char *err_msg = "TAK-X dense LPC IIR overflow") {
+        Int128 const pred128 = sum.shr(rshift);
+        int64_t pred = 0;
+        if constexpr (HasClamp) {
+            pred = pred128.clamp_to_i64(clamp.lo, clamp.hi);
+        } else {
+            if (pred128.exceeds_abs_limit(kSampleSafetyLimit * 2LL)) {
+                throw std::runtime_error(err_msg);
+            }
+            pred = pred128.to_i64();
+        }
+        int64_t const v = res + pred;
+        if (exceeds_safety_limit(v, kSampleSafetyLimit)) throw std::runtime_error(err_msg);
+        return v;
+    }
 
     inline uint16_t read_u16_le(const uint8_t *p) noexcept {
         return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8);
@@ -288,12 +310,25 @@ namespace takx::detail {
             if constexpr (HasClamp) return std::clamp(raw_pred, clamp.lo, clamp.hi);
             return raw_pred;
         };
+        constexpr int64_t kFastHistMax = (1LL << 31) - 1LL;
+        auto finish_wide = [&](int64_t res, const Int128 &sum) -> int64_t {
+            return lpc_finish_sample_i128<HasClamp>(res, sum, rshift, clamp);
+        };
         if (P == 1) {
             int64_t const c0 = cr[0];
             int64_t h0 = full_dst[start_gi - 1] >> dshift;
             for (int gi = start_gi; gi < end_gi; ++gi) {
-                int64_t const v = full_dst[gi] + apply_pred((bias + c0 * h0) >> rshift);
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                int64_t v = 0;
+                if (!exceeds_safety_limit(h0, kFastHistMax)) [[likely]] {
+                    v = full_dst[gi] + apply_pred((bias + c0 * h0) >> rshift);
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
+                        throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                    }
+                } else {
+                    Int128 sum(bias);
+                    sum.add_mul(c0, h0);
+                    v = finish_wide(full_dst[gi], sum);
+                }
                 full_dst[gi] = v;
                 h0 = v >> dshift;
             }
@@ -304,8 +339,18 @@ namespace takx::detail {
             int64_t h0 = full_dst[start_gi - 2] >> dshift;
             int64_t h1 = full_dst[start_gi - 1] >> dshift;
             for (int gi = start_gi; gi < end_gi; ++gi) {
-                int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0) + c1 * h1) >> rshift);
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                int64_t v = 0;
+                if (!exceeds_safety_limit(h0, kFastHistMax) && !exceeds_safety_limit(h1, kFastHistMax)) [[likely]] {
+                    v = full_dst[gi] + apply_pred(((bias + c0 * h0) + c1 * h1) >> rshift);
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
+                        throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                    }
+                } else {
+                    Int128 sum(bias);
+                    sum.add_mul(c0, h0);
+                    sum.add_mul(c1, h1);
+                    v = finish_wide(full_dst[gi], sum);
+                }
                 full_dst[gi] = v;
                 h0 = h1;
                 h1 = v >> dshift;
@@ -318,8 +363,20 @@ namespace takx::detail {
             int64_t h1 = full_dst[start_gi - 2] >> dshift;
             int64_t h2 = full_dst[start_gi - 1] >> dshift;
             for (int gi = start_gi; gi < end_gi; ++gi) {
-                int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1) + c2 * h2) >> rshift);
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                int64_t v = 0;
+                if (!exceeds_safety_limit(h0, kFastHistMax) && !exceeds_safety_limit(h1, kFastHistMax) &&
+                    !exceeds_safety_limit(h2, kFastHistMax)) [[likely]] {
+                    v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1) + c2 * h2) >> rshift);
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
+                        throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                    }
+                } else {
+                    Int128 sum(bias);
+                    sum.add_mul(c0, h0);
+                    sum.add_mul(c1, h1);
+                    sum.add_mul(c2, h2);
+                    v = finish_wide(full_dst[gi], sum);
+                }
                 full_dst[gi] = v;
                 h0 = h1;
                 h1 = h2;
@@ -334,8 +391,21 @@ namespace takx::detail {
         int64_t h2 = full_dst[start_gi - 2] >> dshift;
         int64_t h3 = full_dst[start_gi - 1] >> dshift;
         for (int gi = start_gi; gi < end_gi; ++gi) {
-            int64_t const v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1 + c2 * h2) + c3 * h3) >> rshift);
-            if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
+            int64_t v = 0;
+            if (!exceeds_safety_limit(h0, kFastHistMax) && !exceeds_safety_limit(h1, kFastHistMax) &&
+                !exceeds_safety_limit(h2, kFastHistMax) && !exceeds_safety_limit(h3, kFastHistMax)) [[likely]] {
+                v = full_dst[gi] + apply_pred(((bias + c0 * h0 + c1 * h1 + c2 * h2) + c3 * h3) >> rshift);
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
+                    throw std::runtime_error("TAK-X dense LPC IIR overflow");
+                }
+            } else {
+                Int128 sum(bias);
+                sum.add_mul(c0, h0);
+                sum.add_mul(c1, h1);
+                sum.add_mul(c2, h2);
+                sum.add_mul(c3, h3);
+                v = finish_wide(full_dst[gi], sum);
+            }
             full_dst[gi] = v;
             h0 = h1;
             h1 = h2;
@@ -573,6 +643,8 @@ namespace takx::detail {
     size_t unpack_direct_lpc_q15(std::span<const uint8_t> data, size_t off, std::vector<int32_t> &c_lag_out);
     int estimate_direct_lpc_pack_bits(const std::vector<int32_t> &c_lag) noexcept;
     void expand_direct_lpc_q15(const std::vector<int32_t> &c_lag, ExpandedLpc &out);
+    bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                    ExpandedLpc &out, int qbits = 13) noexcept;
     void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
                                 ExpandedLpc &out, int qbits = 13);
 #if TAK_X86_SIMD

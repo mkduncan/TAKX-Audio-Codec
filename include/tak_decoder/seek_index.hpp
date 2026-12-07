@@ -198,25 +198,26 @@ namespace takdecomp {
                                                       static_cast<uint16_t>(static_cast<uint16_t>(data[7]) << 8));
             uint32_t const cnt = static_cast<uint32_t>(data[8]) | (static_cast<uint32_t>(data[9]) << 8) |
                                  (static_cast<uint32_t>(data[10]) << 16) | (static_cast<uint32_t>(data[11]) << 24);
-            if (12u + static_cast<size_t>(cnt) * 12u != body_len) return false;
+            size_t const payload_bytes = body_len - 12u;
+            if ((payload_bytes % 12u) != 0u || static_cast<size_t>(cnt) != payload_bytes / 12u) return false;
 
-            entries_.reserve(cnt);
-            size_t off = 12u;
-            for (uint32_t i = 0; i < cnt; ++i) {
+            size_t const entry_count = payload_bytes / 12u;
+            entries_.reserve(entry_count);
+            for (size_t i = 0; i < entry_count; ++i) {
+                size_t const off = 12u + i * 12u;
                 Entry e;
-                e.frame_num = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
-                              (static_cast<uint32_t>(data[off + 2]) << 16) |
-                              (static_cast<uint32_t>(data[off + 3]) << 24);
+                e.frame_num = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1u]) << 8) |
+                              (static_cast<uint32_t>(data[off + 2u]) << 16) |
+                              (static_cast<uint32_t>(data[off + 3u]) << 24);
                 e.rel_offset = 0;
-                for (int b = 0; b < 8; ++b) {
-                    e.rel_offset |= static_cast<uint64_t>(data[off + 4 + static_cast<size_t>(b)]) << (8 * b);
+                for (size_t b = 0; b < 8u; ++b) {
+                    e.rel_offset |= static_cast<uint64_t>(data[off + 4u + b]) << (8u * b);
                 }
-                if (i > 0 && (e.frame_num <= entries_.back().frame_num || e.rel_offset < entries_.back().rel_offset)) {
+                if (i > 0u && (e.frame_num <= entries_.back().frame_num || e.rel_offset < entries_.back().rel_offset)) {
                     entries_.clear();
                     return false;
                 }
                 entries_.push_back(e);
-                off += 12u;
             }
             interval_frames_ = iv;
             return !entries_.empty();

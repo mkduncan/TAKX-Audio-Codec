@@ -177,32 +177,30 @@ namespace takx::detail {
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid float32 decode dimensions");
         }
-        if (payload.empty()) throw std::runtime_error("TAK-X empty float32 frame");
+        ByteReader r(payload);
+        if (r.eof()) throw std::runtime_error("TAK-X empty float32 frame");
 
         raw_bits_out.assign(static_cast<size_t>(channels), std::vector<uint32_t>(static_cast<size_t>(n_samples), 0u));
 
-        uint8_t const mode = payload[0];
+        uint8_t const mode = r.read_u8("TAK-X empty float32 frame");
         if (mode == 0x00u) return;
         if (mode != 0x02u) throw std::runtime_error("TAK-X unknown float32 frame mode");
 
-        if (payload.size() < 6u) throw std::runtime_error("TAK-X truncated float32 header");
-        int const exp_shift = static_cast<int>(static_cast<int8_t>(payload[1]));
+        if (!r.has(5u)) throw std::runtime_error("TAK-X truncated float32 header");
+        int const exp_shift = static_cast<int>(r.read_i8("TAK-X truncated float32 header"));
         if (exp_shift < -64 || exp_shift > 64) throw std::runtime_error("TAK-X invalid float32 exponent shift");
-        uint32_t const int_len = rans::read_u32_le(payload.data() + 2u);
-        size_t off = 6u;
-        if (off + int_len > payload.size()) throw std::runtime_error("TAK-X truncated float32 integer layer");
+        uint32_t const int_len = r.read_u32_le("TAK-X truncated float32 header");
+        auto int_span = r.read_span(static_cast<size_t>(int_len), "TAK-X truncated float32 integer layer");
 
         std::vector<std::vector<int64_t>> q_planar;
-        decode_int_frame(payload.subspan(off, int_len), channels, n_samples, q_planar);
-        off += int_len;
+        decode_int_frame(int_span, channels, n_samples, q_planar);
 
         double const inv_scale = std::ldexp(1.0, -exp_shift);
         int const implied_ref_exp = 127 + (23 - exp_shift);
         std::vector<int64_t> hi_buf(static_cast<size_t>(n_samples));
 
         for (int ch = 0; ch < channels; ++ch) {
-            if (off >= payload.size()) throw std::runtime_error("TAK-X truncated float32 mant_tz");
-            uint8_t const mant_tz = payload[off++];
+            uint8_t const mant_tz = r.read_u8("TAK-X truncated float32 mant_tz");
             auto &dst = raw_bits_out[static_cast<size_t>(ch)];
             const auto &qv = q_planar[static_cast<size_t>(ch)];
 
@@ -216,19 +214,13 @@ namespace takx::detail {
             }
             if (mant_tz > 24u) throw std::runtime_error("TAK-X invalid float32 mant_tz");
 
-            if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated float32 tail len");
-            uint32_t const tail_len = rans::read_u32_le(payload.data() + off);
-            off += 4u;
-            if (off + tail_len > payload.size()) throw std::runtime_error("TAK-X truncated float32 tail body");
-            rans::FastBitReader tbr(payload.subspan(off, tail_len));
-            off += tail_len;
+            uint32_t const tail_len = r.read_u32_le("TAK-X truncated float32 tail len");
+            auto tail_span = r.read_span(static_cast<size_t>(tail_len), "TAK-X truncated float32 tail body");
+            rans::FastBitReader tbr(tail_span);
 
-            if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated float32 hi len");
-            uint32_t const hi_len = rans::read_u32_le(payload.data() + off);
-            off += 4u;
-            if (off + hi_len > payload.size()) throw std::runtime_error("TAK-X truncated float32 hi body");
-            rans::decode_residuals(payload.subspan(off, hi_len), hi_buf.data(), n_samples);
-            off += hi_len;
+            uint32_t const hi_len = r.read_u32_le("TAK-X truncated float32 hi len");
+            auto hi_span = r.read_span(static_cast<size_t>(hi_len), "TAK-X truncated float32 hi body");
+            rans::decode_residuals(hi_span, hi_buf.data(), n_samples);
 
             for (int i = 0; i < n_samples; ++i) {
                 int64_t const q = qv[static_cast<size_t>(i)];
@@ -370,32 +362,30 @@ namespace takx::detail {
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid float64 decode dimensions");
         }
-        if (payload.empty()) throw std::runtime_error("TAK-X empty float64 frame");
+        ByteReader r(payload);
+        if (r.eof()) throw std::runtime_error("TAK-X empty float64 frame");
 
         raw_bits_out.assign(static_cast<size_t>(channels), std::vector<uint64_t>(static_cast<size_t>(n_samples), 0ULL));
 
-        uint8_t const mode = payload[0];
+        uint8_t const mode = r.read_u8("TAK-X empty float64 frame");
         if (mode == 0x00u) return;
         if (mode != 0x01u) throw std::runtime_error("TAK-X unknown float64 frame mode");
 
-        if (payload.size() < 6u) throw std::runtime_error("TAK-X truncated float64 header");
-        int const exp_shift = static_cast<int>(static_cast<int8_t>(payload[1]));
+        if (!r.has(5u)) throw std::runtime_error("TAK-X truncated float64 header");
+        int const exp_shift = static_cast<int>(r.read_i8("TAK-X truncated float64 header"));
         if (exp_shift < -80 || exp_shift > 80) throw std::runtime_error("TAK-X invalid float64 exponent shift");
-        uint32_t const int_len = rans::read_u32_le(payload.data() + 2u);
-        size_t off = 6u;
-        if (off + int_len > payload.size()) throw std::runtime_error("TAK-X truncated float64 integer layer");
+        uint32_t const int_len = r.read_u32_le("TAK-X truncated float64 header");
+        auto int_span = r.read_span(static_cast<size_t>(int_len), "TAK-X truncated float64 integer layer");
 
         std::vector<std::vector<int64_t>> q_planar;
-        decode_int_frame(payload.subspan(off, int_len), channels, n_samples, q_planar);
-        off += int_len;
+        decode_int_frame(int_span, channels, n_samples, q_planar);
 
         double const inv_scale = std::ldexp(1.0, -exp_shift);
         int const implied_ref_exp = 1023 + (27 - exp_shift);
         std::vector<int64_t> hi_buf(static_cast<size_t>(n_samples));
 
         for (int ch = 0; ch < channels; ++ch) {
-            if (off >= payload.size()) throw std::runtime_error("TAK-X truncated float64 mant_tz");
-            uint8_t const mant_tz = payload[off++];
+            uint8_t const mant_tz = r.read_u8("TAK-X truncated float64 mant_tz");
             auto &dst = raw_bits_out[static_cast<size_t>(ch)];
             const auto &qv = q_planar[static_cast<size_t>(ch)];
 
@@ -408,19 +398,13 @@ namespace takx::detail {
             }
             if (mant_tz > 53u) throw std::runtime_error("TAK-X invalid float64 mant_tz");
 
-            if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated float64 tail len");
-            uint32_t const tail_len = rans::read_u32_le(payload.data() + off);
-            off += 4u;
-            if (off + tail_len > payload.size()) throw std::runtime_error("TAK-X truncated float64 tail body");
-            rans::FastBitReader tbr(payload.subspan(off, tail_len));
-            off += tail_len;
+            uint32_t const tail_len = r.read_u32_le("TAK-X truncated float64 tail len");
+            auto tail_span = r.read_span(static_cast<size_t>(tail_len), "TAK-X truncated float64 tail body");
+            rans::FastBitReader tbr(tail_span);
 
-            if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated float64 hi len");
-            uint32_t const hi_len = rans::read_u32_le(payload.data() + off);
-            off += 4u;
-            if (off + hi_len > payload.size()) throw std::runtime_error("TAK-X truncated float64 hi body");
-            rans::decode_residuals(payload.subspan(off, hi_len), hi_buf.data(), n_samples);
-            off += hi_len;
+            uint32_t const hi_len = r.read_u32_le("TAK-X truncated float64 hi len");
+            auto hi_span = r.read_span(static_cast<size_t>(hi_len), "TAK-X truncated float64 hi body");
+            rans::decode_residuals(hi_span, hi_buf.data(), n_samples);
 
             for (int i = 0; i < n_samples; ++i) {
                 int64_t const q = qv[static_cast<size_t>(i)];

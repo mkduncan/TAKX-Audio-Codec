@@ -37,7 +37,6 @@ namespace takx::detail {
                 }
             }
 
-            constexpr uint64_t kSafeSpan = static_cast<uint64_t>(kSampleSafetyLimit * 2LL);
             uint64_t ovf_acc = 0ULL;
 
             if (all_i16) {
@@ -73,7 +72,7 @@ namespace takx::detail {
                         int64_t *c = cp + lo_in + k;
                         auto upd = [&](int j, int64_t pj) noexcept {
                             int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
-                            ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                            ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
                             c[j] = v;
                         };
                         upd(0, p0);
@@ -105,7 +104,7 @@ namespace takx::detail {
                         int64_t *c = cp + lo_in + k;
                         auto upd = [&](int j, int64_t pj) noexcept {
                             int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
-                            ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                            ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
                             c[j] = v;
                         };
                         upd(0, p0);
@@ -120,7 +119,7 @@ namespace takx::detail {
                     for (int t = 0; t < nt; ++t)
                         sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
                     int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
-                    ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                    ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
                     cp[lo_in + k] = v;
                 }
                 if (ovf_acc != 0ULL) [[unlikely]] {
@@ -153,7 +152,7 @@ namespace takx::detail {
                     int64_t *c = cp + lo_in + k;
                     for (int j = 0; j < 4; ++j) {
                         int64_t const v = IsAdd ? (c[j] + (s4[j] >> 13)) : (c[j] - (s4[j] >> 13));
-                        ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                        ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
                         c[j] = v;
                     }
                 }
@@ -163,7 +162,7 @@ namespace takx::detail {
                     for (int t = 0; t < nt; ++t)
                         sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
                     int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
-                    ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(v + kSampleSafetyLimit) > kSafeSpan);
+                    ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
                     cp[lo_in + k] = v;
                 }
                 if (ovf_acc != 0ULL) [[unlikely]] {
@@ -178,7 +177,7 @@ namespace takx::detail {
                 const int64_t *pi = pp + (i - d - half_w);
                 for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * pi[t];
                 int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
-                if (std::abs(v) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                     throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
                 }
                 cp[i] = v;
@@ -193,7 +192,7 @@ namespace takx::detail {
         if (e.n_taps == 0) {
             for (int i = s0; i < s1; ++i) {
                 int64_t const v = IsAdd ? (cp[i] + pp[i]) : (cp[i] - pp[i]);
-                if (std::abs(v) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                     throw std::runtime_error(IsAdd ? "TAK-X decorr add overflow" : "TAK-X decorr sub overflow");
                 }
                 cp[i] = v;
@@ -212,7 +211,7 @@ namespace takx::detail {
                 if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
             }
             int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
-            if (std::abs(v) > kSampleSafetyLimit) {
+            if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                 throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
             }
             cp[i] = v;
@@ -222,7 +221,7 @@ namespace takx::detail {
             for (int i = lo_in; i < hi_in; ++i) {
                 int64_t const p = (4096LL + t0 * pp[i - d]) >> 13;
                 int64_t const v = IsAdd ? (cp[i] + p) : (cp[i] - p);
-                if (std::abs(v) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                     throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
                 }
                 cp[i] = v;
@@ -239,7 +238,7 @@ namespace takx::detail {
                     const int64_t *pi = pp + (i - d - half_w);
                     for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pi[t];
                     int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
-                    if (std::abs(v) > kSampleSafetyLimit) {
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                         throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow"
                                                        : "TAK-X decorr FIR sub overflow");
                     }
@@ -254,7 +253,7 @@ namespace takx::detail {
                 if (idx >= 0 && idx < n) sum += static_cast<int64_t>(e.taps[static_cast<size_t>(t)]) * pp[idx];
             }
             int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
-            if (std::abs(v) > kSampleSafetyLimit) {
+            if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                 throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
             }
             cp[i] = v;
@@ -283,7 +282,7 @@ namespace takx::detail {
         std::vector<double> wE;
         compute_closed_loop_burg(parent.data(), n, 10, 1u, nullptr, wq, wE, nullptr);
         ExpandedLpc wlpc;
-        expand_parcor_levinson(wq, 1u, false, wlpc);
+        if (!try_expand_parcor_levinson(wq, 1u, false, wlpc)) wlpc.order = 0;
         int const hp = wlpc.order;
         out.hp = hp;
         out.pw.assign(static_cast<size_t>(n), 0.0);

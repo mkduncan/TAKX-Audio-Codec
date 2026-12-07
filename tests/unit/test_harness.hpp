@@ -101,4 +101,24 @@ namespace takx_test {
         }                                                                                                              \
     } while (false)
 
+#define CHECK_THROWS_CONTAINS(stmt, expected_substr)                                                                   \
+    do {                                                                                                               \
+        bool takx_threw_ = false;                                                                                      \
+        std::string takx_msg_;                                                                                         \
+        try {                                                                                                          \
+            stmt;                                                                                                      \
+        } catch (const std::exception &takx_ex_) {                                                                     \
+            takx_threw_ = true;                                                                                        \
+            takx_msg_ = takx_ex_.what();                                                                               \
+        }                                                                                                              \
+        if (!takx_threw_) {                                                                                            \
+            takx_test::fail_check("expected exception from: " #stmt, __FILE__, __LINE__);                              \
+        }                                                                                                              \
+        if (takx_msg_.find(expected_substr) == std::string::npos) {                                                    \
+            takx_test::fail_check("exception message mismatch for: " #stmt, __FILE__, __LINE__,                        \
+                                  "got '" + takx_msg_ + "', expected substring '" + std::string(expected_substr) +     \
+                                      "'");                                                                            \
+        }                                                                                                              \
+    } while (false)
+
 #endif // TAKX_UNIT_TEST_HARNESS_HPP

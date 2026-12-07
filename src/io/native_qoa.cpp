@@ -54,36 +54,52 @@ namespace takio::detail {
     } // namespace
 
     DecodedAudio decode_qoa_bytes(const uint8_t *data, size_t size) {
-        if (size < 16u || std::memcmp(data, "qoaf", 4) != 0) throw std::runtime_error("Invalid QOA header");
-        uint32_t const total_samples = rd_be32(data + 4u);
-        size_t pos = 8u;
+        takx::ByteReader br(data, size);
+        if (!br.has(16u) || !br.match_bytes("qoaf", 4u)) throw std::runtime_error("Invalid QOA header");
+        br.skip(4u, "Invalid QOA header");
+        uint32_t const total_samples = br.read_u32_be("Invalid QOA header");
         DecodedAudio out;
         out.kind = PcmKind::Int16;
         uint64_t decoded_frames = 0;
 
-        while (pos + 8u <= size) {
-            uint8_t const ch = data[pos];
-            uint32_t const sr = rd_be24(data + pos + 1u);
-            uint16_t const fsamples = rd_be16(data + pos + 4u);
-            uint16_t const fsize = rd_be16(data + pos + 6u);
-            if (ch == 0u || ch > 8u || sr == 0u || fsize < 8u + 16u * ch || pos + fsize > size) break;
+        while (!br.eof()) {
+            if (!br.has(8u)) throw std::runtime_error("Truncated QOA frame header");
+            size_t const frame_start = br.pos();
+            uint8_t const ch = br.read_u8("Truncated QOA frame header");
+            uint32_t const sr = br.read_u24_be("Truncated QOA frame header");
+            uint16_t const fsamples = br.read_u16_be("Truncated QOA frame header");
+            uint16_t const fsize = br.read_u16_be("Truncated QOA frame header");
+            size_t const min_fsize = 8u + 16u * static_cast<size_t>(ch);
+            if (ch == 0u || ch > 8u || sr == 0u || fsamples == 0u || fsamples > 5120u ||
+                static_cast<size_t>(fsize) < min_fsize || static_cast<size_t>(fsize - 8u) > br.remaining()) {
+                throw std::runtime_error("Invalid or truncated QOA frame");
+            }
             if (decoded_frames == 0ULL) {
                 out.channels = ch;
                 out.sample_rate = sr;
-                if (total_samples > 0u) out.wav_pcm.reserve(static_cast<size_t>(total_samples) * ch * 2u);
+                if (total_samples > 0u) {
+                    constexpr uint64_t kMaxInitialReserve = 64ULL * 1024ULL * 1024ULL;
+                    uint64_t const input_cap = (static_cast<uint64_t>(size) <= kMaxInitialReserve / 16ULL)
+                                                   ? (static_cast<uint64_t>(size) * 16ULL)
+                                                   : kMaxInitialReserve;
+                    uint64_t const frame_bytes = static_cast<uint64_t>(ch) * 2ULL;
+                    uint64_t const wanted = (static_cast<uint64_t>(total_samples) <= input_cap / frame_bytes)
+                                                ? (static_cast<uint64_t>(total_samples) * frame_bytes)
+                                                : input_cap;
+                    out.wav_pcm.reserve(static_cast<size_t>(wanted));
+                }
             } else if (ch != out.channels || sr != out.sample_rate) {
                 throw std::runtime_error("QOA stream changed channel count or sample rate mid-file");
             }
-            size_t p = pos + 8u;
+            auto fbody = br.read_span(static_cast<size_t>(fsize) - 8u, "Truncated QOA frame body");
+            takx::ByteReader fr(fbody);
             std::array<QoaLms, 8> lms{};
             for (uint8_t c = 0; c < ch; ++c) {
                 for (int i = 0; i < 4; ++i) {
-                    lms[c].history[i] = static_cast<int16_t>(rd_be16(data + p));
-                    p += 2u;
+                    lms[c].history[i] = static_cast<int16_t>(fr.read_u16_be("Truncated QOA LMS state"));
                 }
                 for (int i = 0; i < 4; ++i) {
-                    lms[c].weights[i] = static_cast<int16_t>(rd_be16(data + p));
-                    p += 2u;
+                    lms[c].weights[i] = static_cast<int16_t>(fr.read_u16_be("Truncated QOA LMS state"));
                 }
             }
             size_t const frame_base = out.wav_pcm.size();
@@ -91,9 +107,7 @@ namespace takio::detail {
             for (uint16_t s_off = 0; s_off < fsamples; s_off += 20u) {
                 uint16_t const slen = std::min<uint16_t>(20u, static_cast<uint16_t>(fsamples - s_off));
                 for (uint8_t c = 0; c < ch; ++c) {
-                    if (p + 8u > pos + fsize) throw std::runtime_error("Truncated QOA slice");
-                    uint64_t slice = rd_be64(data + p);
-                    p += 8u;
+                    uint64_t slice = fr.read_u64_be("Truncated QOA slice");
                     int const sf = static_cast<int>((slice >> 60) & 0x0Fu);
                     slice <<= 4;
                     for (uint16_t si = 0; si < slen; ++si) {
@@ -109,8 +123,9 @@ namespace takio::detail {
                 }
             }
             decoded_frames += fsamples;
-            pos += fsize;
+            (void)frame_start;
         }
+        if (decoded_frames == 0ULL) throw std::runtime_error("QOA stream contains no valid audio frames");
         out.num_frames = decoded_frames;
         return out;
     }
@@ -169,9 +184,11 @@ namespace takio::detail {
                         for (uint16_t si = 0; si < slen; ++si) {
                             int const sample = slice_pcm[si];
                             int const pred = cur_lms.predict();
-                            int const res = sample - pred;
-                            int const scaled = (res * kQoaReciprocalTab[sf] + (res >= 0 ? 32768 : -32768)) >> 16;
-                            int const clamped_s = std::clamp(scaled, -8, 8);
+                            int64_t const res64 = static_cast<int64_t>(sample) - static_cast<int64_t>(pred);
+                            int64_t const scaled = (res64 * static_cast<int64_t>(kQoaReciprocalTab[sf]) +
+                                                    (res64 >= 0 ? 32768LL : -32768LL)) >>
+                                                   16;
+                            int const clamped_s = static_cast<int>(std::clamp<int64_t>(scaled, -8LL, 8LL));
                             int const qr = kQoaQuantTab[clamped_s + 8];
                             int const deq = kQoaDequantTab[sf][qr];
                             int const recon = std::clamp(pred + deq, -32768, 32767);

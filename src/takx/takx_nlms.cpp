@@ -342,7 +342,8 @@ namespace takx::detail {
                 } else {
                     r_val = in_sig[i];
                     e_val = r_val + pred;
-                    if (std::abs(e_val) > kSampleSafetyLimit) throw std::runtime_error("TAK-X NLMS IIR overflow");
+                    if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
+                        throw std::runtime_error("TAK-X NLMS IIR overflow");
                     out_sig[i] = e_val;
                 }
 
@@ -416,7 +417,8 @@ namespace takx::detail {
                 } else {
                     r_val = in_sig[i];
                     e_val = r_val + pred;
-                    if (std::abs(e_val) > kSampleSafetyLimit) throw std::runtime_error("TAK-X NLMS IIR overflow");
+                    if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
+                        throw std::runtime_error("TAK-X NLMS IIR overflow");
                     out_sig[i] = e_val;
                 }
 
@@ -527,7 +529,7 @@ namespace takx::detail {
                     } else {
                         r_val = in_sig[i + k];
                         e_val = r_val + pred;
-                        if (std::abs(e_val) > kSampleSafetyLimit) {
+                        if (exceeds_safety_limit(e_val, kSampleSafetyLimit)) {
                             throw std::runtime_error("TAK-X Huber-NLMS IIR overflow");
                         }
                         out_sig[i + k] = e_val;
@@ -619,8 +621,7 @@ namespace takx::detail {
                 } else {
                     r_val = in_sig[i];
                     e_val = r_val + pred;
-                    if (static_cast<uint64_t>(e_val + kSampleSafetyLimit) >
-                        static_cast<uint64_t>(kSampleSafetyLimit * 2LL)) [[unlikely]] {
+                    if (exceeds_safety_limit(e_val, kSampleSafetyLimit)) [[unlikely]] {
                         throw std::runtime_error("TAK-X Huber-NLMS IIR overflow");
                     }
                     out_sig[i] = e_val;
@@ -706,7 +707,6 @@ namespace takx::detail {
             __m256i const vmin_w = _mm256_set1_epi16(-16384);
             __m256i const vmax_w = _mm256_set1_epi16(16384);
             __m128i const v_zero128 = _mm_setzero_si128();
-            constexpr uint64_t kSafeSpan = static_cast<uint64_t>(kSampleSafetyLimit * 2LL);
 
             int i = 0;
             for (; i + B <= len; i += B) {
@@ -808,7 +808,7 @@ namespace takx::detail {
                     } else {
                         r_val = in_sig[i + k];
                         e_val = r_val + pred;
-                        ovf_acc |= static_cast<uint64_t>(static_cast<uint64_t>(e_val + kSampleSafetyLimit) > kSafeSpan);
+                        ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(e_val, kSampleSafetyLimit));
                         out_sig[i + k] = e_val;
                     }
                     int64_t const r_s = FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL)
@@ -1014,7 +1014,7 @@ namespace takx::detail {
                     } else {
                         r_val = in_sig[i + k];
                         e_val = r_val + pred;
-                        if (std::abs(e_val) > kSampleSafetyLimit) {
+                        if (exceeds_safety_limit(e_val, kSampleSafetyLimit)) {
                             throw std::runtime_error("TAK-X Huber-NLMS IIR overflow");
                         }
                         out_sig[i + k] = e_val;

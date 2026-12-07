@@ -2,6 +2,7 @@
 #include "takx/takx_codec.hpp"
 #include "tak_encoder/psycho.hpp"
 #include "tak_encoder/worker_pool.hpp"
+#include "takx/byte_reader.hpp"
 #include "takx/md5.hpp"
 #include "takx/takx_rans.hpp"
 
@@ -439,28 +440,26 @@ namespace takx {
         }
 
         void parse_seek_table_payload(std::span<const uint8_t> payload, std::vector<SeekEntry> &entries) {
-            if (payload.size() < 4u) throw std::runtime_error("TAK-X: truncated seek table");
-            uint32_t const count = read_u32(payload.data());
+            ByteReader r(payload);
+            uint32_t const count = r.read_u32_le("TAK-X: truncated seek table");
             if (count == 0u) {
-                if (payload.size() != 4u) throw std::runtime_error("TAK-X: malformed empty seek table");
+                if (!r.eof()) throw std::runtime_error("TAK-X: malformed empty seek table");
                 entries.clear();
                 return;
             }
-            if (count > (1u << 24) || 12ULL + static_cast<uint64_t>(count) * 6ULL != payload.size()) {
+            if (count > (1u << 24) || !r.has(8u) || r.remaining() - 8u != static_cast<uint64_t>(count) * 6ULL) {
                 throw std::runtime_error("TAK-X: malformed seek table size");
             }
             entries.resize(count);
-            uint64_t cur_off = read_u64(payload.data() + 4u);
+            uint64_t cur_off = r.read_u64_le("TAK-X: truncated seek table");
             uint64_t cur_samp = 0ULL;
-            size_t off = 12u;
             for (uint32_t i = 0; i < count; ++i) {
-                cur_off += static_cast<uint64_t>(read_u32(payload.data() + off));
-                uint32_t const ns = static_cast<uint32_t>(read_u16(payload.data() + off + 4u)) + 1u;
+                cur_off += static_cast<uint64_t>(r.read_u32_le("TAK-X: truncated seek table"));
+                uint32_t const ns = static_cast<uint32_t>(r.read_u16_le("TAK-X: truncated seek table")) + 1u;
                 entries[i].start_sample = cur_samp;
                 entries[i].file_offset = cur_off;
                 entries[i].n_samples = ns;
                 cur_samp += ns;
-                off += 6u;
             }
         }
 
@@ -477,26 +476,22 @@ namespace takx {
         }
 
         void parse_tags_payload(std::span<const uint8_t> payload, std::map<std::string, std::string> &tags) {
-            if (payload.size() < 4u) throw std::runtime_error("TAK-X: truncated tags chunk");
-            uint32_t const count = read_u32(payload.data());
+            ByteReader r(payload);
+            uint32_t const count = r.read_u32_le("TAK-X: truncated tags chunk");
             if (count > 65536u) throw std::runtime_error("TAK-X: excessive tag count");
-            size_t off = 4u;
             for (uint32_t i = 0; i < count; ++i) {
-                if (off + 8u > payload.size()) throw std::runtime_error("TAK-X: truncated tag entry");
-                uint32_t const klen = read_u32(payload.data() + off);
-                uint32_t const vlen = read_u32(payload.data() + off + 4u);
-                off += 8u;
-                if (klen == 0 || klen > (1u << 20) || vlen > (16u << 20) ||
-                    off + static_cast<size_t>(klen) + static_cast<size_t>(vlen) > payload.size()) {
+                if (!r.has(8u)) throw std::runtime_error("TAK-X: truncated tag entry");
+                uint32_t const klen = r.read_u32_le("TAK-X: truncated tag entry");
+                uint32_t const vlen = r.read_u32_le("TAK-X: truncated tag entry");
+                if (klen == 0 || klen > (1u << 20) || vlen > (16u << 20) || !r.has(klen) ||
+                    static_cast<size_t>(vlen) > r.remaining() - static_cast<size_t>(klen)) {
                     throw std::runtime_error("TAK-X: invalid tag entry lengths");
                 }
-                std::string key(reinterpret_cast<const char *>(payload.data() + off), klen);
-                off += klen;
-                std::string val(reinterpret_cast<const char *>(payload.data() + off), vlen);
-                off += vlen;
+                std::string key = r.read_string(klen, "TAK-X: invalid tag entry lengths");
+                std::string val = r.read_string(vlen, "TAK-X: invalid tag entry lengths");
                 tags[std::move(key)] = std::move(val);
             }
-            if (off != payload.size()) throw std::runtime_error("TAK-X: trailing garbage in tags chunk");
+            if (!r.eof()) throw std::runtime_error("TAK-X: trailing garbage in tags chunk");
         }
 
         // =========================================================================
@@ -871,16 +866,12 @@ namespace takx {
 
         void apply_correction_float32(std::span<const uint8_t> corr_payload, int channels, int n_samples,
                                       std::vector<std::vector<uint32_t>> &bits) {
-            size_t off = 0;
+            ByteReader r(corr_payload);
             std::vector<int64_t> diff(static_cast<size_t>(n_samples));
             for (int ch = 0; ch < channels; ++ch) {
-                if (off + 4u > corr_payload.size()) throw std::runtime_error("TAK-X: truncated float32 correction");
-                uint32_t const rlen = read_u32(corr_payload.data() + off);
-                off += 4u;
-                if (off + rlen > corr_payload.size())
-                    throw std::runtime_error("TAK-X: truncated float32 correction body");
-                rans::decode_residuals(corr_payload.subspan(off, rlen), diff.data(), n_samples);
-                off += rlen;
+                uint32_t const rlen = r.read_u32_le("TAK-X: truncated float32 correction");
+                auto rspan = r.read_span(static_cast<size_t>(rlen), "TAK-X: truncated float32 correction body");
+                rans::decode_residuals(rspan, diff.data(), n_samples);
                 for (int i = 0; i < n_samples; ++i) {
                     bits[static_cast<size_t>(ch)][static_cast<size_t>(i)] +=
                         static_cast<uint32_t>(static_cast<int32_t>(diff[static_cast<size_t>(i)]));
@@ -890,16 +881,12 @@ namespace takx {
 
         void apply_correction_float64(std::span<const uint8_t> corr_payload, int channels, int n_samples,
                                       std::vector<std::vector<uint64_t>> &bits) {
-            size_t off = 0;
+            ByteReader r(corr_payload);
             std::vector<int64_t> diff(static_cast<size_t>(n_samples));
             for (int ch = 0; ch < channels; ++ch) {
-                if (off + 4u > corr_payload.size()) throw std::runtime_error("TAK-X: truncated float64 correction");
-                uint32_t const rlen = read_u32(corr_payload.data() + off);
-                off += 4u;
-                if (off + rlen > corr_payload.size())
-                    throw std::runtime_error("TAK-X: truncated float64 correction body");
-                rans::decode_residuals(corr_payload.subspan(off, rlen), diff.data(), n_samples);
-                off += rlen;
+                uint32_t const rlen = r.read_u32_le("TAK-X: truncated float64 correction");
+                auto rspan = r.read_span(static_cast<size_t>(rlen), "TAK-X: truncated float64 correction body");
+                rans::decode_residuals(rspan, diff.data(), n_samples);
                 for (int i = 0; i < n_samples; ++i) {
                     bits[static_cast<size_t>(ch)][static_cast<size_t>(i)] +=
                         static_cast<uint64_t>(diff[static_cast<size_t>(i)]);
@@ -1576,7 +1563,8 @@ namespace takx {
                 if (read_exact(takx_in, f.data(), f.size())) {
                     parse_footer_bytes(f, info);
                     if (info.has_seek_table && info.seek_table_offset >= kHeaderSize &&
-                        info.seek_table_offset + 13ULL < static_cast<uint64_t>(fsize)) {
+                        static_cast<uint64_t>(fsize) >= 13ULL &&
+                        info.seek_table_offset < static_cast<uint64_t>(fsize) - 13ULL) {
                         takx_in.seekg(static_cast<std::streamoff>(info.seek_table_offset), std::ios::beg);
                         uint8_t chdr[9]{};
                         if (read_exact(takx_in, chdr, 9u) && chdr[0] == kChunkSeekTable) {
@@ -1727,8 +1715,8 @@ namespace takx {
             uint64_t const want_samples = range_end - range_start;
 
             bool jumped = false;
-            if (info.has_seek_table && info.seek_table_offset >= kHeaderSize &&
-                info.seek_table_offset + 13ULL < static_cast<uint64_t>(fsize)) {
+            if (info.has_seek_table && info.seek_table_offset >= kHeaderSize && static_cast<uint64_t>(fsize) >= 13ULL &&
+                info.seek_table_offset < static_cast<uint64_t>(fsize) - 13ULL) {
                 takx_in.seekg(static_cast<std::streamoff>(info.seek_table_offset), std::ios::beg);
                 uint8_t chdr[9]{};
                 if (read_exact(takx_in, chdr, 9u) && chdr[0] == kChunkSeekTable) {
@@ -1778,7 +1766,8 @@ namespace takx {
                 }
                 bool cjumped = false;
                 if ((corr_info.flags & kFlagHasSeekTable) != 0u && corr_info.seek_table_offset >= kCorrHeaderSize &&
-                    corr_info.seek_table_offset + 13ULL < static_cast<uint64_t>(cfsize)) {
+                    static_cast<uint64_t>(cfsize) >= 13ULL &&
+                    corr_info.seek_table_offset < static_cast<uint64_t>(cfsize) - 13ULL) {
                     corr_in->seekg(static_cast<std::streamoff>(corr_info.seek_table_offset), std::ios::beg);
                     uint8_t cshdr[9]{};
                     if (read_exact(*corr_in, cshdr, 9u) && cshdr[0] == kChunkSeekTable) {
@@ -1824,7 +1813,23 @@ namespace takx {
                     uint64_t const cplen = read_u64(clen_b);
                     uint8_t const ctype = static_cast<uint8_t>(ct);
                     if (ctype != kChunkCorrFrame) {
-                        corr_in->seekg(static_cast<std::streamoff>(cplen + 4ULL), std::ios::cur);
+                        uint64_t const max_allowed =
+                            (ctype == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
+                        if (cplen > max_allowed) {
+                            throw std::runtime_error("TAK-X: oversized .takxc chunk during --seek");
+                        }
+                        if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
+                            throw std::runtime_error("TAK-X: unknown .takxc chunk type during --seek");
+                        }
+                        std::vector<uint8_t> skip_body(static_cast<size_t>(cplen));
+                        uint8_t skip_crc[4]{};
+                        if (!read_exact(*corr_in, skip_body.data(), skip_body.size()) ||
+                            !read_exact(*corr_in, skip_crc, 4u)) {
+                            throw std::runtime_error("TAK-X: truncated .takxc chunk during --seek");
+                        }
+                        if (detail::crc32_chunk(ctype, cplen, skip_body.data()) != read_u32(skip_crc)) {
+                            throw std::runtime_error("TAK-X: .takxc chunk CRC-32 mismatch during --seek");
+                        }
                         continue;
                     }
                     if (cplen < 12ULL || cplen > kMaxFrameChunkBytes) {
@@ -1953,11 +1958,16 @@ namespace takx {
                 if (detail::crc32_chunk(ctype, cplen, cp.data()) != read_u32(ccrc)) {
                     throw std::runtime_error("TAK-X: .takxc WaveMeta CRC-32 mismatch");
                 }
-                uint64_t const hlen = read_u64(cp.data());
-                uint64_t const tlen = read_u64(cp.data() + 8u);
-                if (16ULL + hlen + tlen != cplen) throw std::runtime_error("TAK-X: malformed .takxc WaveMeta");
-                corr_wave_head.assign(cp.begin() + 16, cp.begin() + static_cast<std::ptrdiff_t>(16u + hlen));
-                corr_wave_tail.assign(cp.begin() + static_cast<std::ptrdiff_t>(16u + hlen), cp.end());
+                ByteReader wm(cp);
+                uint64_t const hlen = wm.read_u64_le("TAK-X: malformed .takxc WaveMeta");
+                uint64_t const tlen = wm.read_u64_le("TAK-X: malformed .takxc WaveMeta");
+                if (hlen > wm.remaining() || tlen != wm.remaining() - hlen) {
+                    throw std::runtime_error("TAK-X: malformed .takxc WaveMeta");
+                }
+                auto hspan = wm.read_span_u64(hlen, "TAK-X: malformed .takxc WaveMeta");
+                auto tspan = wm.read_span_u64(tlen, "TAK-X: malformed .takxc WaveMeta");
+                corr_wave_head.assign(hspan.begin(), hspan.end());
+                corr_wave_tail.assign(tspan.begin(), tspan.end());
             }
         }
 
@@ -2122,19 +2132,24 @@ namespace takx {
                 }
                 if (type == kChunkWaveMeta) {
                     if (plen < 16ULL) throw std::runtime_error("TAK-X: truncated WaveMeta header");
-                    uint64_t const hlen = read_u64(payload.data());
-                    uint64_t const tlen = read_u64(payload.data() + 8u);
-                    if (16ULL + hlen + tlen != plen) throw std::runtime_error("TAK-X: malformed WaveMeta sizes");
+                    ByteReader wm(payload);
+                    uint64_t const hlen = wm.read_u64_le("TAK-X: truncated WaveMeta header");
+                    uint64_t const tlen = wm.read_u64_le("TAK-X: truncated WaveMeta header");
+                    if (hlen > wm.remaining() || tlen != wm.remaining() - hlen) {
+                        throw std::runtime_error("TAK-X: malformed WaveMeta sizes");
+                    }
+                    auto hspan = wm.read_span_u64(hlen, "TAK-X: malformed WaveMeta sizes");
+                    auto tspan = wm.read_span_u64(tlen, "TAK-X: malformed WaveMeta sizes");
 
                     if (!use_corr && !opts.verify_only && wav_out != nullptr && opts.restore_wave_meta &&
                         info.exact_file_reconstructible && !opts.has_range && !wrote_wav_header) {
-                        if (hlen > 0) {
-                            wav_out->write(reinterpret_cast<const char *>(payload.data() + 16u),
-                                           static_cast<std::streamsize>(hlen));
+                        if (!hspan.empty()) {
+                            wav_out->write(reinterpret_cast<const char *>(hspan.data()),
+                                           static_cast<std::streamsize>(hspan.size()));
                             if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV header");
                         }
-                        if (tlen > 0) {
-                            meta_tail.assign(payload.begin() + static_cast<std::ptrdiff_t>(16u + hlen), payload.end());
+                        if (!tspan.empty()) {
+                            meta_tail.assign(tspan.begin(), tspan.end());
                         }
                         wrote_wav_header = true;
                     }

@@ -4,6 +4,7 @@
 #define TAK_IO_AUDIO_TRANSCODER_INTERNAL_HPP
 
 #include "tak_io/audio_transcoder.hpp"
+#include "takx/byte_reader.hpp"
 #include "takx/md5.hpp"
 #include "takx/version.hpp"
 

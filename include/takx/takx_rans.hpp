@@ -323,7 +323,7 @@ namespace takx {
 
           private:
             void refill() noexcept {
-                if (pos_ + 8u <= size_) {
+                if (size_ - pos_ >= 8u) {
                     uint64_t const next = read_u64_le(ptr_ + pos_);
                     int const bytes = (63 - avail_) >> 3;
                     int const bbits = bytes << 3;
@@ -489,7 +489,7 @@ namespace takx {
             int const max_s = static_cast<int>(hdr);
             if (max_s >= kNumSyms) throw std::runtime_error("TAK-X invalid rANS max_sym");
             int const mask_bytes = (max_s + 8) / 8;
-            if (off + static_cast<size_t>(mask_bytes) > data.size()) {
+            if (static_cast<size_t>(mask_bytes) > data.size() - off) {
                 throw std::runtime_error("TAK-X truncated rANS bitmask");
             }
             const uint8_t *mask = data.data() + off;
@@ -1833,7 +1833,7 @@ namespace takx {
                 return off;
             }
             if (mode == ResidualMode::Constant) {
-                if (off + 8u > data.size()) throw std::runtime_error("TAK-X truncated constant residual");
+                if (data.size() - off < 8u) throw std::runtime_error("TAK-X truncated constant residual");
                 int64_t const v = static_cast<int64_t>(read_u64_le(data.data() + off));
                 OutT const ov = static_cast<OutT>(v);
                 for (int i = 0; i < len; ++i) out[i] = ov;
@@ -1855,7 +1855,7 @@ namespace takx {
             if (mode == ResidualMode::Rans1Ctx) {
                 DecodeLut2048 lut0;
                 off = read_freq_table(data, off, lut0);
-                if (off + 19u > data.size()) throw std::runtime_error("TAK-X truncated Rans1Ctx header");
+                if (data.size() - off < 19u) throw std::runtime_error("TAK-X truncated Rans1Ctx header");
                 uint32_t const rans_bytes = read_u24_le(data.data() + off);
                 off += 3u;
                 std::array<uint32_t, 4> state{};
@@ -1866,7 +1866,7 @@ namespace takx {
                     }
                 }
                 off += 16u;
-                if (off + static_cast<size_t>(rans_bytes) > data.size()) {
+                if (static_cast<size_t>(rans_bytes) > data.size() - off) {
                     throw std::runtime_error("TAK-X truncated Rans1Ctx payload");
                 }
                 size_t const extra_bytes = data.size() - off - static_cast<size_t>(rans_bytes);
@@ -1925,10 +1925,10 @@ namespace takx {
                     if (par_gain == 0u) throw std::runtime_error("TAK-X invalid zero par_gain");
                 }
 
-                if (off + 2u > data.size()) throw std::runtime_error("TAK-X truncated ParametricGgdRans meta len");
+                if (data.size() - off < 2u) throw std::runtime_error("TAK-X truncated ParametricGgdRans meta len");
                 uint16_t const meta_bytes = read_u16_le(data.data() + off);
                 off += 2u;
-                if (off + meta_bytes + 19u > data.size()) {
+                if (static_cast<size_t>(meta_bytes) + 19u > data.size() - off) {
                     throw std::runtime_error("TAK-X truncated ParametricGgdRans stream header");
                 }
 
@@ -1975,7 +1975,7 @@ namespace takx {
                     }
                 }
                 off += 16u;
-                if (off + static_cast<size_t>(rans_bytes) > data.size()) {
+                if (static_cast<size_t>(rans_bytes) > data.size() - off) {
                     throw std::runtime_error("TAK-X truncated ParametricGgdRans payload");
                 }
                 const uint8_t *rptr = data.data() + off;
@@ -1988,7 +1988,7 @@ namespace takx {
                 auto safe_eb32 = [&](int nbits) -> uint64_t {
                     if (nbits <= 0) return 0ULL;
                     if (eb_avail < nbits) {
-                        if (eptr + 8 <= eend) {
+                        if ((eend - eptr) >= 8) {
                             uint64_t const next = read_u64_le(eptr);
                             int const bytes = (63 - eb_avail) >> 3;
                             int const bbits = bytes << 3;
@@ -2139,10 +2139,10 @@ namespace takx {
                     if (par_gain == 0u) throw std::runtime_error("TAK-X invalid zero FastRans16 par_gain");
                 }
 
-                if (off + 2u > data.size()) throw std::runtime_error("TAK-X truncated FastRans16 meta len");
+                if (data.size() - off < 2u) throw std::runtime_error("TAK-X truncated FastRans16 meta len");
                 uint16_t const meta_bytes = read_u16_le(data.data() + off);
                 off += 2u;
-                if (off + static_cast<size_t>(meta_bytes) + 19u > data.size()) {
+                if (static_cast<size_t>(meta_bytes) + 19u > data.size() - off) {
                     throw std::runtime_error("TAK-X truncated FastRans16 stream header");
                 }
 
@@ -2196,7 +2196,7 @@ namespace takx {
                     throw std::runtime_error("TAK-X invalid FastRans16 initial state");
                 }
                 off += 16u;
-                if (off + rans_bytes > data.size()) {
+                if (rans_bytes > data.size() - off) {
                     throw std::runtime_error("TAK-X truncated FastRans16 payload");
                 }
 
@@ -2210,7 +2210,7 @@ namespace takx {
                 auto safe_eb32 = [&](int nbits) -> uint64_t {
                     if (nbits <= 0) return 0ULL;
                     if (eb_avail < nbits) {
-                        if (eptr + 8 <= eend) {
+                        if ((eend - eptr) >= 8) {
                             uint64_t const next = read_u64_le(eptr);
                             int const bytes = (63 - eb_avail) >> 3;
                             int const bbits = bytes << 3;
@@ -2247,7 +2247,7 @@ namespace takx {
                     uint32_t const bias = slot >> 16;
                     st = freq * (st >> kFastProbBits) + bias;
                     if (st < kRans16L) {
-                        if (rptr + 2 > rend) [[unlikely]]
+                        if ((rend - rptr) < 2) [[unlikely]]
                             throw std::runtime_error("TAK-X FastRans16 underrun");
                         st = (st << 16) | static_cast<uint32_t>(read_u16_le(rptr));
                         rptr += 2;
@@ -2287,7 +2287,7 @@ namespace takx {
                         uint64_t const lo_mask = (1ULL << kb) - 1ULL;
 
                         int i = seg_s0;
-                        for (; i + 3 < seg_s1 && rptr + 8 <= rend && eptr + 32 <= eend; i += 4) {
+                        for (; i + 3 < seg_s1 && (rend - rptr) >= 8 && (eend - eptr) >= 32; i += 4) {
                             uint32_t const sl0 = lut[s0 & 2047u];
                             uint32_t const sl1 = lut[s1 & 2047u];
                             uint32_t const sl2 = lut[s2 & 2047u];
@@ -2431,7 +2431,7 @@ namespace takx {
                             lut_tab[e] = dec_bank[static_cast<size_t>(li)].data();
                         }
                         int i = seg_s0;
-                        for (; i + 3 < seg_s1 && rptr + 8 <= rend && eptr + 32 <= eend; i += 4) {
+                        for (; i + 3 < seg_s1 && (rend - rptr) >= 8 && (eend - eptr) >= 32; i += 4) {
                             uint32_t const idx0 = (e0 < 12u) ? e0 : 12u;
                             uint32_t const idx1 = (e1 < 12u) ? e1 : 12u;
                             uint32_t const idx2 = (e2 < 12u) ? e2 : 12u;
@@ -2572,7 +2572,7 @@ namespace takx {
                         };
 
                         int i = seg_s0;
-                        for (; i + 3 < seg_s1 && rptr + 8 <= rend && eptr + 32 <= eend; i += 4) {
+                        for (; i + 3 < seg_s1 && (rend - rptr) >= 8 && (eend - eptr) >= 32; i += 4) {
                             uint64_t p0, p1, p2, p3;
                             if (i > 0 && i + 4 < len) [[likely]] {
                                 uint64_t const am1 = abs_par(parent_res[i - 1]);

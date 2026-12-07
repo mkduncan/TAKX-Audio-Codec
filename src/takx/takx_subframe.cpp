@@ -213,7 +213,7 @@ namespace takx::detail {
         ExpandedLpc exp_lpc;
 
         auto try_parcor = [&](const std::vector<int32_t> &cand_q, uint8_t grid, int qbits, int dsh) {
-            expand_parcor_levinson(cand_q, grid, pos == 0, exp_lpc, qbits);
+            if (!try_expand_parcor_levinson(cand_q, grid, pos == 0, exp_lpc, qbits)) return;
             if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
             double const hdr_bits =
                 static_cast<double>(estimate_parcor_pack_bits(cand_q, grid)) + (dsh > 0 ? 8.0 : 0.0);
@@ -502,8 +502,9 @@ namespace takx::detail {
 
     size_t parse_subframe_params(std::span<const uint8_t> data, size_t off, int pos, int len,
                                  DecodedSubframeParams &p) {
-        if (off >= data.size()) throw std::runtime_error("TAK-X truncated subframe header");
-        uint8_t const sf_flags = data[off++];
+        ByteReader r(data);
+        r.seek(off, "TAK-X truncated subframe header");
+        uint8_t const sf_flags = r.read_u8("TAK-X truncated subframe header");
         p.grid_mode = sf_flags & 0x03u;
         bool const has_dsh = (sf_flags & 0x04u) != 0u;
         p.has_ltp = (sf_flags & 0x08u) != 0u;
@@ -512,8 +513,7 @@ namespace takx::detail {
         bool const is_direct = (sf_flags & 0x40u) != 0u;
         if ((sf_flags & 0x80u) != 0u) throw std::runtime_error("TAK-X invalid subframe reserved flags");
         if (has_dsh) {
-            if (off >= data.size()) throw std::runtime_error("TAK-X truncated subframe dshift");
-            p.dshift = static_cast<int>(data[off++]);
+            p.dshift = static_cast<int>(r.read_u8("TAK-X truncated subframe dshift"));
             if (p.dshift <= 0 || p.dshift > 12) throw std::runtime_error("TAK-X invalid subframe dshift");
         } else {
             p.dshift = 0;
@@ -521,14 +521,14 @@ namespace takx::detail {
 
         if (is_direct) {
             std::vector<int32_t> c_lag;
-            off = unpack_direct_lpc_q15(data, off, c_lag);
+            r.seek(unpack_direct_lpc_q15(data, r.pos(), c_lag), "TAK-X truncated direct LPC payload");
             if (static_cast<int>(c_lag.size()) > pos + len) {
                 throw std::runtime_error("TAK-X direct LPC order exceeds available subframe samples");
             }
             expand_direct_lpc_q15(c_lag, p.lpc);
         } else {
             std::vector<int32_t> q_codes;
-            off = unpack_parcor_codes(data, off, p.grid_mode, q_codes);
+            r.seek(unpack_parcor_codes(data, r.pos(), p.grid_mode, q_codes), "TAK-X truncated PARCOR payload");
             if (static_cast<int>(q_codes.size()) > pos + len) {
                 throw std::runtime_error("TAK-X LPC order exceeds available subframe samples");
             }
@@ -536,37 +536,34 @@ namespace takx::detail {
         }
 
         if (p.has_ltp) {
-            if (off + 8u > data.size()) throw std::runtime_error("TAK-X truncated LTP header");
-            p.pitch_lag = read_u16_le(data.data() + off);
-            off += 2u;
+            if (!r.has(8u)) throw std::runtime_error("TAK-X truncated LTP header");
+            p.pitch_lag = r.read_u16_le("TAK-X truncated LTP header");
             if (p.pitch_lag < kMinPitchLag || p.pitch_lag > kMaxPitchLag || static_cast<int>(p.pitch_lag) + 1 >= len) {
                 throw std::runtime_error("TAK-X invalid LTP pitch lag");
             }
             for (int j = 0; j < 3; ++j) {
-                p.pitch_taps[static_cast<size_t>(j)] = static_cast<int64_t>(read_i16_le(data.data() + off));
-                off += 2u;
+                p.pitch_taps[static_cast<size_t>(j)] =
+                    static_cast<int64_t>(r.read_i16_le("TAK-X truncated LTP header"));
             }
         }
 
         if (p.has_sparse) {
-            if (off >= data.size()) throw std::runtime_error("TAK-X truncated sparse count");
-            p.k_sparse = static_cast<int>(data[off++]);
+            p.k_sparse = static_cast<int>(r.read_u8("TAK-X truncated sparse count"));
             if (p.k_sparse <= 0 || p.k_sparse > kMaxSparseTaps) {
                 throw std::runtime_error("TAK-X invalid sparse tap count");
             }
-            if (off + static_cast<size_t>(p.k_sparse) * 4u > data.size()) {
+            if (!r.has(static_cast<size_t>(p.k_sparse) * 4u)) {
                 throw std::runtime_error("TAK-X truncated sparse taps");
             }
             for (int k = 0; k < p.k_sparse; ++k) {
-                p.sp_lags[static_cast<size_t>(k)] = read_u16_le(data.data() + off);
-                p.sp_taps[static_cast<size_t>(k)] = static_cast<int64_t>(read_i16_le(data.data() + off + 2u));
-                off += 4u;
+                p.sp_lags[static_cast<size_t>(k)] = r.read_u16_le("TAK-X truncated sparse taps");
+                p.sp_taps[static_cast<size_t>(k)] = static_cast<int64_t>(r.read_i16_le("TAK-X truncated sparse taps"));
                 if (p.sp_lags[static_cast<size_t>(k)] == 0 || p.sp_lags[static_cast<size_t>(k)] > kMaxSparseLag) {
                     throw std::runtime_error("TAK-X invalid sparse lag");
                 }
             }
         }
-        return off;
+        return r.pos();
     }
 
     void invert_subframe_predictor(int64_t *full_dst, int pos, int len, const DecodedSubframeParams &p,
@@ -581,7 +578,7 @@ namespace takx::detail {
                     if (i >= d) sum += p.sp_taps[static_cast<size_t>(k)] * sf[i - d];
                 }
                 int64_t const v = sf[i] + (sum >> 10);
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X sparse IIR overflow");
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) throw std::runtime_error("TAK-X sparse IIR overflow");
                 sf[i] = v;
             }
         }
@@ -592,7 +589,7 @@ namespace takx::detail {
             for (int i = lag + 1; i < len; ++i) {
                 int64_t const pred = (p0 * sf[i - lag + 1] + p1 * sf[i - lag] + p2 * sf[i - lag - 1] + 512LL) >> 10;
                 int64_t const v = sf[i] + pred;
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X LTP IIR overflow");
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) throw std::runtime_error("TAK-X LTP IIR overflow");
                 sf[i] = v;
             }
         }
@@ -614,20 +611,21 @@ namespace takx::detail {
                     if (gi == 0) {
                         // exact sample 0
                     } else if (static_cast<size_t>(gi) < p.lpc.prog_rev.size()) {
-                        int64_t sum = bias;
+                        Int128 sum(bias);
                         const auto &pr = p.lpc.prog_rev[static_cast<size_t>(gi)];
                         for (int j = 0; j < gi; ++j) {
-                            sum += static_cast<int64_t>(pr[static_cast<size_t>(j)]) * (full_dst[j] >> dshift);
+                            sum.add_mul(static_cast<int64_t>(pr[static_cast<size_t>(j)]), full_dst[j] >> dshift);
                         }
-                        int64_t pred = sum >> rshift;
-                        if (has_clamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
-                        v += pred;
+                        v = has_clamp ? lpc_finish_sample_i128<true>(v, sum, rshift, clamp,
+                                                                     "TAK-X progressive LPC IIR overflow")
+                                      : lpc_finish_sample_i128<false>(v, sum, rshift, clamp,
+                                                                      "TAK-X progressive LPC IIR overflow");
                     } else {
                         int64_t pred = full_dst[gi - 1];
                         if (has_clamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                         v += pred;
                     }
-                    if (std::abs(v) > kSampleSafetyLimit)
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit))
                         throw std::runtime_error("TAK-X progressive LPC IIR overflow");
                     full_dst[gi] = v;
                 }
@@ -669,16 +667,13 @@ namespace takx::detail {
 #endif
                 const int32_t *cr = p.lpc.c_rev32.data();
                 for (int gi = start_gi; gi < end_gi; ++gi) {
-                    int64_t sum = bias;
+                    Int128 sum(bias);
                     const int64_t *xp = full_dst + (gi - P);
                     for (int j = 0; j < P; ++j) {
-                        sum += static_cast<int64_t>(cr[j]) * (xp[j] >> dshift);
+                        sum.add_mul(static_cast<int64_t>(cr[j]), xp[j] >> dshift);
                     }
-                    int64_t pred = sum >> rshift;
-                    if (has_clamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
-                    int64_t const v = full_dst[gi] + pred;
-                    if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X dense LPC IIR overflow");
-                    full_dst[gi] = v;
+                    full_dst[gi] = has_clamp ? lpc_finish_sample_i128<true>(full_dst[gi], sum, rshift, clamp)
+                                             : lpc_finish_sample_i128<false>(full_dst[gi], sum, rshift, clamp);
                 }
             }
         }

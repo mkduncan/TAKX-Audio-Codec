@@ -576,15 +576,15 @@ namespace takx::detail {
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid decode frame dimensions");
         }
-        if (payload.size() < 3u) throw std::runtime_error("TAK-X truncated frame header");
+        ByteReader r(payload);
+        if (!r.has(3u)) throw std::runtime_error("TAK-X truncated frame header");
 
-        size_t off = 0;
-        uint8_t const hdr0 = payload[off++];
+        uint8_t const hdr0 = r.read_u8("TAK-X truncated frame header");
         if ((hdr0 & 0x80u) != 0u) throw std::runtime_error("TAK-X invalid frame header reserved bit");
         uint8_t const common_wb = hdr0 & 0x1Fu;
         uint8_t const frame_diff = (hdr0 >> 5) & 0x03u;
         if (frame_diff > 2u) throw std::runtime_error("TAK-X invalid frame_diff order");
-        uint8_t const decorr_type = payload[off++];
+        uint8_t const decorr_type = r.read_u8("TAK-X truncated frame header");
         if (decorr_type > 7u) throw std::runtime_error("TAK-X unknown decorrelation type");
         if (channels != 2 && (decorr_type == 1u || decorr_type == 2u || decorr_type == 3u || decorr_type == 5u ||
                               decorr_type == 6u || decorr_type == 7u)) {
@@ -592,11 +592,11 @@ namespace takx::detail {
         }
 
         auto read_edge = [&](DecorrEdge &e) {
-            if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated decorrelation edge");
-            e.parent = payload[off++];
-            e.child = payload[off++];
-            e.delay = static_cast<int8_t>(payload[off++]);
-            e.n_taps = payload[off++];
+            if (!r.has(4u)) throw std::runtime_error("TAK-X truncated decorrelation edge");
+            e.parent = r.read_u8("TAK-X truncated decorrelation edge");
+            e.child = r.read_u8("TAK-X truncated decorrelation edge");
+            e.delay = r.read_i8("TAK-X truncated decorrelation edge");
+            e.n_taps = r.read_u8("TAK-X truncated decorrelation edge");
             if (e.parent >= channels || e.child >= channels || e.parent == e.child) {
                 throw std::runtime_error("TAK-X invalid decorrelation edge topology");
             }
@@ -607,19 +607,17 @@ namespace takx::detail {
                 e.n_taps != 23 && e.n_taps != 31) {
                 throw std::runtime_error("TAK-X invalid decorrelation tap count");
             }
-            if (off + static_cast<size_t>(e.n_taps) * 2u > payload.size()) {
+            if (!r.has(static_cast<size_t>(e.n_taps) * 2u)) {
                 throw std::runtime_error("TAK-X truncated decorrelation taps");
             }
             for (int t = 0; t < static_cast<int>(e.n_taps); ++t) {
-                e.taps[static_cast<size_t>(t)] = read_i16_le(payload.data() + off);
-                off += 2u;
+                e.taps[static_cast<size_t>(t)] = r.read_i16_le("TAK-X truncated decorrelation taps");
             }
         };
 
         std::vector<DecorrEdge> forest_edges;
         if (decorr_type == 4u || decorr_type == 5u || decorr_type == 6u || decorr_type == 7u) {
-            if (off >= payload.size()) throw std::runtime_error("TAK-X truncated edge count");
-            int const n_edges = static_cast<int>(payload[off++]);
+            int const n_edges = static_cast<int>(r.read_u8("TAK-X truncated edge count"));
             if (decorr_type == 6u) {
                 if (n_edges != 3) throw std::runtime_error("TAK-X mode 6 requires 3 lifting edges");
                 forest_edges.resize(3);
@@ -655,8 +653,7 @@ namespace takx::detail {
             }
         }
 
-        if (off >= payload.size()) throw std::runtime_error("TAK-X truncated post-FIR flag");
-        uint8_t const post_fir_flag = payload[off++];
+        uint8_t const post_fir_flag = r.read_u8("TAK-X truncated post-FIR flag");
         if (post_fir_flag > 1u) throw std::runtime_error("TAK-X invalid post-FIR flag");
         DecorrEdge post_edge;
         if (post_fir_flag == 1u) {
@@ -705,8 +702,7 @@ namespace takx::detail {
             auto &dst = planar_out[static_cast<size_t>(ch)];
             auto &cm = ch_meta[static_cast<size_t>(ch)];
 
-            if (off >= payload.size()) throw std::runtime_error("TAK-X truncated channel header");
-            uint8_t const ch_hdr = payload[off++];
+            uint8_t const ch_hdr = r.read_u8("TAK-X truncated channel header");
             if ((ch_hdr & 0x01u) != 0u) {
                 cm.all_zero = true;
                 std::memset(dst.data(), 0, static_cast<size_t>(n_samples) * sizeof(int64_t));
@@ -716,8 +712,7 @@ namespace takx::detail {
             cm.pre_diff = (ch_hdr & 0x40u) != 0u;
             bool const multi = (ch_hdr & 0x80u) != 0u;
 
-            if (off >= payload.size()) throw std::runtime_error("TAK-X truncated NLMS header");
-            uint8_t const nlms_hdr = payload[off++];
+            uint8_t const nlms_hdr = r.read_u8("TAK-X truncated NLMS header");
             if ((nlms_hdr & 0x80u) == 0u) {
                 // Legacy TAK-X v2 64-tap NLMS header (100% backwards-compatible).
                 cm.ext_v21 = false;
@@ -731,33 +726,28 @@ namespace takx::detail {
                 int const n_stages = static_cast<int>(nlms_hdr & 0x07u);
                 if (n_stages > kMaxHuberStages) throw std::runtime_error("TAK-X invalid Huber-NLMS stage count");
                 bool const has_clamp = (nlms_hdr & 0x08u) != 0u;
-                if (off + static_cast<size_t>(n_stages) * 3u > payload.size()) {
+                if (!r.has(static_cast<size_t>(n_stages) * 3u)) {
                     throw std::runtime_error("TAK-X truncated Huber-NLMS stage headers");
                 }
                 cm.huber_stages.resize(static_cast<size_t>(n_stages));
                 for (int s = 0; s < n_stages; ++s) {
-                    cm.huber_stages[static_cast<size_t>(s)] = parse_huber_stage(payload.data() + off);
-                    off += 3u;
+                    auto sb = r.read_span(3u, "TAK-X truncated Huber-NLMS stage headers");
+                    cm.huber_stages[static_cast<size_t>(s)] = parse_huber_stage(sb.data());
                 }
                 if (has_clamp) {
-                    if (off >= payload.size()) throw std::runtime_error("TAK-X truncated RangeClamp type");
-                    uint8_t const ctype = payload[off++];
+                    uint8_t const ctype = r.read_u8("TAK-X truncated RangeClamp type");
                     cm.range_clamp.active = true;
                     if (ctype == 0u) {
                         cm.range_clamp.lo = -32768LL;
                         cm.range_clamp.hi = 32767LL;
                     } else if (ctype == 1u) {
-                        if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated RangeClamp i16");
-                        cm.range_clamp.lo = static_cast<int64_t>(read_i16_le(payload.data() + off));
-                        cm.range_clamp.hi = static_cast<int64_t>(read_i16_le(payload.data() + off + 2u));
-                        off += 4u;
+                        if (!r.has(4u)) throw std::runtime_error("TAK-X truncated RangeClamp i16");
+                        cm.range_clamp.lo = static_cast<int64_t>(r.read_i16_le("TAK-X truncated RangeClamp i16"));
+                        cm.range_clamp.hi = static_cast<int64_t>(r.read_i16_le("TAK-X truncated RangeClamp i16"));
                     } else if (ctype == 2u) {
-                        if (off + 8u > payload.size()) throw std::runtime_error("TAK-X truncated RangeClamp i32");
-                        cm.range_clamp.lo =
-                            static_cast<int64_t>(static_cast<int32_t>(rans::read_u32_le(payload.data() + off)));
-                        cm.range_clamp.hi =
-                            static_cast<int64_t>(static_cast<int32_t>(rans::read_u32_le(payload.data() + off + 4u)));
-                        off += 8u;
+                        if (!r.has(8u)) throw std::runtime_error("TAK-X truncated RangeClamp i32");
+                        cm.range_clamp.lo = static_cast<int64_t>(r.read_i32_le("TAK-X truncated RangeClamp i32"));
+                        cm.range_clamp.hi = static_cast<int64_t>(r.read_i32_le("TAK-X truncated RangeClamp i32"));
                     } else {
                         throw std::runtime_error("TAK-X invalid RangeClamp type");
                     }
@@ -770,17 +760,15 @@ namespace takx::detail {
             if (!multi) {
                 cm.sf_lens = {n_samples};
             } else {
-                if (off >= payload.size()) throw std::runtime_error("TAK-X truncated subframe count");
-                int const n_sf = static_cast<int>(payload[off++]);
+                int const n_sf = static_cast<int>(r.read_u8("TAK-X truncated subframe count"));
                 if (n_sf < 2 || n_sf > kMaxSubframes) throw std::runtime_error("TAK-X invalid subframe count");
-                if (off + static_cast<size_t>(n_sf - 1) * 2u > payload.size()) {
+                if (!r.has(static_cast<size_t>(n_sf - 1) * 2u)) {
                     throw std::runtime_error("TAK-X truncated subframe lengths");
                 }
                 int sum = 0;
                 cm.sf_lens.resize(static_cast<size_t>(n_sf));
                 for (int i = 0; i < n_sf - 1; ++i) {
-                    int const sl = static_cast<int>(read_u16_le(payload.data() + off));
-                    off += 2u;
+                    int const sl = static_cast<int>(r.read_u16_le("TAK-X truncated subframe lengths"));
                     if (sl <= 0 || sum + sl >= n_samples) {
                         throw std::runtime_error("TAK-X invalid subframe length");
                     }
@@ -793,24 +781,22 @@ namespace takx::detail {
             cm.sf_params.resize(cm.sf_lens.size());
             int pos = 0;
             for (size_t sf = 0; sf < cm.sf_lens.size(); ++sf) {
-                off = parse_subframe_params(payload, off, pos, cm.sf_lens[sf], cm.sf_params[sf]);
+                size_t const next_off = parse_subframe_params(payload, r.pos(), pos, cm.sf_lens[sf], cm.sf_params[sf]);
+                r.seek(next_off, "TAK-X truncated subframe parameters");
                 pos += cm.sf_lens[sf];
             }
 
-            if (off + 4u > payload.size()) throw std::runtime_error("TAK-X truncated channel residual length");
-            uint32_t const res_len = rans::read_u32_le(payload.data() + off);
-            off += 4u;
-            if (off + res_len > payload.size()) throw std::runtime_error("TAK-X truncated channel residual payload");
+            uint32_t const res_len = r.read_u32_le("TAK-X truncated channel residual length");
+            auto res_span = r.read_span(static_cast<size_t>(res_len), "TAK-X truncated channel residual payload");
 
             int const p_ch = parent_of[static_cast<size_t>(ch)];
             const int64_t *par_final = (p_ch >= 0 && !ch_meta[static_cast<size_t>(p_ch)].all_zero)
                                            ? planar_out[static_cast<size_t>(p_ch)].data()
                                            : nullptr;
-            rans::decode_residuals(payload.subspan(off, res_len), dst.data(), n_samples, par_final);
-            off += res_len;
+            rans::decode_residuals(res_span, dst.data(), n_samples, par_final);
 
             for (int i = 0; i < n_samples; ++i) {
-                if (std::abs(dst[static_cast<size_t>(i)]) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(dst[static_cast<size_t>(i)], kSampleSafetyLimit)) {
                     throw std::runtime_error("TAK-X decoded residual overflow");
                 }
             }
@@ -870,16 +856,17 @@ namespace takx::detail {
             if (cm.pre_diff) {
                 for (int i = 1; i < n_samples; ++i) {
                     int64_t const v = dst[static_cast<size_t>(i - 1)] + dst[static_cast<size_t>(i)];
-                    if (std::abs(v) > kSampleSafetyLimit)
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit))
                         throw std::runtime_error("TAK-X pre-diff prefix sum overflow");
                     dst[static_cast<size_t>(i)] = v;
                 }
             }
 
             if (cm.extra_wb > 0) {
+                int64_t const wb_lim = kSampleSafetyLimit >> cm.extra_wb;
                 for (int i = 0; i < n_samples; ++i) {
                     int64_t const v = dst[static_cast<size_t>(i)];
-                    if (std::abs(v) > (kSampleSafetyLimit >> cm.extra_wb)) {
+                    if (exceeds_safety_limit(v, wb_lim)) {
                         throw std::runtime_error("TAK-X extra wasted-bit shift overflow");
                     }
                     dst[static_cast<size_t>(i)] = static_cast<int64_t>(static_cast<uint64_t>(v) << cm.extra_wb);
@@ -891,13 +878,15 @@ namespace takx::detail {
         if (decorr_type == 1u) {
             for (int i = 0; i < n_samples; ++i) {
                 int64_t const v = planar_out[1][static_cast<size_t>(i)] + planar_out[0][static_cast<size_t>(i)];
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X stereo decorr overflow");
+                if (exceeds_safety_limit(v, kSampleSafetyLimit))
+                    throw std::runtime_error("TAK-X stereo decorr overflow");
                 planar_out[1][static_cast<size_t>(i)] = v;
             }
         } else if (decorr_type == 2u) {
             for (int i = 0; i < n_samples; ++i) {
                 int64_t const v = planar_out[0][static_cast<size_t>(i)] + planar_out[1][static_cast<size_t>(i)];
-                if (std::abs(v) > kSampleSafetyLimit) throw std::runtime_error("TAK-X stereo decorr overflow");
+                if (exceeds_safety_limit(v, kSampleSafetyLimit))
+                    throw std::runtime_error("TAK-X stereo decorr overflow");
                 planar_out[0][static_cast<size_t>(i)] = v;
             }
         } else if (decorr_type == 3u) {
@@ -906,7 +895,7 @@ namespace takx::detail {
                 int64_t const S = planar_out[1][static_cast<size_t>(i)];
                 int64_t const R = M - (S >> 1);
                 int64_t const L = R + S;
-                if (std::abs(L) > kSampleSafetyLimit || std::abs(R) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(L, kSampleSafetyLimit) || exceeds_safety_limit(R, kSampleSafetyLimit)) {
                     throw std::runtime_error("TAK-X M-S decorr overflow");
                 }
                 planar_out[0][static_cast<size_t>(i)] = L;
@@ -925,7 +914,7 @@ namespace takx::detail {
                 int64_t const S = planar_out[1][static_cast<size_t>(i)];
                 int64_t const R = M - (S >> 1);
                 int64_t const L = R + S;
-                if (std::abs(L) > kSampleSafetyLimit || std::abs(R) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(L, kSampleSafetyLimit) || exceeds_safety_limit(R, kSampleSafetyLimit)) {
                     throw std::runtime_error("TAK-X M-S FIR decorr overflow");
                 }
                 planar_out[0][static_cast<size_t>(i)] = L;
@@ -962,7 +951,7 @@ namespace takx::detail {
                 int64_t const S = Sv[static_cast<size_t>(i)];
                 int64_t const R = M - (S >> 1);
                 int64_t const L = R + S;
-                if (std::abs(L) > kSampleSafetyLimit || std::abs(R) > kSampleSafetyLimit) {
+                if (exceeds_safety_limit(L, kSampleSafetyLimit) || exceeds_safety_limit(R, kSampleSafetyLimit)) {
                     throw std::runtime_error("TAK-X mode 7 M-S decorr overflow");
                 }
                 planar_out[0][static_cast<size_t>(i)] = L;
@@ -976,7 +965,7 @@ namespace takx::detail {
                 auto &dst = planar_out[static_cast<size_t>(ch)];
                 for (int i = 1; i < n_samples; ++i) {
                     int64_t const v = dst[static_cast<size_t>(i - 1)] + dst[static_cast<size_t>(i)];
-                    if (std::abs(v) > kSampleSafetyLimit) {
+                    if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
                         throw std::runtime_error("TAK-X frame_diff prefix sum overflow");
                     }
                     dst[static_cast<size_t>(i)] = v;
@@ -985,10 +974,11 @@ namespace takx::detail {
         }
 
         if (common_wb > 0) {
+            int64_t const cwb_lim = kSampleSafetyLimit >> common_wb;
             for (int ch = 0; ch < channels; ++ch) {
                 auto &dst = planar_out[static_cast<size_t>(ch)];
                 for (int i = 0; i < n_samples; ++i) {
-                    if (std::abs(dst[static_cast<size_t>(i)]) > (kSampleSafetyLimit >> common_wb)) {
+                    if (exceeds_safety_limit(dst[static_cast<size_t>(i)], cwb_lim)) {
                         throw std::runtime_error("TAK-X common wasted-bit shift overflow");
                     }
                     dst[static_cast<size_t>(i)] =
