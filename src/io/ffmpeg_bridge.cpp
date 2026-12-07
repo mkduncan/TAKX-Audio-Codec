@@ -135,11 +135,59 @@ namespace takio::detail {
             cmd.push_back(L'"');
         }
 
+        // Resolve bare executable names exclusively from PATH (excluding '.' / empty
+        // entries) so CreateProcessW never searches CWD or the application directory.
+        std::wstring resolve_exe_from_path_only(const std::wstring &exe_name) {
+            if (exe_name.empty()) return {};
+            if (exe_name.find(L'\\') != std::wstring::npos || exe_name.find(L'/') != std::wstring::npos ||
+                exe_name.find(L':') != std::wstring::npos) {
+                return exe_name;
+            }
+            DWORD const path_len = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+            if (path_len == 0) return {};
+            std::wstring raw_path(static_cast<size_t>(path_len), L'\0');
+            DWORD const got = GetEnvironmentVariableW(L"PATH", raw_path.data(), path_len);
+            if (got == 0) return {};
+            raw_path.resize(got);
+
+            std::wstring sanitized_path;
+            size_t start = 0;
+            while (start <= raw_path.size()) {
+                size_t const semi = raw_path.find(L';', start);
+                std::wstring entry =
+                    (semi == std::wstring::npos) ? raw_path.substr(start) : raw_path.substr(start, semi - start);
+                while (!entry.empty() && (entry.front() == L' ' || entry.front() == L'"')) entry.erase(entry.begin());
+                while (!entry.empty() && (entry.back() == L' ' || entry.back() == L'"')) entry.pop_back();
+                if (!entry.empty() && entry != L"." && entry != L".\\" && entry != L"./") {
+                    if (!sanitized_path.empty()) sanitized_path.push_back(L';');
+                    sanitized_path.append(entry);
+                }
+                if (semi == std::wstring::npos) break;
+                start = semi + 1u;
+            }
+            if (sanitized_path.empty()) return {};
+
+            DWORD const need = SearchPathW(sanitized_path.c_str(), exe_name.c_str(), L".exe", 0, nullptr, nullptr);
+            if (need == 0) return {};
+            std::wstring full(static_cast<size_t>(need), L'\0');
+            DWORD const wrote =
+                SearchPathW(sanitized_path.c_str(), exe_name.c_str(), L".exe", need, full.data(), nullptr);
+            if (wrote == 0 || wrote >= need) return {};
+            full.resize(wrote);
+            return full;
+        }
+
         ProcResult run_process_capture(const std::vector<std::string> &args) {
             ProcResult res;
             if (args.empty()) return res;
+            std::wstring const exe_path = resolve_exe_from_path_only(widen_arg_utf8_or_acp(args[0]));
+            if (exe_path.empty()) {
+                res.spawn_failed = true;
+                return res;
+            }
             std::wstring cmd;
-            for (const auto &a : args) append_win32_quoted_arg(cmd, widen_arg_utf8_or_acp(a));
+            append_win32_quoted_arg(cmd, exe_path);
+            for (size_t i = 1; i < args.size(); ++i) append_win32_quoted_arg(cmd, widen_arg_utf8_or_acp(args[i]));
 
             SECURITY_ATTRIBUTES sa{};
             sa.nLength = sizeof(sa);
@@ -167,8 +215,8 @@ namespace takio::detail {
             std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
             cmd_buf.push_back(L'\0');
 
-            BOOL const ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                                           nullptr, &si, &pi);
+            BOOL const ok = CreateProcessW(exe_path.c_str(), cmd_buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                                           nullptr, nullptr, &si, &pi);
             // Close child write end in parent immediately so ReadFile reaches EOF when child exits.
             CloseHandle(wr_pipe.h);
             wr_pipe.h = nullptr;
@@ -642,7 +690,17 @@ namespace takio::detail {
         if (!muxer.empty()) {
             args.insert(args.end(), {"-f", muxer});
         }
-        args.push_back(eff_out);
+        TempWavGuard file_tmp;
+        std::string target_out = eff_out;
+        if (output_path != "-") {
+            std::filesystem::path const p(output_path);
+            std::string const ext = p.extension().string();
+            std::string const stem_path = (p.parent_path() / p.stem()).string();
+            static std::atomic<uint64_t> ff_seq{0};
+            file_tmp.path = stem_path + ".takio_fftmp_" + std::to_string(++ff_seq) + ext;
+            target_out = file_tmp.path;
+        }
+        args.push_back(target_out);
 
         ProcResult const r = run_process_capture(args);
         if (r.spawn_failed) {
@@ -654,6 +712,18 @@ namespace takio::detail {
         }
         if (output_path == "-") {
             stream_file_to_stdout(stdout_tmp.path);
+        } else {
+            std::error_code ec;
+            std::filesystem::rename(file_tmp.path, output_path, ec);
+            if (ec) {
+                std::filesystem::remove(output_path, ec);
+                ec.clear();
+                std::filesystem::rename(file_tmp.path, output_path, ec);
+                if (ec) {
+                    throw std::runtime_error("Failed to finalize FFmpeg output '" + output_path + "': " + ec.message());
+                }
+            }
+            file_tmp.path.clear();
         }
     }
 

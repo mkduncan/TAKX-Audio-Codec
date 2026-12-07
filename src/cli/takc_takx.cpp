@@ -141,36 +141,62 @@ namespace takc_cli {
             auto const t0 = std::chrono::steady_clock::now();
             takx::TakxEncodeResult res;
             if (from_stdin || to_stdout) {
-                std::ifstream ifs;
-                std::ofstream ofs;
-                std::ofstream corr_ofs;
-                uint64_t fsize = 0;
-                std::istream *in_ptr = &std::cin;
-                std::ostream *out_ptr = &std::cout;
-                std::ostream *corr_ptr = nullptr;
-                if (!from_stdin) {
-                    ifs.open(input_file, std::ios::binary);
-                    if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
-                    ifs.seekg(0, std::ios::end);
-                    fsize = static_cast<uint64_t>(ifs.tellg());
-                    ifs.seekg(0, std::ios::beg);
-                    in_ptr = &ifs;
-                }
-                if (!to_stdout) {
-                    ofs.open(output_file, std::ios::binary | std::ios::trunc);
-                    if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
-                    out_ptr = &ofs;
-                }
-                if (xcfg.lossy_quality >= 0 && xcfg.write_correction) {
-                    if (corr_path.empty() || corr_path == "-") {
-                        throw std::runtime_error(
-                            "Specify -c=<path> when writing a hybrid .takxc correction file with stdout");
+                PartialOutputFile out_guard;
+                PartialOutputFile corr_guard;
+                std::string tmp_out_path;
+                std::string tmp_corr_path;
+                {
+                    std::ifstream ifs;
+                    std::ofstream ofs;
+                    std::ofstream corr_ofs;
+                    uint64_t fsize = 0;
+                    std::istream *in_ptr = &std::cin;
+                    std::ostream *out_ptr = &std::cout;
+                    std::ostream *corr_ptr = nullptr;
+                    if (!from_stdin) {
+                        ifs.open(input_file, std::ios::binary);
+                        if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
+                        ifs.seekg(0, std::ios::end);
+                        fsize = static_cast<uint64_t>(ifs.tellg());
+                        ifs.seekg(0, std::ios::beg);
+                        in_ptr = &ifs;
                     }
-                    corr_ofs.open(corr_path, std::ios::binary | std::ios::trunc);
-                    if (!corr_ofs) throw std::runtime_error("cannot create .takxc correction file: " + corr_path);
-                    corr_ptr = &corr_ofs;
+                    if (!to_stdout) {
+                        tmp_out_path = make_sibling_temp_path(output_file);
+                        out_guard.track(tmp_out_path);
+                        ofs.open(tmp_out_path, std::ios::binary | std::ios::trunc);
+                        if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
+                        out_ptr = &ofs;
+                    }
+                    if (xcfg.lossy_quality >= 0 && xcfg.write_correction) {
+                        if (corr_path.empty() || corr_path == "-") {
+                            throw std::runtime_error(
+                                "Specify -c=<path> when writing a hybrid .takxc correction file with stdout");
+                        }
+                        tmp_corr_path = make_sibling_temp_path(corr_path);
+                        corr_guard.track(tmp_corr_path);
+                        corr_ofs.open(tmp_corr_path, std::ios::binary | std::ios::trunc);
+                        if (!corr_ofs) throw std::runtime_error("cannot create .takxc correction file: " + corr_path);
+                        corr_ptr = &corr_ofs;
+                    }
+                    res = takx::TakxCodec::encode_stream(*in_ptr, *out_ptr, xcfg, fsize, corr_ptr);
+                    if (!to_stdout) {
+                        ofs.flush();
+                        if (!ofs) throw std::runtime_error("failed writing output file: " + output_file);
+                    }
+                    if (corr_ptr != nullptr) {
+                        corr_ofs.flush();
+                        if (!corr_ofs) throw std::runtime_error("failed writing .takxc correction file: " + corr_path);
+                    }
                 }
-                res = takx::TakxCodec::encode_stream(*in_ptr, *out_ptr, xcfg, fsize, corr_ptr);
+                if (!tmp_out_path.empty()) {
+                    atomic_replace_file(tmp_out_path, output_file);
+                    out_guard.keep();
+                }
+                if (!tmp_corr_path.empty()) {
+                    atomic_replace_file(tmp_corr_path, corr_path);
+                    corr_guard.keep();
+                }
             } else {
                 res = takx::TakxCodec::encode_file(input_file, output_file, xcfg);
             }
@@ -269,38 +295,52 @@ namespace takc_cli {
             auto const t0 = std::chrono::steady_clock::now();
             takx::TakxDecodeResult res;
             if (from_stdin || to_stdout) {
-                std::ifstream ifs;
-                std::ofstream ofs;
-                std::ifstream corr_ifs;
-                std::istream *in_ptr = &std::cin;
-                std::ostream *out_ptr = test_only ? nullptr : &std::cout;
-                std::istream *corr_ptr = nullptr;
-                if (!from_stdin) {
-                    ifs.open(input_file, std::ios::binary);
-                    if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
-                    in_ptr = &ifs;
-                }
-                if (!test_only && !to_stdout) {
-                    ofs.open(output_file, std::ios::binary | std::ios::trunc);
-                    if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
-                    out_ptr = &ofs;
-                }
-                if (!no_correction) {
-                    std::string const cand = !explicit_corr_file.empty()
-                                                 ? explicit_corr_file
-                                                 : (!from_stdin ? (input_file + "c") : std::string{});
-                    if (!cand.empty()) {
-                        corr_ifs.open(cand, std::ios::binary);
-                        if (corr_ifs)
-                            corr_ptr = &corr_ifs;
-                        else if (require_correction || !explicit_corr_file.empty()) {
-                            throw std::runtime_error("TAK-X: required .takxc correction file not found: " + cand);
+                PartialOutputFile out_guard;
+                std::string tmp_out_path;
+                {
+                    std::ifstream ifs;
+                    std::ofstream ofs;
+                    std::ifstream corr_ifs;
+                    std::istream *in_ptr = &std::cin;
+                    std::ostream *out_ptr = test_only ? nullptr : &std::cout;
+                    std::istream *corr_ptr = nullptr;
+                    if (!from_stdin) {
+                        ifs.open(input_file, std::ios::binary);
+                        if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
+                        in_ptr = &ifs;
+                    }
+                    if (!test_only && !to_stdout) {
+                        tmp_out_path = make_sibling_temp_path(output_file);
+                        out_guard.track(tmp_out_path);
+                        ofs.open(tmp_out_path, std::ios::binary | std::ios::trunc);
+                        if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
+                        out_ptr = &ofs;
+                    }
+                    if (!no_correction) {
+                        std::string const cand = !explicit_corr_file.empty()
+                                                     ? explicit_corr_file
+                                                     : (!from_stdin ? (input_file + "c") : std::string{});
+                        if (!cand.empty()) {
+                            corr_ifs.open(cand, std::ios::binary);
+                            if (corr_ifs)
+                                corr_ptr = &corr_ifs;
+                            else if (require_correction || !explicit_corr_file.empty()) {
+                                throw std::runtime_error("TAK-X: required .takxc correction file not found: " + cand);
+                            }
+                        } else if (require_correction) {
+                            throw std::runtime_error("TAK-X: specify -c=<path> when decoding hybrid .takx from stdin");
                         }
-                    } else if (require_correction) {
-                        throw std::runtime_error("TAK-X: specify -c=<path> when decoding hybrid .takx from stdin");
+                    }
+                    res = takx::TakxCodec::decode_stream(*in_ptr, out_ptr, opts, corr_ptr);
+                    if (!test_only && !to_stdout) {
+                        ofs.flush();
+                        if (!ofs) throw std::runtime_error("failed writing decoded WAV file: " + output_file);
                     }
                 }
-                res = takx::TakxCodec::decode_stream(*in_ptr, out_ptr, opts, corr_ptr);
+                if (!tmp_out_path.empty()) {
+                    atomic_replace_file(tmp_out_path, output_file);
+                    out_guard.keep();
+                }
             } else {
                 res = takx::TakxCodec::decode_file(input_file, output_file, opts);
             }

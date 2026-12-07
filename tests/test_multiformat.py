@@ -247,6 +247,9 @@ def main() -> int:
         base_takx = os.path.join(tmp, "base16.takx")
         check(run([TAKC, "-e", "-p2", "-md5", "-tt", "ARTIST=Test Artist", "-tt", "TITLE=Test Track",
                    "-overwrite", "-q", w16, base_tak]).returncode == 0, "baseline 16-bit .tak encode")
+        fi_tak = run([TAKC, "-fi", base_tak]).stdout.decode(errors="replace")
+        check("Test Artist" in fi_tak and "Test Track" in fi_tak,
+              "-fi displays APEv2 metadata tags on .tak files")
         check(run([TAKC, "-e", "-x", "-p2", "-tt", "ARTIST=Test Artist", "-tt", "TITLE=Test Track",
                    "-overwrite", "-q", w16, base_takx]).returncode == 0, "baseline 16-bit .takx encode")
 

@@ -578,8 +578,9 @@ namespace takio {
             // Check if a misnamed .wav/.flac is actually a Tier-2 format (e.g. MP3-in-WAV)
             DecodedAudio dec;
             bool fallback_ffmpeg = false;
-            bool const can_fallback_ffmpeg = (opts.backend == BackendPref::Auto && in_fmt != AudioFormat::Raw &&
-                                              in_fmt != AudioFormat::Qoa && input_path != "-");
+            bool const can_fallback_ffmpeg =
+                (opts.backend == BackendPref::Auto && in_fmt != AudioFormat::Raw && in_fmt != AudioFormat::Ulaw &&
+                 in_fmt != AudioFormat::Alaw && in_fmt != AudioFormat::Qoa && input_path != "-");
             auto run_native_decode = [&]() {
                 switch (in_fmt) {
                 case AudioFormat::Wav:
@@ -601,14 +602,16 @@ namespace takio {
                 case AudioFormat::Raw:
                 case AudioFormat::Ulaw:
                 case AudioFormat::Alaw: {
+                    if (!opts.raw_spec.valid) {
+                        throw std::runtime_error(
+                            "Headerless raw/G.711 input requires --raw=<sr>:<ch>:<fmt> (e.g. --raw=44100:2:ulaw)");
+                    }
                     RawAudioSpec rspec = opts.raw_spec;
                     if (in_fmt == AudioFormat::Ulaw) {
-                        rspec.valid = true;
                         rspec.is_ulaw = true;
                         rspec.bits_per_sample = 8;
                     }
                     if (in_fmt == AudioFormat::Alaw) {
-                        rspec.valid = true;
                         rspec.is_alaw = true;
                         rspec.bits_per_sample = 8;
                     }
@@ -772,9 +775,39 @@ namespace takio {
                 write_to_stream(std::cout);
                 std::cout.flush();
             } else {
-                std::ofstream ofs(output_path, std::ios::binary | std::ios::trunc);
-                if (!ofs) throw std::runtime_error("Cannot create output audio file: " + output_path);
-                write_to_stream(ofs);
+                static std::atomic<uint64_t> tmp_seq{0};
+                std::string const tmp_path =
+                    output_path + ".takio_tmp_" + std::to_string(++tmp_seq) + "_" +
+                    std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+                struct NativeOutGuard {
+                    std::string path;
+                    bool committed = false;
+                    ~NativeOutGuard() noexcept {
+                        if (!committed && !path.empty()) {
+                            std::error_code ec;
+                            std::filesystem::remove(path, ec);
+                        }
+                    }
+                } guard{tmp_path, false};
+                {
+                    std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+                    if (!ofs) throw std::runtime_error("Cannot create output audio file: " + output_path);
+                    write_to_stream(ofs);
+                    ofs.flush();
+                    if (!ofs) throw std::runtime_error("Failed writing output audio file: " + output_path);
+                }
+                std::error_code ec;
+                std::filesystem::rename(tmp_path, output_path, ec);
+                if (ec) {
+                    std::filesystem::remove(output_path, ec);
+                    ec.clear();
+                    std::filesystem::rename(tmp_path, output_path, ec);
+                    if (ec) {
+                        throw std::runtime_error("Failed to finalize output audio file '" + output_path +
+                                                 "': " + ec.message());
+                    }
+                }
+                guard.committed = true;
             }
             return;
         }

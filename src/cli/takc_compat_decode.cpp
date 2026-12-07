@@ -523,6 +523,16 @@ namespace takc_cli {
                 }
             }
         }
+        if (input_file != "-") {
+            auto const tags = extract_tak_ape_tags(input_file);
+            if (!tags.empty()) {
+                line("APEv2 tags:");
+                std::cout << tags.size() << " item(s)\n";
+                for (const auto &[k, v] : tags) {
+                    std::cout << "  " << k << " = " << v << "\n";
+                }
+            }
+        }
         return 0;
     }
 
@@ -753,7 +763,7 @@ namespace takc_cli {
 
         unsigned const hc = std::thread::hardware_concurrency();
         int const auto_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
-        int const num_threads = (threads > 0) ? std::min(threads, 32) : auto_threads;
+        int const num_threads = (threads > 0) ? std::min(threads, 64) : auto_threads;
         bool const use_parallel = (num_threads > 1) && !use_corr && !has_seek && !trace::on();
 
         BufferedTakReader main_reader(*in_stream, audio_len,

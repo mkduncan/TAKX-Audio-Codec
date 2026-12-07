@@ -162,10 +162,10 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | ID | Requirement Area | Status | Commit | Guarding Test / Vector | Decision / Notes |
 |---|---|---|---|---|---|
 | App3-A1 | Install license files (`LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`) + MIT component split | Closed (code) | `bc90b58` | `CMakeLists.txt` (`takx_mit` / `takx_compat`), `ci.yml` | Installs licenses into `share/licenses/takx`; verified zero LGPL files in `takx_mit` |
-| App3-A2 | Document CLI exit codes (`0` / `1`) in README + tests | Open | — | — | — |
-| App3-A3 | `docs/TAK_FORMAT.md`: "Extensions written by this implementation" | Open | — | — | — |
-| App3-A4 | Print APEv2 tags in `do_file_info` for `.tak` | Open | — | — | — |
-| App3-A5 | README: "IMA-ADPCM read/write, MS-ADPCM read, WAV only" | Open | — | — | — |
+| App3-A2 | Document CLI exit codes (`0` / `1`) in README + tests | Closed (code) | §10-11 commit | `README.md`, `takdecomp_matrix.sh`, `test_tak_compat_extended.py` | Documents `0` success / `1` error (incl. declined/non-interactive overwrite) |
+| App3-A3 | `docs/TAK_FORMAT.md`: "Extensions written by this implementation" | Closed (spec) | §10-11 commit | `docs/TAK_FORMAT.md` | Documents `TKST`, 43-byte `TAKC`, `-lossy`, encoder limits (1–6 ch, 6–192 kHz), `Takc.exe` behavior |
+| App3-A4 | Print APEv2 tags in `do_file_info` for `.tak` | Closed (code) | §10-11 commit | `test_multiformat.py` (`-fi base16.tak` asserts `Test Artist`) | `do_file_info` prints extracted APEv2 tags |
+| App3-A5 | README: "IMA-ADPCM read/write, MS-ADPCM read, WAV only" | Closed (spec) | §10-11 commit | `README.md` | Format matrix updated to match `audio_transcoder.cpp` |
 | App3-B1 | Reject `ch > 32` before IMA-ADPCM decode (`pcm_containers.cpp:356`) | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | Checked at `fmt ` parse |
 | App3-B2 | Reject RF64 `ds64` data size exceeding file size (`pcm_containers.cpp:307-310`) | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | Rejects when `ds64_data_sz > remaining` |
 | App3-B3 | Validate WAV/Wave64/CAF `channels`, `bps`, `block_align`, tags | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | Enforced across WAV, Wave64, CAF |
@@ -173,39 +173,40 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-B5 | Cap `reserve()` in `native_flac.cpp:400` and `native_qoa.cpp:73` | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | Capped by `min(size * 16, 64 MiB)` |
 | App3-B6 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) & enforce `-Werror`/`/WX` | Closed (code) | `53d708d`, `4b13ec7` | `length_wrap_32bit_rejected`, `-DTAKX_WERROR=ON` | `seek_index.hpp` fixed; `TAKX_WERROR` enabled in CI |
 | App3-B7 | Split `simd_dot.hpp` (MIT -> `include/takx/simd_primitives.hpp`, TAK -> LGPL) | Closed (code) | `bc90b58` | `tools/check_docs.py` (`check_mit_library_purity`), `takx_unit_tests` | `simd_dot.hpp` restored to LGPL; `simd_primitives.hpp`, `worker_pool.hpp`, `psycho.hpp` moved to `include/takx/` |
-| App3-B8 | Align `.tak` `-t` vs `-md5` documentation (`README.md:243`, `--help`) | Open | — | — | — |
-| App3-B9 | Non-zero exit on declined / non-interactive overwrite prompt (`takc.cpp:579`) | Open | — | — | — |
-| App3-B10 | Reject non-TAK output extension in encode mode unless `-tak`/`-x` explicit | Open | — | — | — |
-| App3-B11 | Fix `takc --seek=... in.tak out.takx` (`check_md5 = seek_spec.empty()`) | Open | — | — | — |
-| App3-B12 | Atomic temp-file / cleanup guard on every output path | Open | — | — | — |
-| App3-B13 | Unify `-tn` max across code, `--help`, and README | Open | — | — | — |
-| App3-B14 | `write_raw_stream` int/float conversion or clean rejection + `.ulaw`/`.alaw` rule | Open | — | — | — |
-| App3-B15 | Align `.takx` -> `.tak` pre-check (`1..6 ch`, `6000..192000 Hz`) | Open | — | — | — |
-| App3-B16 | Unify `--max-decode-taps` range across help, parser, error | Open | — | — | — |
-| App3-B17 | Fix `docs/EXPERIMENTS.md` arithmetic/coverage/historical function names | Closed (spec) | §8-9 commit | `tools/check_docs.py` (recomputes E001, E008, E010) | E001 `25.8%`, E002 `34.7%`, E004 `44.1-192 kHz`, E008 `575 581`/`+7.5%`, E009/E010 fixed |
-| App3-B18 | Fix `docs/TAK_FORMAT.md:44` ("50 coding modes + mode 0") | Open | — | — | — |
-| App3-B19 | Fix `NOTICE` & `README` SPDX wording + copyright lines on 22 files + QOA attribution | Closed (code) | `bc90b58` | `tools/check_docs.py` (`check_spdx`), `NOTICE`, `native_qoa.cpp` | Added all 22 copyright headers, QOA attribution, licensing evidence table, LGPL §6 notice |
-| App3-B20 | Clarify README `--extended` verification & threading notes | Open | — | — | — |
-| App3-C1 | `benchmark.py` TAK 2.3.3 column from real attempt instead of stub | Closed (code) | §8-9 commit | `tools/benchmark.py` (`_probe_tak233_lossless`) | Actually invokes `takc -e -tak` + decode verification; reports `Unsupported` only on refusal/mismatch |
-| App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Closed (code) | §8-9 commit | `tools/benchmark.py` (`--json`, `_probe_ffmpeg_lossless`), `docs/assets/benchmark_*.json`, `tools/check_docs.py` | Removes `wv_ok`/`flac_ok` stubs; adds `--json`; seeds `anoisesrc=seed=42` |
-| App3-D1 | Wire or remove unreferenced `FrameEncoder` | Open | — | — | — |
-| App3-D2 | Remove stale `verify_lossy_encoded` declaration (`takc_cli.hpp:204`) | Open | — | — | — |
+| App3-B8 | Align `.tak` `-t` vs `-md5` documentation (`README.md:243`, `--help`) | Closed (spec) | §10-11 commit | `README.md`, `takdecomp_matrix.sh` | Clarifies `.tak -t` checks CRCs and `-md5` adds PCM digest; `.takx` verifies both |
+| App3-B9 | Non-zero exit on declined / non-interactive overwrite prompt (`takc.cpp:579`) | Closed (code) | §10-11 commit | `takdecomp_matrix.sh`, `test_tak_compat_extended.py` | Exits `1` and preserves destination on declined or non-interactive stdin |
+| App3-B10 | Reject non-TAK output extension in encode mode unless `-tak`/`-x` explicit | Closed (code) | §10-11 commit | `takdecomp_matrix.sh`, `test_tak_compat_extended.py` | Exits `1` with message naming the two-step conversion route |
+| App3-B11 | Fix `takc --seek=... in.tak out.takx` (`check_md5 = seek_spec.empty()`) | Closed (code) | §10-11 commit | `test_tak_compat_extended.py` (`--seek=1000:5000`) | Skips full-stream MD5 on partial range cross-transcode |
+| App3-B12 | Atomic temp-file / cleanup guard on every output path | Closed (code) | §10-11 commit | `test_tak_compat_extended.py`, `takx_codec.cpp`, `takc_takx.cpp`, `audio_transcoder.cpp`, `ffmpeg_bridge.cpp` | Sibling temp file + flush + atomic rename on every file output path |
+| App3-B13 | Unify `-tn` max across code, `--help`, and README | Closed (code) | §10-11 commit | `test_tak_compat_extended.py`, `takc.cpp`, `README.md` | Unified to `0/Auto/Max` or `1..64` everywhere |
+| App3-B14 | `write_raw_stream` int/float conversion or clean rejection + `.ulaw`/`.alaw` rule | Closed (code) | §10-11 commit | `test_tak_compat_extended.py` (`--raw=44100:2:f32le`, `.ulaw` guard) | `write_raw_stream` converts between int & float; raw `.ulaw`/`.alaw` input requires `--raw` |
+| App3-B15 | Align `.takx` -> `.tak` pre-check (`1..6 ch`, `6000..192000 Hz`) | Closed (code) | §10-11 commit | `test_tak_compat_extended.py` (8-ch `.takx` -> `.tak`) | Reports actual TAK 2.3.3 encoder limits before decoding |
+| App3-B16 | Unify `--max-decode-taps` range across help, parser, error | Closed (code) | §10-11 commit | `test_tak_compat_extended.py`, `takc.cpp` | Unified to `0` (preset default) or `4..256` |
+| App3-B17 | Fix `docs/EXPERIMENTS.md` arithmetic/coverage/historical function names | Closed (spec) | `103d747` | `tools/check_docs.py` (recomputes E001, E008, E010) | E001 `25.8%`, E002 `34.7%`, E004 `44.1-192 kHz`, E008 `575 581`/`+7.5%`, E009/E010 fixed |
+| App3-B18 | Fix `docs/TAK_FORMAT.md:44` ("50 coding modes + mode 0") | Closed (spec) | §10-11 commit | `docs/TAK_FORMAT.md` | Updated wording and removed evaluative phrasing |
+| App3-B19 | Fix `NOTICE` & `README` SPDX wording + copyright lines on 22 files + QOA attribution | Closed (code) | `bc90b58`, §10-11 commit | `tools/check_docs.py` (`check_spdx`), `NOTICE`, `README.md`, `native_qoa.cpp` | Added all 22 copyright headers, QOA attribution, licensing evidence table, LGPL §6 notice |
+| App3-B20 | Clarify README `--extended` verification & threading notes | Closed (spec) | §10-11 commit | `README.md` | States auto-threading for encode speeds and real codec probing for Table 3 |
+| App3-C1 | `benchmark.py` TAK 2.3.3 column from real attempt instead of stub | Closed (code) | `103d747` | `tools/benchmark.py` (`_probe_tak233_lossless`) | Actually invokes `takc -e -tak` + decode verification; reports `Unsupported` only on refusal/mismatch |
+| App3-C2 | `benchmark.py` FLAC/WavPack real attempt + lossless verification + JSON output | Closed (code) | `103d747` | `tools/benchmark.py` (`--json`, `_probe_ffmpeg_lossless`), `docs/assets/benchmark_*.json`, `tools/check_docs.py` | Removes `wv_ok`/`flac_ok` stubs; adds `--json`; seeds `anoisesrc=seed=42` |
+| App3-D1 | Wire or remove unreferenced `FrameEncoder` | Closed (code) | §10-11 commit | `tak233_frame_encoder_roundtrip_and_validation`, `tak_encoder.cpp` | Wired `FrameEncoder` into `encode_stream_impl`, slices channels & rejects short non-last frame |
+| App3-D2 | Remove stale `verify_lossy_encoded` declaration (`takc_cli.hpp:204`) | Closed (code) | §10-11 commit | `src/cli/takc_cli.hpp` | Removed stale declaration |
 | App3-E1 | Expand `test_sanitizers.py` seeds & structured mutants + libFuzzer targets | Pending heavy/CI | `160e413` | `tests/fuzz/`, `tests/test_sanitizers.py`, `fuzz.yml` | Implemented & syntax/replay checked; ASan/UBSan run awaits heavy-resource approval |
-| App3-E2 | TAK 2.3.3 `--seek` tests (`-st`, sync-search, hybrid `.tak`+`.takc`) | Closed (code) | §8-9 commit | `tests/test_tak_compat_extended.py` (`tak_compat_extended` CTest) | Tests inside-first, cross-frame, end-of-stream, `-st`, sync-search, and hybrid seek |
-| App3-E3 | Reference `Takc.exe` check on `-st` & `-lossy3` main stream | Closed (code) | §8-9 commit | `tests/takdecomp_matrix.sh`, verified locally against Reference `Takc.exe` 2.3.3 | Verified `Takc.exe -t` & `-d` accept `-st` (`TKST`), `-lossy3`, and `-p5` with bit-identical PCM |
-| App3-E4 | TAK 2.3.3 thread determinism tests (`-tn1`, `-tn4`, `-tn8`) | Closed (code) | §8-9 commit | `tests/test_tak_compat_extended.py` | Byte-identical `.tak` encode across `-tn1/-tn4/-tn8` and `.wav` decode `-tn1/-tn8` |
+| App3-E2 | TAK 2.3.3 `--seek` tests (`-st`, sync-search, hybrid `.tak`+`.takc`) | Closed (code) | `103d747` | `tests/test_tak_compat_extended.py` (`tak_compat_extended` CTest) | Tests inside-first, cross-frame, end-of-stream, `-st`, sync-search, and hybrid seek |
+| App3-E3 | Reference `Takc.exe` check on `-st` & `-lossy3` main stream | Closed (code) | `103d747` | `tests/takdecomp_matrix.sh`, verified locally against Reference `Takc.exe` 2.3.3 | Verified `Takc.exe -t` & `-d` accept `-st` (`TKST`), `-lossy3`, and `-p5` with bit-identical PCM |
+| App3-E4 | TAK 2.3.3 thread determinism tests (`-tn1`, `-tn4`, `-tn8`) | Closed (code) | `103d747` | `tests/test_tak_compat_extended.py` | Byte-identical `.tak` encode across `-tn1/-tn4/-tn8` and `.wav` decode `-tn1/-tn8` |
 | App3-E5 | Non-zero hybrid conformance vector assertion | Closed (code) | `160e413` | `test_conformance.py`, `generate_vectors.py` | Same as `App2-E3` |
-| App3-E6 | Presets `-p0e`..`-p4m`, `-pMax`, `-p5` round-trip tests | Closed (code) | §8-9 commit | `tests/test_tak_compat_extended.py` | All 17 presets round-tripped in TAK 2.3.3 & TAK-X + Reference `Takc.exe` check |
-| App3-E7 | Missing CLI option tests (`--in-format`, `-fsl#`, `-wm46`, `-c`, `-noc`, tags, 8/32-bit) | Closed (code) | §8-9 commit | `tests/test_tak_compat_extended.py` | Full option + 8/32-bit native containers + `.ape`/`.shn` probe |
-| App3-E8 | `test_multiformat.py:389` explicit SKIP/fail when FFmpeg encoder missing | Closed (code) | §8-9 commit | `tests/test_multiformat.py` | Prints `[SKIP]` and tracks `SKIP=` count in summary |
+| App3-E6 | Presets `-p0e`..`-p4m`, `-pMax`, `-p5` round-trip tests | Closed (code) | `103d747` | `tests/test_tak_compat_extended.py` | All 17 presets round-tripped in TAK 2.3.3 & TAK-X + Reference `Takc.exe` check |
+| App3-E7 | Missing CLI option tests (`--in-format`, `-fsl#`, `-wm46`, `-c`, `-noc`, tags, 8/32-bit) | Closed (code) | `103d747` | `tests/test_tak_compat_extended.py` | Full option + 8/32-bit native containers + `.ape`/`.shn` probe |
+| App3-E8 | `test_multiformat.py:389` explicit SKIP/fail when FFmpeg encoder missing | Closed (code) | `103d747` | `tests/test_multiformat.py` | Prints `[SKIP]` and tracks `SKIP=` count in summary |
 | App3-E9 | `TAKX_DISABLE_SIMD` scalar x86 verification mode | Closed (code) | `0a9b6c8` | `simd_vs_scalar_differential_all_kernels`, `test_conformance.py` (`TAKX_DISABLE_SIMD=1`) | Runtime env & API switch in SIMD dispatch |
 | App3-E10 | `UBSAN_OPTIONS=halt_on_error=1` on unit tests in sanitizer job | Closed (code) | `4b13ec7` | `.github/workflows/ci.yml` (`sanitizers`) | Set `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` |
 | App3-E11 | QOA full-scale square wave encode test & `int64_t` overflow fix | Closed (code) | `53d708d` | `io_containers_memory_safety_and_hangs` | `native_qoa.cpp:173` promoted to `int64_t` |
-| App3-F1 | Public header docs (`takx_codec.hpp`, `audio_transcoder.hpp`: throws, cleanup, threads, ABI) | Open | — | — | — |
-| App3-F2 | Complete README CLI table (incl. TAK-X no-ops) | Open | — | — | — |
-| App3-F3 | README format matrix notes (to/from TAK/TAK-X, in-memory, TAK limits) | Open | — | — | — |
+| App3-F1 | Public header docs (`takx_codec.hpp`, `audio_transcoder.hpp`: throws, cleanup, threads, ABI) | Closed (spec) | §10-11 commit | `include/takx/takx_codec.hpp`, `include/tak_io/audio_transcoder.hpp` | Documented exceptions, atomic cleanup, thread safety, static-lib ABI policy |
+| App3-F2 | Complete README CLI table (incl. TAK-X no-ops) | Closed (spec) | §10-11 commit | `README.md` | Every accepted option documented, including TAK-X no-op flags |
+| App3-F3 | README format matrix notes (to/from TAK/TAK-X, in-memory, TAK limits) | Closed (spec) | §10-11 commit | `README.md` | Explicit scope, memory behavior, and TAK 2.3.3 limits |
 | App3-F4 | `SECURITY.md` non-absolute wording | Closed (code) | `53d708d` | `SECURITY.md` | Same as `A1-11` |
-| App3-F5 | `EXPERIMENTS.md:581` define "bit-identical" as decoded PCM | Closed (spec) | §8-9 commit | `docs/EXPERIMENTS.md` | Same as `App3-B17` |
+| App3-F5 | `EXPERIMENTS.md:581` define "bit-identical" as decoded PCM | Closed (spec) | `103d747` | `docs/EXPERIMENTS.md` | Same as `App3-B17` |
 | App3-Misc-1 | Fixture provenance script (`tests/regenerate_ref_fixtures.py`) & `NOTICE` evidence table | Closed (code) | `bc90b58` | `tests/regenerate_ref_fixtures.py`, `tests/fixtures/README.md`, `NOTICE` | Pinned `Takc.exe` SHA-256; all 11 ref `.tak` regenerated from MIT WAVs |
-| App3-Misc-2 | Deterministic stream-hash manifest & CI `llvm-cov` coverage job | Closed (code) | §8-9 commit | `tests/test_stream_hashes.py`, `tests/conformance/stream_hashes.json`, `.github/workflows/ci.yml` (`coverage`) | 33 pinned hashes (`TAKX_DISABLE_SIMD=1 -tn1`); `coverage` job ready for CI |
-| App3-Misc-3 | Windows `SearchPathW` & UTF-8 CLI, README polish, large file splits | Open | — | — | — |
+| App3-Misc-2 | Deterministic stream-hash manifest & CI `llvm-cov` coverage job | Closed (code) | `103d747` | `tests/test_stream_hashes.py`, `tests/conformance/stream_hashes.json`, `.github/workflows/ci.yml` (`coverage`) | 33 pinned hashes (`TAKX_DISABLE_SIMD=1 -tn1`); `coverage` job ready for CI |
+| App3-Misc-3 | Windows `SearchPathW` & UTF-8 CLI (`wmain` + manifest), README polish (<90w intro + badges + macOS x64), neutral comments, `trace.hpp` path | Closed (code) | §10-11 commit | `test_tak_compat_extended.py` (UTF-8 filename), `tools/check_docs.py` (`check_promotional_phrases`), `ffmpeg_bridge.cpp` | All §10 & §11 polish items complete |
+| App3-Misc-4 | Pure-move split of `takx_rans.hpp`, `tak_encoder.cpp`, `takx_codec.cpp` | Open | — | — | Dedicated pure-move commit next |

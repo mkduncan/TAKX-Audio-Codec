@@ -129,6 +129,9 @@ if(TAKX_BUILD_CLI)
         src/cli/takc_compat_decode.cpp
         src/cli/takc_compat_encode.cpp
         src/cli/takc_takx.cpp)
+    if(WIN32)
+        target_sources(takc PRIVATE src/cli/takc_utf8.manifest)
+    endif()
     takx_apply_target_options(takc)
     target_link_libraries(takc PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
     target_include_directories(takc PRIVATE src/cli)

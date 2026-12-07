@@ -196,6 +196,33 @@ namespace takx {
                                   std::vector<std::vector<uint64_t>> &raw_bits_out);
     } // namespace detail
 
+    /**
+     * @brief TAK-X (TKX2 / TKXC) whole-file and stream codec facade.
+     *
+     * Error handling:
+     *   All non-noexcept methods throw std::runtime_error on malformed input,
+     *   CRC/MD5 failure, unsupported format parameters, or I/O failure.
+     *
+     * Output atomicity on throw:
+     *   encode_file() and decode_file() write to sibling temporary files and
+     *   atomically rename them into place only after flush and integrity checks
+     *   succeed. On any exception, temporary files are removed and any
+     *   pre-existing destination file on disk is left untouched.
+     *   encode_stream() and decode_stream() operate on caller-supplied
+     *   std::ostream handles and cannot roll back bytes already written to a
+     *   non-seekable stream.
+     *
+     * Thread safety:
+     *   All static methods are reentrant and safe to call concurrently from
+     *   multiple threads on distinct files/streams (all mutable decode/encode
+     *   scratch buffers are per-call or thread_local).
+     *
+     * ABI & API stability:
+     *   takx_core is distributed as a static C++20 library compiled from source;
+     *   no binary ABI stability is guaranteed across minor or major releases,
+     *   and symbols under takx::detail are internal implementation primitives
+     *   subject to change without notice.
+     */
     class TakxCodec {
       public:
         // Detects whether a file or 4-byte magic buffer starts with the TAK-X container magic ("TKX2").

@@ -860,7 +860,7 @@ namespace takx::detail {
                     }
                     (void)run_stage_search(c2);
                 }
-                // Stage 3 (child channel only, zero triangular dep -> ultra-fast!): 32c cross-channel.
+                // Stage 3 (child channel only, no triangular feedback dependency): 32-tap cross-channel.
                 if (par_ptr != nullptr) {
                     int8_t const sh_c = choose_huber_shift_s(final_out.data(), n_samples, par_ptr);
                     std::vector<HuberNlmsStage> cc;

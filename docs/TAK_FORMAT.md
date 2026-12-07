@@ -37,15 +37,43 @@ The linear prediction filter can be preceded by additional decorrelation stages.
 
 ### Entropy segmentation and the xcodes array
 
-The final encoding of the prediction errors uses a method best described as a mixture of Huffman and Rice coding. It is significantly more efficient than comparatively simple Rice coding, while remaining fast to decode.
+The final encoding of the prediction errors combines fixed-prefix coding with Rice-like Golomb escapes, trading a small lookup table for lower bit rates than plain Rice coding while keeping decode cost low.
 
-The encoder can divide each frame into up to eight subframes (`1–8`) of variable size on a 6-bit grid to adapt to changes in signal characteristics. The residual signal is then segmented into windows, and for each segment the encoder selects an optimal coding mode based on local variance.
+The encoder can divide each frame into up to eight subframes (`1–8`) of variable size on a 6-bit grid to adapt to changes in signal characteristics. The residual signal is then segmented into windows, and for each segment the encoder selects a coding mode based on local variance.
 
-A central architectural feature is the static `xcodes` lookup table, which defines escape thresholds, scale factors, and bias values for over 50 coding modes (`src/tak_compat/tak_decoder_entropy.cpp` and `src/tak_compat/tak_encoder_entropy.cpp`). The encoder writes a mode index to the bitstream, and the decoder looks up the matching parameters from this table; any mismatch in these constants between encoder and decoder breaks reconstruction.
+A central architectural feature is the static `xcodes` lookup table, which defines escape thresholds, scale factors, and bias values for 50 coding modes (plus mode 0 for an all-zero block) (`src/tak_compat/tak_decoder_entropy.cpp` and `src/tak_compat/tak_encoder_entropy.cpp`). The encoder writes a mode index to the bitstream, and the decoder looks up the matching parameters from this table; any mismatch in these constants between encoder and decoder breaks reconstruction.
 
 ### Integrity mechanisms
 
 Data integrity is checked with 24-bit CRCs (CRC-24) and optional MD5 digests. Every CRC-protected metadata block (stream info, stored wave data, last frame, MD5) and every audio frame carries a trailing 24-bit CRC computed over its **encoded bytes** (polynomial `0x864cfb`), allowing transmission errors or bit flips to be detected immediately. In addition, the optional `Md5` metadata block stores an MD5 digest of the decoded PCM audio for end-to-end sample verification (`takc -t -md5` / `takc -d -md5`).
+
+## Extensions Written by This Implementation
+
+Beyond the interoperable TAK 2.3.3 lossless bitstream, `takc` writes several optional extensions for seeking and hybrid lossy/lossless workflows. Official `Takc.exe` 2.3.3 compatibility with each extension is documented below:
+
+1. **Encoder format limits.** While the TAK container header syntax can represent wider parameter ranges, this project's TAK 2.3.3 encoder (`src/tak_compat/tak_encoder.cpp`) accepts **1–6 channels**, **6,000–192,000 Hz** sample rates, and **8-, 16-, or 24-bit** signed/unsigned integer PCM (lossless), or IEEE float32 quantized to 24-bit integer when `-lossy` is enabled. Streams outside those limits should use TAK-X (`-x`).
+2. **Private `TKST` seek-table payload (`-st[=N]`, metadata block type `0x02`).** This implementation does **not** parse or emit Thomas Becker's proprietary reference seek-table layout. When `-st` is passed, `takc` writes a CRC-24-protected metadata block of type `0x02` (`include/tak_decoder/seek_index.hpp`) with the following little-endian body followed by a 3-byte big-endian CRC-24:
+   - Bytes `0..3`: ASCII magic `"TKST"`
+   - Byte `4`: version (`1`)
+   - Byte `5`: flags (`0`)
+   - Bytes `6..7`: `uint16` `interval_frames` (number of frames between entries, default `4`)
+   - Bytes `8..11`: `uint32` `entry_count`
+   - Bytes `12 .. 12 + 12 * entry_count - 1`: repeated 12-byte entries `[uint32 frame_num][uint64 rel_offset]` where `rel_offset` is the byte offset of the frame relative to the start of audio data
+   - Trailing 3 bytes: big-endian CRC-24 over all preceding bytes of the block body
+   - *Reference `Takc.exe` behavior:* verified locally and in `tests/takdecomp_matrix.sh` that `Takc.exe 2.3.3 -t` and `-d` accept streams containing a `TKST` `0x02` block and decode bit-identical PCM. On streams without a `TKST` block (including files written by official `Takc.exe`), `takc --seek` falls back to binary/sync-word search (`0xA0FF`) using embedded periodic `StreamInfo` headers.
+3. **Psychoacoustic lossy mode (`-lossy[0..5]`).** Quantizes input audio prior to standard TAK 2.3.3 lossless coding, emitting an ordinary `tBaK` stream whose frames use standard TAK syntax.
+   - *Reference `Takc.exe` behavior:* verified locally and in `tests/takdecomp_matrix.sh` that `Takc.exe 2.3.3 -t` and `-d` verify and decode `-lossy3` main `.tak` streams to the same PCM as `takc -d -noc`.
+4. **Hybrid correction sidecar (`.takc`, `-lossy -c[=path]`).** Stores the exact difference between original and lossy PCM inside a 43-byte `TAKC` wrapper header immediately followed by a standard `tBaK` stream (`src/tak_compat/tak_encoder.cpp`):
+   - Bytes `0..3`: ASCII magic `"TAKC"`
+   - Byte `4`: version (`1`)
+   - Byte `5`: flags (`0x03`: bit 0 = `orig_md5` valid, bit 1 = `lossy_md5` valid)
+   - Byte `6`: `uint8` `bits_per_sample` (`8`, `16`, or `24`)
+   - Byte `7`: `uint8` `channels` (`1..6`)
+   - Bytes `8..23`: 16-byte MD5 of original lossless PCM (`orig_md5`)
+   - Bytes `24..39`: 16-byte MD5 of the paired lossy `.tak` PCM (`lossy_md5`)
+   - Bytes `40..42`: big-endian CRC-24 over bytes `0..39`
+   - Bytes `43..EOF`: embedded standard `tBaK` stream encoding the per-sample lossless correction residual
+   - *Reference `Takc.exe` behavior:* `.takc` is specific to `takc`; official `Takc.exe` ignores `.takc` sidecars and decodes only the standalone lossy `.tak` main stream.
 
 ## Credits
 

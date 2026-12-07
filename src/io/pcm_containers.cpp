@@ -1314,7 +1314,30 @@ namespace takio::detail {
             return;
         }
         DecodedAudio conv = a;
-        if (!spec.is_float && spec.bits_per_sample != pcm_kind_bits(a.kind)) {
+        if (spec.is_float) {
+            PcmKind const dst_k = (spec.bits_per_sample == 64u) ? PcmKind::Float64 : PcmKind::Float32;
+            if (conv.kind != dst_k) {
+                size_t const dst_b = (dst_k == PcmKind::Float64) ? 8u : 4u;
+                std::vector<uint8_t> flt_pcm(static_cast<size_t>(conv.num_frames) * conv.channels * dst_b);
+                uint8_t *dst = flt_pcm.data();
+                for (uint64_t f = 0; f < conv.num_frames; ++f) {
+                    for (uint16_t c = 0; c < conv.channels; ++c) {
+                        double const d = read_norm_sample(conv, f, c);
+                        if (dst_k == PcmKind::Float64) {
+                            wr_le64(dst, std::bit_cast<uint64_t>(d));
+                            dst += 8;
+                        } else {
+                            float const fv = static_cast<float>(d);
+                            wr_le32(dst, std::bit_cast<uint32_t>(fv));
+                            dst += 4;
+                        }
+                    }
+                }
+                conv.kind = dst_k;
+                conv.wav_pcm = std::move(flt_pcm);
+            }
+        } else if (conv.kind == PcmKind::Float32 || conv.kind == PcmKind::Float64 ||
+                   spec.bits_per_sample != pcm_kind_bits(conv.kind)) {
             convert_pcm_bits_in_place(conv, spec.bits_per_sample);
         }
         size_t const sb = pcm_kind_bits(conv.kind) / 8u;

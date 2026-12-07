@@ -1634,6 +1634,8 @@ namespace takenc {
             corr_cfg.lossy_quality = -1;
             corr_cfg.write_md5 = true;
             corr_cfg.wave_metadata_mode = 0;
+            corr_cfg.frame_size_limit =
+                (cfg.frame_size_limit > 0) ? cfg.frame_size_limit : ((use_lossy && bps >= 16) ? frame_samples : 0);
             corr_cfg.threads = cfg.threads;
 
             uint8_t const takc_placeholder[43] = {0};
@@ -1706,114 +1708,47 @@ namespace takenc {
         int const info_interval_frames =
             (cfg.write_seek_table && frame_samples > 0) ? std::max(1, (2 * sample_rate) / frame_samples) : 0;
 
-        auto encode_frame_with_cfg = [channels, bps, sample_rate, header_total_samples, frame_size_type,
-                                      write_format_info](std::vector<std::vector<int32_t>> c, int current_frame_samples,
-                                                         int f_num, bool is_last, const EncoderConfig &ecfg,
-                                                         int profile_val, bool embed_info) -> FrameRes {
-            Encoder::ScopedEntropyOptions const entropy_guard(ecfg.max_lpc_mode, ecfg.exact_entropy_search);
-            BitStreamWriter fw;
-            fw.reserve(static_cast<size_t>(current_frame_samples) * static_cast<size_t>(channels) *
-                           static_cast<size_t>(bps / 8) +
-                       64u);
-            fw.write_bits(takdecomp::constants::FRAME_HEADER_SYNC_ID, takdecomp::constants::FRAME_HEADER_SYNC_ID_BITS);
-            uint32_t flags = 0;
-            if (is_last) flags |= takdecomp::constants::FRAME_FLAG_IS_LAST;
-            if (f_num == 0 || embed_info) flags |= takdecomp::constants::FRAME_FLAG_HAS_INFO;
-            fw.write_bits(flags, takdecomp::constants::FRAME_HEADER_FLAGS_BITS);
-            fw.write_bits(static_cast<uint32_t>(f_num), takdecomp::constants::FRAME_HEADER_NO_BITS);
-            if (is_last) {
-                fw.write_bits(static_cast<uint32_t>(current_frame_samples - 1),
-                              takdecomp::constants::FRAME_HEADER_SAMPLE_COUNT_BITS);
-                fw.write_bits(0, 2);
-            }
-            if (f_num == 0 || embed_info) {
-                fw.write_bits(static_cast<uint32_t>(channels > 2 ? takdecomp::CodecType::MultiChannel
-                                                                 : takdecomp::CodecType::MonoStereo),
-                              takdecomp::constants::ENCODER_CODEC_BITS);
-                fw.write_bits(static_cast<uint32_t>(profile_val), takdecomp::constants::ENCODER_PROFILE_BITS);
-                fw.write_bits(static_cast<uint32_t>(frame_size_type), takdecomp::constants::SIZE_FRAME_DURATION_BITS);
-                fw.write_bits64(header_total_samples, takdecomp::constants::SIZE_SAMPLES_NUM_BITS);
-                fw.write_bits(0, takdecomp::constants::FORMAT_DATA_TYPE_BITS); // PCM
-                fw.write_bits(static_cast<uint32_t>(sample_rate - takdecomp::constants::SAMPLE_RATE_MIN),
-                              takdecomp::constants::FORMAT_SAMPLE_RATE_BITS);
-                fw.write_bits(static_cast<uint32_t>(bps - takdecomp::constants::BPS_MIN),
-                              takdecomp::constants::FORMAT_BPS_BITS);
-                fw.write_bits(static_cast<uint32_t>(channels - takdecomp::constants::CHANNELS_MIN),
-                              takdecomp::constants::FORMAT_CHANNEL_BITS);
-                write_format_info(fw);
-                fw.write_bits(0, 6);
-            }
-            fw.align_write_bits();
-            size_t const header_bytes = fw.get_position_bytes();
-            uint32_t const header_crc = takdecomp::compute_crc24(fw.get_data().data(), header_bytes);
-            fw.write_bits((header_crc >> 16) & 0xffu, 8);
-            fw.write_bits((header_crc >> 8) & 0xffu, 8);
-            fw.write_bits(header_crc & 0xffu, 8);
+        FrameEncoder const main_frame_enc(sample_rate, channels, bps, cfg, header_total_samples, channel_mask);
+        std::unique_ptr<FrameEncoder> corr_frame_enc;
+        if (write_corr) {
+            corr_frame_enc = std::make_unique<FrameEncoder>(sample_rate, channels, bps, corr_cfg, header_total_samples,
+                                                            channel_mask);
+        }
 
-            if (current_frame_samples < 16) {
-                // Short frames (< 16 samples) are written verbatim as plain PCM.
-                for (int ch = 0; ch < channels; ch++) {
-                    for (int i = 0; i < current_frame_samples; i++) {
-                        fw.write_bits(static_cast<uint32_t>(c[static_cast<size_t>(ch)][static_cast<size_t>(i)]), bps);
-                    }
-                }
-            } else if (channels == 1) {
-                int const sh = detect_trailing_zero_shift(c[0].data(), current_frame_samples, bps);
-                BitStreamWriter ch_bw = encode_single_channel_best(c[0], bps, sh, sample_rate, ecfg);
-                size_t const total = ch_bw.get_pos();
-                size_t const full_b = total / 8;
-                int const rem_b = static_cast<int>(total % 8);
-                ch_bw.align_write_bits();
-                const auto &bytes = ch_bw.get_data();
-                for (size_t bi = 0; bi < full_b; bi++) fw.write_bits(bytes[bi], 8);
-                if (rem_b > 0) fw.write_bits(bytes[full_b], rem_b);
-            } else if (channels == 2) {
-                encode_stereo_payload(c, current_frame_samples, bps, sample_rate, ecfg, fw);
-            } else {
-                encode_multichannel_payload(c, channels, current_frame_samples, bps, sample_rate, ecfg, fw);
-            }
-
-            fw.align_write_bits();
-            size_t const frame_size = fw.get_position_bytes();
-            size_t const payload_size = frame_size - (header_bytes + 3u);
-            uint32_t const frame_crc = takdecomp::compute_crc24(fw.get_data().data() + header_bytes + 3u, payload_size);
-            fw.write_bits((frame_crc >> 16) & 0xffu, 8);
-            fw.write_bits((frame_crc >> 8) & 0xffu, 8);
-            fw.write_bits(frame_crc & 0xffu, 8);
-
-            return {std::move(fw.get_data()), is_last};
-        };
-
-        auto encode_frame_pair = [cfg, recorded_profile, corr_cfg, info_interval_frames, encode_frame_with_cfg](
+        auto encode_frame_pair = [&main_frame_enc, &corr_frame_enc, info_interval_frames](
                                      std::vector<std::vector<int32_t>> main_c, std::vector<std::vector<int32_t>> corr_c,
                                      bool has_corr, int current_frame_samples, int f_num,
                                      bool is_last) -> FramePairRes {
             bool const embed = (f_num == 0) || (info_interval_frames > 0 && (f_num % info_interval_frames) == 0);
             FramePairRes out;
-            out.main = encode_frame_with_cfg(std::move(main_c), current_frame_samples, f_num, is_last, cfg,
-                                             recorded_profile, embed);
-            if (has_corr) {
-                out.corr = encode_frame_with_cfg(std::move(corr_c), current_frame_samples, f_num, is_last, corr_cfg, 0,
-                                                 f_num == 0);
+            out.main = {main_frame_enc.encode_planar_frame(main_c, current_frame_samples, static_cast<uint32_t>(f_num),
+                                                           is_last, embed),
+                        is_last};
+            if (has_corr && corr_frame_enc != nullptr) {
+                out.corr = {corr_frame_enc->encode_planar_frame(corr_c, current_frame_samples,
+                                                                static_cast<uint32_t>(f_num), is_last, f_num == 0),
+                            is_last};
                 out.has_corr = true;
             }
             return out;
         };
 
-        auto process_frame_raw = [channels, bps, cfg, recorded_profile, info_interval_frames, encode_frame_with_cfg](
+        auto process_frame_raw = [channels, bps, &main_frame_enc, info_interval_frames](
                                      const std::vector<uint8_t> &raw_bytes, int current_frame_samples, int f_num,
                                      bool is_last) -> FramePairRes {
             bool const embed = (f_num == 0) || (info_interval_frames > 0 && (f_num % info_interval_frames) == 0);
             auto c = unpack_pcm_frame(raw_bytes, current_frame_samples, channels, bps, false);
             FramePairRes out;
-            out.main = encode_frame_with_cfg(std::move(c), current_frame_samples, f_num, is_last, cfg, recorded_profile,
-                                             embed);
+            out.main = {main_frame_enc.encode_planar_frame(c, current_frame_samples, static_cast<uint32_t>(f_num),
+                                                           is_last, embed),
+                        is_last};
             out.has_corr = false;
             return out;
         };
 
         int const hw_threads = static_cast<int>(std::thread::hardware_concurrency());
-        int const eff_threads = (cfg.threads <= 0) ? std::clamp(hw_threads > 0 ? hw_threads : 1, 1, 8) : cfg.threads;
+        int const eff_threads =
+            (cfg.threads <= 0) ? std::clamp(hw_threads > 0 ? hw_threads : 1, 1, 8) : std::min(cfg.threads, 64);
         size_t const max_in_flight = static_cast<size_t>(std::max(1, eff_threads));
         // Persistent bounded-queue worker pool (created lazily only on multi-frame streams).
         std::unique_ptr<WorkerPool> pool;
@@ -2347,14 +2282,33 @@ namespace takenc {
         if (static_cast<int>(planar.size()) != channels_ || n_samples <= 0 || n_samples > frame_samples_) {
             throw std::invalid_argument("Invalid planar PCM frame dimensions");
         }
+        if (!is_last && n_samples < frame_samples_) {
+            throw std::invalid_argument("Non-last TAK frame shorter than frame_samples()");
+        }
+        bool need_slice = false;
         for (int ch = 0; ch < channels_; ++ch) {
             if (static_cast<int>(planar[static_cast<size_t>(ch)].size()) < n_samples) {
                 throw std::invalid_argument("Planar PCM channel buffer shorter than n_samples");
+            }
+            if (static_cast<int>(planar[static_cast<size_t>(ch)].size()) != n_samples) {
+                need_slice = true;
             }
         }
         if (frame_num > static_cast<uint32_t>(kMaxFrameNum)) {
             throw std::invalid_argument("Frame number exceeds TAK 21-bit limit");
         }
+
+        std::vector<std::vector<int32_t>> sliced_storage;
+        const std::vector<std::vector<int32_t>> *src_planar = &planar;
+        if (need_slice) {
+            sliced_storage.resize(static_cast<size_t>(channels_));
+            for (int ch = 0; ch < channels_; ++ch) {
+                const auto &in_ch = planar[static_cast<size_t>(ch)];
+                sliced_storage[static_cast<size_t>(ch)].assign(in_ch.begin(), in_ch.begin() + n_samples);
+            }
+            src_planar = &sliced_storage;
+        }
+        const auto &frame_pcm = *src_planar;
 
         Encoder::ScopedEntropyOptions const entropy_guard(cfg_.max_lpc_mode, cfg_.exact_entropy_search);
         int const profile = std::clamp(cfg_.preset, 0, 5);
@@ -2398,12 +2352,13 @@ namespace takenc {
         if (n_samples < 16) {
             for (int ch = 0; ch < channels_; ch++) {
                 for (int i = 0; i < n_samples; i++) {
-                    fw.write_bits(static_cast<uint32_t>(planar[static_cast<size_t>(ch)][static_cast<size_t>(i)]), bps_);
+                    fw.write_bits(static_cast<uint32_t>(frame_pcm[static_cast<size_t>(ch)][static_cast<size_t>(i)]),
+                                  bps_);
                 }
             }
         } else if (channels_ == 1) {
-            int const sh = detect_trailing_zero_shift(planar[0].data(), n_samples, bps_);
-            BitStreamWriter ch_bw = encode_single_channel_best(planar[0], bps_, sh, sample_rate_, cfg_);
+            int const sh = detect_trailing_zero_shift(frame_pcm[0].data(), n_samples, bps_);
+            BitStreamWriter ch_bw = encode_single_channel_best(frame_pcm[0], bps_, sh, sample_rate_, cfg_);
             size_t const total = ch_bw.get_pos();
             size_t const full_b = total / 8;
             int const rem_b = static_cast<int>(total % 8);
@@ -2412,9 +2367,9 @@ namespace takenc {
             for (size_t bi = 0; bi < full_b; bi++) fw.write_bits(bytes[bi], 8);
             if (rem_b > 0) fw.write_bits(bytes[full_b], rem_b);
         } else if (channels_ == 2) {
-            encode_stereo_payload(planar, n_samples, bps_, sample_rate_, cfg_, fw);
+            encode_stereo_payload(frame_pcm, n_samples, bps_, sample_rate_, cfg_, fw);
         } else {
-            encode_multichannel_payload(planar, channels_, n_samples, bps_, sample_rate_, cfg_, fw);
+            encode_multichannel_payload(frame_pcm, channels_, n_samples, bps_, sample_rate_, cfg_, fw);
         }
 
         fw.align_write_bits();

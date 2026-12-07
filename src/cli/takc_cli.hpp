@@ -97,6 +97,26 @@ namespace takc_cli {
         std::string path_;
     };
 
+    inline std::string make_sibling_temp_path(const std::string &dest_path) {
+        static std::atomic<uint64_t> seq{0};
+        uint64_t const id = ++seq;
+        uint64_t const ticks = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        return dest_path + ".takc_tmp_" + std::to_string(ticks) + "_" + std::to_string(id);
+    }
+
+    inline void atomic_replace_file(const std::string &tmp_path, const std::string &dest_path) {
+        std::error_code ec;
+        std::filesystem::rename(tmp_path, dest_path, ec);
+        if (ec) {
+            std::filesystem::remove(dest_path, ec);
+            ec.clear();
+            std::filesystem::rename(tmp_path, dest_path, ec);
+            if (ec) {
+                throw std::runtime_error("failed to finalize output file '" + dest_path + "': " + ec.message());
+            }
+        }
+    }
+
     inline bool parse_seek_position(const std::string &token, int sample_rate, uint64_t &out_sample) {
         if (token.empty()) return false;
         bool const is_sec = (token.back() == 's' || token.back() == 'S');
@@ -201,7 +221,6 @@ namespace takc_cli {
     int verify_encoded(const std::string &input_file, const std::string &tak_file, bool ignore_header_size,
                        bool check_stored_md5, bool quiet, bool no_correction = true,
                        const std::string &explicit_corr_file = {});
-    int verify_lossy_encoded(const std::string &tak_file, const std::string &expected_md5, bool quiet);
     bool configure_preset(const std::string &p, takenc::EncoderConfig &cfg);
     int do_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
                   bool quiet);

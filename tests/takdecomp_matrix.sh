@@ -380,6 +380,25 @@ else
         echo "existing output: replacement FAILED"; fail=$((fail+1))
     fi
 
+    # Non-interactive overwrite without -overwrite must exit 1 and preserve destination.
+    printf 'KEEPME' > "$INT/no_ow.tak"
+    "$T" -e -p0 -silent "$SRC" "$INT/no_ow.tak" </dev/null >/dev/null 2>&1
+    no_ow_rc=$?
+    if [ "$no_ow_rc" -eq 1 ] && [ "$(cat "$INT/no_ow.tak" 2>/dev/null)" = "KEEPME" ]; then
+        echo "non-interactive overwrite refused: exit=1 and file preserved"; pass=$((pass+1))
+    else
+        echo "non-interactive overwrite refused: FAILED (rc=$no_ow_rc)"; fail=$((fail+1))
+    fi
+
+    # Encoding to a non-TAK extension without -tak/-x must exit 1.
+    "$T" -e "$SRC" "$INT/bad_ext.wav" >/dev/null 2>&1
+    bad_ext_rc=$?
+    if [ "$bad_ext_rc" -eq 1 ] && [ ! -e "$INT/bad_ext.wav" ]; then
+        echo "non-TAK encode extension refused: exit=1"; pass=$((pass+1))
+    else
+        echo "non-TAK encode extension refused: FAILED (rc=$bad_ext_rc)"; fail=$((fail+1))
+    fi
+
     # -ihs encoding must still flag the final frame when the input ends exactly
     # on a frame boundary: nothing short is read that would mark the end.
     if need "$GEN/aligned16.wav"; then

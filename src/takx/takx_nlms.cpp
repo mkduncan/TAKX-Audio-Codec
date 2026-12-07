@@ -499,7 +499,7 @@ namespace takx::detail {
 
             for (int i = 0; i < len; i += B) {
                 int const cnt = std::min(B, len - i);
-                // Block-shared normalization & Huber threshold (computed once per block, 100% bit-exact with AVX2!).
+                // Block-shared normalization & Huber threshold (computed once per block, bit-identical to AVX2).
                 uint64_t const E_blk = (E >> 6) + reg_eps;
                 int const bw = static_cast<int>(std::bit_width(E_blk));
                 int64_t const inv_mul =
@@ -582,7 +582,7 @@ namespace takx::detail {
         }
 
 #if TAK_X86_SIMD
-        // Ultra-fast single-YMM-register sample-by-sample (B=1) 16-tap Huber-NLMS (zero weight memory traffic!).
+        // Single-YMM-register sample-by-sample (B=1) 16-tap Huber-NLMS keeping weights in registers.
         template <bool IsEncode, bool FastShift>
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))

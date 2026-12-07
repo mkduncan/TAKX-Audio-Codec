@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mkduncan
 #include "tak_decoder/decoder.hpp"
 #include "tak_decoder/seek_index.hpp"
+#include "tak_encoder/frame_encoder.hpp"
 #include "takx/takx_codec.hpp"
 #include "test_harness.hpp"
 
@@ -356,5 +357,81 @@ TEST_CASE("tak233_decoder_rejects_malformed_frame_headers") {
         StreamInfo si;
         BitStreamReader gb(trunc_sync);
         CHECK_THROWS(Decoder::decode_frame_header(gb, si));
+    }
+}
+
+TEST_CASE("tak233_frame_encoder_roundtrip_and_validation") {
+    using namespace takenc;
+    using namespace takdecomp;
+
+    EncoderConfig cfg;
+    cfg.preset = 1;
+    cfg.frame_size_limit = 512;
+
+    int const sr = 44100;
+    int const ch = 2;
+    int const bps = 16;
+    FrameEncoder fe(sr, ch, bps, cfg, 0);
+    int const fs = fe.frame_samples();
+    CHECK(fs > 0 && fs <= 512);
+
+    int const last_n = fs / 2 + 13;
+    uint64_t const total_n = static_cast<uint64_t>(fs) * 2ULL + static_cast<uint64_t>(last_n);
+    FrameEncoder fe_full(sr, ch, bps, cfg, total_n);
+
+    // Non-last frame shorter than frame_samples() must be rejected.
+    {
+        std::vector<std::vector<int32_t>> short_buf(2u, std::vector<int32_t>(static_cast<size_t>(fs - 1), 0));
+        CHECK_THROWS_CONTAINS((void)fe_full.encode_planar_frame(short_buf, fs - 1, 0u, false),
+                              "shorter than frame_samples");
+    }
+
+    // Encode 3 frames: two full frames + one short final frame, supplying oversized
+    // buffers on frame 2 to verify channel slicing to n_samples.
+    std::vector<std::vector<int32_t>> orig_ch(2u, std::vector<int32_t>(static_cast<size_t>(total_n)));
+    for (size_t i = 0; i < static_cast<size_t>(total_n); ++i) {
+        double const t = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(sr);
+        orig_ch[0][i] =
+            static_cast<int32_t>(std::lround(14000.0 * std::sin(440.0 * t) + 3000.0 * std::cos(1320.0 * t)));
+        orig_ch[1][i] =
+            static_cast<int32_t>(std::lround(11000.0 * std::sin(440.0 * t + 0.4) - 2500.0 * std::sin(880.0 * t)));
+    }
+
+    std::vector<uint8_t> hdr = fe_full.build_container_header(total_n);
+    CHECK(hdr.size() >= 12u && std::memcmp(hdr.data(), "tBaK", 4u) == 0);
+
+    std::vector<std::vector<uint8_t>> frames;
+    for (uint32_t f = 0; f < 3u; ++f) {
+        int const n = (f < 2u) ? fs : last_n;
+        size_t const off = static_cast<size_t>(f) * static_cast<size_t>(fs);
+        // Oversize buffer by +37 sentinel samples to prove FrameEncoder slices to n_samples.
+        std::vector<std::vector<int32_t>> p(2u, std::vector<int32_t>(static_cast<size_t>(n + 37), 32000));
+        for (int c = 0; c < ch; ++c) {
+            std::copy(orig_ch[static_cast<size_t>(c)].begin() + static_cast<std::ptrdiff_t>(off),
+                      orig_ch[static_cast<size_t>(c)].begin() +
+                          static_cast<std::ptrdiff_t>(off + static_cast<size_t>(n)),
+                      p[static_cast<size_t>(c)].begin());
+        }
+        frames.push_back(fe_full.encode_planar_frame(p, n, f, f == 2u, f == 0u));
+    }
+
+    // Decode all 3 frames via takdecomp::Decoder and verify exact sample-for-sample match.
+    Decoder dec;
+    StreamInfo si{};
+    for (uint32_t f = 0; f < 3u; ++f) {
+        int const exp_n = (f < 2u) ? fs : last_n;
+        size_t const off = static_cast<size_t>(f) * static_cast<size_t>(fs);
+        std::vector<std::vector<int32_t>> dec_out;
+        size_t const consumed = dec.decode_frame(frames[f], si, dec_out);
+        CHECK_EQ(consumed, frames[f].size());
+        CHECK_EQ(dec_out.size(), size_t{2});
+        CHECK_EQ(dec_out[0].size(), static_cast<size_t>(exp_n));
+        CHECK_EQ(dec_out[1].size(), static_cast<size_t>(exp_n));
+        for (int c = 0; c < ch; ++c) {
+            for (int i = 0; i < exp_n; ++i) {
+                CHECK_EQ(dec_out[static_cast<size_t>(c)][static_cast<size_t>(i)],
+                         orig_ch[static_cast<size_t>(c)][off + static_cast<size_t>(i)]);
+            }
+        }
     }
 }

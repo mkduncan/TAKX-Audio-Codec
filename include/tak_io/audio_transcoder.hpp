@@ -90,14 +90,30 @@ namespace takio {
     void print_supported_formats(std::ostream &os);
     int print_foreign_file_info(const std::string &input_path, AudioFormat in_fmt, std::ostream &os);
 
+    // Error handling, disk state, thread safety & ABI policy for takio:
+    //   - decode_foreign_to_wav() and encode_wav_to_foreign() throw
+    //     std::runtime_error on malformed inputs, unsupported formats, missing
+    //     FFmpeg, or I/O errors.
+    //   - On throw, encode_wav_to_foreign() removes its temporary sibling file
+    //     and leaves any pre-existing destination file untouched (except when
+    //     writing directly to stdout '-'); TempWavGuard deletes its temp WAV in
+    //     its destructor.
+    //   - All functions in namespace takio are stateless and safe to invoke
+    //     concurrently from independent threads on distinct paths/streams.
+    //   - Foreign containers are buffered in memory during native transcode;
+    //     no cross-release binary ABI stability is guaranteed for this static library.
+
     // Converts any foreign lossless/lossy input file (or stdin '-') into a canonical
     // RIFF/RF64 WAV file suitable for TAK 2.3.3 or TAK-X encoding, and extracts tags.
+    // Throws std::runtime_error on invalid input, unsupported codec, or I/O error.
     void decode_foreign_to_wav(const std::string &input_path, const TranscodeOptions &opts, TempWavGuard &temp_wav_out,
                                std::string &effective_wav_path_out, bool &is_original_wav_out,
                                std::map<std::string, std::string> &extracted_tags_out);
 
     // Encodes a canonical RIFF/RF64 WAV file into any foreign lossless or lossy output
     // format (or stdout '-'), propagating metadata tags when `opts.copy_tags` is true.
+    // Writes via a sibling temp file + rename so failures leave no partial output.
+    // Throws std::runtime_error on unsupported output format, missing FFmpeg, or I/O error.
     void encode_wav_to_foreign(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,
                                const TranscodeOptions &opts, const std::map<std::string, std::string> &tags);
 

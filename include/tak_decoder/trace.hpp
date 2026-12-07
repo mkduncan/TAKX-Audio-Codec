@@ -8,7 +8,7 @@
 // number of bits each decision costs. Enabled only when the environment
 // variable TAK_TRACE is set: when it is unset nothing is printed and the only
 // cost is one cached getenv at first use. The line format is consumed by
-// research/trace_bits.py, so keep it stable.
+// tools/trace_bits.py, so keep it stable.
 #include "tak_decoder/bitstream.hpp"
 #include <cstdio>
 #include <cstdlib>

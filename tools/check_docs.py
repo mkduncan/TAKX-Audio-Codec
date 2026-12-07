@@ -393,6 +393,27 @@ def check_rans_tables(errors: list[str]) -> None:
             errors.append(f"docs/takx_rans_tables.json kFastGgdFreqs differs from {fast_header.relative_to(ROOT)}")
 
 
+def check_promotional_phrases(errors: list[str]) -> None:
+    banned = [
+        "zero heap allocs!",
+        "Ultra-fast",
+        "ultra-fast",
+        "100% bit-exact with AVX2!",
+        "zero weight memory traffic!",
+    ]
+    scan_roots = ["include", "src"]
+    for sub in scan_roots:
+        base = ROOT / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if p.is_file() and p.suffix in {".hpp", ".cpp"}:
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                for phrase in banned:
+                    if phrase in txt:
+                        errors.append(f"Banned promotional phrase '{phrase}' in {p.relative_to(ROOT)}")
+
+
 def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
     if proc.returncode != 0:
@@ -410,6 +431,7 @@ def main() -> int:
     check_spdx(errors)
     check_mit_library_purity(errors)
     check_rans_tables(errors)
+    check_promotional_phrases(errors)
     run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
     run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)
 

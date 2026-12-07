@@ -355,6 +355,105 @@ def main() -> int:
         else:
             skip(".ape / .shn input via FFmpeg bridge", "ffmpeg not on PATH")
 
+        # === 5. Step 8 CLI Safety, Output Atomicity, Raw Float, Limits, & UTF-8 Paths ===
+        print("\n=== 5. CLI Safety, Output Atomicity, Raw Float, Limits & UTF-8 Paths ===")
+        # App3-B10: reject non-TAK output extension in encode mode unless -tak/-x explicit
+        bad_ext_out = tmp / "should_not_exist.wav"
+        r_b10 = run_cmd([takc, str(w_short), str(bad_ext_out)])
+        b10_err = r_b10.stderr.decode(errors="replace").lower()
+        check(
+            r_b10.returncode == 1 and not bad_ext_out.exists() and "two steps" in b10_err,
+            "App3-B10: encode to non-TAK extension rejected with two-step route message",
+        )
+
+        # App3-B9: non-interactive overwrite returns exit 1 and preserves existing file
+        keep_tak = tmp / "keep_existing.tak"
+        keep_tak.write_bytes(b"KEEP_EXISTING_BYTES")
+        r_b9 = subprocess.run([takc, "-e", "-p0", "-q", str(w_short), str(keep_tak)],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        check(
+            r_b9.returncode == 1 and keep_tak.read_bytes() == b"KEEP_EXISTING_BYTES",
+            "App3-B9: non-interactive overwrite exits 1 and preserves destination",
+        )
+
+        # App3-B11: takc --seek=1000:5000 in.tak out.takx
+        sk_cross = tmp / "seek_cross.takx"
+        sk_cross_wav = tmp / "seek_cross.wav"
+        r_b11_a = run_cmd([takc, "--seek=1000:5000", "-p0", "-overwrite", "-q", str(tak_st), str(sk_cross)])
+        r_b11_b = run_cmd([takc, "-d", "-overwrite", "-q", str(sk_cross), str(sk_cross_wav)])
+        check(
+            r_b11_a.returncode == 0 and r_b11_b.returncode == 0
+            and read_wav_pcm(sk_cross_wav) == pcm_multi[1000 * 4 : 5000 * 4],
+            "App3-B11: --seek=1000:5000 .tak -> .takx succeeds and decodes exact slice",
+        )
+
+        # App3-B12: corrupt .takx on stdin leaves no partial output; bad WAV preserves existing .takx
+        corrupt_out = tmp / "stdin_corrupt_out.wav"
+        r_b12_a = subprocess.run([takc, "-d", "-x", "-overwrite", "-q", "-", str(corrupt_out)],
+                                 input=b"TKX2\x00\x00BAD_CORRUPT_DATA", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        check(r_b12_a.returncode == 1 and not corrupt_out.exists(), "App3-B12: corrupt stdin .takx leaves no partial output")
+
+        bad_wav = tmp / "bad_input.wav"
+        bad_wav.write_bytes(b"RIFF\x10\x00\x00\x00WAVEfmt \x04\x00\x00\x00\x00\x00")
+        keep_takx = tmp / "keep_existing.takx"
+        keep_takx.write_bytes(b"ORIGINAL_TAKX_CONTENT")
+        r_b12_b = run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(bad_wav), str(keep_takx)])
+        check(
+            r_b12_b.returncode == 1 and keep_takx.read_bytes() == b"ORIGINAL_TAKX_CONTENT",
+            "App3-B12: failed TAK-X encode preserves pre-existing destination",
+        )
+
+        # App3-B14: -d --raw=44100:2:f32le x16.tak out.raw yields IEEE float32; raw .ulaw without --raw rejected
+        raw_f32_out = tmp / "conv_f32.raw"
+        r_b14_a = run_cmd([takc, "-d", "--raw=44100:2:f32le", "-overwrite", "-q", str(tak_st), str(raw_f32_out)])
+        f32_ok = False
+        if r_b14_a.returncode == 0 and raw_f32_out.is_file() and raw_f32_out.stat().st_size == 30000 * 2 * 4:
+            first_f = struct.unpack_from("<f", raw_f32_out.read_bytes(), 0)[0]
+            first_i16 = struct.unpack_from("<h", pcm_multi, 0)[0]
+            f32_ok = abs(first_f - (first_i16 / 32768.0)) < 1e-4
+        check(f32_ok, "App3-B14: -d --raw=44100:2:f32le converts 16-bit TAK to IEEE float32")
+
+        raw_ulaw = tmp / "naked.ulaw"
+        raw_ulaw.write_bytes(b"\x7f" * 128)
+        r_b14_b = run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(raw_ulaw), str(tmp / "ulaw_fail.takx")])
+        check(r_b14_b.returncode == 1 and "--raw" in r_b14_b.stderr.decode(errors="replace"),
+              "App3-B14: raw .ulaw input without --raw rejected cleanly")
+
+        # App3-B15: 8-channel .takx -> .tak rejected with 1..6 channels message before decoding
+        pcm_8ch = b"\x00\x00" * (1024 * 8)
+        w8ch = tmp / "eight_ch.wav"
+        ba8 = 8 * 2
+        guid_pcm = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xAA\x00\x38\x9B\x71"
+        fmt8 = struct.pack("<HHIIHHHHI", 0xFFFE, 8, 44100, 44100 * ba8, ba8, 16, 22, 16, 0) + guid_pcm
+        w8ch.write_bytes(struct.pack("<4sI4s4sI", b"RIFF", 4 + 48 + 8 + len(pcm_8ch), b"WAVE", b"fmt ", 40) + fmt8 +
+                         struct.pack("<4sI", b"data", len(pcm_8ch)) + pcm_8ch)
+        tkx_8ch = tmp / "eight_ch.takx"
+        check(run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(w8ch), str(tkx_8ch)]).returncode == 0,
+              "Encode 8-channel WAV -> .takx")
+        r_b15 = run_cmd([takc, "-p0", "-overwrite", "-q", str(tkx_8ch), str(tmp / "eight_ch.tak")])
+        check(r_b15.returncode == 1 and "1..6" in r_b15.stderr.decode(errors="replace"),
+              "App3-B15: 8-channel .takx -> .tak reports 1..6 channel limit")
+
+        # App3-B13 & App3-B16: unified -tn (1..64) and --max-decode-taps (0 or 4..256)
+        check(run_cmd([takc, "-e", "-x", "-p0", "-tn65", "-overwrite", "-q", str(w_short), str(tmp / "tn_bad.takx")]).returncode == 1,
+              "App3-B13: -tn65 rejected (>64)")
+        check(run_cmd([takc, "-e", "-x", "-p0", "--max-decode-taps=2", "-overwrite", "-q", str(w_short), str(tmp / "taps_bad.takx")]).returncode == 1,
+              "App3-B16: --max-decode-taps=2 rejected (not 0 or 4..256)")
+        check(run_cmd([takc, "-e", "-x", "-p0", "--max-decode-taps=0", "-overwrite", "-q", str(w_short), str(tmp / "taps_0.takx")]).returncode == 0,
+              "App3-B16: --max-decode-taps=0 accepted")
+
+        # Part A §10: UTF-8 non-ASCII filename round-trip (verifies Windows wmain + UTF-8 manifest)
+        u_wav = tmp / "café_αβγ_テスト.wav"
+        u_takx = tmp / "café_αβγ_テスト.takx"
+        u_dec = tmp / "café_αβγ_テスト_dec.wav"
+        u_wav.write_bytes(w_short.read_bytes())
+        ru1 = run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(u_wav), str(u_takx)])
+        ru2 = run_cmd([takc, "-d", "-md5", "-overwrite", "-q", str(u_takx), str(u_dec)])
+        check(
+            ru1.returncode == 0 and ru2.returncode == 0 and u_dec.is_file() and u_dec.read_bytes() == u_wav.read_bytes(),
+            "UTF-8 non-ASCII filename round-trip (café_αβγ_テスト)",
+        )
+
     print(f"\nSUMMARY [tak_compat_extended]: PASS={passed}, FAIL={failed}, SKIP={skipped}, TOTAL={passed + failed}")
     return 0 if failed == 0 else 1
 

@@ -1330,7 +1330,7 @@ namespace takx {
             return std::clamp(16 + static_cast<int>(std::llround(8.0 * std::log2(mu / 5.00))), 16, 255);
         }
 
-        // Ultra-fast 8-shape ranking via a single (lut_idx, sym) histogram pass (~10 us for 16k samples).
+        // Fast 8-shape ranking via a single (lut_idx, sym) histogram pass (~10 us for 16k samples).
         inline void rank_fast_ggd_shapes(const uint64_t *abs_r, int len, int &best_shape_out,
                                          int &second_shape_out) noexcept {
             constexpr int kSegShift = 6; // 64
@@ -1603,7 +1603,7 @@ namespace takx {
         }
 
         // Exact-byte residual encoder competing AllZero, Constant, GolombRice, Rans1Ctx,
-        // and ultra-fast Mode 5 FastRans16 (8 GGD shapes x 1/8-octave scales, 16-bit renorm).
+        // and Mode 5 FastRans16 (8 GGD shapes x 1/8-octave scales, 16-bit renorm).
         inline std::vector<uint8_t> encode_residuals(const int64_t *res, int len, int preset = 2,
                                                      const int64_t *parent_res = nullptr) {
             if (len <= 0) {
@@ -1641,7 +1641,7 @@ namespace takx {
             for (int i = 0; i < len; ++i) abs_r[static_cast<size_t>(i)] = abs_i64_u64(res[i]);
 
             if (preset == 0) {
-                // Ultra-fast preset 0: single-pass FastRans16 shape=5 (beta=1.80), seg=128 (seg_idx=3).
+                // Fast preset 0: single-pass FastRans16 shape=5 (beta=1.80), seg=128 (seg_idx=3).
                 best = encode_fast_rans16(res, len, 3, 5, 0u, abs_r.data(), nullptr);
                 if (len < 256) {
                     auto r1 = encode_rans_1ctx(res, len);
@@ -1719,7 +1719,7 @@ namespace takx {
             return best;
         }
 
-        // Ultra-fast calibrated Mode 5 FastRans16 byte estimator (~15 us for 16k samples) for monotonic RD gating.
+        // Calibrated Mode 5 FastRans16 byte estimator (~15 us for 16k samples) for monotonic RD gating.
         inline size_t quick_ggd_bytes(const int64_t *res, int len) {
             if (len <= 0) return 1u;
             bool all_zero = true;
@@ -2150,7 +2150,7 @@ namespace takx {
                 int const seg_shift = 4 + (seg_idx & 3); // 16, 32, 64, 128
                 int const seg_len = 1 << seg_shift;
                 int const num_segs = (len + seg_len - 1) >> seg_shift;
-                // Stack-allocate up to 1024 segments (16k..128k samples -> zero heap allocs!)
+                // Stack-allocate up to 1024 segments (covers 16k..128k samples without heap allocation).
                 uint8_t seg_m_stack[1024];
                 std::vector<uint8_t> seg_m_heap;
                 uint8_t *seg_m = seg_m_stack;
@@ -2277,7 +2277,7 @@ namespace takx {
                 const auto &dec_bank = get_fast_ggd_dec_slots(shape);
 
                 if (mod_mode == 0u) {
-                    // Ultra-fast segment-hoisted 4-way contiguous 16-bit-renorm loop.
+                    // Segment-hoisted 4-way contiguous 16-bit-renorm loop.
                     // All 4 lanes share one 8 KiB L1-resident LUT across the entire segment.
                     for (int b = 0; b < num_segs; ++b) {
                         int const seg_s0 = b << seg_shift;

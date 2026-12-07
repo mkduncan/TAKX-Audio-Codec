@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -1118,24 +1120,21 @@ namespace takx {
         uint64_t const fsize = static_cast<uint64_t>(ifs.tellg());
         ifs.seekg(0, std::ios::beg);
 
-        std::vector<char> out_io_buf(512u * 1024u);
-        std::ofstream ofs;
-        ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
-        ofs.open(takx_path, std::ios::binary | std::ios::trunc);
-        if (!ofs) throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + takx_path);
-
-        std::ofstream corr_ofs;
-        std::ostream *corr_ptr = nullptr;
         std::string corr_path;
-        if (cfg.lossy_quality >= 0 && cfg.write_correction) {
+        bool const want_corr = (cfg.lossy_quality >= 0 && cfg.write_correction);
+        if (want_corr) {
             corr_path = cfg.correction_file.empty() ? (takx_path + "c") : cfg.correction_file;
             if (corr_path == takx_path) {
                 throw std::runtime_error("TAK-X: hybrid correction path cannot equal main .takx output path");
             }
-            corr_ofs.open(corr_path, std::ios::binary | std::ios::trunc);
-            if (!corr_ofs) throw std::runtime_error("TAK-X: cannot create .takxc correction file: " + corr_path);
-            corr_ptr = &corr_ofs;
         }
+
+        static std::atomic<uint64_t> tmp_seq{0};
+        std::string const suffix =
+            ".takx_tmp_" + std::to_string(++tmp_seq) + "_" +
+            std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::string const tmp_takx_path = takx_path + suffix;
+        std::string const tmp_corr_path = want_corr ? (corr_path + suffix) : std::string{};
 
         struct FileCleanupGuard {
             std::ofstream *f1 = nullptr;
@@ -1153,8 +1152,55 @@ namespace takx {
                 }
             }
         };
-        FileCleanupGuard guard{&ofs, corr_ptr != nullptr ? &corr_ofs : nullptr, takx_path, corr_path, false};
-        TakxEncodeResult enc_res = encode_stream(ifs, ofs, cfg, fsize, corr_ptr);
+
+        TakxEncodeResult enc_res;
+        FileCleanupGuard guard{nullptr, nullptr, tmp_takx_path, tmp_corr_path, false};
+        {
+            std::vector<char> out_io_buf(512u * 1024u);
+            std::ofstream ofs;
+            ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+            ofs.open(tmp_takx_path, std::ios::binary | std::ios::trunc);
+            if (!ofs) throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + takx_path);
+            guard.f1 = &ofs;
+
+            std::ofstream corr_ofs;
+            std::ostream *corr_ptr = nullptr;
+            if (want_corr) {
+                corr_ofs.open(tmp_corr_path, std::ios::binary | std::ios::trunc);
+                if (!corr_ofs) throw std::runtime_error("TAK-X: cannot create .takxc correction file: " + corr_path);
+                guard.f2 = &corr_ofs;
+                corr_ptr = &corr_ofs;
+            }
+
+            enc_res = encode_stream(ifs, ofs, cfg, fsize, corr_ptr);
+            ofs.flush();
+            if (!ofs) throw std::runtime_error("TAK-X: failed writing output TAK-X file: " + takx_path);
+            if (corr_ptr != nullptr) {
+                corr_ofs.flush();
+                if (!corr_ofs) throw std::runtime_error("TAK-X: failed writing .takxc correction file: " + corr_path);
+            }
+            guard.f1 = nullptr;
+            guard.f2 = nullptr;
+        }
+
+        auto atomic_rename = [](const std::string &src, const std::string &dst) {
+            std::error_code ec;
+            std::filesystem::rename(src, dst, ec);
+            if (ec) {
+                std::filesystem::remove(dst, ec);
+                ec.clear();
+                std::filesystem::rename(src, dst, ec);
+                if (ec) {
+                    throw std::runtime_error("TAK-X: failed to finalize output file '" + dst + "': " + ec.message());
+                }
+            }
+        };
+        atomic_rename(tmp_takx_path, takx_path);
+        guard.p1.clear();
+        if (want_corr) {
+            atomic_rename(tmp_corr_path, corr_path);
+            guard.p2.clear();
+        }
         guard.committed = true;
         return enc_res;
     }
@@ -1290,6 +1336,8 @@ namespace takx {
         if (num_threads <= 0) {
             unsigned int const hc = std::thread::hardware_concurrency();
             num_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
+        } else {
+            num_threads = std::min(num_threads, 64);
         }
 
         std::unique_ptr<takx::WorkerPool> pool;
@@ -2085,7 +2133,7 @@ namespace takx {
             }
         }
 
-        // Full sequential O(frame)-RAM streaming decode (parallelized across WorkerPool!).
+        // Full sequential O(frame)-RAM streaming decode (parallelized across WorkerPool).
         int num_threads = opts.threads;
         if (num_threads <= 0) {
             if (info.total_samples > 0 && info.total_samples <= 32768ULL) {
@@ -2094,6 +2142,8 @@ namespace takx {
                 unsigned int const hc = std::thread::hardware_concurrency();
                 num_threads = static_cast<int>(std::clamp(hc == 0u ? 1u : hc, 1u, 16u));
             }
+        } else {
+            num_threads = std::min(num_threads, 64);
         }
         std::unique_ptr<takx::WorkerPool> pool;
         if (num_threads > 1) {

@@ -3,6 +3,19 @@
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/cli/takc.cpp
 #include "takc_cli.hpp"
+#include <memory>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 using namespace takdecomp;
 using namespace takc_cli;
@@ -87,12 +100,12 @@ static void print_help(const char *prog_name) {
         << "  -ex, --exhaustive-entropy  Use globally exhaustive entropy-mode DP search (1..max_lpc_mode)\n"
         << "  --max-entropy-mode=M       Limit maximum entropy mode index (1..50, default 50)\n"
         << "  -dcl=W, --decode-cost=W    Decoder-complexity penalty weight (bits per tap per 1024 samples)\n"
-        << "  --max-decode-taps=N        Hard ceiling on predictor order (4..256)\n"
+        << "  --max-decode-taps=N        Hard ceiling on predictor order (0=preset default, or 4..256)\n"
         << "  --strict-archival          Fail encode if whole-file byte-identical WAV recovery cannot be guaranteed\n"
         << "  -fsl#             Frame size limit (512, 1024, 2048, 4096, 8192, 16384)\n"
         << "  -wm#              Wave metadata: 0=disable, 1=default (1 MiB), 46..1048576=max bytes\n"
         << "  -tt k=v           Add metadata tag item (APEv2 for .tak, native CRC-32 TagMeta for .takx)\n"
-        << "  -tn#              Number of threads (0/Auto/Max = auto [default], 1..256; also parallelizes TAK-X "
+        << "  -tn#              Number of threads (0/Auto/Max = auto [default], 1..64; also parallelizes TAK-X "
            "decode)\n"
         << "  -ihs              Ignore header size (for streaming unknown lengths)\n"
         << "  -v                Verify the encode: decode it and compare the PCM\n"
@@ -102,7 +115,10 @@ static void print_help(const char *prog_name) {
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n\n";
 }
 
-int main(int argc, char **argv) {
+static int run_takc_main(int argc, char **argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
     if (argc < 2) {
         print_help(argv[0]);
         return EXIT_FAILURE;
@@ -311,8 +327,8 @@ int main(int argc, char **argv) {
             cfg.decode_complexity_lambda = lam;
         } else if (arg.starts_with("--max-decode-taps=")) {
             int taps = 0;
-            if (!parse_flag_int(arg.substr(18), 0, 256, taps)) {
-                std::cerr << "Error: invalid --max-decode-taps (0..256).\n";
+            if (!parse_flag_int(arg.substr(18), 0, 256, taps) || (taps > 0 && taps < 4)) {
+                std::cerr << "Error: invalid --max-decode-taps (0 for preset default, or 4..256).\n";
                 return 1;
             }
             cfg.max_decode_taps = taps;
@@ -324,8 +340,8 @@ int main(int argc, char **argv) {
                 cfg.threads = 0;
             } else {
                 int threads = 0;
-                if (!parse_flag_int(tval, 0, 256, threads)) {
-                    std::cerr << "Error: invalid thread count '" << tval << "' (0/Auto/Max or 1 to 256).\n";
+                if (!parse_flag_int(tval, 0, 64, threads)) {
+                    std::cerr << "Error: invalid thread count '" << tval << "' (0/Auto/Max or 1 to 64).\n";
                     return 1;
                 }
                 cfg.threads = threads;
@@ -528,6 +544,20 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (is_encode && !is_cross_tak && !force_tak && !force_takx && !output_file.empty() && output_file != "-") {
+        bool const bad_ext = (out_ext_fmt != takio::AudioFormat::Unknown && out_ext_fmt != takio::AudioFormat::Tak &&
+                              out_ext_fmt != takio::AudioFormat::Takx);
+        bool const bad_hint = (out_hint_fmt != takio::AudioFormat::Unknown && out_hint_fmt != takio::AudioFormat::Tak &&
+                               out_hint_fmt != takio::AudioFormat::Takx);
+        if (bad_ext || bad_hint) {
+            std::cerr << "Error: output path '" << output_file
+                      << "' maps to a non-TAK format in encode mode. takc converts only to and from .tak/.takx; "
+                         "specify -tak or -x explicitly to write a TAK stream there, or convert in two steps "
+                         "(encode to .tak/.takx, then decode with -d).\n";
+            return 1;
+        }
+    }
+
     if (!test_only && output_file.empty()) {
         if (from_stdin) {
             if (is_encode) {
@@ -569,25 +599,35 @@ int main(int argc, char **argv) {
     }
 
     if (!test_only && !to_stdout && !cfg.overwrite) {
-        auto check_overwrite = [&](const std::string &path) -> int {
+        auto check_overwrite = [&](const std::string &path) -> bool {
             std::ifstream f(path);
-            if (!f.good()) return 1; // ok to write
+            if (!f.good()) return true; // ok to write
             if (from_stdin) {
                 std::cerr << "Error: file '" << path << "' already exists; pass -overwrite when reading from stdin.\n";
-                return -1;
+                return false;
+            }
+#ifdef _WIN32
+            bool const interactive_stdin = (_isatty(_fileno(stdin)) != 0);
+#else
+            bool const interactive_stdin = (isatty(STDIN_FILENO) != 0);
+#endif
+            if (!interactive_stdin) {
+                std::cerr << "Error: file '" << path
+                          << "' already exists; pass -overwrite when stdin is non-interactive.\n";
+                return false;
             }
             std::cout << "File '" << path << "' already exists. Overwrite? (y/n): ";
             std::string ans;
-            std::getline(std::cin, ans);
-            if (ans != "y" && ans != "Y") return 0;
-            return 1;
+            if (!std::getline(std::cin, ans) || (ans != "y" && ans != "Y")) {
+                std::cerr << "Aborted: destination file '" << path << "' not overwritten.\n";
+                return false;
+            }
+            return true;
         };
-        int const oc1 = check_overwrite(output_file);
-        if (oc1 <= 0) return oc1 < 0 ? 1 : 0;
+        if (!check_overwrite(output_file)) return 1;
         if (enc_writes_corr) {
             std::string const cpath = cfg.correction_file.empty() ? (output_file + "c") : cfg.correction_file;
-            int const oc2 = check_overwrite(cpath);
-            if (oc2 <= 0) return oc2 < 0 ? 1 : 0;
+            if (!check_overwrite(cpath)) return 1;
         }
     }
 
@@ -629,8 +669,8 @@ int main(int argc, char **argv) {
                         merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(input_file));
                     }
                 }
-                int const drc = do_decode(input_file, mid_wav.path, false, true, true, no_correction, dec_corr_file,
-                                          dec_req_corr, seek_spec, cfg.threads);
+                int const drc = do_decode(input_file, mid_wav.path, false, seek_spec.empty(), true, no_correction,
+                                          dec_corr_file, dec_req_corr, seek_spec, cfg.threads);
                 if (drc != 0) return drc;
                 if (!had_wave_meta && !eff_cfg.require_exact_file) {
                     eff_cfg.wave_metadata_mode = 0;
@@ -655,9 +695,10 @@ int main(int argc, char **argv) {
                     if (topts.copy_tags) {
                         merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
                     }
-                    if (xinfo.channels > 16u || xinfo.sample_rate < 8000u || xinfo.sample_rate > 192000u) {
-                        throw std::runtime_error("TAK 2.3.3 supports 1..16 channels and 8000..192000 Hz; source TAK-X "
-                                                 "stream exceeds TAK 2.3.3 limits");
+                    if (xinfo.channels < 1u || xinfo.channels > 6u || xinfo.sample_rate < 6000u ||
+                        xinfo.sample_rate > 192000u) {
+                        throw std::runtime_error("TAK 2.3.3 encoder supports 1..6 channels and 6000..192000 Hz; source "
+                                                 "TAK-X stream exceeds TAK 2.3.3 encoder limits");
                     }
                     if (topts.target_pcm_bits == 0 && eff_cfg.lossy_quality < 0 &&
                         (xinfo.format == takx::SampleFormat::Int32 || xinfo.format == takx::SampleFormat::Float32 ||
@@ -769,3 +810,34 @@ int main(int argc, char **argv) {
 
     return ret;
 }
+
+#if defined(_WIN32) && defined(_MSC_VER)
+int wmain(int argc, wchar_t **argv) {
+    std::vector<std::string> utf8_args;
+    utf8_args.reserve(static_cast<size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        const wchar_t *ws = argv[i];
+        if (ws == nullptr || ws[0] == L'\0') {
+            utf8_args.emplace_back();
+            continue;
+        }
+        int const needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
+        if (needed <= 1) {
+            utf8_args.emplace_back();
+            continue;
+        }
+        std::string s(static_cast<size_t>(needed - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, ws, -1, s.data(), needed, nullptr, nullptr);
+        utf8_args.push_back(std::move(s));
+    }
+    std::vector<char *> c_argv;
+    c_argv.reserve(utf8_args.size() + 1u);
+    for (auto &s : utf8_args) c_argv.push_back(s.data());
+    c_argv.push_back(nullptr);
+    return run_takc_main(argc, c_argv.data());
+}
+#else
+int main(int argc, char **argv) {
+    return run_takc_main(argc, argv);
+}
+#endif
