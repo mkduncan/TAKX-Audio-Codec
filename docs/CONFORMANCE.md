@@ -19,8 +19,9 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | Part A §2 (Decode Correctness & SIMD Parity) | 9 | 9 | 0 | 0 | 0 |
 | Part A §3 (Build Warnings, Gating & CI) | 8 | 7 | 0 | 1 | 0 |
 | Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 22 | 17 | 0 | 0 |
-| Appendix 2 (Spec §§4–8: Entropy, Float, Sidecar & Rules) | 32 | 21 | 10 | 1 | 0 |
-| Appendix 3 (Product Claims, CLI, I/O, Compat & Licensing) | 46 | 14 | 0 | 1 | 31 |
+| Appendix 2 (Spec §§4–8 & Part B Ref Decoder) | 33 | 22 | 10 | 1 | 0 |
+| Appendix 3 (Product Claims, CLI, I/O, Compat, Licensing & Release) | 50 | 39 | 10 | 1 | 0 |
+| **Total** | **150** | **110** | **37** | **3** | **0** |
 
 ---
 
@@ -210,4 +211,4 @@ This ledger tracks every work item across the 2.2.0 security, conformance, and h
 | App3-Misc-2 | Deterministic stream-hash manifest & CI `llvm-cov` coverage job | Closed (code) | `103d747` | `tests/test_stream_hashes.py`, `tests/conformance/stream_hashes.json`, `.github/workflows/ci.yml` (`coverage`) | 33 pinned hashes (`TAKX_DISABLE_SIMD=1 -tn1`); `coverage` job ready for CI |
 | App3-Misc-3 | Windows `SearchPathW` & UTF-8 CLI (`wmain` + manifest), README polish (<90w intro + badges + macOS x64), neutral comments, `trace.hpp` path | Closed (code) | `4caec89` | `test_tak_compat_extended.py` (UTF-8 filename), `tools/check_docs.py` (`check_promotional_phrases`), `ffmpeg_bridge.cpp` | All §10 & §11 polish items complete |
 | App3-Misc-4 | Pure-move split of `takx_rans.hpp`, `tak_encoder.cpp`, `takx_codec.cpp` | Closed (code) | `10dd280` | `stream_hash_manifest` (74/74), `cpp_unit_tests` (40/40), `test_conformance.py` (414/414) | Split along clean module seams; zero bitstream drift |
-| A12-Release | Prepare `2.2.0` (`version.hpp`, `CHANGELOG.md` Security & spec notes, `README.md`, `check_docs.py --tag v2.2.0`) | Closed (code) | 2.2.0 prep commit | `tools/check_docs.py --tag v2.2.0` | Ready on `work/2.2.0-conformance-and-hardening`; merge/tag & CI re-enable await explicit owner approval |
+| A12-Release | Prepare `2.2.0` (`version.hpp`, `CHANGELOG.md` Security & spec notes, `README.md`, `check_docs.py --tag v2.2.0`) | Closed (code) | `348a597` | `tools/check_docs.py --tag v2.2.0` | Ready on `work/2.2.0-conformance-and-hardening`; merge/tag & CI re-enable await explicit owner approval |
