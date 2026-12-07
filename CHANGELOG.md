@@ -7,6 +7,64 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-07
+
+### Security
+> **Affected earlier versions:** All issues below affected versions `<= 2.1.1` (`2.0.0`, `2.1.0`, `2.1.1`). All are fixed via a shared subtraction-checked parser (`include/takx/byte_reader.hpp`) and covered by C++ unit tests, conformance vectors, and libFuzzer regression seeds.
+
+- **Heap over-read in TAK-X `WaveMeta` parsing (main and `.takxc` sidecar):** Replaced wrapping `16ULL + hlen + tlen != plen` checks with overflow-free subtraction (`plen >= 16`, `hlen <= plen - 16`, `tlen == plen - 16 - hlen`).
+- **Stack buffer overflow in WAV IMA-ADPCM decoder:** Enforced `1 <= channels <= 32` at `fmt ` chunk parsing across all codec paths before indexing `int16_t sub_s[8][32]`.
+- **Heap over-read in RF64 `ds64` chunk reader:** Rejected `ds64` data sizes exceeding remaining input bytes instead of reading past EOF.
+- **32-bit pointer wrap in AIFF `SSND` chunk:** Replaced wrapping `8u + offset <= csz` with `csz >= 8u && offset <= csz - 8u`.
+- **Unvalidated PCM layouts & G.711 zero-channel division by zero:** Enforced valid `channels >= 1`, supported `bps`, and `block_align == channels * (bps / 8)` across WAV, Wave64, and CAF readers, and rejected unknown Wave64 format tags and zero-channel G.711 streams.
+- **Infinite loops (DoS hangs) on untrusted input:** Fixed 64-bit chunk-length wrap in `.takxc` `--seek` skipping (`0xFFFFFFFFFFFFFFF3`) and 64-bit offset wrap in Wave64 chunk walking (`pcm_containers.cpp`).
+- **32-bit length wraps across TAK-X and TAK seek-table parsers:** Migrated `takx_predictor.cpp`, `takx_float.cpp`, `takx_codec.cpp`, and `include/tak_decoder/seek_index.hpp` to `ByteReader` subtraction checks.
+- **Unbounded allocation from untrusted headers:** Capped `reserve()` in `native_flac.cpp` (36-bit STREAMINFO `total_samples`) and `native_qoa.cpp` against remaining input and a 64 MiB ceiling.
+- **Signed integer overflow UB & safety-limit bypass:** Replaced ~30 `std::abs(v) > kSampleSafetyLimit` checks (which could bypass the limit on `INT64_MIN`) with `takx::exceeds_safety_limit()`, eliminated signed 64-bit overflow in `expand_parcor_levinson` (using portable exact 128-bit arithmetic `Int128`), dense LPC (`takx_subframe.cpp`), native FLAC (`native_flac.cpp`), and QOA (`native_qoa.cpp`).
+- **Windows DLL/binary hijacking in FFmpeg subprocess bridge:** Resolved `ffmpeg.exe` and `ffprobe.exe` exclusively from sanitized `PATH` via `SearchPathW` before passing an explicit application path to `CreateProcessW` (never searching CWD or the application directory).
+- Updated `SECURITY.md` with non-absolute scope wording documenting enforced bounds, fuzz targets, and test coverage.
+
+### Added
+- **Self-contained TAK-X specification and independent reference decoder:**
+  - Published the frozen 7,680-value rANS frequency tables (`kParamGgdFreqs` and `kFastGgdFreqs`) in `docs/takx_rans_tables.json` (SHA-256 `3d63d07019470646fd617daf16174aceff499a23698d7b79bb1b2e030c783e03`), verified against C++ headers by `tools/check_docs.py`.
+  - Added an independent pure-Python TAK-X decoder (`tests/reference_decoder.py`) written directly from `docs/TAKX_FORMAT.md` (sharing zero code with `src/`), registered in CTest (`reference_decoder_conformance`, `128/128` checks) and cross-checked in `tests/test_takx.py`.
+- **Expanded conformance vectors, unit tests, and libFuzzer targets:**
+  - Expanded `tests/conformance/` to **25 valid feature vectors** (covering Modes 0–5, Mode 4 synthetic `mod_mode` 0/1/2 & row `(3,15)`, Mode 5 shapes 0/3, all decorrelation types + post-FIR, wasted bits, sparse LPC, `dshift`, legacy NLMS 1–3 with saturated 64-bit `E`, Huber cross-channel & leak, RangeClamp 1/2, Float32/64 mode `0x00` & `mant_tz` 24/53, Float64 sNaN, 4 non-zero hybrid `.takxc` vectors asserting `lossy != lossless`, multi-frame seek, empty SeekTable + TagMeta) and **96 invalid vectors** covering every numbered rejection rule `R8.1`–`R8.96` with repaired CRCs and exact exit-code + error-text assertions (`414/414` checks under both AVX2 and `TAKX_DISABLE_SIMD=1`).
+  - Expanded `tests/unit/` from 21 to **40 C++20 unit tests**, including per-kernel SIMD-vs-scalar differential tests, security regression tests, spec-derived known-answer tests, exhaustive rANS edge tests, and `FrameEncoder` 3-frame round-trip tests.
+  - Added 4 libFuzzer targets (`tests/fuzz/fuzz_{takx_decode,takxc_decode,tak_decode,io_containers}.cpp`), portable corpus-replay CTests, scheduled weekly fuzzing workflow (`.github/workflows/fuzz.yml`), and expanded `tests/test_sanitizers.py` (with per-process timeout, `.tak` CRC-24 repair, `.takc`/`.takxc`, RF64, MS-ADPCM, QOA square wave, and structured length-field mutations).
+- **Deterministic stream-hash manifest and extended compatibility tests:**
+  - Added `tests/test_stream_hashes.py` and `tests/conformance/stream_hashes.json` pinning 33 deterministic SHA-256 stream hashes (`TAKX_DISABLE_SIMD=1 -tn1`, `74/74` checks).
+  - Added `tests/test_tak_compat_extended.py` (`79/79` checks) covering TAK 2.3.3 `--seek` (`-st` `TKST`, sync-search, and hybrid `.tak`+`.takc`), `-tn1/-tn4/-tn8` thread determinism, all 17 presets (`-p0`..`-p4m`, `-pMax`, `-p5`), CLI options (`--in-format`, `-fsl#`, `-wm46`, `-c=path`, `-noc`, tags, 8/32-bit containers), output atomicity, and UTF-8 non-ASCII filenames.
+  - Added `tests/regenerate_ref_fixtures.py` pinning Reference `Takc.exe` 2.3.3 by SHA-256 and regenerating all 11 `tests/fixtures/ref/*.tak` streams from MIT synthetic WAVs.
+  - Added `tools/benchmark.py --json <path>` and JSON data files under `docs/assets/` (`benchmark_studio.json`, `benchmark_synthetic.json`, `benchmark_extended.json`), verified by `tools/check_docs.py`.
+  - Added Clang `llvm-cov` coverage job and Linux/macOS/Windows `find_package` (full + MIT-only component) & `FetchContent` jobs to `.github/workflows/ci.yml`.
+  - Added living conformance ledger `docs/CONFORMANCE.md`.
+
+### Specification Clarifications (`docs/TAKX_FORMAT.md` & `docs/TAK_FORMAT.md`)
+- Exported both rANS frequency tables to `docs/takx_rans_tables.json` and specified cumulative sum ordering and Mode 4 row `(3,15)` slots `4076..4095` `(sym=0, freq=1, bias=0)`.
+- Unified per-sample scale index naming (`base_scale` / `scale` / `lut_idx`) and explicit `[shape][lut_idx]` indexing.
+- Documented the `.takxc` container layout (`WaveMeta`, `SeekTable`, chunk order, caps, zero header digests when unseekable, unknown chunk rejection).
+- Specified exact 64-bit legacy NLMS energy `E`, truncating signed division, exact 128-bit `expand_parcor_levinson` with `2^42` tap bound, IEEE-754 round-to-nearest-even float conventions, modular `u32`/`u64` casts, trailing-byte behavior, unified MD5 verification rules, frame CRC-before-header check order, `--seek` fallback semantics, in-flight decoder memory bound, and numbered rejection checklist `R8.1`–`R8.96`.
+- Added "Extensions Written by This Implementation" (`TKST` `0x02` seek table, 43-byte `TAKC` wrapper, `-lossy`, encoder limits `1..6` ch / `6..192` kHz, and verified `Takc.exe` 2.3.3 behavior) to `docs/TAK_FORMAT.md` and fixed mode count wording ("50 coding modes plus mode 0").
+
+### Changed
+- **MIT / LGPL boundary and CMake component install split:**
+  - Restored `SPDX-License-Identifier: LGPL-2.1-or-later` on `include/tak_decoder/simd_dot.hpp` (containing TAK-specific reconstruction/FIR kernels), extracted MIT generic SIMD helpers into `include/takx/simd_primitives.hpp`, and moved `psycho.hpp` and `worker_pool.hpp` from `include/tak_encoder/` into `include/takx/`.
+  - Deduplicated `tak_crc.cpp` across `takdec_core`/`takenc_core`, split CMake install rules into `--component takx_mit` (installing only MIT libraries, MIT headers, `LICENSE`, and `NOTICE`) and `--component takx_compat`, and added an explicit licensing evidence table, QOA table attribution (Dominic Szablewski), fixture provenance, and LGPL-2.1 §6 compliance statement to `NOTICE`.
+  - Added missing copyright lines to 22 files and enforced SPDX + Copyright + MIT directory purity in `tools/check_docs.py`.
+- **Modularization & code quality:**
+  - Wired `takenc::FrameEncoder` directly into `encode_stream_impl` (removing duplicate frame-writing code, slicing oversized channel buffers, and rejecting short non-last frames).
+  - Performed a pure-move split of `include/takx/takx_rans.hpp` (into `takx_bitstream.hpp`, `takx_rans_models.hpp`, `takx_rans_encode.hpp`, `takx_rans_decode.hpp` + umbrella), `src/tak_compat/tak_encoder.cpp` (into `tak_encoder.cpp`, `tak_encoder_payload.cpp`, `tak_encoder_frame.cpp`), and `src/takx/takx_codec.cpp` (into `takx_codec.cpp`, `takx_encode.cpp`, `takx_decode.cpp`) with zero bitstream drift.
+  - Added `-DTAKX_WERROR=ON` (`-Werror` / `/WX`) and `-DTAKX_REQUIRE_PYTHON=ON`, expanded `.clang-tidy` to cover `src/io/` and `bugprone-narrowing-conversions`, hardened CI workflows (least-privilege permissions, concurrency, timeouts, pinned Chocolatey FFmpeg `9.0.2`, 3-shard `matrix_compat.yml`, SLSA build-provenance attestations and release pre-flight gates in `release.yml`).
+  - Shortened `README.md` intro to under 90 words, added Release & CodeQL badges, completed CLI options & exit codes documentation, neutralized promotional code comments, and fixed stale `tools/trace_bits.py` path in `include/tak_decoder/trace.hpp`.
+
+### Fixed
+- **AVX2 vs scalar parity:** Made AVX2 legacy NLMS energy `E` accumulate in exact 64 bits matching scalar C++20, and added runtime/environment `TAKX_DISABLE_SIMD=1` dispatch control.
+- **Codec & container correctness:** Fixed Golomb-Rice `q == 4096` acceptance, removed silently truncating `decode_residuals_i32` and dead `"TKX1"` magic acceptance, enforced encoder `SeekTable` (`11,184,808`) and `WaveMeta` (`256 MiB`) caps, set `ExactFile` only when WAV head and tail are stored, fixed `--seek` chunk/CRC/continuity validation and stream-state reset on fallback, preserved write errors on flush, unified MD5 verification rules across `-d`/`-t`/sidecar, and eliminated GCC `-Warray-bounds` warning in `seek_index.hpp`.
+- **CLI, Windows & output safety:**
+  - Rejected non-TAK output extensions in encode mode unless `-tak`/`-x` is explicit, returned exit code `1` on declined or non-interactive overwrite prompts, fixed `takc --seek=... in.tak out.takx`, aligned `.takx -> .tak` pre-check to `1..6 ch` / `6..192 kHz`, unified `-tn` (`1..64`) and `--max-decode-taps` (`0` or `4..256`), printed APEv2 tags in `takc -fi *.tak`, removed stale `verify_lossy_encoded` declaration, added Windows `wmain` + UTF-8 application manifest (`src/cli/takc_utf8.manifest`), converted between integer and float in `write_raw_stream`, required `--raw` on raw `.ulaw`/`.alaw` inputs, and used sibling temp-file + atomic rename on every output path (`takx_codec`, `takc_takx`, `audio_transcoder`, `ffmpeg_bridge`).
+- **Benchmarks & docs:** Replaced hardcoded `"Unsupported"` / `wv_ok` / `flac_ok` stubs in `tools/benchmark.py --extended` with real codec probing and bit-exact lossless verification, seeded `anoisesrc=seed=42` in `tests/generate_test_wavs.py`, made `tests/test_multiformat.py` log explicit `[SKIP]` counts, and fixed E001 (`25.8%`), E002 (`34.7%`), E004 (`44.1–192 kHz`), E008 (`575 581`, `+7.5%`), E009, and E010 wording/totals in `docs/EXPERIMENTS.md` (enforced by `tools/check_docs.py`).
+
 ## [2.1.1] - 2026-12-06
 
 ### Added
@@ -75,7 +133,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/3a662e8...v2.1.0
 [2.0.0]: https://github.com/mkduncan/TAKX-Audio-Codec/commit/3a662e8

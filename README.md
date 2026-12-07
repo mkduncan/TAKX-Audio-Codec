@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.1.1](https://img.shields.io/badge/Version-2.1.1-informational.svg)](include/takx/version.hpp)
+[![Version: 2.2.0](https://img.shields.io/badge/Version-2.2.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -284,7 +284,7 @@ find_package(takx CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 
 # Or via FetchContent / add_subdirectory (same takx:: target names):
-# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.1.1)
+# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.2.0)
 # FetchContent_MakeAvailable(takx_audio_codec)
 # target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 # Optional TAK 2.3.3 compatibility targets: takx::takdec_core takx::takenc_core
