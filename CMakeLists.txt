@@ -77,6 +77,8 @@ target_link_libraries(takdec_core PRIVATE Threads::Threads)
 # --- TAK 2.3.3 Compatibility Core (Encoder — LGPL-2.1-or-later) ---
 add_library(takenc_core STATIC
     src/tak_compat/tak_encoder.cpp
+    src/tak_compat/tak_encoder_payload.cpp
+    src/tak_compat/tak_encoder_frame.cpp
     src/tak_compat/tak_encoder_wav.cpp
     src/tak_compat/tak_encoder_filter.cpp
     src/tak_compat/tak_encoder_subframe.cpp
@@ -101,7 +103,9 @@ add_library(takx_core STATIC
     src/takx/takx_float.cpp
     src/takx/takx_predictor.cpp
     src/takx/takx_psycho.cpp
-    src/takx/takx_codec.cpp)
+    src/takx/takx_codec.cpp
+    src/takx/takx_encode.cpp
+    src/takx/takx_decode.cpp)
 add_library(takx::takx_core ALIAS takx_core)
 takx_apply_target_options(takx_core)
 target_include_directories(takx_core PUBLIC

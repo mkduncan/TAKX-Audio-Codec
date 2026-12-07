@@ -1,0 +1,805 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 mkduncan
+#ifndef TAKX_RANS_ENCODE_HPP
+#define TAKX_RANS_ENCODE_HPP
+
+#include "takx/takx_rans_models.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace takx {
+    namespace rans {
+
+        inline std::vector<uint8_t> encode_rice(const int64_t *res, int len) {
+            uint64_t sum_u = 0;
+            for (int i = 0; i < len; ++i) sum_u += zigzag_encode(res[i]);
+            uint64_t const mean_u = sum_u / static_cast<uint64_t>(std::max(1, len));
+            int est_k = (mean_u > 0) ? (63 - static_cast<int>(std::countl_zero(mean_u))) : 0;
+            est_k = std::clamp(est_k, 0, 31);
+
+            int best_k = est_k;
+            uint64_t best_bits = UINT64_MAX;
+            for (int k = std::max(0, est_k - 2); k <= std::min(31, est_k + 2); ++k) {
+                uint64_t bits = 0;
+                bool ok = true;
+                for (int i = 0; i < len; ++i) {
+                    uint64_t const q = zigzag_encode(res[i]) >> k;
+                    if (q > 4096ULL) {
+                        ok = false;
+                        break;
+                    }
+                    bits += q + 1ULL + static_cast<uint64_t>(k);
+                }
+                if (ok && bits < best_bits) {
+                    best_bits = bits;
+                    best_k = k;
+                }
+            }
+            if (best_bits == UINT64_MAX) return {};
+
+            std::vector<uint8_t> out;
+            out.push_back(static_cast<uint8_t>(ResidualMode::GolombRice));
+            out.push_back(static_cast<uint8_t>(best_k));
+            FastBitWriter bw;
+            bw.reserve_bytes(static_cast<size_t>((best_bits + 7ULL) / 8ULL) + 4u);
+            for (int i = 0; i < len; ++i) {
+                uint64_t const u = zigzag_encode(res[i]);
+                uint64_t const q = u >> best_k;
+                for (uint64_t z = 0; z < q; ++z) bw.write_bits(0, 1);
+                bw.write_bits(1, 1);
+                bw.write_bits(u, best_k);
+            }
+            bw.flush();
+            out.insert(out.end(), bw.data().begin(), bw.data().end());
+            return out;
+        }
+
+        // Empirical 1-context rANS (Mode 3: optimal for non-GGD discrete/sparse layers).
+        inline std::vector<uint8_t> encode_rans_1ctx(const int64_t *res, int len) {
+            int const base_len = len / 4;
+            int const rem = len - 4 * base_len;
+
+            std::vector<uint8_t> syms(static_cast<size_t>(len));
+            std::vector<uint8_t> nbits(static_cast<size_t>(len));
+            std::vector<uint64_t> extras(static_cast<size_t>(len));
+            std::array<uint32_t, kNumSyms> counts{};
+
+            for (int i = 0; i < len; ++i) {
+                encode_token(zigzag_encode(res[i]), syms[static_cast<size_t>(i)], nbits[static_cast<size_t>(i)],
+                             extras[static_cast<size_t>(i)]);
+                counts[syms[static_cast<size_t>(i)]]++;
+            }
+
+            std::array<uint16_t, kNumSyms> freqs{};
+            std::array<uint16_t, kNumSyms> cdfs{};
+            normalize_freqs(counts, freqs, cdfs);
+
+            FastBitWriter extra_bw;
+            extra_bw.reserve_bytes(static_cast<size_t>(len));
+            for (int k = 0; k < base_len; ++k) {
+                for (int l = 0; l < 4; ++l) {
+                    int const idx = l * base_len + k;
+                    extra_bw.write_bits(extras[static_cast<size_t>(idx)], nbits[static_cast<size_t>(idx)]);
+                }
+            }
+            for (int r = 0; r < rem; ++r) {
+                int const idx = 4 * base_len + r;
+                extra_bw.write_bits(extras[static_cast<size_t>(idx)], nbits[static_cast<size_t>(idx)]);
+            }
+            extra_bw.flush();
+
+            std::array<uint32_t, 4> state{kRansL, kRansL, kRansL, kRansL};
+            std::vector<uint8_t> rans_rev;
+            rans_rev.reserve(static_cast<size_t>(len));
+
+            auto rans_put = [&](uint32_t &st, uint8_t s) {
+                uint32_t const f = freqs[s];
+                uint32_t const b = cdfs[s];
+                uint32_t const x_max = ((kRansL >> kProbBits) << 8) * f;
+                while (st >= x_max) {
+                    rans_rev.push_back(static_cast<uint8_t>(st & 0xFFu));
+                    st >>= 8;
+                }
+                st = ((st / f) << kProbBits) + b + (st % f);
+            };
+
+            for (int r = rem - 1; r >= 0; --r) {
+                rans_put(state[3], syms[static_cast<size_t>(4 * base_len + r)]);
+            }
+            for (int k = base_len - 1; k >= 0; --k) {
+                for (int l = 3; l >= 0; --l) {
+                    rans_put(state[static_cast<size_t>(l)], syms[static_cast<size_t>(l * base_len + k)]);
+                }
+            }
+
+            std::vector<uint8_t> out;
+            out.reserve(48u + rans_rev.size() + extra_bw.data().size());
+            out.push_back(static_cast<uint8_t>(ResidualMode::Rans1Ctx));
+            write_freq_table(out, freqs);
+            push_u24_le(out, static_cast<uint32_t>(rans_rev.size()));
+            for (int l = 0; l < 4; ++l) push_u32_le(out, state[static_cast<size_t>(l)]);
+            for (auto it = rans_rev.rbegin(); it != rans_rev.rend(); ++it) out.push_back(*it);
+            out.insert(out.end(), extra_bw.data().begin(), extra_bw.data().end());
+            return out;
+        }
+
+        // Mode 4: Scale-Mixture-of-Gaussians Parametric GGD 116-Mode Viterbi + Causal/Cross-Ch rANS.
+        inline std::vector<uint8_t> encode_param_ggd_rans(const int64_t *res, int len, int seg_idx, int shape,
+                                                          uint8_t mod_mode, const std::vector<uint64_t> &us,
+                                                          const int64_t *parent_res = nullptr) {
+            if (parent_res == nullptr && mod_mode == 2u) mod_mode = 0u;
+            int const seg_shift = 5 + (seg_idx & 3);
+            int const seg_len = 1 << seg_shift;
+            int const num_segs = (len + seg_len - 1) >> seg_shift;
+            int const base_len = len / 4;
+            int const rem = len - 4 * base_len;
+            const auto &bank_sh = get_param_ggd_bank()[static_cast<size_t>(shape & 3)];
+
+            uint8_t par_gain = 64u;
+            if (mod_mode == 2u) {
+                double sum_c = 0.0, sum_p = 0.0;
+                for (int i = 0; i < len; ++i) {
+                    sum_c += static_cast<double>(std::min<uint64_t>(us[static_cast<size_t>(i)], 1ULL << 36));
+                    sum_p += static_cast<double>(std::min<uint64_t>(zigzag_encode(parent_res[i]), 1ULL << 36));
+                }
+                double const ratio = (sum_p > 1e-6) ? (sum_c / sum_p) : 1.0;
+                par_gain = static_cast<uint8_t>(std::clamp(static_cast<int>(std::llround(ratio * 64.0)), 1, 255));
+            }
+
+            std::vector<int> center_m(static_cast<size_t>(num_segs), 0);
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b * seg_len;
+                int const s1 = std::min(len, s0 + seg_len);
+                double sum_u = 0.0;
+                for (int i = s0; i < s1; ++i) sum_u += static_cast<double>(us[static_cast<size_t>(i)]);
+                double const mu = sum_u / static_cast<double>(s1 - s0);
+                int m = 0;
+                if (mu <= 8.0) {
+                    constexpr double kMus[13] = {0.20, 0.35, 0.55, 0.80, 1.15, 1.60, 2.15,
+                                                 2.85, 3.70, 4.75, 6.00, 7.00, 8.00};
+                    for (int j = 0; j < 13; ++j) {
+                        if (mu >= kMus[j]) m = j;
+                    }
+                } else {
+                    m = std::clamp(12 + static_cast<int>(std::llround(4.0 * std::log2(mu / 8.0))), 12, 115);
+                }
+                center_m[static_cast<size_t>(b)] = m;
+            }
+
+            auto trans_q6 = [](int pm, int cm) noexcept -> uint32_t {
+                int const d = cm - pm;
+                if (d == 0) return 64u;
+                if (d == 1 || d == -1) return 3u * 64u;
+                if (d == 2 || d == -2) return 4u * 64u;
+                if (d >= -4 && d <= 4) return 6u * 64u;
+                return 11u * 64u;
+            };
+
+            std::vector<std::vector<int>> cands(static_cast<size_t>(num_segs));
+            std::vector<std::vector<uint64_t>> dp(static_cast<size_t>(num_segs));
+            std::vector<std::vector<int>> par(static_cast<size_t>(num_segs));
+
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b * seg_len;
+                int const s1 = std::min(len, s0 + seg_len);
+                int const lo = std::max(0, center_m[static_cast<size_t>(b)] - 3);
+                int const hi = std::min(115, center_m[static_cast<size_t>(b)] + 3);
+                for (int m = lo; m <= hi; ++m) {
+                    int kb = 0, li = 0;
+                    param_mode_to_kb_lut(m, kb, li);
+                    const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
+                    uint64_t cost = static_cast<uint64_t>((s1 - s0) * kb) * 64ULL;
+                    for (int i = s0; i < s1; ++i) {
+                        uint64_t const q = us[static_cast<size_t>(i)] >> kb;
+                        uint8_t sym = 0, nb = 0;
+                        uint64_t ex = 0;
+                        encode_ptoken(q, sym, nb, ex);
+                        if (sym == 44u) {
+                            int const bw = static_cast<int>(std::bit_width(q));
+                            cost += static_cast<uint64_t>(12 + 6 + bw) * 64ULL;
+                        } else {
+                            cost += cq[sym];
+                        }
+                    }
+                    cands[static_cast<size_t>(b)].push_back(m);
+                    dp[static_cast<size_t>(b)].push_back(cost);
+                }
+                par[static_cast<size_t>(b)].assign(cands[static_cast<size_t>(b)].size(), -1);
+                if (b > 0) {
+                    size_t const cn = cands[static_cast<size_t>(b)].size();
+                    size_t const pn = cands[static_cast<size_t>(b - 1)].size();
+                    for (size_t j = 0; j < cn; ++j) {
+                        uint64_t best_v = UINT64_MAX;
+                        int best_p = 0;
+                        for (size_t p = 0; p < pn; ++p) {
+                            uint64_t const v =
+                                dp[static_cast<size_t>(b - 1)][p] +
+                                trans_q6(cands[static_cast<size_t>(b - 1)][p], cands[static_cast<size_t>(b)][j]);
+                            if (v < best_v) {
+                                best_v = v;
+                                best_p = static_cast<int>(p);
+                            }
+                        }
+                        dp[static_cast<size_t>(b)][j] += best_v;
+                        par[static_cast<size_t>(b)][j] = best_p;
+                    }
+                }
+            }
+
+            int best_j = 0;
+            for (size_t j = 1; j < dp[static_cast<size_t>(num_segs - 1)].size(); ++j) {
+                if (dp[static_cast<size_t>(num_segs - 1)][j] <
+                    dp[static_cast<size_t>(num_segs - 1)][static_cast<size_t>(best_j)]) {
+                    best_j = static_cast<int>(j);
+                }
+            }
+            std::vector<int> seg_m(static_cast<size_t>(num_segs));
+            for (int b = num_segs - 1; b >= 0; --b) {
+                seg_m[static_cast<size_t>(b)] = cands[static_cast<size_t>(b)][static_cast<size_t>(best_j)];
+                best_j = par[static_cast<size_t>(b)][static_cast<size_t>(best_j)];
+            }
+
+            // Pack compact segment scale trajectory.
+            FastBitWriter mbw;
+            mbw.reserve_bytes(static_cast<size_t>(num_segs / 2 + 4));
+            mbw.write_bits(static_cast<uint64_t>(seg_m[0]), 7);
+            for (int b = 1; b < num_segs; ++b) {
+                int const d = seg_m[static_cast<size_t>(b)] - seg_m[static_cast<size_t>(b - 1)];
+                if (d == 0) {
+                    mbw.write_bits(1, 1); // 1 -> stay (1 bit)
+                } else if (d == 1 || d == -1) {
+                    mbw.write_bits(0b10, 2);
+                    mbw.write_bits(d < 0 ? 1ULL : 0ULL, 1); // 010/110 (3 bits)
+                } else if (d == 2 || d == -2) {
+                    mbw.write_bits(0b100, 3);
+                    mbw.write_bits(d < 0 ? 1ULL : 0ULL, 1); // 0100/1100 (4 bits)
+                } else if (d >= -4 && d <= 4) {
+                    mbw.write_bits(0b1000, 4);
+                    uint64_t const sub = static_cast<uint64_t>((std::abs(d) - 3) | (d < 0 ? 2 : 0));
+                    mbw.write_bits(sub, 2); // 6 bits
+                } else {
+                    mbw.write_bits(0, 4); // 0000 + 7-bit abs (11 bits)
+                    mbw.write_bits(static_cast<uint64_t>(seg_m[static_cast<size_t>(b)]), 7);
+                }
+            }
+            mbw.flush();
+
+            std::vector<uint8_t> syms(static_cast<size_t>(len));
+            std::vector<uint8_t> nbits(static_cast<size_t>(len));
+            std::vector<uint8_t> kbs(static_cast<size_t>(len));
+            std::vector<uint8_t> luts(static_cast<size_t>(len));
+            std::vector<uint64_t> extras(static_cast<size_t>(len));
+
+            for (int l = 0; l < 4; ++l) {
+                int const start = l * base_len;
+                int const l_len = (l == 3) ? (base_len + rem) : base_len;
+                uint64_t prev_q = 8ULL;
+                for (int k = 0; k < l_len; ++k) {
+                    int const idx = start + k;
+                    int const base_m = seg_m[static_cast<size_t>(idx >> seg_shift)];
+                    uint64_t const scaled_pe =
+                        (mod_mode == 2u)
+                            ? ((parent_env_q4_at(parent_res, len, idx) * static_cast<uint64_t>(par_gain) + 32ULL) >> 6)
+                            : 0ULL;
+                    int const m = modulate_param_mode(base_m, mod_mode, prev_q, scaled_pe);
+                    int kb = 0, li = 0;
+                    param_mode_to_kb_lut(m, kb, li);
+                    uint64_t const q = us[static_cast<size_t>(idx)] >> kb;
+                    kbs[static_cast<size_t>(idx)] = static_cast<uint8_t>(kb);
+                    luts[static_cast<size_t>(idx)] = static_cast<uint8_t>(li);
+                    encode_ptoken(q, syms[static_cast<size_t>(idx)], nbits[static_cast<size_t>(idx)],
+                                  extras[static_cast<size_t>(idx)]);
+                    prev_q = (prev_q + std::min<uint64_t>(q, 1024ULL) + 1ULL) >> 1;
+                }
+            }
+
+            FastBitWriter ebw;
+            ebw.reserve_bytes(static_cast<size_t>(len));
+            auto emit_ex = [&](int idx) {
+                uint8_t const s = syms[static_cast<size_t>(idx)];
+                uint8_t const kb = kbs[static_cast<size_t>(idx)];
+                if (s == 44u) {
+                    uint64_t const q = extras[static_cast<size_t>(idx)]; // >= 2048
+                    int const bw = static_cast<int>(std::bit_width(q));  // 12..64
+                    ebw.write_bits(static_cast<uint64_t>(bw - 1), 6);
+                    ebw.write_bits(q, bw);
+                } else if (nbits[static_cast<size_t>(idx)] > 0u) {
+                    ebw.write_bits(extras[static_cast<size_t>(idx)], nbits[static_cast<size_t>(idx)]);
+                }
+                if (kb > 0u) {
+                    ebw.write_bits(us[static_cast<size_t>(idx)], kb);
+                }
+            };
+            for (int k = 0; k < base_len; ++k) {
+                for (int l = 0; l < 4; ++l) emit_ex(l * base_len + k);
+            }
+            for (int r = 0; r < rem; ++r) emit_ex(4 * base_len + r);
+            ebw.flush();
+
+            std::array<uint32_t, 4> state{kRansL, kRansL, kRansL, kRansL};
+            std::vector<uint8_t> rrev;
+            rrev.reserve(static_cast<size_t>(len));
+
+            auto rput = [&](uint32_t &st, uint8_t li, uint8_t s) {
+                uint32_t const f = bank_sh[li].freqs[s];
+                uint32_t const b = bank_sh[li].cdfs[s];
+                uint32_t const x_max = ((kRansL >> kParamProbBits) << 8) * f;
+                while (st >= x_max) {
+                    rrev.push_back(static_cast<uint8_t>(st & 0xFFu));
+                    st >>= 8;
+                }
+                st = ((st / f) << kParamProbBits) + b + (st % f);
+            };
+            for (int r = rem - 1; r >= 0; --r) {
+                int const idx = 4 * base_len + r;
+                rput(state[3], luts[static_cast<size_t>(idx)], syms[static_cast<size_t>(idx)]);
+            }
+            for (int k = base_len - 1; k >= 0; --k) {
+                for (int l = 3; l >= 0; --l) {
+                    int const idx = l * base_len + k;
+                    rput(state[static_cast<size_t>(l)], luts[static_cast<size_t>(idx)], syms[static_cast<size_t>(idx)]);
+                }
+            }
+            (void)res;
+
+            std::vector<uint8_t> out;
+            out.reserve(32u + mbw.data().size() + rrev.size() + ebw.data().size());
+            out.push_back(static_cast<uint8_t>(ResidualMode::ParametricGgdRans));
+            uint8_t const flags = static_cast<uint8_t>((shape & 3) | ((seg_idx & 3) << 2) | ((mod_mode & 3u) << 4));
+            out.push_back(flags);
+            if (mod_mode == 2u) out.push_back(par_gain);
+            push_u16_le(out, static_cast<uint16_t>(mbw.data().size()));
+            out.insert(out.end(), mbw.data().begin(), mbw.data().end());
+            push_u24_le(out, static_cast<uint32_t>(rrev.size()));
+            for (int l = 0; l < 4; ++l) push_u32_le(out, state[static_cast<size_t>(l)]);
+            for (auto it = rrev.rbegin(); it != rrev.rend(); ++it) out.push_back(*it);
+            out.insert(out.end(), ebw.data().begin(), ebw.data().end());
+            return out;
+        }
+
+        // Mode 5 (FastRans16): 4-way contiguous 16-bit-renorm Mag+Sign GGD rANS with 8 shapes x 1/8-octave scales.
+        inline std::vector<uint8_t> encode_fast_rans16(const int64_t *res, int len, int seg_idx, int shape,
+                                                       uint8_t mod_mode, const uint64_t *abs_r,
+                                                       const int64_t *parent_res = nullptr) {
+            const auto &bank_sh = get_fast_ggd_bank()[static_cast<size_t>(shape & 7)];
+            int const seg_shift = 4 + (seg_idx & 3); // 16, 32, 64, 128
+            int const seg_len = 1 << seg_shift;
+            int const num_segs = (len + seg_len - 1) >> seg_shift;
+
+            uint8_t par_gain = 64u;
+            if (mod_mode == 2u && parent_res != nullptr) {
+                double sum_cur = 0.0, sum_par = 0.0;
+                for (int i = 0; i < len; ++i) {
+                    sum_cur += static_cast<double>(abs_r[i]);
+                    sum_par += static_cast<double>(abs_i64_u64(parent_res[i]));
+                }
+                if (sum_par > 1.0 && sum_cur > 1.0) {
+                    double const ratio = (sum_cur / sum_par) * 64.0;
+                    par_gain = static_cast<uint8_t>(std::clamp(static_cast<int>(std::llround(ratio)), 1, 255));
+                }
+            }
+
+            std::vector<int> center_m(static_cast<size_t>(num_segs));
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b << seg_shift;
+                int const s1 = std::min(len, s0 + seg_len);
+                double sum_a = 0.0;
+                for (int i = s0; i < s1; ++i) sum_a += static_cast<double>(abs_r[i]);
+                center_m[static_cast<size_t>(b)] = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
+            }
+
+            auto trans_q6 = [](int pm, int cm) noexcept -> uint32_t {
+                int const d = cm - pm;
+                if (d == 0) return 64u;
+                if (d == 1 || d == -1) return 3u * 64u;
+                if (d == 2 || d == -2) return 4u * 64u;
+                if (d >= -6 && d <= 6) return 7u * 64u;
+                return 12u * 64u;
+            };
+
+            // Compact flat Viterbi DP (max 9 candidates per segment -> zero nested vector allocations).
+            constexpr int kMaxCand = 9;
+            std::vector<int> c_mode(static_cast<size_t>(num_segs * kMaxCand));
+            std::vector<int> c_cnt(static_cast<size_t>(num_segs));
+            std::vector<uint64_t> dp(static_cast<size_t>(num_segs * kMaxCand));
+            std::vector<int> par(static_cast<size_t>(num_segs * kMaxCand), -1);
+
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b << seg_shift;
+                int const s1 = std::min(len, s0 + seg_len);
+                int const lo = std::max(0, center_m[static_cast<size_t>(b)] - 4);
+                int const hi = std::min(255, center_m[static_cast<size_t>(b)] + 4);
+                int cnt = 0;
+                int const base_off = b * kMaxCand;
+                for (int m = lo; m <= hi; ++m) {
+                    int kb = 0, li = 0;
+                    fast_mode_to_kb_lut(m, kb, li);
+                    const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
+                    uint64_t cost = static_cast<uint64_t>((s1 - s0) * kb) * 64ULL;
+                    for (int i = s0; i < s1; ++i) {
+                        uint64_t const q = abs_r[i] >> kb;
+                        if (q < 16ULL) {
+                            cost += cq[static_cast<size_t>(q)];
+                        } else if (q < 256ULL) {
+                            int const msb = 63 - static_cast<int>(std::countl_zero(q));
+                            uint64_t const sub = (q >> (msb - 1)) & 1ULL;
+                            cost += cq[static_cast<size_t>(16 + 2 * (msb - 4) + static_cast<int>(sub))];
+                        } else {
+                            int const bw = static_cast<int>(std::bit_width(q));
+                            cost += static_cast<uint64_t>(11 + 6 + bw) * 64ULL;
+                        }
+                    }
+                    c_mode[static_cast<size_t>(base_off + cnt)] = m;
+                    dp[static_cast<size_t>(base_off + cnt)] = cost;
+                    ++cnt;
+                }
+                c_cnt[static_cast<size_t>(b)] = cnt;
+                if (b > 0) {
+                    int const prev_off = (b - 1) * kMaxCand;
+                    int const pcnt = c_cnt[static_cast<size_t>(b - 1)];
+                    for (int j = 0; j < cnt; ++j) {
+                        int const cm = c_mode[static_cast<size_t>(base_off + j)];
+                        uint64_t best_v = UINT64_MAX;
+                        int best_p = 0;
+                        for (int p = 0; p < pcnt; ++p) {
+                            uint64_t const v = dp[static_cast<size_t>(prev_off + p)] +
+                                               trans_q6(c_mode[static_cast<size_t>(prev_off + p)], cm);
+                            if (v < best_v) {
+                                best_v = v;
+                                best_p = p;
+                            }
+                        }
+                        dp[static_cast<size_t>(base_off + j)] += best_v;
+                        par[static_cast<size_t>(base_off + j)] = best_p;
+                    }
+                }
+            }
+
+            int best_j = 0;
+            {
+                int const last_off = (num_segs - 1) * kMaxCand;
+                int const lcnt = c_cnt[static_cast<size_t>(num_segs - 1)];
+                for (int j = 1; j < lcnt; ++j) {
+                    if (dp[static_cast<size_t>(last_off + j)] < dp[static_cast<size_t>(last_off + best_j)]) {
+                        best_j = j;
+                    }
+                }
+            }
+            std::vector<uint8_t> seg_m(static_cast<size_t>(num_segs));
+            for (int b = num_segs - 1; b >= 0; --b) {
+                seg_m[static_cast<size_t>(b)] =
+                    static_cast<uint8_t>(c_mode[static_cast<size_t>(b * kMaxCand + best_j)]);
+                best_j = par[static_cast<size_t>(b * kMaxCand + best_j)];
+            }
+
+            // Pack compact 8-bit segment scale trajectory.
+            FastBitWriter mbw;
+            mbw.reserve_bytes(static_cast<size_t>(num_segs / 2 + 4));
+            mbw.write_bits(static_cast<uint64_t>(seg_m[0]), 8);
+            for (int b = 1; b < num_segs; ++b) {
+                int const d = static_cast<int>(seg_m[static_cast<size_t>(b)]) -
+                              static_cast<int>(seg_m[static_cast<size_t>(b - 1)]);
+                if (d == 0) {
+                    mbw.write_bits(1, 1); // 1 -> stay (1 bit)
+                } else if (d == 1 || d == -1) {
+                    mbw.write_bits(0b10, 2);
+                    mbw.write_bits(d < 0 ? 1ULL : 0ULL, 1); // 3 bits
+                } else if (d == 2 || d == -2) {
+                    mbw.write_bits(0b100, 3);
+                    mbw.write_bits(d < 0 ? 1ULL : 0ULL, 1); // 4 bits
+                } else if (d >= -6 && d <= 6) {
+                    mbw.write_bits(0b1000, 4);
+                    mbw.write_bits(d < 0 ? 1ULL : 0ULL, 1);
+                    mbw.write_bits(static_cast<uint64_t>(std::abs(d) - 3), 2); // 7 bits
+                } else {
+                    mbw.write_bits(0, 4);
+                    mbw.write_bits(static_cast<uint64_t>(seg_m[static_cast<size_t>(b)]), 8); // 12 bits
+                }
+            }
+            mbw.flush();
+
+            std::vector<uint8_t> syms(static_cast<size_t>(len));
+            std::vector<uint8_t> luts(static_cast<size_t>(len));
+            FastBitWriter ebw;
+            ebw.reserve_bytes(static_cast<size_t>(len));
+
+            std::array<uint32_t, 4> lane_ema{4u, 4u, 4u, 4u};
+            for (int i = 0; i < len; ++i) {
+                int const base_m = static_cast<int>(seg_m[static_cast<size_t>(i >> seg_shift)]);
+                int m = base_m;
+                int const lane = i & 3;
+                if (mod_mode == 1u) {
+                    m = modulate_fast_mode(base_m, 1u, lane_ema[static_cast<size_t>(lane)], 0ULL);
+                } else if (mod_mode == 2u) {
+                    uint64_t const scaled_pe =
+                        (fast_parent_env_q4_at(parent_res, len, i) * static_cast<uint64_t>(par_gain) + 32ULL) >> 6;
+                    m = modulate_fast_mode(base_m, 2u, 0u, scaled_pe);
+                }
+                int kb = 0, li = 0;
+                fast_mode_to_kb_lut(m, kb, li);
+                uint64_t const a = abs_r[i];
+                uint64_t const q = a >> kb;
+                uint8_t sym = 0, nb = 0;
+                uint64_t ex = 0;
+                encode_ftoken(q, sym, nb, ex);
+                syms[static_cast<size_t>(i)] = sym;
+                luts[static_cast<size_t>(i)] = static_cast<uint8_t>(li);
+
+                if (sym == 24u) {
+                    int const bw = static_cast<int>(std::bit_width(q)); // 9..64
+                    ebw.write_bits(static_cast<uint64_t>(bw - 1), 6);
+                    ebw.write_bits(q, bw);
+                } else if (nb > 0u) {
+                    ebw.write_bits(ex, nb);
+                }
+                if (kb > 0) {
+                    ebw.write_bits(a, kb);
+                }
+                if (a != 0ULL) {
+                    ebw.write_bits(res[i] < 0 ? 1ULL : 0ULL, 1);
+                }
+                if (mod_mode == 1u) {
+                    lane_ema[static_cast<size_t>(lane)] = (lane_ema[static_cast<size_t>(lane)] +
+                                                           static_cast<uint32_t>(std::min<uint64_t>(q, 512ULL)) + 1u) >>
+                                                          1;
+                }
+            }
+            ebw.flush();
+
+            std::array<uint32_t, 4> state{kRans16L, kRans16L, kRans16L, kRans16L};
+            std::vector<uint16_t> rrev16;
+            rrev16.reserve(static_cast<size_t>(len / 2 + 8));
+
+            for (int i = len - 1; i >= 0; --i) {
+                uint32_t &st = state[static_cast<size_t>(i & 3)];
+                uint8_t const li = luts[static_cast<size_t>(i)];
+                uint8_t const s = syms[static_cast<size_t>(i)];
+                uint32_t const f = bank_sh[li].freqs[s];
+                uint32_t const b = bank_sh[li].cdfs[s];
+                uint32_t const x_max = f << 21; // ((kRans16L >> 11) << 16) * f
+                if (st >= x_max) {
+                    rrev16.push_back(static_cast<uint16_t>(st & 0xFFFFu));
+                    st >>= 16;
+                }
+                st = ((st / f) << kFastProbBits) + b + (st % f);
+            }
+
+            std::vector<uint8_t> out;
+            out.reserve(32u + mbw.data().size() + rrev16.size() * 2u + ebw.data().size());
+            out.push_back(static_cast<uint8_t>(ResidualMode::FastRans16));
+            uint8_t const flags = static_cast<uint8_t>((shape & 7) | ((seg_idx & 3) << 3) | ((mod_mode & 3u) << 5));
+            out.push_back(flags);
+            if (mod_mode == 2u) out.push_back(par_gain);
+            push_u16_le(out, static_cast<uint16_t>(mbw.data().size()));
+            out.insert(out.end(), mbw.data().begin(), mbw.data().end());
+            push_u24_le(out, static_cast<uint32_t>(rrev16.size()));
+            for (int l = 0; l < 4; ++l) push_u32_le(out, state[static_cast<size_t>(l)]);
+            for (auto it = rrev16.rbegin(); it != rrev16.rend(); ++it) push_u16_le(out, *it);
+            out.insert(out.end(), ebw.data().begin(), ebw.data().end());
+            return out;
+        }
+
+        // Exact-byte residual encoder competing AllZero, Constant, GolombRice, Rans1Ctx,
+        // and Mode 5 FastRans16 (8 GGD shapes x 1/8-octave scales, 16-bit renorm).
+        inline std::vector<uint8_t> encode_residuals(const int64_t *res, int len, int preset = 2,
+                                                     const int64_t *parent_res = nullptr) {
+            if (len <= 0) {
+                return {static_cast<uint8_t>(ResidualMode::AllZero)};
+            }
+            bool all_zero = true;
+            bool all_const = true;
+            int64_t const first = res[0];
+            for (int i = 0; i < len; ++i) {
+                if (res[i] != 0) all_zero = false;
+                if (res[i] != first) {
+                    all_const = false;
+                    if (!all_zero) break;
+                }
+            }
+            if (all_zero) {
+                return {static_cast<uint8_t>(ResidualMode::AllZero)};
+            }
+            if (all_const) {
+                std::vector<uint8_t> out;
+                out.push_back(static_cast<uint8_t>(ResidualMode::Constant));
+                push_u64_le(out, static_cast<uint64_t>(first));
+                return out;
+            }
+
+            std::vector<uint8_t> best;
+            if (len < 64) {
+                best = encode_rans_1ctx(res, len);
+                std::vector<uint8_t> rice = encode_rice(res, len);
+                if (!rice.empty() && rice.size() < best.size()) best = std::move(rice);
+                return best;
+            }
+
+            std::vector<uint64_t> abs_r(static_cast<size_t>(len));
+            for (int i = 0; i < len; ++i) abs_r[static_cast<size_t>(i)] = abs_i64_u64(res[i]);
+
+            if (preset == 0) {
+                // Fast preset 0: single-pass FastRans16 shape=5 (beta=1.80), seg=128 (seg_idx=3).
+                best = encode_fast_rans16(res, len, 3, 5, 0u, abs_r.data(), nullptr);
+                if (len < 256) {
+                    auto r1 = encode_rans_1ctx(res, len);
+                    if (r1.size() < best.size()) best = std::move(r1);
+                }
+            } else if (preset == 1) {
+                int sh0 = 4, sh1 = 3;
+                rank_fast_ggd_shapes(abs_r.data(), len, sh0, sh1);
+                best = encode_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nullptr);
+                if (parent_res != nullptr) {
+                    auto pp = encode_fast_rans16(res, len, 2, sh0, 2u, abs_r.data(), parent_res);
+                    if (pp.size() < best.size()) best = std::move(pp);
+                }
+                if (len < 512) {
+                    auto r1 = encode_rans_1ctx(res, len);
+                    if (r1.size() < best.size()) best = std::move(r1);
+                }
+            } else {
+                int sh0 = 4, sh1 = 3;
+                rank_fast_ggd_shapes(abs_r.data(), len, sh0, sh1);
+                int best_sh = sh0;
+                int best_sidx = 2; // seg=64
+                best = encode_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nullptr);
+                if (sh1 != sh0) {
+                    auto c1 = encode_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nullptr);
+                    if (c1.size() < best.size()) {
+                        best = std::move(c1);
+                        best_sh = sh1;
+                    }
+                }
+                // Sweep segment lengths: {16, 32, 128} at -p2+
+                auto try_seg = [&](int sidx) {
+                    if (len < kFastSegLengths[static_cast<size_t>(sidx)] * 2) return;
+                    auto cand = encode_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nullptr);
+                    if (cand.size() < best.size()) {
+                        best = std::move(cand);
+                        best_sidx = sidx;
+                    }
+                };
+                try_seg(1);                  // 32
+                try_seg(3);                  // 128
+                if (len >= 1024) try_seg(0); // 16
+
+                // Causal volatility modulation (mod=1)
+                auto m1 = encode_fast_rans16(res, len, best_sidx, best_sh, 1u, abs_r.data(), nullptr);
+                if (m1.size() < best.size()) best = std::move(m1);
+                if (preset >= 3 && best_sidx != 2) {
+                    auto m1_64 = encode_fast_rans16(res, len, 2, best_sh, 1u, abs_r.data(), nullptr);
+                    if (m1_64.size() < best.size()) best = std::move(m1_64);
+                }
+
+                // Cross-channel parent envelope modulation (mod=2)
+                if (parent_res != nullptr) {
+                    auto mp = encode_fast_rans16(res, len, best_sidx, best_sh, 2u, abs_r.data(), parent_res);
+                    if (mp.size() < best.size()) best = std::move(mp);
+                    if (best_sidx != 2) {
+                        auto mp64 = encode_fast_rans16(res, len, 2, best_sh, 2u, abs_r.data(), parent_res);
+                        if (mp64.size() < best.size()) best = std::move(mp64);
+                    }
+                    if (preset >= 3 && best_sidx != 1) {
+                        auto mp32 = encode_fast_rans16(res, len, 1, best_sh, 2u, abs_r.data(), parent_res);
+                        if (mp32.size() < best.size()) best = std::move(mp32);
+                    }
+                }
+
+                // Also compete empirical Rans1Ctx (can win on discrete/sparse/float exception layers)
+                auto r1 = encode_rans_1ctx(res, len);
+                if (r1.size() < best.size()) best = std::move(r1);
+            }
+
+            if (len <= 256) {
+                std::vector<uint8_t> rice = encode_rice(res, len);
+                if (!rice.empty() && rice.size() < best.size()) best = std::move(rice);
+            }
+            return best;
+        }
+
+        // Calibrated Mode 5 FastRans16 byte estimator (~15 us for 16k samples) for monotonic RD gating.
+        inline size_t quick_ggd_bytes(const int64_t *res, int len) {
+            if (len <= 0) return 1u;
+            bool all_zero = true;
+            for (int i = 0; i < len; ++i) {
+                if (res[i] != 0) {
+                    all_zero = false;
+                    break;
+                }
+            }
+            if (all_zero) return 1u;
+            if (len < 64) {
+                std::vector<uint8_t> r = encode_rans_1ctx(res, len);
+                return r.size();
+            }
+            constexpr int kSegShift = 6; // 64
+            constexpr int kSegLen = 64;
+            int const num_segs = (len + kSegLen - 1) >> kSegShift;
+            uint32_t hist[24][kFastSyms]{};
+            uint64_t fixed_bits_q6 = 0;
+            int prev_m = -1;
+            uint64_t meta_bits = 8ULL;
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b << kSegShift;
+                int const s1 = std::min(len, s0 + kSegLen);
+                double sum_a = 0.0;
+                uint64_t nz_cnt = 0;
+                for (int i = s0; i < s1; ++i) {
+                    uint64_t const a = abs_i64_u64(res[i]);
+                    sum_a += static_cast<double>(a);
+                    nz_cnt += (a != 0ULL) ? 1ULL : 0ULL;
+                }
+                int const cm = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
+                if (prev_m >= 0) {
+                    int const d = std::abs(cm - prev_m);
+                    meta_bits += (d == 0) ? 1ULL : (d == 1 ? 3ULL : (d == 2 ? 4ULL : (d <= 6 ? 7ULL : 12ULL)));
+                }
+                prev_m = cm;
+                int kb = 0, li = 0;
+                fast_mode_to_kb_lut(cm, kb, li);
+                fixed_bits_q6 += (static_cast<uint64_t>((s1 - s0) * kb) + nz_cnt) * 64ULL;
+                uint32_t *h = hist[li];
+                for (int i = s0; i < s1; ++i) {
+                    uint64_t const q = abs_i64_u64(res[i]) >> kb;
+                    if (q < 16ULL) {
+                        h[q]++;
+                    } else if (q < 256ULL) {
+                        int const msb = 63 - static_cast<int>(std::countl_zero(q));
+                        uint64_t const sub = (q >> (msb - 1)) & 1ULL;
+                        h[16 + 2 * (msb - 4) + static_cast<int>(sub)]++;
+                    } else {
+                        h[24]++;
+                        int const bw = static_cast<int>(std::bit_width(q));
+                        fixed_bits_q6 += static_cast<uint64_t>(6 + bw) * 64ULL;
+                    }
+                }
+            }
+            const auto &bank = get_fast_ggd_bank();
+            uint64_t best_sym_q6 = UINT64_MAX;
+            for (int sh = 0; sh < 8; ++sh) {
+                uint64_t cost = 0;
+                for (int li = 0; li < 24; ++li) {
+                    const auto &cq = bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cost_q6;
+                    const uint32_t *h = hist[li];
+                    for (int s = 0; s < 24; ++s) {
+                        cost += static_cast<uint64_t>(h[s]) * static_cast<uint64_t>(cq[static_cast<size_t>(s)]);
+                    }
+                    cost += static_cast<uint64_t>(h[24]) * (11ULL * 64ULL);
+                }
+                if (cost < best_sym_q6) best_sym_q6 = cost;
+            }
+            uint64_t const total_bits = ((fixed_bits_q6 + best_sym_q6 + 32ULL) >> 6) + meta_bits + 24ULL * 8ULL;
+            return static_cast<size_t>((total_bits + 7ULL) >> 3);
+        }
+
+        // Fast 128-sample local-Gaussian residual bit-cost estimator calibrated to ParametricGgdRans.
+        inline double estimate_residual_bits(const int64_t *res, int len) noexcept {
+            if (len <= 0) return 0.0;
+            constexpr int kSeg = 128;
+            double bits = 24.0;
+            bool all_zero = true;
+            for (int s0 = 0; s0 < len; s0 += kSeg) {
+                int const s1 = std::min(len, s0 + kSeg);
+                int const cnt = s1 - s0;
+                double sum_abs = 0.0;
+                for (int i = s0; i < s1; ++i) {
+                    int64_t const v = res[i];
+                    if (v != 0) all_zero = false;
+                    sum_abs += static_cast<double>(v >= 0 ? v : -v);
+                }
+                double const mean_abs = sum_abs / static_cast<double>(cnt);
+                // Differential entropy of Gaussian with E[|r|] = m (sigma = m * sqrt(pi/2)) is log2(m) + 2.373
+                double const bps = (mean_abs < 0.25) ? (mean_abs * 4.3 + 0.10) : (std::log2(mean_abs + 0.30) + 2.36);
+                bits += static_cast<double>(cnt) * bps + 2.0; // +2 bits Viterbi mode delta
+            }
+            return all_zero ? 8.0 : bits;
+        }
+
+    } // namespace rans
+} // namespace takx
+
+#endif // TAKX_RANS_ENCODE_HPP
