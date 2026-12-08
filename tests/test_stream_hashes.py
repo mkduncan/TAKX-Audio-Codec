@@ -219,11 +219,17 @@ def main() -> int:
                     if exp is None:
                         check(False, f"{key}: manifest entry present")
                     else:
-                        check(
-                            exp["sha256"] == h and exp["bytes"] == len(enc_bytes),
-                            f"{key}: stream hash matches manifest",
-                            f"got={h[:12]} exp={exp['sha256'][:12]}",
+                        plat = platform.system()
+                        ov = exp.get("platform_overrides", {}).get(plat)
+                        exp_sha = ov["sha256"] if ov is not None else exp["sha256"]
+                        exp_bytes = ov["bytes"] if ov is not None else exp["bytes"]
+                        ok = exp_sha == h and exp_bytes == len(enc_bytes)
+                        detail = (
+                            f"got={h[:12]} exp={exp_sha[:12]}"
+                            if ok
+                            else f"got={h} ({len(enc_bytes)} B) exp={exp_sha} ({exp_bytes} B) [platform={plat}]"
                         )
+                        check(ok, f"{key}: stream hash matches manifest", detail)
 
                 # Verify multi-thread determinism (-tn1 == -tn4) on -p2
                 if preset == "p2":
@@ -265,11 +271,17 @@ def main() -> int:
                         if exp is None:
                             check(False, f"{key}: manifest entry present")
                         else:
-                            check(
-                                exp["sha256"] == h and exp["bytes"] == len(enc_bytes),
-                                f"{key}: stream hash matches manifest",
-                                f"got={h[:12]} exp={exp['sha256'][:12]}",
+                            plat = platform.system()
+                            ov = exp.get("platform_overrides", {}).get(plat)
+                            exp_sha = ov["sha256"] if ov is not None else exp["sha256"]
+                            exp_bytes = ov["bytes"] if ov is not None else exp["bytes"]
+                            ok = exp_sha == h and exp_bytes == len(enc_bytes)
+                            detail = (
+                                f"got={h[:12]} exp={exp_sha[:12]}"
+                                if ok
+                                else f"got={h} ({len(enc_bytes)} B) exp={exp_sha} ({exp_bytes} B) [platform={plat}]"
                             )
+                            check(ok, f"{key}: stream hash matches manifest", detail)
 
         if args.generate:
             ver_r = run_cmd([str(takc), "-version"])
