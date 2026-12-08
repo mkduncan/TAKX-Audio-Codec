@@ -123,4 +123,43 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
   - TAK 2.3.3 `31a6b3b` default vs `cbfad84` default: **30/30 IDENTICAL**, 0 DIFF
 - **Log**: `build/verification_logs/d6_compare_31a6b3b_vs_cbfad84.log`
 
+### Run 5 — MSVC 32-bit Win32 (`/W4 /WX`, Release) Verification (`D9`, `D6`, `A3-01`) on `c2dda42`
+
+- **Commit**: `c2dda42` (`Fix MSVC /W4 /WX C4244 narrowing warnings in conformance unit tests`; clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: MSVC `19.51.36263.0` (`Visual Studio 18 2026`, `Hostx64/x86/cl.exe` targeting **32-bit Win32**), CMake `4.4.4`, `-A Win32 -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON`, `/W4 /WX /fp:precise`
+- **Commands**:
+  1. `cmake -S . -B build/msvc_x86 -G "Visual Studio 18 2026" -A Win32 -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON && cmake --build build/msvc_x86 --config Release --parallel 2`
+  2. `ctest --test-dir build/msvc_x86 -C Release -V -R "^(cpp_unit_tests|conformance_vectors|stream_hash_manifest|fuzz_corpus_replay_takx|fuzz_corpus_replay_takxc|fuzz_corpus_replay_tak|fuzz_corpus_replay_io)$" --output-on-failure`
+- **Duration**: 43.94 s (incremental 1-TU build + 7 CTest suites; initial clean Win32 `/WX` build caught 2 `C4244` narrowing warnings in `tests/unit/test_conformance_rules_and_kat.cpp` which were fixed in `c2dda42`, zero warnings in all library/CLI sources)
+- **Counts**: **7/7 CTest suites PASS**, 0 FAIL, 0 SKIP:
+  - `cpp_unit_tests`: **42/42 PASS** on real 32-bit `size_t` (including **D9** `length_wrap_32bit_rejected`, **App1-A4** `11,184,809`-entry SeekTable cap, **D15**, **S1**, **S5**, **S8**, **S12**, **App2-A2**)
+  - `conformance_vectors`: **446/446 PASS**
+  - `stream_hash_manifest`: **82/82 PASS** (all 37 TAK-X `-p0..-p4m/-pMax` and TAK 2.3.3 hashes match Clang 23.1.6 x64 byte-for-byte on 32-bit MSVC!)
+  - `fuzz_corpus_replay_{takx,takxc,tak,io}`: **126 / 126 / 15 / 104 replayed, PASS**
+- **Logs**: `build/verification_logs/msvc_win32_8af10a0.log` (initial `/WX` catch), `build/verification_logs/msvc_win32_c2dda42.log` (clean 7/7 PASS)
+
+### Run 6 — Rule 15 Revert Checks (11/11 Confirmed in Scratch Worktrees) on `c2dda42` / `687b8c4`
+
+- **Commits**: `c2dda42` (`D4`, `D5`, `D9`, `D11`, `D13`, `D15`, `S1`, `S5`, `S8`, `S12`) and `687b8c4` (`D10`/`N2` after Rule 15 caught the earlier header-rejected test and it was fixed to `-ihs` incomplete trailing sample)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchains**: Clang `23.1.6` Release, Clang `23.1.6` ASan+UBSan (`D11`), MSVC `19.51.36263.0` 32-bit Win32 (`D9`); all executed in detached scratch `git worktree`s (`build/wt_revert*`) removed immediately afterward (working tree never modified)
+- **Duration**: 443.95 s (10 checks on `c2dda42`) + ~75 s (`D10`/`N2` check on `687b8c4`)
+- **Results (11/11 REVERT-CONFIRMED — every test fails when its fix is reverted and passes with the fix)**:
+  1. **D4** (`kLevinsonSafetyLimit` `2^48` -> `2^44`): `known_answer_predictor_arithmetic_from_spec` FAILED (`rc=1`)
+  2. **D5** (hybrid 8-bit 96 kHz `FrameEncoder`): `takc -e -tak -p4 -lossy2 -c` FAILED (`rc=1`, `Error: Invalid planar PCM frame dimensions`)
+  3. **D9** (`seek_index.hpp` `12u + cnt*12u` wrap on **32-bit MSVC Win32**): `length_wrap_32bit_rejected` FAILED (`rc=1`, `vector too long`)
+  4. **D10 / N2** (`tak_encoder.cpp` in-place truncation on `-ihs` incomplete trailing sample): `file_cleanup_guards_no_use_after_scope_on_failure` FAILED (`unit_fail=True`) AND CLI destroyed sentinel (`exists=False, clobbered=True`)
+  5. **D11 / N6** (`pcm_containers.cpp` MS-ADPCM `int` prediction & unclamped `delta` under **Clang UBSan**): `io_containers_memory_safety_and_hangs` ABORTED (`rc=3`, `runtime error: signed integer overflow: 768 * 7962381 cannot be represented in type 'int'`)
+  6. **D13** (`native_qoa.cpp` trailing bytes): `io_containers_memory_safety_and_hangs` FAILED (`rc=1`)
+  7. **D15** (`takx_decode.cpp` `--seek` sidecar MD5 when `HasMd5 == 0`): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
+  8. **S1** (`takx_decode.cpp` post-frame `WaveMeta`): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
+  9. **S5** (`takx_decode.cpp` corrupt CRC-valid SeekTable fallback): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
+  10. **S8** (`takx_decode.cpp` `CorrFrame` CRC before `< 12` size under `--seek`): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
+  11. **S12** (`takx_decode.cpp` lossy int sample range check under `--seek`): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
+- **Logs**: `build/verification_logs/revert_checks_c2dda42.log`, `build/verification_logs/revert_n2_687b8c4.log`
+
+
 

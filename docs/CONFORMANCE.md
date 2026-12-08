@@ -38,18 +38,18 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D1 | 33 CRLF text files & `.gitattributes` + `i/crlf` check | `implemented` | `6c854c8`, `4d1a96f` | `tools/check_docs.py` (`check_line_endings`) | Awaiting clean final `check_docs.py` run |
 | D2 | Restored `v2.1.1` vectors + secondary hardening (`N4`, `N5`) | `open` | `4d1a96f` | `tests/test_conformance.py` (`v2.1.1/*`) | Core restored; secondary items (`N4`, `N5`, `.takxc` + seek checks) open |
 | D3 | Legacy 64-tap NLMS exact 64-bit `E` & compatibility note | `implemented` | `0a9b6c8`, `b1c2ff6` | `simd_vs_scalar_differential_all_kernels`, `docs/TAKX_FORMAT.md` §3.5 | Delegated Option (a) recorded; `2.0.0` AVX2 legacy-stream break documented in spec §3.5 |
-| D4 | `expand_parcor_levinson` raise bound `2^44` -> `2^48` + KAT | `implemented` | `fix/2.2.1` | `known_answer_predictor_arithmetic_from_spec` (`q30`/`q30_alt` in `(2^44, 2^48]` + `q31` > `2^48`), `r8_60` | Delegated Option (b): bound raised to `2^48` in code, spec, `reference_decoder.py`, and manifest |
-| D5 | Hybrid TAK 2.3.3 `FrameEncoder` frame size mismatch | `implemented` | `4d1a96f` | `test_tak_compat_extended.py` (8-bit 96 kHz `-p4 -lossy2 -c`) | Passed Run 2; awaiting Rule 15 revert check |
-| D6 | `31a6b3b` vs HEAD byte comparison + FP contraction + manifest | `implemented` | `fix/2.2.1` | Run 4 (`d6_compare_31a6b3b_vs_cbfad84.log`: 88/88 TAK-X + 30/30 TAK 2.3.3 byte-identical), `CMakeLists.txt` (`-ffp-contract=off`, `/fp:precise`, `-msse2 -mfpmath=sse`), `stream_hash_manifest` (all 7 TAK-X presets incl. `-pMax`) | Empirical `31a6b3b` parity proved; regenerating manifest with `-ffp-contract=off` and verifying on Clang + MSVC x64/x86 |
+| D4 | `expand_parcor_levinson` raise bound `2^44` -> `2^48` + KAT | `verified` | `cbfad84` | `known_answer_predictor_arithmetic_from_spec` (`q30`/`q31`), Runs 5 & 6 (revert-confirmed) | Delegated Option (b): bound raised to `2^48` in code, spec, `reference_decoder.py`, and manifest |
+| D5 | Hybrid TAK 2.3.3 `FrameEncoder` frame size mismatch | `verified` | `4d1a96f` | `test_tak_compat_extended.py` (8-bit 96 kHz `-p4 -lossy2 -c`), Runs 2 & 6 (revert-confirmed) | Unconditional `corr_cfg.frame_size_limit = frame_samples` |
+| D6 | `31a6b3b` vs HEAD byte comparison + FP contraction + manifest | `verified` | `6e7279f` | Run 4 (`88/88` TAK-X + `30/30` TAK 2.3.3 byte-identical), Run 5 (MSVC Win32 `82/82` PASS) | `-ffp-contract=off`, `/fp:precise`, `-msse2 -mfpmath=sse`; all 7 TAK-X presets incl. `-pMax` |
 | D7 | Conformance error needles (`R8.28`, `R8.93`, float/R8 gaps) | `open` | — | Pending `generate_vectors.py` & `test_conformance.py` fixes | Open |
 | D8 | Fuzz infrastructure (`fuzzer-no-link`, corpus, `N3` pairs, mutator) | `open` | `4d1a96f` | `fuzz_corpus_replay_takxc` | Partial; needs corpus, pairs, library instrumentation |
-| D9 | 32-bit length wrap tests (`0xFFFFFFFF`, `0x40000001`) on Win32 | `open` | `4d1a96f` | `length_wrap_32bit_rejected` | Needs real 32-bit Win32 build/run + revert check |
-| D10 | Atomic temp output on all paths (incl. `.tak` decode) | `implemented` | `4d1a96f`, `fix/2.2.1` | `file_cleanup_guards_no_use_after_scope_on_failure`, `takc_compat_decode.cpp` | Replaced fixed `.tmp` in `.tak` decode with `make_sibling_temp_path` + `atomic_replace_file`; updating CLI N2 test next |
-| D11 | MS-ADPCM signed overflow & FFmpeg upper clamp (`N6`) | `implemented` | `4d1a96f`, `fix/2.2.1` | `io_containers_memory_safety_and_hangs` (exact FFmpeg sample check) | Aligned upper `delta` clamp to FFmpeg `INT_MAX / 768` (`2796202`), verified bit-exact against FFmpeg 9.0.2; awaiting UBSan revert check |
+| D9 | 32-bit length wrap tests (`0xFFFFFFFF`, `0x40000001`) on Win32 | `verified` | `4d1a96f`, `c2dda42` | `length_wrap_32bit_rejected`, Runs 5 & 6 (32-bit MSVC Win32 PASS + revert-confirmed) | Real 32-bit Win32 `size_t` verified & revert-confirmed |
+| D10 | Atomic temp output on all paths (incl. `.tak` decode) | `verified` | `4d1a96f`, `d9fd543`, `687b8c4` | `file_cleanup_guards_no_use_after_scope_on_failure`, `test_tak_compat_extended.py` (N2 `-ihs` + `<out>.tmp`), Run 6 (revert-confirmed) | All output paths use unique sibling temp files + atomic replace |
+| D11 | MS-ADPCM signed overflow & FFmpeg upper clamp (`N6`) | `verified` | `4d1a96f`, `d9fd543` | `io_containers_memory_safety_and_hangs` (exact FFmpeg samples), Runs 5 & 6 (UBSan revert-confirmed) | Aligned upper `delta` clamp to FFmpeg `INT_MAX / 768` (`2796202`), verified bit-exact vs FFmpeg 9.0.2 |
 | D12 | Non-PR workflow concurrency (`github.run_id`) | `open` | — | Workflows | Open |
-| D13 | QOA trailing bytes (1–7 bytes accepted) | `implemented` | `4d1a96f` | `io_containers_memory_safety_and_hangs` | Passed Runs 1–3; awaiting Rule 15 revert check |
+| D13 | QOA trailing bytes (1–7 bytes accepted) | `verified` | `4d1a96f` | `io_containers_memory_safety_and_hangs`, Runs 1, 3, 5, 6 (revert-confirmed) | Stops cleanly when `< 8` bytes remain or `total_samples` reached |
 | D14 | `HasSeekTable` on unseekable/stdout & header patch check | `open` | — | Pending test | Tied to `S10` |
-| D15 | Sidecar MD5 check under `--seek` when `HasMd5` clear | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
+| D15 | Sidecar MD5 check under `--seek` when `HasMd5` clear | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Compares `LossyMD5` when `HasMd5` set or footer digest non-zero |
 | D16 | Sanitizer mutation counts restored (40/25/25) | `implemented` | `4d1a96f` | `sanitizer_fuzz_suite` (320 streams) | Passed Runs 1 & 3 (34/34, 320 streams, `san_hits=0`) |
 | D17 | Fixture edge cases (`odd.tak`, `head.tak`, `tail2.tak`) | `open` | — | Pending regeneration & assertions | Open |
 | D18 | `takdecomp_matrix.sh` `$REF` + E6 explicit `[SKIP]` | `implemented` | `4d1a96f`, `fix/2.2.1` | `takdecomp_matrix.sh`, `test_tak_compat_extended.py` | `$REF` fixed; E6 prints `[SKIP]` when absent and tests all 17 presets when `Takc.exe` present |
@@ -62,29 +62,29 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Mismatch | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| S1 | Main `WaveMeta` after first `AudioFrame` ignored deterministically | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` (`-tn1` & `-tn4`) | Guarding test landed; awaiting revert check |
+| S1 | Main `WaveMeta` after first `AudioFrame` ignored deterministically | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` (`-tn1` & `-tn4`), Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
 | S2 | `.takxc` `WaveMeta` precedence with fallback to `.takx` `WaveMeta` | `open` | `b1c2ff6` | Pending C++ + `reference_decoder.py` + test | Delegated Option (a) |
 | S3 | `.takxc` `WaveMeta` with `head_len == 0` | `open` | — | Pending C++ + test | Open |
 | S4 | RIFF/RF64 choice vs advisory `TotalSamples` + spec header bytes | `open` | — | Pending C++ + spec + test | Open |
-| S5 | Corrupt CRC-valid `SeekTable` fallback on `--seek` | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
+| S5 | Corrupt CRC-valid `SeekTable` fallback on `--seek` | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
 | S6 | Spec contradiction (`:75` vs `:209` metadata validation on seek) | `open` | — | Pending spec update | Open |
 | S7 | Validate later `.takxc` `WaveMeta`/`TagMeta`/`SeekTable` payloads | `open` | — | Pending C++ + test | Open |
-| S8 | Verify `CorrFrame` CRC before `< 12` size check under `--seek` | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
+| S8 | Verify `CorrFrame` CRC before `< 12` size check under `--seek` | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
 | S9 | Spec `gi == 0` clamp wording (`docs/TAKX_FORMAT.md`) | `open` | — | Pending spec update | Open |
 | S10 | `HasSeekTable` on stdout / failed header patch | `open` | — | Tied to `D14` | Open |
 | S11 | Spec memory bound + cap `TagMeta` accumulation | `open` | — | Pending C++ + spec + test | Open |
-| S12 | Lossy int sample range check on `--seek` hybrid path | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
+| S12 | Lossy int sample range check on `--seek` hybrid path | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
 
 ### Round-2 New Defects `N1`–`N9`
 
 | ID | Defect | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | N1 | Stack use-after-scope UB in 3 file cleanup guards | `implemented` | `3e6c372` | `file_cleanup_guards_no_use_after_scope_on_failure` (Run 3 ASan+UBSan 7/7 PASS) | Code + test landed and passed Run 3; review notes Windows Clang SEH ASan limitation |
-| N2 | Hollow D10 CLI test (`test_tak_compat_extended.py:470-481`) | `implemented` | `fix/2.2.1` | `test_tak_compat_extended.py` (mid-PCM 20k->5k truncation + `<out>.tmp` preservation) | Replaced 64-byte header fail with real mid-PCM failure; awaiting revert check |
+| N2 | Hollow D10 CLI test (`test_tak_compat_extended.py:470-481`) | `verified` | `687b8c4` | `test_tak_compat_extended.py` (`-ihs` incomplete trailing sample), `file_cleanup_guards_no_use_after_scope_on_failure`, Run 6 (revert-confirmed) | Confirmed failing on revert (sentinel clobbered) & passing with D10 |
 | N3 | Hollow `fuzz_corpus_replay_takxc` (no concatenated pairs) | `open` | — | Pending `.takx`+`.takxc` corpus pairs | Open |
 | N4 | Silent skip when `v2_1_1/` missing; sidecar & seek unchecked | `open` | — | Pending `test_conformance.py` update | Open |
 | N5 | `generate_vectors.py` lacks overwrite guard & reuses `v2.1.1` names | `open` | — | Pending `generate_vectors.py` update | Open |
-| N6 | MS-ADPCM `delta` upper clamp vs FFmpeg undocumented | `implemented` | `fix/2.2.1` | `pcm_containers.cpp`, `io_containers_memory_safety_and_hangs` | Matched FFmpeg `INT_MAX / 768` and verified bit-exact sample output against FFmpeg 9.0.2 |
+| N6 | MS-ADPCM `delta` upper clamp vs FFmpeg undocumented | `verified` | `d9fd543` | `pcm_containers.cpp`, `io_containers_memory_safety_and_hangs`, Runs 5 & 6 | Matched FFmpeg `INT_MAX / 768` and verified bit-exact sample output against FFmpeg 9.0.2 |
 | N7 | `v2.2.0` tagged without recorded run | `open` | `b1c2ff6` | Left `v2.2.0` untouched; releasing `v2.2.1` after full recorded verification | Delegated decision #1 |
 | N8 | Process discipline (small commits, Rule 15 revert checks, CHANGELOG) | `open` | — | Tracked across `fix/2.2.1` | Ongoing until final release |
 | N9 | README Build & Test badge reflects last CI run (`31a6b3b`) | `open` | — | Pending README update in claims scrub | Open |
