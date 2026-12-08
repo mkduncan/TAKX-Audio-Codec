@@ -911,7 +911,7 @@ namespace takio::detail {
         push_be64(hdr, si_x);
         hdr.insert(hdr.end(), md5_dig.begin(), md5_dig.end());
 
-        // Metadata Block 4: VORBIS_COMMENT (little-endian lengths!)
+        // Metadata Block 4: VORBIS_COMMENT (little-endian lengths)
         if (has_vc) {
             std::vector<uint8_t> vc;
             const char *vendor = "takc";

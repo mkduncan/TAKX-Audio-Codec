@@ -114,7 +114,7 @@ namespace takx::detail {
                     if (best_fd1_base > best_fd0_base * 1.02 || fd_base > best_fd1_base * tol) continue;
                 }
 
-                // Modes 4, 5, 6, and 7 (Q13 Delay-FIR up to 31 taps, 3-Step Lifting & Piecewise M-S+FIR!)
+                // Modes 4, 5, 6, and 7 (Q13 Delay-FIR up to 31 taps, 3-step lifting, and piecewise M-S+FIR).
                 if (preset >= 1 && (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 6)) {
                     int const max_d = (preset >= 3) ? kMaxDecorrDelay : ((preset == 2) ? 8 : 4);
                     std::vector<int> tap_list;
@@ -697,7 +697,7 @@ namespace takx::detail {
             planar_out[static_cast<size_t>(ch)].resize(static_cast<size_t>(n_samples));
         }
 
-        // Decode entropy streams in topological order (so parent final_residuals are ready for child!).
+        // Decode entropy streams in topological order so parent final_residuals are ready for child channels.
         for (int ch : ch_order) {
             auto &dst = planar_out[static_cast<size_t>(ch)];
             auto &cm = ch_meta[static_cast<size_t>(ch)];
@@ -714,7 +714,7 @@ namespace takx::detail {
 
             uint8_t const nlms_hdr = r.read_u8("TAK-X truncated NLMS header");
             if ((nlms_hdr & 0x80u) == 0u) {
-                // Legacy TAK-X v2 64-tap NLMS header (100% backwards-compatible).
+                // Legacy TAK-X v2 64-tap NLMS header (decode-only; exact 64-bit energy sum per TAKX_FORMAT.md §3.5).
                 cm.ext_v21 = false;
                 cm.nlms_mode = nlms_hdr & 0x03u;
                 cm.nlms_shift = (nlms_hdr >> 2) & 0x1Fu;
@@ -820,8 +820,8 @@ namespace takx::detail {
                 if (tl_nlms_inv_buf.size() < static_cast<size_t>(n_samples)) {
                     tl_nlms_inv_buf.resize(static_cast<size_t>(n_samples));
                 }
-                run_nlms(false, planar_out[static_cast<size_t>(ch)].data(), tl_nlms_inv_buf.data(), n_samples,
-                         cm.nlms_mode, static_cast<int>(cm.nlms_shift), par_lpc);
+                run_nlms_decode(planar_out[static_cast<size_t>(ch)].data(), tl_nlms_inv_buf.data(), n_samples,
+                                cm.nlms_mode, static_cast<int>(cm.nlms_shift), par_lpc);
                 std::memcpy(planar_out[static_cast<size_t>(ch)].data(), tl_nlms_inv_buf.data(),
                             static_cast<size_t>(n_samples) * sizeof(int64_t));
             } else if (!cm.huber_stages.empty()) {

@@ -538,7 +538,7 @@ namespace takx::detail {
         int const n_ovf = lpc.n_ovf;
         int const p_pad = (P + 15) & ~15;
 
-        // Stack-resident 8 KiB ring buffer (zero heap allocation per subframe!).
+        // Stack-resident 8 KiB ring buffer (avoids per-subframe heap allocation).
         constexpr int kHistCap = 4096;
         alignas(32) int16_t hist[kHistCap]{};
         for (int j = 0; j < P; ++j) {
@@ -728,7 +728,7 @@ namespace takx::detail {
                     }
                 }
 
-                // Exact fixup for the 0..4 Q15 taps whose |c_rev32| > 32767 (hist[i+P..i+P+7] is zeroed!).
+                // Exact fixup for the 0..4 Q15 taps whose |c_rev32| > 32767 (hist[i+P..i+P+7] is zeroed).
                 for (int u = 0; u < n_ovf; ++u) {
                     int const oi = lpc.ovf_idx[static_cast<size_t>(u)];
                     int64_t const orem = static_cast<int64_t>(lpc.ovf_rem[static_cast<size_t>(u)]);

@@ -15,9 +15,9 @@
 namespace takx {
     namespace rans {
 
-        // Templated zero-table-overhead residual decoder supporting both int32_t and int64_t buffers.
-        // Modes 0..4 remain 100% backwards-compatible with TAK-X v2; Mode 5 (FastRans16) delivers
-        // >2,000x RT single-threaded decode throughput with 8 GGD shapes and 1/8-octave precision.
+        // Templated residual decoder supporting int64_t buffers across residual modes 0..5.
+        // Modes 0..4 implement the TAK-X v2 residual modes; Mode 5 (FastRans16) uses
+        // 16-bit rANS renormalization with 8 GGD shapes and 1/8-octave scale steps.
         template <typename OutT>
         inline size_t decode_residuals_impl(std::span<const uint8_t> data, OutT *__restrict out, int len,
                                             const OutT *parent_res = nullptr) {

@@ -783,7 +783,7 @@ namespace takenc {
             }
         }
 
-        // Deep-polish pass ONLY on the final winning subframes (2-6 subframes per channel!):
+        // Polish pass on the final winning subframes (2-6 subframes per channel):
         // runs all 7 estimators (including IRLS L1 Q-Burg, Q-Burg 6, Tukey, Hann),
         // followed by tap coordinate descent and RD 4-tap group-width clamping.
         if (cfg.deep_polish && !cfg.fast_split_screen && cfg.preset >= 1) {

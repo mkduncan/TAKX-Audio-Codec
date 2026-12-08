@@ -19,9 +19,10 @@ Inputs for `tests/takdecomp_matrix.sh` and `tests/test_decorrelation_fixtures.py
   - `mono.tak`: `-p2 -md5` from `wavs/my_s16_44_mono.wav`
   - `n24.tak`: `-p2` from `wavs/my_s24_44_st.wav`
   - `s8.tak`: `-p2` from synthetic 8-bit/8 kHz mono WAV (16,000 samples)
-  - `odd.tak`: `-p2` from synthetic 16-bit/44.1 kHz stereo WAV (250 samples)
-  - `head.tak`: `-p2` from synthetic 16-bit/44.1 kHz stereo WAV with `JUNK` chunk before `data` (88,208 samples)
-  - `tail2.tak`: `-p2` from synthetic 16-bit/44.1 kHz stereo WAV with trailing `LIST/INFO` chunk (88,208 samples)
+  - `odd.tak`: `-p2` from synthetic 16-bit/44.1 kHz stereo WAV (250 samples) with a 1-byte trailing footer (`Header 44, Footer 1 Bytes`; odd total WAV byte length of `1,045` B)
+  - `head.tak`: `-p2` from synthetic 16-bit/44.1 kHz stereo WAV (`132,308 = 24 * 5512 + 20` samples, exercising a 20-sample partial final frame) with a 1,008-byte `JUNK` chunk before `data` (`Header 1052, Footer 0 Bytes`)
+  - `tail2.tak`: `-p2` from synthetic 16-bit/44.1 kHz stereo WAV (`132,308 = 24 * 5512 + 20` samples, exercising a 20-sample partial final frame) with a 16-byte trailing chunk after `data` (`Header 44, Footer 16 Bytes`)
+  - Every edge-case property above is verified by `python tests/regenerate_ref_fixtures.py --verify-only` and `tests/test_tak_compat_extended.py`.
   - *History note:* Earlier commits (`3a662e8`..`v2.1.1`) carried earlier reference `.tak`
     streams whose source WAVs were replaced with deterministic MIT synthetic WAVs in `5129c89`.
     All 11 `ref/*.tak` streams were regenerated from MIT synthetic WAVs in 2.2.0 so no

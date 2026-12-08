@@ -742,7 +742,7 @@ namespace takenc {
         if (sub_peak == 0u) return false; // all zeros: unfiltered mode 0 wins at 8 bits
         if (sub_peak > (32767u << 16)) return false;
 
-        // Build candidate estimators (each yields nested PARCOR for ALL orders 1..max_order!).
+        // Build candidate estimators (each yields nested PARCOR for all orders 1..max_order).
         struct Estimator {
             std::array<double, 256> parcor{};
             std::array<double, 256> E{};

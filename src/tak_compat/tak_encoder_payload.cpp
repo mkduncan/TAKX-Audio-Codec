@@ -508,7 +508,7 @@ namespace takenc::detail {
                         break;
                     }
                 }
-                // Also include the best lpc_mode=1 scaled mode (4/5) at -p2+!
+                // Also include the best lpc_mode=1 scaled mode (4/5) at -p2+.
                 if (cfg.preset >= 2) {
                     for (const auto &b : family_best_scaled) {
                         if (b.lpc0 == 1 && !already_in(chosen, b)) {

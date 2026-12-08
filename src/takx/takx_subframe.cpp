@@ -100,7 +100,7 @@ namespace takx::detail {
                     compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, yw0.q);
                     families.push_back(std::move(yw0));
                 } else {
-                    // Stage 1 MDL pruning of high orders > 32 at preset 2..3 (huge speedup with zero loss!).
+                    // Stage 1 MDL pruning of high orders > 32 at preset 2..3.
                     if (preset <= 3 && !cfg.max_compression && static_cast<int>(E_b0.size()) > top_order) {
                         std::vector<int> pruned;
                         std::vector<std::pair<double, int>> hi_ords;
@@ -252,11 +252,11 @@ namespace takx::detail {
             try_parcor({quant_parcor_code(0, -0.9998, 2u)}, 2u, 13, 0);
         }
 
-        // Use Q15 PARCOR by default on preset >= 1 (0 extra header bits, 4x finer LPC precision!).
+        // Use Q15 PARCOR by default on preset >= 1 (0 extra header bits, 4x finer LPC precision).
         int const primary_qb = (!fast_screen && preset >= 1) ? 15 : 13;
 
         // 2-Stage Family Pruning: evaluate primary families (burg0, burg3) across all orders first,
-        // then evaluate secondary estimators ONLY on the top-ranked orders (~3.5x faster, zero loss!).
+        // then evaluate secondary estimators only on the top-ranked orders.
         size_t const n_primary =
             std::min<size_t>(families.size(), (preset >= 2 && !fast_screen) ? 2u : families.size());
         std::vector<std::pair<double, int>> ord_scores;
@@ -299,7 +299,7 @@ namespace takx::detail {
             }
         }
 
-        // At preset == 2, test fine PARCOR grids (1 & 2) at the winning order ONLY (fast & accurate!).
+        // At preset == 2, test fine PARCOR grids (1 & 2) at the winning order only.
         if (!fast_screen && preset == 2 && !best_is_direct && !best_q.empty()) {
             int const win_o = static_cast<int>(best_q.size());
             for (uint8_t fg : {uint8_t{1u}, uint8_t{2u}}) {

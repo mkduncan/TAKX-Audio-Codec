@@ -106,6 +106,35 @@ def resolve_our_takc(explicit: Optional[str]) -> Path:
     raise FileNotFoundError("Could not locate built takc binary.")
 
 
+def verify_fixture_properties(our_takc: Path) -> None:
+    """Assert every ref/*.tak decodes cleanly and preserves its D17 edge-case properties."""
+    expected_props = {
+        "odd.tak": ("Samples per channel: 250", "Header 44, Footer 1 Bytes"),
+        "head.tak": ("Samples per channel: 132308", "Header 1052, Footer 0 Bytes"),
+        "tail2.tak": ("Samples per channel: 132308", "Header 44, Footer 16 Bytes"),
+    }
+    for p in sorted(REF_DIR.glob("*.tak")):
+        r = subprocess.run([str(our_takc), "-t", "-silent", str(p)], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"FAIL: {p.name} -t: {r.stderr.strip()}")
+        if p.name in expected_props:
+            fi = subprocess.run([str(our_takc), "-fi", str(p)], capture_output=True, text=True)
+            if fi.returncode != 0:
+                raise RuntimeError(f"FAIL: {p.name} -fi: {fi.stderr.strip()}")
+            norm = " ".join(fi.stdout.split())
+            for req in expected_props[p.name]:
+                if req not in norm:
+                    raise RuntimeError(f"FAIL: {p.name} missing expected property '{req}' in -fi output:\n{fi.stdout}")
+            # Verify odd.tak decoded WAV actually has an odd total byte size (1,045 B)
+            if p.name == "odd.tak":
+                with tempfile.TemporaryDirectory(prefix="tak_odd_chk_") as td:
+                    dw = Path(td) / "odd.wav"
+                    rd = subprocess.run([str(our_takc), "-d", "-overwrite", "-silent", str(p), str(dw)], capture_output=True, text=True)
+                    if rd.returncode != 0 or (dw.stat().st_size & 1) == 0:
+                        raise RuntimeError(f"FAIL: odd.tak decoded WAV size is not odd: {dw.stat().st_size if dw.is_file() else -1}")
+        print(f"  [PASS] {p.name} ({p.stat().st_size} B)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Regenerate MIT-sourced reference TAK 2.3.3 fixtures.")
     ap.add_argument("--takc-exe", default=str(ROOT / "Reference" / "Applications" / "Takc.exe"))
@@ -116,12 +145,7 @@ def main() -> int:
     our_takc = resolve_our_takc(args.takc)
 
     if args.verify_only:
-        for p in sorted(REF_DIR.glob("*.tak")):
-            r = subprocess.run([str(our_takc), "-t", "-silent", str(p)], capture_output=True, text=True)
-            if r.returncode != 0:
-                print(f"FAIL: {p.name}: {r.stderr.strip()}")
-                return 1
-            print(f"  [PASS] {p.name} ({p.stat().st_size} B)")
+        verify_fixture_properties(our_takc)
         return 0
 
     takc_exe = Path(args.takc_exe).resolve()
@@ -138,14 +162,17 @@ def main() -> int:
         wav_s8 = tmp / "s8.wav"
         wav_s8.write_bytes(synth_s8_8k_mono(16000))
         wav_odd = tmp / "odd.wav"
-        wav_odd.write_bytes(synth_s16_stereo(250))
-        junk = b"JUNK" + struct.pack("<I", 16) + b"TAKX_MIT_FIXTURE"
+        # Preserve D17 odd-length WAV edge case: 250 stereo Int16 samples + 1-byte trailing footer (1,045 B total).
+        wav_odd.write_bytes(synth_s16_stereo(250) + b"\x00")
+        # Preserve D17 partial-final-frame edge cases: 132,308 = 24 * 5512 + 20 samples/ch on -p2.
+        # head.tak: 1,008-byte JUNK chunk before data -> Header 1052, Footer 0 Bytes.
+        junk = b"JUNK" + struct.pack("<I", 1000) + (b"TAKX_MIT" * 125)
         wav_head = tmp / "head.wav"
-        wav_head.write_bytes(synth_s16_stereo(88208, head_extra=junk))
-        info_sub = b"INAM" + struct.pack("<I", 12) + b"TAKX MIT Ref"
-        list_tail = b"LIST" + struct.pack("<I", 4 + len(info_sub)) + b"INFO" + info_sub
+        wav_head.write_bytes(synth_s16_stereo(132308, head_extra=junk))
+        # tail2.tak: 16-byte trailing LIST/INFO chunk after data -> Header 44, Footer 16 Bytes.
+        tail_chunk = b"JUNK" + struct.pack("<I", 8) + b"TAKX_MIT"
         wav_tail = tmp / "tail2.wav"
-        wav_tail.write_bytes(synth_s16_stereo(88208, tail_extra=list_tail))
+        wav_tail.write_bytes(synth_s16_stereo(132308, tail_extra=tail_chunk))
 
         specs: List[Tuple[str, Path, List[str]]] = [
             ("p0", WAVS_DIR / "my_s16_44_st.wav", ["-e", "-p0", "-overwrite", "-silent"]),
@@ -180,6 +207,7 @@ def main() -> int:
                 raise RuntimeError(f"Bit-exact mismatch between our takc and Takc.exe on {name}.tak!")
             print(f"  [REGEN+VERIFIED] ref/{name}.tak ({out_tak.stat().st_size} B, sha256={sha256_file(out_tak)[:16]})")
 
+    verify_fixture_properties(our_takc)
     print("All 11 tests/fixtures/ref/*.tak regenerated from deterministic MIT synthetic WAVs and verified.")
     return 0
 

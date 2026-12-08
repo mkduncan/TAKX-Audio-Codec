@@ -217,7 +217,7 @@ namespace takio::detail {
     }
 
     // =====================================================================
-    // Canonical RIFF / RF64 WAV Reader & Writer (plus G.711 & ADPCM WAV!)
+    // Canonical RIFF / RF64 WAV Reader & Writer (including G.711 and ADPCM WAV)
     // =====================================================================
     void write_canonical_wav_stream(std::ostream &os, const DecodedAudio &a, bool force_rf64) {
         uint16_t const bps = pcm_kind_bits(a.kind);

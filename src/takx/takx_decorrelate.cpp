@@ -738,7 +738,7 @@ namespace takx::detail {
             return {};
         }
 
-        // 2. Optional Post-LPC Residual Cross-Channel Delay-FIR (monotonic exact-byte gated!).
+        // 2. Optional Post-LPC Residual Cross-Channel Delay-FIR (exact-byte gated).
         bool has_post_fir = false;
         DecorrEdge post_edge;
         if (channels == 2 && preset >= 2 && n_samples >= 128 && !plans[0].all_zero && !plans[1].all_zero &&
@@ -837,7 +837,7 @@ namespace takx::detail {
                 };
                 (void)run_stage_search(c1);
             } else if (preset == 2) {
-                // Stage 1: Zero-lag 16t B=1 (single YMM register!) + fast B=8 (16t/32t/64t)
+                // Stage 1: Zero-lag 16t B=1 (single YMM register) + fast B=8 (16t/32t/64t)
                 {
                     int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
                     std::vector<HuberNlmsStage> c1;

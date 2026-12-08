@@ -296,14 +296,26 @@ def main() -> int:
                 f"-fsl{fsl} sets frame size and round-trips exact",
             )
 
-        # -wm46 (46-byte wave metadata cap)
+        # -wm46 (46-byte wave metadata cap): verify a >46B WAV header is actually capped/omitted (App3-E7)
+        wm_wav = tmp / "wm_big_hdr.wav"
+        junk64 = b"JUNK" + struct.pack("<I", 56) + (b"TAKX_CAP" * 7)
+        ba_s = 4
+        fmt_s = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 44100 * ba_s, ba_s, 16)
+        data_s = b"data" + struct.pack("<I", len(pcm_short)) + pcm_short
+        body_s = b"WAVE" + fmt_s + junk64 + data_s
+        wm_wav.write_bytes(b"RIFF" + struct.pack("<I", len(body_s)) + body_s)
         wm_tak = tmp / "wm46.tak"
         wm_dec = tmp / "wm46.wav"
-        rw1 = run_cmd([takc, "-e", "-tak", "-p1", "-wm46", "-overwrite", "-q", str(w_short), str(wm_tak)])
+        rw1 = run_cmd([takc, "-e", "-tak", "-p1", "-wm46", "-overwrite", "-q", str(wm_wav), str(wm_tak)])
         rw2 = run_cmd([takc, "-d", "-overwrite", "-q", str(wm_tak), str(wm_dec)])
+        wm_fi = " ".join(run_cmd([takc, "-fi", str(wm_tak)]).stdout.decode(errors="replace").split())
         check(
-            rw1.returncode == 0 and rw2.returncode == 0 and read_wav_pcm(wm_dec) == pcm_short,
-            "-wm46 wave metadata cap round-trips exact PCM",
+            rw1.returncode == 0
+            and rw2.returncode == 0
+            and read_wav_pcm(wm_dec) == pcm_short
+            and "Header 0, Footer 0 Bytes" in wm_fi,
+            "-wm46 enforces 46-byte wave metadata cap and round-trips exact PCM",
+            wm_fi[:120],
         )
 
         # .takx -> .tak tag propagation
@@ -513,6 +525,23 @@ def main() -> int:
         check(
             r_dtmp.returncode == 0 and user_tmp.is_file() and user_tmp.read_bytes() == tmp_sentinel,
             "D10: .tak decode uses unique temp name and preserves pre-existing <out>.tmp",
+        )
+
+        # D17: verify committed ref/*.tak fixtures preserve odd/partial-frame/metadata properties
+        r_d17 = run_cmd([sys.executable, str(ROOT / "tests" / "regenerate_ref_fixtures.py"), "--verify-only", "--takc", str(takc)])
+        check(
+            r_d17.returncode == 0,
+            "D17: ref/*.tak fixtures preserve odd-length and partial-final-frame edge cases",
+            r_d17.stderr.decode(errors="replace")[:160],
+        )
+
+        # App3-A2 & D21: verify --help documents exit codes and -md5 distinction
+        r_hlp = run_cmd([takc, "-h"])
+        hlp_txt = (r_hlp.stdout + r_hlp.stderr).decode(errors="replace")
+        check(
+            "Exit codes: 0 on success, 1 on any error" in hlp_txt
+            and ".takx always verifies stored MD5" in hlp_txt,
+            "App3-A2/D21: --help documents exit codes and .tak vs .takx -md5 behavior",
         )
 
     print(f"\nSUMMARY [tak_compat_extended]: PASS={passed}, FAIL={failed}, SKIP={skipped}, TOTAL={passed + failed}")

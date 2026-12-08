@@ -83,10 +83,10 @@ namespace takx::detail {
 
     // 3-Tier Companded PARCOR Reflection Coefficient Quantization & Levinson
     // =====================================================================
-    // grid_mode 0: Compact studio grid (1/64 on m>=4, 1/2048 near +-1 on m<2; ~4 bits/tap!)
-    // grid_mode 1: Balanced studio grid (1/128..1/256 on m>=2, 1/4096 near +-1 on m<2)
-    // grid_mode 2: Ultra-fine hi-res grid (Q11/Q10.4 on m>=2, 1/8192 near +-1 on m<2)
-    // grid_mode 3: Ultra-compact high-order grid (1/32 on m>=4, ~3.2 bits/tap for 192..252 taps!)
+    // grid_mode 0: Compact grid (1/64 on m>=4, 1/2048 near +-1 on m<2; ~4 bits/tap).
+    // grid_mode 1: Balanced grid (1/128..1/256 on m>=2, 1/4096 near +-1 on m<2).
+    // grid_mode 2: Fine grid (Q11/Q10.4 on m>=2, 1/8192 near +-1 on m<2).
+    // grid_mode 3: Compact high-order grid (1/32 on m>=4, ~3.2 bits/tap for 192..252 taps).
     inline int32_t parcor_code_limit(int m, uint8_t grid_mode) noexcept {
         if (grid_mode == 3u) {
             if (m < 2) return 511;
@@ -263,7 +263,7 @@ namespace takx::detail {
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
         std::array<int16_t, 16> ovf_idx{};
         std::array<int32_t, 16> ovf_rem{};
-        // Progressive predictors for gi = 1 .. order-1 when pos == 0 (zero warmup loss!).
+        // Progressive predictors for gi = 1 .. order-1 when pos == 0.
         // Stored only when need_progressive == true.
         std::vector<std::array<int32_t, kMaxLpcOrder>> prog_rev;
     };
@@ -546,7 +546,7 @@ namespace takx::detail {
     }
 
     inline int huber_stage_block_size(const HuberNlmsStage &st) noexcept {
-        // T=16 with batch_code=0 uses true zero-lag sample-by-sample B=1 (single YMM register!);
+        // T=16 with batch_code=0 uses zero-lag sample-by-sample B=1 (single YMM register);
         // all other stages use B=4 (batch_code=0) or B=8 (batch_code=1).
         if ((st.tap_code & 7u) == 0u && st.batch_code == 0u) return 1;
         return (st.batch_code == 0u) ? 4 : 8;
@@ -680,8 +680,9 @@ namespace takx::detail {
     bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2);
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
                         SparseParams &out_s, std::vector<int64_t> &e3);
-    void run_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
-                  const int64_t *parent_e);
+    // Legacy 64-tap NLMS decoder (decode-only in takx_core; encoder emits v2.1 Cascaded Huber-NLMS).
+    void run_nlms_decode(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                         const int64_t *parent_e = nullptr);
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
                         const int64_t *parent_e);
 

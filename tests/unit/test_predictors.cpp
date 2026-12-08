@@ -155,13 +155,66 @@ TEST_CASE("nlms_legacy_and_v21_huber_nlms_exact_invertibility") {
         par[static_cast<size_t>(i)] += static_cast<int64_t>((u * 1664525u + 1013904223u) & 511u) - 256;
     }
 
+    // Test-only forward legacy 64-tap NLMS (takx_core compiles only the decode direction, App1-D2).
+    auto run_nlms_encode_test_only = [](const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                                        const int64_t *parent_e) {
+        std::array<int16_t, 64> w{};
+        std::array<int16_t, 64> x_reg{};
+        int64_t const mu = (mode == 1u) ? 640LL : ((mode == 2u) ? 1664LL : 1152LL);
+        bool const use_cross = (mode == 3u && parent_e != nullptr);
+        int const temp_taps = use_cross ? 48 : 64;
+        auto clamp16 = [](int64_t v, int sh) -> int16_t {
+            return static_cast<int16_t>(std::clamp<int64_t>(v >> sh, -16383LL, 16383LL));
+        };
+        std::vector<int16_t> par16;
+        if (use_cross) {
+            par16.resize(static_cast<size_t>(len));
+            for (int i = 0; i < len; ++i) par16[static_cast<size_t>(i)] = clamp16(parent_e[i], nlms_shift);
+        }
+        std::vector<int16_t> hist(static_cast<size_t>(temp_taps + len), 0);
+        for (int i = 0; i < len; ++i) {
+            std::memcpy(x_reg.data(), hist.data() + i, static_cast<size_t>(temp_taps) * sizeof(int16_t));
+            if (use_cross) {
+                for (int k = 0; k < 16; ++k) {
+                    x_reg[static_cast<size_t>(48 + k)] = par16[static_cast<size_t>(std::clamp(i - 8 + k, 0, len - 1))];
+                }
+            }
+            int32_t sum32 = 2048;
+            for (int j = 0; j < 64; ++j) sum32 += static_cast<int32_t>(w[j]) * static_cast<int32_t>(x_reg[j]);
+            int64_t const pred =
+                static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(sum32 >> 12)) << nlms_shift);
+            int64_t const e_val = in_sig[i];
+            int64_t const r_val = e_val - pred;
+            out_sig[i] = r_val;
+            if (r_val != 0) {
+                uint64_t E = 0;
+                for (int j = 0; j < 64; ++j) {
+                    int32_t const xv = x_reg[j];
+                    E += static_cast<uint64_t>(static_cast<uint32_t>(xv * xv));
+                }
+                int64_t const r_sh = std::clamp<int64_t>(r_val >> nlms_shift, -(1LL << 30), (1LL << 30));
+                int16_t const g = static_cast<int16_t>(
+                    std::clamp<int64_t>((r_sh * mu) / static_cast<int64_t>((E >> 8) + 256ULL), -16384LL, 16384LL));
+                if (g != 0) {
+                    for (int j = 0; j < 64; ++j) {
+                        int16_t const dw =
+                            static_cast<int16_t>((static_cast<int32_t>(x_reg[j]) * static_cast<int32_t>(g) + 16384) >> 15);
+                        w[j] = static_cast<int16_t>(
+                            std::clamp<int32_t>(static_cast<int32_t>(w[j]) + static_cast<int32_t>(dw), -1900, 1900));
+                    }
+                }
+            }
+            hist[static_cast<size_t>(temp_taps + i)] = clamp16(e_val, nlms_shift);
+        }
+    };
+
     // Legacy 64-tap NLMS (modes 1..3; mode 3 uses parent cross-channel taps)
     for (uint8_t mode = 1u; mode <= 3u; ++mode) {
         const int64_t *p_ptr = (mode == 3u) ? par.data() : nullptr;
         std::vector<int64_t> enc(kLen, 0);
         std::vector<int64_t> dec(kLen, 0);
-        run_nlms(true, sig.data(), enc.data(), kLen, mode, 1, p_ptr);
-        run_nlms(false, enc.data(), dec.data(), kLen, mode, 1, p_ptr);
+        run_nlms_encode_test_only(sig.data(), enc.data(), kLen, mode, 1, p_ptr);
+        run_nlms_decode(enc.data(), dec.data(), kLen, mode, 1, p_ptr);
         CHECK(dec == sig);
     }
 

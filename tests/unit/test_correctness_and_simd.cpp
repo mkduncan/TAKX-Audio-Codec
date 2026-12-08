@@ -134,21 +134,16 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
         }
         for (uint8_t mode = 1u; mode <= 3u; ++mode) {
             const int64_t *pp = (mode == 3u) ? par.data() : nullptr;
-            std::vector<int64_t> enc_simd(kLen, 0), enc_scalar(kLen, 0);
             std::vector<int64_t> dec_simd(kLen, 0), dec_scalar(kLen, 0);
             {
                 ScopedSimdToggle const on(false);
-                run_nlms(true, sig.data(), enc_simd.data(), kLen, mode, 1, pp);
-                run_nlms(false, enc_simd.data(), dec_simd.data(), kLen, mode, 1, pp);
+                run_nlms_decode(sig.data(), dec_simd.data(), kLen, mode, 1, pp);
             }
             {
                 ScopedSimdToggle const off(true);
-                run_nlms(true, sig.data(), enc_scalar.data(), kLen, mode, 1, pp);
-                run_nlms(false, enc_scalar.data(), dec_scalar.data(), kLen, mode, 1, pp);
+                run_nlms_decode(sig.data(), dec_scalar.data(), kLen, mode, 1, pp);
             }
-            CHECK(enc_simd == enc_scalar);
             CHECK(dec_simd == dec_scalar);
-            CHECK(dec_simd == sig);
         }
     }
 

@@ -251,7 +251,7 @@ namespace takc_cli {
         }
     }
 
-    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
+    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only,
                        bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
                        int threads, const std::string &seek_spec) {
         try {
@@ -266,7 +266,6 @@ namespace takc_cli {
             takx::TakxDecodeOptions opts;
             opts.verify_only = test_only;
             opts.verify_md5 = seek_spec.empty();
-            (void)check_md5;
             opts.restore_wave_meta = seek_spec.empty();
             opts.threads = threads;
             opts.ignore_correction = no_correction;

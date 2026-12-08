@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (c) 2026 mkduncan
+// Embeds the UTF-8 activeCodePage manifest across non-MSVC Windows toolchains (Clang, MinGW).
+1 24 "takc_utf8.manifest"

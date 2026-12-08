@@ -577,7 +577,7 @@ TEST_CASE("known_answer_predictor_arithmetic_from_spec") {
             {2954, 9814, -3394, 3456, -9746, -2902, 3964, -9234},
         }};
         for (uint8_t mode = 1u; mode <= 3u; ++mode) {
-            run_nlms(false, inp.data(), out.data(), 80, mode, 1, (mode == 3u) ? par.data() : nullptr);
+            run_nlms_decode(inp.data(), out.data(), 80, mode, 1, (mode == 3u) ? par.data() : nullptr);
             for (size_t k = 0; k < 8u; ++k) {
                 CHECK_EQ(out[72u + k], exp_last8[mode - 1u][k]);
             }

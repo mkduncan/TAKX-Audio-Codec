@@ -225,7 +225,7 @@ namespace takc_cli {
     int do_takx_file_info(const std::string &input_file, bool no_correction, const std::string &explicit_corr);
     int do_takx_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
                        bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet);
-    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
+    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only,
                        bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
                        int threads, const std::string &seek_spec);
 

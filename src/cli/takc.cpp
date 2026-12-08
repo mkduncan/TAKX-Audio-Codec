@@ -3,6 +3,7 @@
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/cli/takc.cpp
 #include "takc_cli.hpp"
+#include <clocale>
 #include <memory>
 
 #ifdef _WIN32
@@ -13,6 +14,25 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+namespace {
+    struct ConsoleCpGuard {
+        UINT prev_cp = 0;
+        ConsoleCpGuard() noexcept {
+            prev_cp = GetConsoleOutputCP();
+            if (prev_cp != 0 && prev_cp != CP_UTF8) {
+                SetConsoleOutputCP(CP_UTF8);
+            }
+        }
+        ~ConsoleCpGuard() {
+            if (prev_cp != 0 && prev_cp != CP_UTF8) {
+                SetConsoleOutputCP(prev_cp);
+            }
+        }
+        ConsoleCpGuard(const ConsoleCpGuard &) = delete;
+        ConsoleCpGuard &operator=(const ConsoleCpGuard &) = delete;
+    };
+} // namespace
 #else
 #include <unistd.h>
 #endif
@@ -113,12 +133,16 @@ static void print_help(const char *prog_name) {
         << "  -fi               Show file information for a .tak/.takx (and adjacent .takc/.takxc) without decoding\n"
         << "  -version          Print the program version\n"
         << "\n"
-        << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n\n";
+        << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
+        << "Exit codes: 0 on success, 1 on any error or declined overwrite.\n\n";
 }
 
 static int run_takc_main(int argc, char **argv) {
 #ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
+    ConsoleCpGuard const cp_guard;
+    if (GetACP() != CP_UTF8) {
+        (void)std::setlocale(LC_ALL, ".UTF8");
+    }
 #endif
     if (argc < 2) {
         print_help(argv[0]);
@@ -709,7 +733,7 @@ static int run_takc_main(int argc, char **argv) {
                                                  "specify --pcm-bits=24 or -lossy");
                     }
                 }
-                int const drc = do_takx_decode(input_file, mid_wav.path, false, true, true, no_correction,
+                int const drc = do_takx_decode(input_file, mid_wav.path, false, true, no_correction,
                                                dec_corr_file, dec_req_corr, cfg.threads, seek_spec);
                 if (drc != 0) return drc;
                 if (!had_wave_meta && !eff_cfg.require_exact_file) {
@@ -771,7 +795,7 @@ static int run_takc_main(int argc, char **argv) {
 
             if (direct_wav_decode) {
                 if (use_takx) {
-                    ret = do_takx_decode(input_file, output_file, test_only, check_md5, quiet, no_correction,
+                    ret = do_takx_decode(input_file, output_file, test_only, quiet, no_correction,
                                          explicit_corr_file, require_correction, cfg.threads, seek_spec);
                 } else {
                     ret = do_decode(input_file, output_file, test_only, check_md5, quiet, no_correction,
@@ -792,7 +816,7 @@ static int run_takc_main(int argc, char **argv) {
                 for (const auto &[k, v] : cfg.ape_tags) out_tags[k] = v;
 
                 int const drc = use_takx
-                                    ? do_takx_decode(input_file, dec_wav.path, false, check_md5, quiet, no_correction,
+                                    ? do_takx_decode(input_file, dec_wav.path, false, quiet, no_correction,
                                                      explicit_corr_file, require_correction, cfg.threads, seek_spec)
                                     : do_decode(input_file, dec_wav.path, false, check_md5, quiet, no_correction,
                                                 explicit_corr_file, require_correction, seek_spec, cfg.threads);
@@ -812,30 +836,49 @@ static int run_takc_main(int argc, char **argv) {
     return ret;
 }
 
-#if defined(_WIN32) && defined(_MSC_VER)
-int wmain(int argc, wchar_t **argv) {
-    std::vector<std::string> utf8_args;
-    utf8_args.reserve(static_cast<size_t>(argc));
-    for (int i = 0; i < argc; ++i) {
-        const wchar_t *ws = argv[i];
-        if (ws == nullptr || ws[0] == L'\0') {
-            utf8_args.emplace_back();
-            continue;
+#ifdef _WIN32
+int main(int argc, char **argv) {
+    // Convert wide Windows command-line arguments to UTF-8 across MSVC, Clang, and MinGW
+    // without requiring -municode or an extra shell32 link library flag.
+    using CmdLineToArgvWFn = LPWSTR *(WINAPI *)(LPCWSTR, int *);
+    HMODULE const shell32 = LoadLibraryW(L"shell32.dll");
+    CmdLineToArgvWFn const to_argv_w =
+        shell32 != nullptr
+            ? reinterpret_cast<CmdLineToArgvWFn>(reinterpret_cast<void *>(GetProcAddress(shell32, "CommandLineToArgvW")))
+            : nullptr;
+    if (to_argv_w != nullptr) {
+        int wargc = 0;
+        LPWSTR *wargv = to_argv_w(GetCommandLineW(), &wargc);
+        if (wargv != nullptr && wargc > 0) {
+            std::vector<std::string> utf8_args;
+            utf8_args.reserve(static_cast<size_t>(wargc));
+            for (int i = 0; i < wargc; ++i) {
+                const wchar_t *ws = wargv[i];
+                if (ws == nullptr || ws[0] == L'\0') {
+                    utf8_args.emplace_back();
+                    continue;
+                }
+                int const needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
+                if (needed <= 1) {
+                    utf8_args.emplace_back();
+                    continue;
+                }
+                std::string s(static_cast<size_t>(needed - 1), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, ws, -1, s.data(), needed, nullptr, nullptr);
+                utf8_args.push_back(std::move(s));
+            }
+            LocalFree(wargv);
+            if (shell32 != nullptr) FreeLibrary(shell32);
+            std::vector<char *> c_argv;
+            c_argv.reserve(utf8_args.size() + 1u);
+            for (auto &s : utf8_args) c_argv.push_back(s.data());
+            c_argv.push_back(nullptr);
+            return run_takc_main(wargc, c_argv.data());
         }
-        int const needed = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
-        if (needed <= 1) {
-            utf8_args.emplace_back();
-            continue;
-        }
-        std::string s(static_cast<size_t>(needed - 1), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, ws, -1, s.data(), needed, nullptr, nullptr);
-        utf8_args.push_back(std::move(s));
+        if (wargv != nullptr) LocalFree(wargv);
     }
-    std::vector<char *> c_argv;
-    c_argv.reserve(utf8_args.size() + 1u);
-    for (auto &s : utf8_args) c_argv.push_back(s.data());
-    c_argv.push_back(nullptr);
-    return run_takc_main(argc, c_argv.data());
+    if (shell32 != nullptr) FreeLibrary(shell32);
+    return run_takc_main(argc, argv);
 }
 #else
 int main(int argc, char **argv) {

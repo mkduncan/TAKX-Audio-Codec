@@ -563,7 +563,7 @@ namespace takx {
             }
         }
 
-        // Per-channel minimum masking threshold across all hops (pre-echo safe!) and
+        // Per-channel minimum masking threshold across all hops (controls pre-echo) and
         // per-hop minimum masking floor for 5.8 ms intra-frame PPNSQ dead-zone adaptation.
         std::vector<std::vector<double>> min_mask(
             static_cast<size_t>(ch_cnt),
@@ -753,7 +753,7 @@ namespace takx {
         // and Per-Hop Closed-Loop Predictive Dead-Zone (PPNSQ) Quantization.
         // Both candidates are mathematically guaranteed <= mask_var[k] at every frequency bin;
         // evaluating actual TAK post-LPC bit cost picks whichever truly compresses smaller
-        // (preventing noise shapers from wasting bits synthesizing ultrasonic noise on band-limited audio!).
+        // (preventing noise shapers from spending bits on ultrasonic noise on band-limited audio).
         double const noise_budget = params_.enable_spectral ? (1.0 - 0.35 * params_.spectral_strength) : 1.0;
         double const var_scale = (static_cast<double>(n_fft_) * 0.5) * full_scale_ * full_scale_ * noise_budget;
 
@@ -855,7 +855,7 @@ namespace takx {
         // RD-select between (raw vs WOLA) x (flat vs minimum-phase noise-shaped) per channel
         // using TAK's exact piecewise LPC bit estimator.
         // - Prevents WOLA LPF from ever causing Gibbs overshoot or increasing TAK bitrate on
-        //   hard-clipped signals (only accepts WOLA if it saves >= 3% estimated TAK bits!).
+        //   hard-clipped signals (only accepts WOLA if it saves >= 3% estimated TAK bits).
         // - Prevents noise shaping from wasting bits injecting ultrasonic noise on band-limited
         //   hi-res audio, while enabling noise shaping whenever it cuts bitrate OR improves
         //   in-band perceptual masking at <= 1.5% bitrate cost.
@@ -888,7 +888,7 @@ namespace takx {
 
             // Pick best quantization for a given source buffer, including optional
             // Perceptual Predictive Dead-Zone (PPNSQ) to recover fractional shift bits
-            // and 5.8 ms intra-frame temporal masking (strictly RD-verified against TAK LPC!).
+            // and 5.8 ms intra-frame temporal masking (RD-verified against TAK LPC).
             auto eval_source = [&](const double *src, std::vector<int32_t> &best_q, int &best_b,
                                    std::array<double, kMaxOrder> &best_eh, double &best_cost) {
                 std::array<double, kMaxOrder> eh_fl{};

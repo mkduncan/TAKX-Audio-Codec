@@ -290,8 +290,8 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))
 #endif
-        void run_nlms_avx2(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode,
-                           int nlms_shift, const int64_t *parent_e) {
+        void run_nlms_decode_avx2(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                                  const int64_t *parent_e) {
             alignas(32) int16_t x_reg[kNlmsTaps]{};
             __m256i w0 = _mm256_setzero_si256();
             __m256i w1 = _mm256_setzero_si256();
@@ -333,19 +333,11 @@ namespace takx::detail {
                 int64_t const pred =
                     static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(sum32 >> 12)) << nlms_shift);
 
-                int64_t e_val = 0;
-                int64_t r_val = 0;
-                if (is_encode) {
-                    e_val = in_sig[i];
-                    r_val = e_val - pred;
-                    out_sig[i] = r_val;
-                } else {
-                    r_val = in_sig[i];
-                    e_val = r_val + pred;
-                    if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
-                        throw std::runtime_error("TAK-X NLMS IIR overflow");
-                    out_sig[i] = e_val;
-                }
+                int64_t const r_val = in_sig[i];
+                int64_t const e_val = r_val + pred;
+                if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
+                    throw std::runtime_error("TAK-X NLMS IIR overflow");
+                out_sig[i] = e_val;
 
                 if (r_val != 0) {
                     // Exact 64-bit sum of squares matching scalar and TAKX_FORMAT.md §3.4.
@@ -375,8 +367,8 @@ namespace takx::detail {
         }
 #endif
 
-        void run_nlms_scalar(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode,
-                             int nlms_shift, const int64_t *parent_e) {
+        void run_nlms_decode_scalar(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                                    const int64_t *parent_e) {
             std::array<int16_t, kNlmsTaps> w{};
             std::array<int16_t, kNlmsTaps> x_reg{};
             int64_t const mu = nlms_mu_num(mode);
@@ -407,19 +399,11 @@ namespace takx::detail {
                 int64_t const pred =
                     static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(sum32 >> 12)) << nlms_shift);
 
-                int64_t e_val = 0;
-                int64_t r_val = 0;
-                if (is_encode) {
-                    e_val = in_sig[i];
-                    r_val = e_val - pred;
-                    out_sig[i] = r_val;
-                } else {
-                    r_val = in_sig[i];
-                    e_val = r_val + pred;
-                    if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
-                        throw std::runtime_error("TAK-X NLMS IIR overflow");
-                    out_sig[i] = e_val;
-                }
+                int64_t const r_val = in_sig[i];
+                int64_t const e_val = r_val + pred;
+                if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
+                    throw std::runtime_error("TAK-X NLMS IIR overflow");
+                out_sig[i] = e_val;
 
                 if (r_val != 0) {
                     uint64_t E = 0;
@@ -449,15 +433,15 @@ namespace takx::detail {
         }
     } // namespace
 
-    void run_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
-                  const int64_t *parent_e) {
+    void run_nlms_decode(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                         const int64_t *parent_e) {
 #if TAK_X86_SIMD
         if (takx::simd::cpu_supports_avx2()) {
-            run_nlms_avx2(is_encode, in_sig, out_sig, len, mode, nlms_shift, parent_e);
+            run_nlms_decode_avx2(in_sig, out_sig, len, mode, nlms_shift, parent_e);
             return;
         }
 #endif
-        run_nlms_scalar(is_encode, in_sig, out_sig, len, mode, nlms_shift, parent_e);
+        run_nlms_decode_scalar(in_sig, out_sig, len, mode, nlms_shift, parent_e);
     }
 
     namespace {
@@ -933,7 +917,7 @@ namespace takx::detail {
                     }
                 }
 
-                // Parallel-tree block weight update: depth-3 binary tree (zero serial dependency!) + single clamp.
+                // Parallel-tree block weight update: depth-3 binary tree with single clamp.
                 if (leak || any_nz != 0) {
                     if constexpr (B == 8) {
                         __m256i const vg0 = _mm256_set1_epi16(g_blk[0]);
