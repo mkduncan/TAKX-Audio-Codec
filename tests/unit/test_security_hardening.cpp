@@ -624,6 +624,88 @@ TEST_CASE("io_containers_memory_safety_and_hangs") {
         auto dec = read_wav_bytes_any(wav.data(), wav.size());
         CHECK_EQ(dec.channels, uint16_t{1});
         CHECK_EQ(dec.num_frames, uint64_t{34});
+        // Exact FFmpeg libavcodec/adpcm.c sample verification (INT_MAX / 768 step clamp):
+        // s2 = -32768, s1 = 32767, then 32 clamped -32768 samples with zero signed overflow UB.
+        CHECK_EQ(dec.wav_pcm.size(), size_t{68});
+        auto rd_s16 = [&](size_t idx) -> int16_t {
+            uint16_t const u = static_cast<uint16_t>(dec.wav_pcm[idx * 2u]) |
+                               static_cast<uint16_t>(static_cast<uint16_t>(dec.wav_pcm[idx * 2u + 1u]) << 8);
+            return static_cast<int16_t>(u);
+        };
+        CHECK_EQ(rd_s16(0u), int16_t{-32768});
+        CHECK_EQ(rd_s16(1u), int16_t{32767});
+        for (size_t i = 2u; i < 34u; ++i) CHECK_EQ(rd_s16(i), int16_t{-32768});
+    }
+
+    // 10. A1-08: Truncated TAK-X declaring a 256 MiB WaveMeta chunk must reject immediately via slab reads
+    //     without allocating 256 MiB; QOA/ADPCM huge sample counts cap initial reservation cleanly.
+    {
+        std::string fake_takx;
+        fake_takx.reserve(64u);
+        std::array<uint8_t, 34> hdr{};
+        hdr[0] = 'T';
+        hdr[1] = 'K';
+        hdr[2] = 'X';
+        hdr[3] = '2';
+        hdr[4] = 2u;
+        hdr[5] = 0u; // flags
+        hdr[6] = static_cast<uint8_t>(takx::SampleFormat::Int16);
+        hdr[7] = 16u; // bps
+        wr_le32(hdr.data() + 8u, 44100u);
+        hdr[12] = 2u;
+        hdr[13] = 0u;
+        uint32_t const hcrc = takx::detail::crc32_ieee(hdr.data(), 30u);
+        wr_le32(hdr.data() + 30u, hcrc);
+        fake_takx.append(reinterpret_cast<const char *>(hdr.data()), hdr.size());
+        fake_takx.push_back(static_cast<char>(0x01u)); // kChunkWaveMeta
+        uint8_t plen_b[8]{};
+        uint64_t const huge_wm = 256ULL * 1024ULL * 1024ULL;
+        for (int i = 0; i < 8; ++i) plen_b[i] = static_cast<uint8_t>((huge_wm >> (8 * i)) & 0xFFu);
+        fake_takx.append(reinterpret_cast<const char *>(plen_b), 8u);
+        fake_takx.append(16u, '\0');
+
+        std::istringstream iss1(fake_takx);
+        CHECK_THROWS_CONTAINS((void)takx::TakxCodec::inspect_stream(iss1), "truncated metadata body");
+        std::istringstream iss2(fake_takx);
+        takx::TakxDecodeOptions opts;
+        opts.verify_only = true;
+        CHECK_THROWS_CONTAINS((void)takx::TakxCodec::decode_stream(iss2, nullptr, opts), "truncated chunk body");
+
+        // QOA valid-header file claiming 0xFFFFFFFF samples with 1 valid 20-sample frame reaches reserve cap safely.
+        std::vector<uint8_t> qoa_huge;
+        put_str(qoa_huge, "qoaf", 4);
+        put_be32(qoa_huge, 0xFFFFFFFFu); // huge total_samples
+        qoa_huge.push_back(1u);          // mono
+        qoa_huge.push_back(0u);
+        qoa_huge.push_back(0xACu);
+        qoa_huge.push_back(0x44u); // 44100 Hz
+        put_be16(qoa_huge, 20u);   // 20 samples in frame
+        put_be16(qoa_huge, 32u);   // 8 (hdr) + 16 (lms) + 8 (1 slice) = 32 bytes
+        for (int i = 0; i < 24; ++i) qoa_huge.push_back(0u);
+        auto qdec = decode_qoa_bytes(qoa_huge.data(), qoa_huge.size());
+        CHECK_EQ(qdec.num_frames, uint64_t{20});
+        CHECK_EQ(qdec.channels, uint16_t{1});
+
+        // IMA-ADPCM WAV claiming 2 GiB data chunk in a 90-byte buffer: rejects/caps cleanly without huge alloc.
+        std::vector<uint8_t> ima_huge;
+        put_str(ima_huge, "RIFF", 4);
+        put_le32(ima_huge, 82u);
+        put_str(ima_huge, "WAVEfmt ", 8);
+        put_le32(ima_huge, 20u);
+        put_le16(ima_huge, 0x0011u); // IMA-ADPCM
+        put_le16(ima_huge, 1u);      // mono
+        put_le32(ima_huge, 44100u);
+        put_le32(ima_huge, 22050u);
+        put_le16(ima_huge, 16u); // block_align
+        put_le16(ima_huge, 4u);
+        put_le16(ima_huge, 2u);
+        put_le16(ima_huge, 25u);
+        put_str(ima_huge, "data", 4);
+        put_le32(ima_huge, 0x7FFFFFFFu); // huge claimed data size in tiny buffer
+        ima_huge.resize(ima_huge.size() + 16u, 0u);
+        auto idec = read_wav_bytes_any(ima_huge.data(), ima_huge.size());
+        CHECK_EQ(idec.channels, uint16_t{1});
+        CHECK(idec.num_frames <= 64u);
     }
 }
 

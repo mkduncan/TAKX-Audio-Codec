@@ -106,6 +106,7 @@ namespace takx::codec_detail {
     };
 
     bool read_exact(std::istream &is, uint8_t *dst, size_t n);
+    bool read_chunk_payload(std::istream &is, uint64_t plen, std::vector<uint8_t> &out);
     ExtendedWavInfo parse_extended_wav(std::istream &is, bool ignore_header_size, uint64_t input_file_size);
     std::vector<uint8_t> build_wav_header(const TakxStreamInfo &info, uint64_t num_samples, bool use_rf64);
     std::array<uint8_t, kHeaderSize> serialize_header(const TakxStreamInfo &info);

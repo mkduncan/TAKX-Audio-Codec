@@ -161,9 +161,9 @@ namespace takx {
                 if (read_exact(takx_in, chdr, 9u) && chdr[0] == kChunkSeekTable) {
                     uint64_t const plen = read_u64(chdr + 1u);
                     if (plen <= kMaxFrameChunkBytes) {
-                        std::vector<uint8_t> st_buf(static_cast<size_t>(plen));
+                        std::vector<uint8_t> st_buf;
                         uint8_t crc_b[4]{};
-                        if (read_exact(takx_in, st_buf.data(), st_buf.size()) && read_exact(takx_in, crc_b, 4u) &&
+                        if (read_chunk_payload(takx_in, plen, st_buf) && read_exact(takx_in, crc_b, 4u) &&
                             detail::crc32_chunk(kChunkSeekTable, plen, st_buf.data()) == read_u32(crc_b)) {
                             try {
                                 parse_seek_table_payload(st_buf, info.seek_table);
@@ -219,10 +219,9 @@ namespace takx {
                     if (read_exact(*corr_in, cshdr, 9u) && cshdr[0] == kChunkSeekTable) {
                         uint64_t const cplen = read_u64(cshdr + 1u);
                         if (cplen <= kMaxFrameChunkBytes) {
-                            std::vector<uint8_t> cst_buf(static_cast<size_t>(cplen));
+                            std::vector<uint8_t> cst_buf;
                             uint8_t ccrc[4]{};
-                            if (read_exact(*corr_in, cst_buf.data(), cst_buf.size()) &&
-                                read_exact(*corr_in, ccrc, 4u) &&
+                            if (read_chunk_payload(*corr_in, cplen, cst_buf) && read_exact(*corr_in, ccrc, 4u) &&
                                 detail::crc32_chunk(kChunkSeekTable, cplen, cst_buf.data()) == read_u32(ccrc)) {
                                 std::vector<SeekEntry> ctable;
                                 try {
@@ -272,10 +271,9 @@ namespace takx {
                         if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
                             throw std::runtime_error("TAK-X: unknown .takxc chunk type during --seek");
                         }
-                        std::vector<uint8_t> skip_body(static_cast<size_t>(cplen));
+                        std::vector<uint8_t> skip_body;
                         uint8_t skip_crc[4]{};
-                        if (!read_exact(*corr_in, skip_body.data(), skip_body.size()) ||
-                            !read_exact(*corr_in, skip_crc, 4u)) {
+                        if (!read_chunk_payload(*corr_in, cplen, skip_body) || !read_exact(*corr_in, skip_crc, 4u)) {
                             throw std::runtime_error("TAK-X: truncated .takxc chunk during --seek");
                         }
                         if (detail::crc32_chunk(ctype, cplen, skip_body.data()) != read_u32(skip_crc)) {
@@ -286,9 +284,8 @@ namespace takx {
                     if (cplen > kMaxFrameChunkBytes) {
                         throw std::runtime_error("TAK-X: invalid .takxc frame size");
                     }
-                    cpayload.resize(static_cast<size_t>(cplen));
                     uint8_t ccrc[4]{};
-                    if (!read_exact(*corr_in, cpayload.data(), cpayload.size()) || !read_exact(*corr_in, ccrc, 4u)) {
+                    if (!read_chunk_payload(*corr_in, cplen, cpayload) || !read_exact(*corr_in, ccrc, 4u)) {
                         throw std::runtime_error("TAK-X: truncated .takxc frame body");
                     }
                     if (detail::crc32_chunk(ctype, cplen, cpayload.data()) != read_u32(ccrc)) {
@@ -333,10 +330,9 @@ namespace takx {
                     if (type != kChunkWaveMeta && type != kChunkSeekTable && type != kChunkTags) {
                         throw std::runtime_error("TAK-X: unknown container chunk type");
                     }
-                    std::vector<uint8_t> skip_body(static_cast<size_t>(plen));
+                    std::vector<uint8_t> skip_body;
                     uint8_t skip_crc[4]{};
-                    if (!read_exact(takx_in, skip_body.data(), skip_body.size()) ||
-                        !read_exact(takx_in, skip_crc, 4u)) {
+                    if (!read_chunk_payload(takx_in, plen, skip_body) || !read_exact(takx_in, skip_crc, 4u)) {
                         throw std::runtime_error("TAK-X: truncated chunk body or CRC");
                     }
                     if (detail::crc32_chunk(type, plen, skip_body.data()) != read_u32(skip_crc)) {
@@ -347,9 +343,9 @@ namespace takx {
                 if (plen > kMaxFrameChunkBytes) {
                     throw std::runtime_error("TAK-X: invalid audio frame chunk size");
                 }
-                std::vector<uint8_t> payload(static_cast<size_t>(plen));
+                std::vector<uint8_t> payload;
                 uint8_t crc_b[4]{};
-                if (!read_exact(takx_in, payload.data(), payload.size()) || !read_exact(takx_in, crc_b, 4u)) {
+                if (!read_chunk_payload(takx_in, plen, payload) || !read_exact(takx_in, crc_b, 4u)) {
                     throw std::runtime_error("TAK-X: truncated audio frame chunk");
                 }
                 if (detail::crc32_chunk(type, plen, payload.data()) != read_u32(crc_b)) {
@@ -441,9 +437,9 @@ namespace takx {
                 uint64_t const cplen = read_u64(clen_b);
                 if (cplen < 16ULL || cplen > kMaxMetaChunkBytes)
                     throw std::runtime_error("TAK-X: invalid .takxc WaveMeta");
-                std::vector<uint8_t> cp(static_cast<size_t>(cplen));
+                std::vector<uint8_t> cp;
                 uint8_t ccrc[4]{};
-                if (!read_exact(*corr_in, cp.data(), cp.size()) || !read_exact(*corr_in, ccrc, 4u)) {
+                if (!read_chunk_payload(*corr_in, cplen, cp) || !read_exact(*corr_in, ccrc, 4u)) {
                     throw std::runtime_error("TAK-X: truncated .takxc WaveMeta body");
                 }
                 if (detail::crc32_chunk(ctype, cplen, cp.data()) != read_u32(ccrc)) {
@@ -568,9 +564,9 @@ namespace takx {
                 uint8_t const ctype = static_cast<uint8_t>(ct);
                 uint64_t const max_allowed = (ctype == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
                 if (cplen > max_allowed) throw std::runtime_error("TAK-X: oversized .takxc chunk");
-                std::vector<uint8_t> body(static_cast<size_t>(cplen));
+                std::vector<uint8_t> body;
                 uint8_t ccrc_b[4]{};
-                if (!read_exact(*corr_in, body.data(), body.size()) || !read_exact(*corr_in, ccrc_b, 4u)) {
+                if (!read_chunk_payload(*corr_in, cplen, body) || !read_exact(*corr_in, ccrc_b, 4u)) {
                     throw std::runtime_error("TAK-X: truncated .takxc chunk body");
                 }
                 if (ctype != kChunkCorrFrame) {
@@ -617,9 +613,9 @@ namespace takx {
             uint64_t const max_allowed = (type == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
             if (plen > max_allowed) throw std::runtime_error("TAK-X: chunk length exceeds safety limit");
 
-            std::vector<uint8_t> payload(static_cast<size_t>(plen));
+            std::vector<uint8_t> payload;
             uint8_t crc_b[4]{};
-            if (!read_exact(takx_in, payload.data(), payload.size()) || !read_exact(takx_in, crc_b, 4u)) {
+            if (!read_chunk_payload(takx_in, plen, payload) || !read_exact(takx_in, crc_b, 4u)) {
                 throw std::runtime_error("TAK-X: truncated chunk body or CRC");
             }
             uint32_t const stored_crc = read_u32(crc_b);

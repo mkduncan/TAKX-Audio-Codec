@@ -44,8 +44,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D7 | Conformance error needles (`R8.28`, `R8.93`, float/R8 gaps) | `open` | — | Pending `generate_vectors.py` & `test_conformance.py` fixes | Open |
 | D8 | Fuzz infrastructure (`fuzzer-no-link`, corpus, `N3` pairs, mutator) | `open` | `4d1a96f` | `fuzz_corpus_replay_takxc` | Partial; needs corpus, pairs, library instrumentation |
 | D9 | 32-bit length wrap tests (`0xFFFFFFFF`, `0x40000001`) on Win32 | `open` | `4d1a96f` | `length_wrap_32bit_rejected` | Needs real 32-bit Win32 build/run + revert check |
-| D10 | Atomic temp output on all paths (incl. `.tak` decode) | `open` | `4d1a96f` | Pending real mid-PCM test (`N2`) | `takc_compat_decode.cpp:844` fixed `.tmp` remains |
-| D11 | MS-ADPCM signed overflow & FFmpeg upper clamp (`N6`) | `open` | `4d1a96f` | `io_containers_memory_safety_and_hangs` | Needs exact sample assertions, FFmpeg clamp/doc, UBSan revert check |
+| D10 | Atomic temp output on all paths (incl. `.tak` decode) | `implemented` | `4d1a96f`, `fix/2.2.1` | `file_cleanup_guards_no_use_after_scope_on_failure`, `takc_compat_decode.cpp` | Replaced fixed `.tmp` in `.tak` decode with `make_sibling_temp_path` + `atomic_replace_file`; updating CLI N2 test next |
+| D11 | MS-ADPCM signed overflow & FFmpeg upper clamp (`N6`) | `implemented` | `4d1a96f`, `fix/2.2.1` | `io_containers_memory_safety_and_hangs` (exact FFmpeg sample check) | Aligned upper `delta` clamp to FFmpeg `INT_MAX / 768` (`2796202`), verified bit-exact against FFmpeg 9.0.2; awaiting UBSan revert check |
 | D12 | Non-PR workflow concurrency (`github.run_id`) | `open` | — | Workflows | Open |
 | D13 | QOA trailing bytes (1–7 bytes accepted) | `implemented` | `4d1a96f` | `io_containers_memory_safety_and_hangs` | Passed Runs 1–3; awaiting Rule 15 revert check |
 | D14 | `HasSeekTable` on unseekable/stdout & header patch check | `open` | — | Pending test | Tied to `S10` |
@@ -84,7 +84,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | N3 | Hollow `fuzz_corpus_replay_takxc` (no concatenated pairs) | `open` | — | Pending `.takx`+`.takxc` corpus pairs | Open |
 | N4 | Silent skip when `v2_1_1/` missing; sidecar & seek unchecked | `open` | — | Pending `test_conformance.py` update | Open |
 | N5 | `generate_vectors.py` lacks overwrite guard & reuses `v2.1.1` names | `open` | — | Pending `generate_vectors.py` update | Open |
-| N6 | MS-ADPCM `delta` upper clamp vs FFmpeg undocumented | `open` | — | Tied to `D11` | Open |
+| N6 | MS-ADPCM `delta` upper clamp vs FFmpeg undocumented | `implemented` | `fix/2.2.1` | `pcm_containers.cpp`, `io_containers_memory_safety_and_hangs` | Matched FFmpeg `INT_MAX / 768` and verified bit-exact sample output against FFmpeg 9.0.2 |
 | N7 | `v2.2.0` tagged without recorded run | `open` | `b1c2ff6` | Left `v2.2.0` untouched; releasing `v2.2.1` after full recorded verification | Delegated decision #1 |
 | N8 | Process discipline (small commits, Rule 15 revert checks, CHANGELOG) | `open` | — | Tracked across `fix/2.2.1` | Ongoing until final release |
 | N9 | README Build & Test badge reflects last CI run (`31a6b3b`) | `open` | — | Pending README update in claims scrub | Open |
@@ -105,7 +105,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | A1-05 | Unvalidated WAV/Wave64/CAF `block_align`/`bps` & G.711 div-by-zero | `implemented` | `53d708d` | `io_containers_memory_safety_and_hangs` | Validate layout & reject unknown tags / `ch == 0` |
 | A1-06 | Infinite loops: Wave64 `pos + adv` wrap & sidecar `--seek` skip | `implemented` | `53d708d` | `sidecar_seek_skip_oversized_length_no_hang`, `io_containers_memory_safety_and_hangs` | Subtraction advance; cap & CRC-verify sidecar skip |
 | A1-07 | 32-bit length wraps (`takx_predictor`, `takx_float`, `takx_codec`, `seek_index`) | `open` | `53d708d` | `length_wrap_32bit_rejected` | `ByteReader` subtraction checks & `seek_index` division check |
-| A1-08 | Unbounded allocations (`native_flac.cpp:400`, `native_qoa.cpp:73`, ADPCM) | `open` | `53d708d` | `io_containers_memory_safety_and_hangs` | Cap initial `reserve()` by input size & 64 MiB |
+| A1-08 | Unbounded allocations (`native_flac.cpp`, `native_qoa.cpp`, ADPCM, TAK-X chunk reads) | `implemented` | `53d708d`, `fix/2.2.1` | `io_containers_memory_safety_and_hangs` (FLAC, QOA, IMA-ADPCM, truncated 256 MiB TAK-X) | Slab-bounded `read_chunk_payload` (64 KiB slabs) across all TAK-X chunk reads + FLAC/QOA/ADPCM caps |
 | A1-09 | Signed overflow (`std::abs(INT64_MIN)`, Levinson, scalar LPC, FLAC FIXED/LPC, QOA enc, MS-ADPCM) | `open` | `53d708d` | `int64_min_residual_rejected_int_and_float32`, `levinson_and_dense_lpc_signed_overflow_safe`, `io_containers_memory_safety_and_hangs` | `exceeds_safety_limit()` + `takx::Int128` + `\|a[j]\|<= 2^44` + MS-ADPCM `int64_t` / clamped `delta` |
 | A1-10 | Unified bounds-checked reader (`include/takx/byte_reader.hpp`) | `open` | `53d708d` | `byte_reader_and_int128_arithmetic` | Adopted across `src/takx` & `src/io` |
 | A1-11 | `SECURITY.md` absolutes replaced with enforced checks & tested coverage | `open` | `53d708d` | `SECURITY.md` | Documented accurately |

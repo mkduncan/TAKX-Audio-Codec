@@ -841,7 +841,7 @@ namespace takc_cli {
             if (to_stdout) {
                 out_os = &std::cout;
             } else {
-                temp_path = output_file + ".tmp";
+                temp_path = make_sibling_temp_path(output_file);
                 out_io_buf.resize(512u * 1024u);
                 file_os.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
                 file_os.open(temp_path, std::ios::binary);
@@ -1354,11 +1354,11 @@ namespace takc_cli {
                     return 1; // the guard removes the partial sidecar file
                 }
 
-                std::error_code rename_error;
-                std::filesystem::rename(temp_path, output_file, rename_error);
-                if (rename_error) {
-                    std::cerr << "Failed to replace output file: " << rename_error.message() << "\n";
-                    return 1; // the guard removes the sidecar file
+                try {
+                    atomic_replace_file(temp_path, output_file);
+                } catch (const std::exception &e) {
+                    std::cerr << "Failed to replace output file: " << e.what() << "\n";
+                    return 1; // the guard removes the temporary sibling file
                 }
                 guard.keep();
             }

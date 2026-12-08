@@ -476,8 +476,12 @@ namespace takio::detail {
                                     pred_base + static_cast<int64_t>(snib) * delta[cur_c], -32768, 32767));
                                 s2[cur_c] = s1[cur_c];
                                 s1[cur_c] = pred;
+                                // Clamp step size to [16, INT_MAX / 768] matching FFmpeg libavcodec/adpcm.c
+                                // so kAdaptTable[u4] * delta and snib * delta cannot overflow signed 32-bit int.
+                                constexpr int64_t kMaxMsAdpcmDelta =
+                                    static_cast<int64_t>(std::numeric_limits<int>::max() / 768);
                                 int64_t const next_delta = (static_cast<int64_t>(kAdaptTable[u4]) * delta[cur_c]) / 256;
-                                delta[cur_c] = static_cast<int>(std::clamp<int64_t>(next_delta, 16, 32767));
+                                delta[cur_c] = static_cast<int>(std::clamp<int64_t>(next_delta, 16, kMaxMsAdpcmDelta));
                                 push_le16(pcm16, static_cast<uint16_t>(static_cast<int16_t>(pred)));
                                 cur_c = static_cast<uint16_t>((cur_c + 1u) % ch);
                             }

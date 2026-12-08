@@ -28,6 +28,28 @@ namespace takx {
             return static_cast<size_t>(is.gcount()) == n;
         }
 
+        bool read_chunk_payload(std::istream &is, uint64_t plen, std::vector<uint8_t> &out) {
+            out.clear();
+            if (plen == 0ULL) return true;
+            constexpr size_t kSlab = 65536u;
+            if (plen <= kSlab) {
+                out.resize(static_cast<size_t>(plen));
+                return read_exact(is, out.data(), static_cast<size_t>(plen));
+            }
+            size_t const target = static_cast<size_t>(plen);
+            out.reserve(kSlab);
+            std::array<uint8_t, kSlab> buf{};
+            while (out.size() < target) {
+                size_t const want = std::min(kSlab, target - out.size());
+                if (!read_exact(is, buf.data(), want)) {
+                    out.clear();
+                    return false;
+                }
+                out.insert(out.end(), buf.data(), buf.data() + want);
+            }
+            return true;
+        }
+
         ExtendedWavInfo parse_extended_wav(std::istream &is, bool ignore_header_size, uint64_t input_file_size) {
             ExtendedWavInfo info;
             auto read_append = [&](size_t n) -> size_t {
@@ -1039,9 +1061,9 @@ namespace takx {
             uint64_t const plen = read_u64(len_b);
             uint64_t const max_allowed = (type == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
             if (plen > max_allowed) throw std::runtime_error("TAK-X: metadata chunk too large");
-            std::vector<uint8_t> payload(static_cast<size_t>(plen));
+            std::vector<uint8_t> payload;
             uint8_t crc_b[4]{};
-            if (!read_exact(takx_in, payload.data(), payload.size()) || !read_exact(takx_in, crc_b, 4u)) {
+            if (!read_chunk_payload(takx_in, plen, payload) || !read_exact(takx_in, crc_b, 4u)) {
                 throw std::runtime_error("TAK-X: truncated metadata body");
             }
             if (detail::crc32_chunk(type, plen, payload.data()) != read_u32(crc_b)) {
@@ -1068,9 +1090,9 @@ namespace takx {
                         if (read_exact(takx_in, chdr, 9u) && chdr[0] == kChunkSeekTable) {
                             uint64_t const plen = read_u64(chdr + 1u);
                             if (plen <= kMaxFrameChunkBytes) {
-                                std::vector<uint8_t> buf(static_cast<size_t>(plen));
+                                std::vector<uint8_t> buf;
                                 uint8_t crc_b[4]{};
-                                if (read_exact(takx_in, buf.data(), buf.size()) && read_exact(takx_in, crc_b, 4u)) {
+                                if (read_chunk_payload(takx_in, plen, buf) && read_exact(takx_in, crc_b, 4u)) {
                                     if (detail::crc32_chunk(kChunkSeekTable, plen, buf.data()) == read_u32(crc_b)) {
                                         parse_seek_table_payload(buf, info.seek_table);
                                     }
