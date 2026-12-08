@@ -248,6 +248,20 @@ def main() -> int:
             rc, sh, err = run_san(args)
             check(rc == 0 and not sh, lbl, err[:160] if sh else "")
 
+        # Verify decoded QOA full-scale square wave PCM (App3-E11)
+        sq_dec_wav = os.path.join(tmp, "sq_qoa_dec.wav")
+        rc_sqd, sh_sqd, err_sqd = run_san(["-e", "--backend=native", "-p0", "-overwrite", "-q", os.path.join(tmp, "sq.qoa"), os.path.join(tmp, "sq_qoa.takx")])
+        rc_sqw, sh_sqw, err_sqw = run_san(["-d", "-overwrite", "-q", os.path.join(tmp, "sq_qoa.takx"), sq_dec_wav])
+        sq_ok = rc_sqd == 0 and rc_sqw == 0 and not sh_sqd and not sh_sqw and os.path.isfile(sq_dec_wav)
+        if sq_ok:
+            sq_pcm = array.array("h")
+            sq_pcm.frombytes(open(sq_dec_wav, "rb").read()[44:])
+            if sys.byteorder != "little":
+                sq_pcm.byteswap()
+            sq_ok = (len(sq_pcm) == len(sq) and max(abs(x) for x in sq_pcm) > 20000 and
+                     sum(1 for a, b in zip(sq, sq_pcm) if (a > 0) == (b > 0)) > len(sq_pcm) * 0.95)
+        check(sq_ok, "QOA full-scale square wave decoded PCM polarity & amplitude verified (App3-E11)", err_sqd[:120] + err_sqw[:120])
+
         print("=== 2. ASan+UBSan Native Multi-Format Roundtrips & .tak <-> .takx ===")
         tak_p = os.path.join(tmp, "cross.tak")
         rc, sh, err = run_san(["-p2", "-overwrite", "-q", tkx_p, tak_p])
@@ -366,17 +380,25 @@ def main() -> int:
                     san_hits += 1
                     print("  [SAN HIT]", seed_name, "mut", m, err[:240])
 
-        # 4b. Structured length boundary mutants on .takx chunk lengths (0, 1, 0xFFFFFFFF, 2^64-k, rem+1)
-        for bad_len in (0, 1, 0xFFFFFFFF, (1 << 64) - 1, (1 << 64) - 16, len(base_tkx) + 1):
-            mut = bytearray(base_tkx)
-            struct.pack_into("<Q", mut, 35, bad_len)
-            p_bad = os.path.join(tmp, f"struct_len_{trials}.takx")
-            open(p_bad, "wb").write(mut)
-            _, sh, err = run_san(["-t", "-q", p_bad])
-            trials += 1
-            if sh:
-                san_hits += 1
-                print("  [SAN HIT] struct_len", bad_len, err[:240])
+        # 4b. Structured length boundary mutants on .takx WaveMeta AND AudioFrame chunk lengths
+        af_off = 34
+        while af_off + 13 <= len(base_tkx) and base_tkx[af_off] != 0x10 and base_tkx[af_off] != 0xFF:
+            plen_tmp = struct.unpack_from("<Q", base_tkx, af_off + 1)[0]
+            af_off += 13 + plen_tmp
+        len_offsets = [35]
+        if af_off + 13 <= len(base_tkx) and base_tkx[af_off] == 0x10:
+            len_offsets.append(af_off + 1)
+        for loff in len_offsets:
+            for bad_len in (0, 1, 0xFFFFFFFF, (1 << 64) - 1, (1 << 64) - 16, len(base_tkx) + 1):
+                mut = bytearray(base_tkx)
+                struct.pack_into("<Q", mut, loff, bad_len)
+                p_bad = os.path.join(tmp, f"struct_len_{trials}.takx")
+                open(p_bad, "wb").write(mut)
+                _, sh, err = run_san(["-t", "-q", p_bad])
+                trials += 1
+                if sh:
+                    san_hits += 1
+                    print("  [SAN HIT] struct_len", loff, bad_len, err[:240])
 
         # 4c. Hybrid .takxc mutations (sequential AND --seek)
         for m in range(20):
@@ -409,6 +431,23 @@ def main() -> int:
                 if sh:
                     san_hits += 1
                     print("  [SAN HIT] tak", tname, m, err[:240])
+
+        # 4d2. TAK 2.3.3 hybrid .takc correction file mutations (App2-E7)
+        takc_corr_path = tak_hyb + "c"
+        if os.path.isfile(takc_corr_path):
+            tc_blob = open(takc_corr_path, "rb").read()
+            for m in range(10):
+                mut = bytearray(tc_blob)
+                for _ in range(py_rng.randint(1, 5)):
+                    idx = py_rng.randrange(0, len(mut))
+                    mut[idx] ^= (1 << py_rng.randrange(8))
+                p_mtc = os.path.join(tmp, f"fuzz_hyb_corr_{m}.takc")
+                open(p_mtc, "wb").write(mut)
+                _, sh, err = run_san(["-t", f"-c={p_mtc}", "-q", tak_hyb])
+                trials += 1
+                if sh:
+                    san_hits += 1
+                    print("  [SAN HIT] takc", m, err[:240])
 
         # 4e. Native I/O container truncation & mutation fuzzing
         for key, blob in seed_files.items():

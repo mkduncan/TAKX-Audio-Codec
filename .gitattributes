@@ -26,6 +26,12 @@ CMakeLists.txt text eol=lf
 *.takxc binary
 *.flac binary
 *.qoa binary
+*.aiff binary
+*.w64 binary
+*.caf binary
+*.au binary
+*.bin binary
+tests/fuzz/corpus/** binary
 *.png binary
 *.7z binary
 *.zip binary

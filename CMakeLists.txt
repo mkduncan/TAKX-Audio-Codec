@@ -60,6 +60,10 @@ function(takx_apply_target_options target_name)
             target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
             target_link_options(${target_name} PUBLIC -fsanitize=address,undefined)
         endif()
+        if(TAKX_BUILD_FUZZERS AND NOT target_name MATCHES "^fuzz_")
+            target_compile_options(${target_name} PRIVATE -fsanitize=fuzzer-no-link)
+            target_link_options(${target_name} PUBLIC -fsanitize=fuzzer-no-link)
+        endif()
     endif()
 endfunction()
 
@@ -256,18 +260,23 @@ if(TAKX_BUILD_TESTS)
 
         add_test(NAME fuzz_corpus_replay_takx
                  COMMAND takx_fuzz_replay_takx
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
         add_test(NAME fuzz_corpus_replay_takxc
                  COMMAND takx_fuzz_replay_takxc
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takxc
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
         add_test(NAME fuzz_corpus_replay_tak
                  COMMAND takx_fuzz_replay_tak
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/tak
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ref
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/decorrelation)
         add_test(NAME fuzz_corpus_replay_io
                  COMMAND takx_fuzz_replay_io
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/io
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wavs
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
 
@@ -275,6 +284,7 @@ if(TAKX_BUILD_TESTS)
             function(takx_add_libfuzzer name src link_targets)
                 add_executable(${name} ${src})
                 takx_apply_target_options(${name})
+                target_compile_definitions(${name} PRIVATE TAKX_LIBFUZZER=1)
                 target_include_directories(${name} PRIVATE
                     ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
                     ${CMAKE_CURRENT_SOURCE_DIR}/src/io)

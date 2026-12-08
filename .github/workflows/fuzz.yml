@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
 name: Scheduled libFuzzer Fuzzing
 
 on:
@@ -14,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -27,13 +29,13 @@ jobs:
       matrix:
         include:
           - target: fuzz_takx_decode
-            seeds: "tests/conformance/vectors tests/conformance/invalid"
+            seeds: "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid"
           - target: fuzz_takxc_decode
-            seeds: "tests/conformance/vectors tests/conformance/invalid"
+            seeds: "tests/fuzz/corpus/takxc tests/conformance/vectors tests/conformance/invalid"
           - target: fuzz_tak_decode
-            seeds: "tests/fixtures/ref tests/data/decorrelation"
+            seeds: "tests/fuzz/corpus/tak tests/fixtures/ref tests/data/decorrelation"
           - target: fuzz_io_containers
-            seeds: "tests/fixtures/wavs tests/conformance/invalid"
+            seeds: "tests/fuzz/corpus/io tests/fixtures/wavs tests/conformance/invalid"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

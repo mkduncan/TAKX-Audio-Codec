@@ -1,12 +1,67 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
 #include "takx/takx_codec.hpp"
+#include "takx_codec_internal.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <sstream>
 #include <string>
+
+#ifdef TAKX_LIBFUZZER
+extern "C" size_t LLVMFuzzerMutate(uint8_t *data, size_t size, size_t max_size);
+
+namespace {
+
+    void write_u32_le(uint8_t *dst, uint32_t v) noexcept {
+        dst[0] = static_cast<uint8_t>(v & 0xFFu);
+        dst[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        dst[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        dst[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    }
+
+    uint64_t read_u64_le(const uint8_t *src) noexcept {
+        uint64_t v = 0;
+        for (size_t i = 0; i < 8u; ++i) v |= static_cast<uint64_t>(src[i]) << (i * 8u);
+        return v;
+    }
+
+    // Repairs TKX2 header, chunk, and footer CRC-32 fields in-place so libFuzzer
+    // penetrates past container checksum rejection into predictors, float frames, and rANS.
+    void repair_tkx2_crcs(uint8_t *data, size_t size) noexcept {
+        if (size < 34u || std::memcmp(data, "TKX2", 4) != 0) return;
+        write_u32_le(data + 30u, takx::detail::crc32_ieee(data, 30u));
+        size_t pos = 34u;
+        while (pos < size) {
+            uint8_t const ct = data[pos];
+            if (ct == 0xFFu) {
+                if (size - pos >= 49u) {
+                    write_u32_le(data + pos + 41u, takx::detail::crc32_ieee(data + pos, 41u));
+                }
+                break;
+            }
+            if (size - pos < 13u) break;
+            uint64_t const plen = read_u64_le(data + pos + 1u);
+            if (plen > size - pos - 13u) break;
+            uint32_t const crc = takx::detail::crc32_chunk(ct, plen, data + pos + 9u);
+            write_u32_le(data + pos + 9u + static_cast<size_t>(plen), crc);
+            pos += 13u + static_cast<size_t>(plen);
+        }
+    }
+
+} // namespace
+
+extern "C" size_t LLVMFuzzerCustomMutator(uint8_t *data, size_t size, size_t max_size, unsigned int seed) {
+    size_t const out_size = LLVMFuzzerMutate(data, size, max_size);
+    // Repair CRCs on 75% of mutations; keep 25% unrepaired so bad-CRC rejection stays exercised.
+    if ((seed & 3u) != 0u) {
+        repair_tkx2_crcs(data, out_size);
+    }
+    return out_size;
+}
+#endif
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (size > (4u << 20)) return 0; // cap per-input fuzz size at 4 MiB
