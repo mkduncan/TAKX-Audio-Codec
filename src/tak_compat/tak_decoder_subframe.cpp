@@ -85,7 +85,7 @@ namespace takdecomp {
             }
         }
 
-        if (gb.get_bits_left() < static_cast<size_t>((2 * 10) + (2 * size))) {
+        if (gb.get_bits_left() < (size_t{2} * size_t{10}) + (size_t{2} * static_cast<size_t>(size))) {
             throw std::runtime_error("Not enough bits");
         }
 
@@ -180,7 +180,7 @@ namespace takdecomp {
 
         int i = 0;
         if (nb_subframes_ > 1) {
-            if (gb.get_bits_left() < static_cast<size_t>((nb_subframes_ - 1) * 6)) {
+            if (gb.get_bits_left() < (static_cast<size_t>(nb_subframes_) - size_t{1}) * size_t{6}) {
                 throw std::runtime_error("Not enough bits");
             }
 

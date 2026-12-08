@@ -109,11 +109,12 @@ namespace takx {
             };
 
             for (int r = rem - 1; r >= 0; --r) {
-                rans_put(state[3], syms[static_cast<size_t>(4 * base_len + r)]);
+                rans_put(state[3], syms[size_t{4} * static_cast<size_t>(base_len) + static_cast<size_t>(r)]);
             }
             for (int k = base_len - 1; k >= 0; --k) {
                 for (int l = 3; l >= 0; --l) {
-                    rans_put(state[static_cast<size_t>(l)], syms[static_cast<size_t>(l * base_len + k)]);
+                    rans_put(state[static_cast<size_t>(l)],
+                             syms[static_cast<size_t>(l) * static_cast<size_t>(base_len) + static_cast<size_t>(k)]);
                 }
             }
 
@@ -246,7 +247,7 @@ namespace takx {
 
             // Pack compact segment scale trajectory.
             FastBitWriter mbw;
-            mbw.reserve_bytes(static_cast<size_t>(num_segs / 2 + 4));
+            mbw.reserve_bytes(static_cast<size_t>(num_segs) / size_t{2} + size_t{4});
             mbw.write_bits(static_cast<uint64_t>(seg_m[0]), 7);
             for (int b = 1; b < num_segs; ++b) {
                 int const d = seg_m[static_cast<size_t>(b)] - seg_m[static_cast<size_t>(b - 1)];
@@ -428,14 +429,15 @@ namespace takx {
                         } else if (q < 256ULL) {
                             int const msb = 63 - static_cast<int>(std::countl_zero(q));
                             uint64_t const sub = (q >> (msb - 1)) & 1ULL;
-                            cost += cq[static_cast<size_t>(16 + 2 * (msb - 4) + static_cast<int>(sub))];
+                            cost += cq[size_t{16} + size_t{2} * (static_cast<size_t>(msb) - size_t{4}) +
+                                       static_cast<size_t>(sub)];
                         } else {
                             int const bw = static_cast<int>(std::bit_width(q));
                             cost += static_cast<uint64_t>(11 + 6 + bw) * 64ULL;
                         }
                     }
-                    c_mode[static_cast<size_t>(base_off + cnt)] = m;
-                    dp[static_cast<size_t>(base_off + cnt)] = cost;
+                    c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
+                    dp[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = cost;
                     ++cnt;
                 }
                 c_cnt[static_cast<size_t>(b)] = cnt;
@@ -443,19 +445,20 @@ namespace takx {
                     int const prev_off = (b - 1) * kMaxCand;
                     int const pcnt = c_cnt[static_cast<size_t>(b - 1)];
                     for (int j = 0; j < cnt; ++j) {
-                        int const cm = c_mode[static_cast<size_t>(base_off + j)];
+                        int const cm = c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(j)];
                         uint64_t best_v = UINT64_MAX;
                         int best_p = 0;
                         for (int p = 0; p < pcnt; ++p) {
-                            uint64_t const v = dp[static_cast<size_t>(prev_off + p)] +
-                                               trans_q6(c_mode[static_cast<size_t>(prev_off + p)], cm);
+                            uint64_t const v =
+                                dp[static_cast<size_t>(prev_off) + static_cast<size_t>(p)] +
+                                trans_q6(c_mode[static_cast<size_t>(prev_off) + static_cast<size_t>(p)], cm);
                             if (v < best_v) {
                                 best_v = v;
                                 best_p = p;
                             }
                         }
-                        dp[static_cast<size_t>(base_off + j)] += best_v;
-                        par[static_cast<size_t>(base_off + j)] = best_p;
+                        dp[static_cast<size_t>(base_off) + static_cast<size_t>(j)] += best_v;
+                        par[static_cast<size_t>(base_off) + static_cast<size_t>(j)] = best_p;
                     }
                 }
             }
@@ -465,21 +468,22 @@ namespace takx {
                 int const last_off = (num_segs - 1) * kMaxCand;
                 int const lcnt = c_cnt[static_cast<size_t>(num_segs - 1)];
                 for (int j = 1; j < lcnt; ++j) {
-                    if (dp[static_cast<size_t>(last_off + j)] < dp[static_cast<size_t>(last_off + best_j)]) {
+                    if (dp[static_cast<size_t>(last_off) + static_cast<size_t>(j)] <
+                        dp[static_cast<size_t>(last_off) + static_cast<size_t>(best_j)]) {
                         best_j = j;
                     }
                 }
             }
             std::vector<uint8_t> seg_m(static_cast<size_t>(num_segs));
             for (int b = num_segs - 1; b >= 0; --b) {
-                seg_m[static_cast<size_t>(b)] =
-                    static_cast<uint8_t>(c_mode[static_cast<size_t>(b * kMaxCand + best_j)]);
-                best_j = par[static_cast<size_t>(b * kMaxCand + best_j)];
+                seg_m[static_cast<size_t>(b)] = static_cast<uint8_t>(
+                    c_mode[static_cast<size_t>(b) * static_cast<size_t>(kMaxCand) + static_cast<size_t>(best_j)]);
+                best_j = par[static_cast<size_t>(b) * static_cast<size_t>(kMaxCand) + static_cast<size_t>(best_j)];
             }
 
             // Pack compact 8-bit segment scale trajectory.
             FastBitWriter mbw;
-            mbw.reserve_bytes(static_cast<size_t>(num_segs / 2 + 4));
+            mbw.reserve_bytes(static_cast<size_t>(num_segs) / size_t{2} + size_t{4});
             mbw.write_bits(static_cast<uint64_t>(seg_m[0]), 8);
             for (int b = 1; b < num_segs; ++b) {
                 int const d = static_cast<int>(seg_m[static_cast<size_t>(b)]) -
@@ -553,7 +557,7 @@ namespace takx {
 
             std::array<uint32_t, 4> state{kRans16L, kRans16L, kRans16L, kRans16L};
             std::vector<uint16_t> rrev16;
-            rrev16.reserve(static_cast<size_t>(len / 2 + 8));
+            rrev16.reserve(static_cast<size_t>(len) / size_t{2} + size_t{8});
 
             for (int i = len - 1; i >= 0; --i) {
                 uint32_t &st = state[static_cast<size_t>(i & 3)];

@@ -176,24 +176,29 @@ namespace takenc {
             for (int i = 0; i < n; i++) {
                 int pivot = i;
                 for (int j = i + 1; j < n; j++) {
-                    if (std::abs(A[static_cast<size_t>(j * n + i)]) > std::abs(A[static_cast<size_t>(pivot * n + i)])) {
+                    if (std::abs(A[static_cast<size_t>(j) * static_cast<size_t>(n) + static_cast<size_t>(i)]) >
+                        std::abs(A[static_cast<size_t>(pivot) * static_cast<size_t>(n) + static_cast<size_t>(i)])) {
                         pivot = j;
                     }
                 }
                 if (pivot != i) {
                     for (int j = i; j < n; j++) {
-                        std::swap(A[static_cast<size_t>(i * n + j)], A[static_cast<size_t>(pivot * n + j)]);
+                        std::swap(A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(j)],
+                                  A[static_cast<size_t>(pivot) * static_cast<size_t>(n) + static_cast<size_t>(j)]);
                     }
                     std::swap(b[static_cast<size_t>(i)], b[static_cast<size_t>(pivot)]);
                 }
-                if (std::abs(A[static_cast<size_t>(i * n + i)]) < 1e-12) {
+                if (std::abs(A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(i)]) < 1e-12) {
                     return false;
                 }
-                double const inv_diag = 1.0 / A[static_cast<size_t>(i * n + i)];
+                double const inv_diag =
+                    1.0 / A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(i)];
                 for (int j = i + 1; j < n; j++) {
-                    double const factor = A[static_cast<size_t>(j * n + i)] * inv_diag;
+                    double const factor =
+                        A[static_cast<size_t>(j) * static_cast<size_t>(n) + static_cast<size_t>(i)] * inv_diag;
                     for (int k = i; k < n; k++) {
-                        A[static_cast<size_t>(j * n + k)] -= factor * A[static_cast<size_t>(i * n + k)];
+                        A[static_cast<size_t>(j) * static_cast<size_t>(n) + static_cast<size_t>(k)] -=
+                            factor * A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(k)];
                     }
                     b[static_cast<size_t>(j)] -= factor * b[static_cast<size_t>(i)];
                 }
@@ -201,9 +206,11 @@ namespace takenc {
             for (int i = n - 1; i >= 0; i--) {
                 double sum = 0.0;
                 for (int j = i + 1; j < n; j++) {
-                    sum += A[static_cast<size_t>(i * n + j)] * x[static_cast<size_t>(j)];
+                    sum += A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(j)] *
+                           x[static_cast<size_t>(j)];
                 }
-                x[static_cast<size_t>(i)] = (b[static_cast<size_t>(i)] - sum) / A[static_cast<size_t>(i * n + i)];
+                x[static_cast<size_t>(i)] = (b[static_cast<size_t>(i)] - sum) /
+                                            A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(i)];
             }
             return true;
         }
@@ -240,9 +247,9 @@ namespace takenc {
                 int i = 0;
                 for (; i + 3 < count; i += 4) {
                     s0 += t_buf[static_cast<size_t>(i)] * sm[i];
-                    s1 += t_buf[static_cast<size_t>(i + 1)] * sm[i + 1];
-                    s2 += t_buf[static_cast<size_t>(i + 2)] * sm[i + 2];
-                    s3 += t_buf[static_cast<size_t>(i + 3)] * sm[i + 3];
+                    s1 += t_buf[static_cast<size_t>(i) + size_t{1}] * sm[i + 1];
+                    s2 += t_buf[static_cast<size_t>(i) + size_t{2}] * sm[i + 2];
+                    s3 += t_buf[static_cast<size_t>(i) + size_t{3}] * sm[i + 3];
                 }
                 double sum_c = (s0 + s1) + (s2 + s3);
                 for (; i < count; i++) sum_c += t_buf[static_cast<size_t>(i)] * sm[i];
@@ -256,22 +263,23 @@ namespace takenc {
                 int i = 0;
                 for (; i + 3 < count; i += 4) {
                     s0 += s_buf[static_cast<size_t>(i)] * sd[i];
-                    s1 += s_buf[static_cast<size_t>(i + 1)] * sd[i + 1];
-                    s2 += s_buf[static_cast<size_t>(i + 2)] * sd[i + 2];
-                    s3 += s_buf[static_cast<size_t>(i + 3)] * sd[i + 3];
+                    s1 += s_buf[static_cast<size_t>(i) + size_t{1}] * sd[i + 1];
+                    s2 += s_buf[static_cast<size_t>(i) + size_t{2}] * sd[i + 2];
+                    s3 += s_buf[static_cast<size_t>(i) + size_t{3}] * sd[i + 3];
                 }
                 double val = (s0 + s1) + (s2 + s3);
                 for (; i < count; i++) val += s_buf[static_cast<size_t>(i)] * sd[i];
 
                 R_base[static_cast<size_t>(d)] = val;
-                R_base[static_cast<size_t>(d * K)] = val;
+                R_base[static_cast<size_t>(d) * static_cast<size_t>(K)] = val;
                 for (int m = 0; m + 1 + d < K; m++) {
-                    val += s_buf[static_cast<size_t>(m + count)] * s_buf[static_cast<size_t>(m + d + count)] -
-                           s_buf[static_cast<size_t>(m)] * s_buf[static_cast<size_t>(m + d)];
+                    val += s_buf[static_cast<size_t>(m) + static_cast<size_t>(count)] *
+                               s_buf[static_cast<size_t>(m) + static_cast<size_t>(d) + static_cast<size_t>(count)] -
+                           s_buf[static_cast<size_t>(m)] * s_buf[static_cast<size_t>(m) + static_cast<size_t>(d)];
                     int const r1 = m + 1;
                     int const c1 = m + 1 + d;
-                    R_base[static_cast<size_t>(r1 * K + c1)] = val;
-                    R_base[static_cast<size_t>(c1 * K + r1)] = val;
+                    R_base[static_cast<size_t>(r1) * static_cast<size_t>(K) + static_cast<size_t>(c1)] = val;
+                    R_base[static_cast<size_t>(c1) * static_cast<size_t>(K) + static_cast<size_t>(r1)] = val;
                 }
             }
 
@@ -298,7 +306,8 @@ namespace takenc {
                 std::vector<double> R = R_base;
                 std::vector<double> C = C_base;
                 double const reg = std::max(1e-6, diag_scale * rel_ridge);
-                for (int m = 0; m < K; m++) R[static_cast<size_t>(m * K + m)] += reg;
+                for (int m = 0; m < K; m++)
+                    R[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(m)] += reg;
                 std::vector<double> x(static_cast<size_t>(K), 0.0);
                 if (solve_linear_system(K, R, C, x)) {
                     if (!have_l2) {
@@ -335,15 +344,17 @@ namespace takenc {
                         double const wsm = w * si[m];
                         Cw[static_cast<size_t>(m)] += wt * si[m];
                         for (int j = m; j < K; j++) {
-                            Rw[static_cast<size_t>(m * K + j)] += wsm * si[j];
+                            Rw[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(j)] += wsm * si[j];
                         }
                     }
                 }
                 for (int m = 0; m < K; m++) {
                     for (int j = 0; j < m; j++) {
-                        Rw[static_cast<size_t>(m * K + j)] = Rw[static_cast<size_t>(j * K + m)];
+                        Rw[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(j)] =
+                            Rw[static_cast<size_t>(j) * static_cast<size_t>(K) + static_cast<size_t>(m)];
                     }
-                    Rw[static_cast<size_t>(m * K + m)] += std::max(1e-6, Rw[0] * 1e-4);
+                    Rw[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(m)] +=
+                        std::max(1e-6, Rw[0] * 1e-4);
                 }
                 std::vector<double> xw(static_cast<size_t>(K), 0.0);
                 if (solve_linear_system(K, Rw, Cw, xw)) {
@@ -381,9 +392,9 @@ namespace takenc {
                         int i = 0;
                         for (; i + 3 < p_cnt; i += 4) {
                             s0 += tw[static_cast<size_t>(i)] * sm[i];
-                            s1 += tw[static_cast<size_t>(i + 1)] * sm[i + 1];
-                            s2 += tw[static_cast<size_t>(i + 2)] * sm[i + 2];
-                            s3 += tw[static_cast<size_t>(i + 3)] * sm[i + 3];
+                            s1 += tw[static_cast<size_t>(i) + size_t{1}] * sm[i + 1];
+                            s2 += tw[static_cast<size_t>(i) + size_t{2}] * sm[i + 2];
+                            s3 += tw[static_cast<size_t>(i) + size_t{3}] * sm[i + 3];
                         }
                         double sc = (s0 + s1) + (s2 + s3);
                         for (; i < p_cnt; ++i) sc += tw[static_cast<size_t>(i)] * sm[i];
@@ -402,12 +413,12 @@ namespace takenc {
                         double val = (s0 + s1) + (s2 + s3);
                         for (; i < p_cnt; ++i) val += sw_base[i] * sd[i];
                         Rp[static_cast<size_t>(d)] = val;
-                        Rp[static_cast<size_t>(d * K)] = val;
+                        Rp[static_cast<size_t>(d) * static_cast<size_t>(K)] = val;
                         for (int m = 0; m + 1 + d < K; ++m) {
                             val += sw_base[m + p_cnt] * sw_base[m + d + p_cnt] - sw_base[m] * sw_base[m + d];
                             int const r1 = m + 1, c1 = m + 1 + d;
-                            Rp[static_cast<size_t>(r1 * K + c1)] = val;
-                            Rp[static_cast<size_t>(c1 * K + r1)] = val;
+                            Rp[static_cast<size_t>(r1) * static_cast<size_t>(K) + static_cast<size_t>(c1)] = val;
+                            Rp[static_cast<size_t>(c1) * static_cast<size_t>(K) + static_cast<size_t>(r1)] = val;
                         }
                     }
 
@@ -417,7 +428,8 @@ namespace takenc {
                     {
                         std::vector<double> R = Rp, C = Cp;
                         double const reg = std::max(1e-6, pd * 1e-4);
-                        for (int m = 0; m < K; ++m) R[static_cast<size_t>(m * K + m)] += reg;
+                        for (int m = 0; m < K; ++m)
+                            R[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(m)] += reg;
                         std::vector<double> x(static_cast<size_t>(K), 0.0);
                         if (solve_linear_system(K, R, C, x)) {
                             x_pw_l2 = x;
@@ -451,13 +463,17 @@ namespace takenc {
                             for (int m = 0; m < K; ++m) {
                                 double const wsm = w * si[m];
                                 Cw[static_cast<size_t>(m)] += wt * si[m];
-                                for (int j = m; j < K; ++j) Rw[static_cast<size_t>(m * K + j)] += wsm * si[j];
+                                for (int j = m; j < K; ++j)
+                                    Rw[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(j)] +=
+                                        wsm * si[j];
                             }
                         }
                         for (int m = 0; m < K; ++m) {
                             for (int j = 0; j < m; ++j)
-                                Rw[static_cast<size_t>(m * K + j)] = Rw[static_cast<size_t>(j * K + m)];
-                            Rw[static_cast<size_t>(m * K + m)] += std::max(1e-6, Rw[0] * 2e-4);
+                                Rw[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(j)] =
+                                    Rw[static_cast<size_t>(j) * static_cast<size_t>(K) + static_cast<size_t>(m)];
+                            Rw[static_cast<size_t>(m) * static_cast<size_t>(K) + static_cast<size_t>(m)] +=
+                                std::max(1e-6, Rw[0] * 2e-4);
                         }
                         std::vector<double> xw(static_cast<size_t>(K), 0.0);
                         if (solve_linear_system(K, Rw, Cw, xw)) {
@@ -778,10 +794,10 @@ namespace takenc {
                 int const hi = (1 << (cur_sz - 2)) - 1;
                 bool touched = false;
                 for (int j = 0; j < 4; j++) {
-                    int const v = trial[static_cast<size_t>(g + j)];
+                    int const v = trial[static_cast<size_t>(g) + static_cast<size_t>(j)];
                     int const cl = std::clamp(v, lo, hi);
                     if (cl != v) {
-                        trial[static_cast<size_t>(g + j)] = cl;
+                        trial[static_cast<size_t>(g) + static_cast<size_t>(j)] = cl;
                         touched = true;
                     }
                 }

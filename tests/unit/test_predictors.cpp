@@ -176,7 +176,8 @@ TEST_CASE("nlms_legacy_and_v21_huber_nlms_exact_invertibility") {
             std::memcpy(x_reg.data(), hist.data() + i, static_cast<size_t>(temp_taps) * sizeof(int16_t));
             if (use_cross) {
                 for (int k = 0; k < 16; ++k) {
-                    x_reg[static_cast<size_t>(48 + k)] = par16[static_cast<size_t>(std::clamp(i - 8 + k, 0, len - 1))];
+                    x_reg[size_t{48} + static_cast<size_t>(k)] =
+                        par16[static_cast<size_t>(std::clamp(i - 8 + k, 0, len - 1))];
                 }
             }
             int32_t sum32 = 2048;
@@ -197,14 +198,14 @@ TEST_CASE("nlms_legacy_and_v21_huber_nlms_exact_invertibility") {
                     std::clamp<int64_t>((r_sh * mu) / static_cast<int64_t>((E >> 8) + 256ULL), -16384LL, 16384LL));
                 if (g != 0) {
                     for (int j = 0; j < 64; ++j) {
-                        int16_t const dw =
-                            static_cast<int16_t>((static_cast<int32_t>(x_reg[j]) * static_cast<int32_t>(g) + 16384) >> 15);
+                        int16_t const dw = static_cast<int16_t>(
+                            (static_cast<int32_t>(x_reg[j]) * static_cast<int32_t>(g) + 16384) >> 15);
                         w[j] = static_cast<int16_t>(
                             std::clamp<int32_t>(static_cast<int32_t>(w[j]) + static_cast<int32_t>(dw), -1900, 1900));
                     }
                 }
             }
-            hist[static_cast<size_t>(temp_taps + i)] = clamp16(e_val, nlms_shift);
+            hist[static_cast<size_t>(temp_taps) + static_cast<size_t>(i)] = clamp16(e_val, nlms_shift);
         }
     };
 

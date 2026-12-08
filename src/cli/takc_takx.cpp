@@ -251,9 +251,9 @@ namespace takc_cli {
         }
     }
 
-    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only,
-                       bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
-                       int threads, const std::string &seek_spec) {
+    int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
+                       bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
+                       const std::string &seek_spec) {
         try {
             bool const from_stdin = (input_file == "-");
             bool const to_stdout = (!test_only && output_file == "-");

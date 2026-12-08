@@ -123,7 +123,8 @@ namespace takdecomp {
                     tmp = std::min(length2, x);
 
                     for (int i = 0; i < tmp - (tmp == length2 ? 1 : 0); i++) {
-                        residues_[static_cast<size_t>(filter_order + i)] = saturate_int16(*p2++ >> dshift);
+                        residues_[static_cast<size_t>(filter_order) + static_cast<size_t>(i)] =
+                            saturate_int16(*p2++ >> dshift);
                     }
 
                     for (int i = 0; i < tmp; i++) {
@@ -135,7 +136,7 @@ namespace takdecomp {
 
                     if (length2 > tmp) {
                         std::memmove(residues_.data(), &residues_[static_cast<size_t>(tmp)],
-                                     static_cast<size_t>(2 * filter_order));
+                                     size_t{2} * static_cast<size_t>(filter_order));
                     }
                 }
             }

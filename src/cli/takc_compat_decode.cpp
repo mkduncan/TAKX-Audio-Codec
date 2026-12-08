@@ -767,8 +767,8 @@ namespace takc_cli {
         bool const use_parallel = (num_threads > 1) && !use_corr && !has_seek && !trace::on();
 
         BufferedTakReader main_reader(*in_stream, audio_len,
-                                      use_parallel ? (4u * 1024u * 1024u) : BufferedTakReader::kDefaultMinUnread,
-                                      use_parallel ? (512u * 1024u) : BufferedTakReader::kDefaultReadChunk);
+                                      use_parallel ? (size_t{4} * 1024u * 1024u) : BufferedTakReader::kDefaultMinUnread,
+                                      use_parallel ? (size_t{512} * 1024u) : BufferedTakReader::kDefaultReadChunk);
         std::unique_ptr<BufferedTakReader> corr_reader;
         if (use_corr) {
             corr_reader = std::make_unique<BufferedTakReader>(corr_file, corr_audio_len);
@@ -842,7 +842,7 @@ namespace takc_cli {
                 out_os = &std::cout;
             } else {
                 temp_path = make_sibling_temp_path(output_file);
-                out_io_buf.resize(512u * 1024u);
+                out_io_buf.resize(size_t{512} * 1024u);
                 file_os.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
                 file_os.open(temp_path, std::ios::binary);
                 if (!file_os) {

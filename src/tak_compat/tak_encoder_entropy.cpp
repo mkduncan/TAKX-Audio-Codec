@@ -421,7 +421,7 @@ namespace takenc {
         int const active_states = max_m + 1;
         std::array<int, states> dp_prev{};
         std::array<int, states> dp_cur{};
-        std::array<uint8_t, 128 * states> parents{};
+        std::array<uint8_t, size_t{128} * static_cast<size_t>(states)> parents{};
 
         auto eval_window = [&](int win_idx, std::array<int, states> &costs) {
             costs.fill(kInf);
@@ -510,7 +510,8 @@ namespace takenc {
                 }
                 if (best < kInf) {
                     dp_cur[static_cast<size_t>(m)] = best + dc;
-                    parents[static_cast<size_t>(i * states + m)] = static_cast<uint8_t>(best_prev);
+                    parents[static_cast<size_t>(i) * static_cast<size_t>(states) + static_cast<size_t>(m)] =
+                        static_cast<uint8_t>(best_prev);
                 }
             }
             dp_prev = dp_cur;
@@ -532,7 +533,7 @@ namespace takenc {
         int m = last_mode;
         for (int i = wlength - 1; i >= 0; i--) {
             plan.modes[static_cast<size_t>(i)] = m;
-            m = parents[static_cast<size_t>(i * states + m)];
+            m = parents[static_cast<size_t>(i) * static_cast<size_t>(states) + static_cast<size_t>(m)];
         }
         return plan;
     }

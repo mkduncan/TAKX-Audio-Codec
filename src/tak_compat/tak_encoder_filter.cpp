@@ -196,15 +196,15 @@ namespace takenc {
             std::vector<double> L(static_cast<size_t>(n * n), 0.0);
             for (int i = 0; i < n; ++i) {
                 for (int j = 0; j <= i; ++j) {
-                    double sum = A[static_cast<size_t>(i * n + j)];
+                    double sum = A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(j)];
                     const double *Li = L.data() + static_cast<size_t>(i * n);
                     const double *Lj = L.data() + static_cast<size_t>(j * n);
                     for (int k = 0; k < j; ++k) sum -= Li[k] * Lj[k];
                     if (i == j) {
                         if (sum <= 1e-12 || !std::isfinite(sum)) return false;
-                        L[static_cast<size_t>(i * n + j)] = std::sqrt(sum);
+                        L[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(j)] = std::sqrt(sum);
                     } else {
-                        L[static_cast<size_t>(i * n + j)] = sum / Lj[j];
+                        L[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(j)] = sum / Lj[j];
                     }
                 }
             }
@@ -218,8 +218,11 @@ namespace takenc {
             x.assign(static_cast<size_t>(n), 0.0);
             for (int i = n - 1; i >= 0; --i) {
                 double sum = y[static_cast<size_t>(i)];
-                for (int k = i + 1; k < n; ++k) sum -= L[static_cast<size_t>(k * n + i)] * x[static_cast<size_t>(k)];
-                x[static_cast<size_t>(i)] = sum / L[static_cast<size_t>(i * n + i)];
+                for (int k = i + 1; k < n; ++k)
+                    sum -= L[static_cast<size_t>(k) * static_cast<size_t>(n) + static_cast<size_t>(i)] *
+                           x[static_cast<size_t>(k)];
+                x[static_cast<size_t>(i)] =
+                    sum / L[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(i)];
                 if (!std::isfinite(x[static_cast<size_t>(i)])) return false;
             }
             return true;
@@ -291,7 +294,7 @@ namespace takenc {
                 for (; i < count; ++i) val += xa[i] * xb[i];
 
                 G[static_cast<size_t>(d)] = val;
-                G[static_cast<size_t>(d * P)] = val;
+                G[static_cast<size_t>(d) * static_cast<size_t>(P)] = val;
                 for (int r = 0; r + 1 + d < P; ++r) {
                     // Advance (r, r+d) -> (r+1, r+1+d): drop i=len-1 term, add i=P-1 term
                     int const drop_a = len - 2 - r;
@@ -300,13 +303,14 @@ namespace takenc {
                     int const add_b = P - 2 - r - d;
                     val += x[add_a] * x[add_b] - x[drop_a] * x[drop_b];
                     int const r1 = r + 1, c1 = r + 1 + d;
-                    G[static_cast<size_t>(r1 * P + c1)] = val;
-                    G[static_cast<size_t>(c1 * P + r1)] = val;
+                    G[static_cast<size_t>(r1) * static_cast<size_t>(P) + static_cast<size_t>(c1)] = val;
+                    G[static_cast<size_t>(c1) * static_cast<size_t>(P) + static_cast<size_t>(r1)] = val;
                 }
             }
 
             double trace = 0.0;
-            for (int r = 0; r < P; ++r) trace += G[static_cast<size_t>(r * P + r)];
+            for (int r = 0; r < P; ++r)
+                trace += G[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)];
             if (trace <= 1e-6 || !std::isfinite(trace)) return false;
             double const mean_diag = trace / static_cast<double>(P);
 
@@ -315,7 +319,8 @@ namespace takenc {
             for (double rel_r : {1e-6, 1e-4, 1e-2}) {
                 std::vector<double> Gr = G;
                 double const reg = std::max(1e-6, mean_diag * rel_r);
-                for (int r = 0; r < P; ++r) Gr[static_cast<size_t>(r * P + r)] += reg;
+                for (int r = 0; r < P; ++r)
+                    Gr[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += reg;
                 if (cholesky_solve_spd(Gr, rhs, P, a_pred)) {
                     solved = true;
                     break;
@@ -359,12 +364,15 @@ namespace takenc {
                 }
                 double tr_w = 0.0;
                 for (int r = 0; r < P; ++r) {
-                    for (int c = 0; c < r; ++c) Gw[static_cast<size_t>(r * P + c)] = Gw[static_cast<size_t>(c * P + r)];
-                    tr_w += Gw[static_cast<size_t>(r * P + r)];
+                    for (int c = 0; c < r; ++c)
+                        Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(c)] =
+                            Gw[static_cast<size_t>(c) * static_cast<size_t>(P) + static_cast<size_t>(r)];
+                    tr_w += Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)];
                 }
                 if (tr_w <= 1e-9) break;
                 double const reg_w = std::max(1e-6, (tr_w / static_cast<double>(P)) * 1e-5);
-                for (int r = 0; r < P; ++r) Gw[static_cast<size_t>(r * P + r)] += reg_w;
+                for (int r = 0; r < P; ++r)
+                    Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += reg_w;
                 std::vector<double> a_next;
                 if (!cholesky_solve_spd(Gw, rw, P, a_next)) break;
                 a_pred = std::move(a_next);
@@ -375,7 +383,8 @@ namespace takenc {
             // Fallback with stronger ridge if borderline pole near unit circle
             std::vector<double> Gr = G;
             double const reg = std::max(1e-4, mean_diag * 2e-3);
-            for (int r = 0; r < P; ++r) Gr[static_cast<size_t>(r * P + r)] += reg;
+            for (int r = 0; r < P; ++r)
+                Gr[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += reg;
             if (cholesky_solve_spd(Gr, rhs, P, a_best) && direct_to_parcor(a_best, P, parcor_out)) return true;
             return false;
         }
@@ -985,7 +994,7 @@ namespace takenc {
             int min_dshift = 0;
         };
         std::vector<ScreenedCand> top_cands;
-        top_cands.reserve(static_cast<size_t>(top_k + 4));
+        top_cands.reserve(static_cast<size_t>(top_k) + size_t{4});
 
         std::vector<int32_t> resid_buf(static_cast<size_t>(subframe_size));
         std::array<uint32_t, 256> tfilter{};
@@ -1495,7 +1504,7 @@ namespace takenc {
                 int saved4[4]{};
                 bool touched = false;
                 for (int j = 0; j < 4; j++) {
-                    size_t const idx = static_cast<size_t>(4 + 4 * g + j);
+                    size_t const idx = size_t{4} + size_t{4} * static_cast<size_t>(g) + static_cast<size_t>(j);
                     saved4[j] = fc.predictors[idx];
                     int const raw = saved4[j] >> shift;
                     int const clamped = clamp_raw(raw, w - 1);
@@ -1518,7 +1527,8 @@ namespace takenc {
                     any_changed = true;
                 } else {
                     for (int j = 0; j < 4; j++) {
-                        fc.predictors[static_cast<size_t>(4 + 4 * g + j)] = saved4[j];
+                        fc.predictors[size_t{4} + size_t{4} * static_cast<size_t>(g) + static_cast<size_t>(j)] =
+                            saved4[j];
                     }
                 }
             }

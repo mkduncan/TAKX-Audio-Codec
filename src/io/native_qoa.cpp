@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
+// QOA quantization, reciprocal, and dequantization lookup tables:
+// Copyright (c) 2023 Dominic Szablewski (MIT License, https://qoaformat.org)
 #include "audio_transcoder_internal.hpp"
 
 namespace takio::detail {

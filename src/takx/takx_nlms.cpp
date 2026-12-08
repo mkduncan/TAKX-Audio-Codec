@@ -15,7 +15,7 @@ namespace takx::detail {
         for (int i = 0; i < len; ++i) {
             float const v = static_cast<float>(e1[static_cast<size_t>(i)]);
             yf[static_cast<size_t>(i)] = v;
-            pref_e[static_cast<size_t>(i + 1)] =
+            pref_e[static_cast<size_t>(i) + size_t{1}] =
                 pref_e[static_cast<size_t>(i)] + static_cast<double>(v) * static_cast<double>(v);
         }
         if (pref_e[static_cast<size_t>(len)] <= 1e-6) return false;
@@ -30,7 +30,7 @@ namespace takx::detail {
             for (int i = lag + 1; i < len; i += sample_step) {
                 num_f += yp[i] * yp[i - lag];
             }
-            double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag + 1)];
+            double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
             double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
             double const denom = std::sqrt(std::max(0.0, ea * eb));
             if (denom <= 1e-9) continue;
@@ -59,7 +59,7 @@ namespace takx::detail {
                 const float *b = yp + 1;
                 int const cnt = len - lag - 1;
                 for (int i = 0; i < cnt; ++i) num += static_cast<double>(a[i] * b[i]);
-                double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag + 1)];
+                double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
                 double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
                 double const denom = std::sqrt(std::max(0.0, ea * eb));
                 if (denom <= 1e-9) continue;
@@ -78,13 +78,14 @@ namespace takx::detail {
         for (int i = best_lag + 1; i < len; ++i) {
             double const y = static_cast<double>(e1[static_cast<size_t>(i)]);
             double const v[3] = {
-                static_cast<double>(e1[static_cast<size_t>(i - best_lag + 1)]),
+                static_cast<double>(e1[static_cast<size_t>(i) - static_cast<size_t>(best_lag) + size_t{1}]),
                 static_cast<double>(e1[static_cast<size_t>(i - best_lag)]),
                 static_cast<double>(e1[static_cast<size_t>(i - best_lag - 1)]),
             };
             for (int r = 0; r < 3; ++r) {
                 rhs[static_cast<size_t>(r)] += y * v[r];
-                for (int c = 0; c < 3; ++c) G[static_cast<size_t>(r * 3 + c)] += v[r] * v[c];
+                for (int c = 0; c < 3; ++c)
+                    G[static_cast<size_t>(r) * size_t{3} + static_cast<size_t>(c)] += v[r] * v[c];
             }
         }
         double const ridge = 1e-4 * (G[0] + G[4] + G[8] + 1.0);
@@ -109,8 +110,8 @@ namespace takx::detail {
         int64_t const p0 = qt[0], p1 = qt[1], p2 = qt[2];
         for (int i = best_lag + 1; i < len; ++i) {
             int64_t const pred =
-                (p0 * e1[static_cast<size_t>(i - best_lag + 1)] + p1 * e1[static_cast<size_t>(i - best_lag)] +
-                 p2 * e1[static_cast<size_t>(i - best_lag - 1)] + 512LL) >>
+                (p0 * e1[static_cast<size_t>(i) - static_cast<size_t>(best_lag) + size_t{1}] +
+                 p1 * e1[static_cast<size_t>(i - best_lag)] + p2 * e1[static_cast<size_t>(i - best_lag - 1)] + 512LL) >>
                 10;
             int64_t const r = e1[static_cast<size_t>(i)] - pred;
             if (std::abs(r) > (1LL << 38)) return false;
@@ -138,14 +139,14 @@ namespace takx::detail {
             double const v = static_cast<double>(e2[static_cast<size_t>(i)]);
             y[static_cast<size_t>(i)] = v;
             yf[static_cast<size_t>(i)] = static_cast<float>(v);
-            pref_e[static_cast<size_t>(i + 1)] = pref_e[static_cast<size_t>(i)] + v * v;
+            pref_e[static_cast<size_t>(i) + size_t{1}] = pref_e[static_cast<size_t>(i)] + v * v;
         }
         double const E0 = pref_e[static_cast<size_t>(len)];
         if (E0 <= 1e-6) return false;
 
         int const pre_step = (len > 2048) ? 4 : 2;
         std::vector<std::pair<double, int>> lag_scores;
-        lag_scores.reserve(static_cast<size_t>(max_lag - start_lag + 1));
+        lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
         const float *yp = yf.data();
         for (int d = start_lag; d <= max_lag; ++d) {
             if (ltp.active && std::abs(d - static_cast<int>(ltp.lag)) <= 2) continue;
@@ -205,18 +206,21 @@ namespace takx::detail {
                     double const vr = y[static_cast<size_t>(i - chosen_lags[static_cast<size_t>(r)])];
                     rhs[static_cast<size_t>(r)] += yi * vr;
                     for (int c = r; c < K; ++c) {
-                        G[static_cast<size_t>(r * K + c)] +=
+                        G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(c)] +=
                             vr * y[static_cast<size_t>(i - chosen_lags[static_cast<size_t>(c)])];
                     }
                 }
             }
             double trace = 0.0;
             for (int r = 0; r < K; ++r) {
-                for (int c = 0; c < r; ++c) G[static_cast<size_t>(r * K + c)] = G[static_cast<size_t>(c * K + r)];
-                trace += G[static_cast<size_t>(r * K + r)];
+                for (int c = 0; c < r; ++c)
+                    G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(c)] =
+                        G[static_cast<size_t>(c) * static_cast<size_t>(K) + static_cast<size_t>(r)];
+                trace += G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(r)];
             }
             double const ridge = 1e-4 * (trace / static_cast<double>(K) + 1.0);
-            for (int r = 0; r < K; ++r) G[static_cast<size_t>(r * K + r)] += ridge;
+            for (int r = 0; r < K; ++r)
+                G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(r)] += ridge;
 
             std::vector<double> w;
             if (!solve_linear_system(G, rhs, K, w)) {
@@ -362,7 +366,7 @@ namespace takx::detail {
                     }
                 }
 
-                hist[static_cast<size_t>(temp_taps + i)] = clamp_reg16(e_val, nlms_shift);
+                hist[static_cast<size_t>(temp_taps) + static_cast<size_t>(i)] = clamp_reg16(e_val, nlms_shift);
             }
         }
 #endif
@@ -387,7 +391,7 @@ namespace takx::detail {
                 if (use_cross) {
                     for (int k = 0; k < 16; ++k) {
                         int const pidx = std::clamp(i - 8 + k, 0, len - 1);
-                        x_reg[static_cast<size_t>(48 + k)] = par16[static_cast<size_t>(pidx)];
+                        x_reg[size_t{48} + static_cast<size_t>(k)] = par16[static_cast<size_t>(pidx)];
                     }
                 }
 
@@ -428,7 +432,7 @@ namespace takx::detail {
                     }
                 }
 
-                hist[static_cast<size_t>(temp_taps + i)] = clamp_reg16(e_val, nlms_shift);
+                hist[static_cast<size_t>(temp_taps) + static_cast<size_t>(i)] = clamp_reg16(e_val, nlms_shift);
             }
         }
     } // namespace
@@ -457,7 +461,7 @@ namespace takx::detail {
 
             alignas(32) int16_t w[512]{};
             thread_local std::vector<int16_t> tl_reg_sc;
-            size_t const need = static_cast<size_t>(len + T + 16);
+            size_t const need = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
             if (tl_reg_sc.size() < need) tl_reg_sc.resize(need, 0);
             int16_t *reg = tl_reg_sc.data();
             std::memset(reg, 0, static_cast<size_t>(T) * sizeof(int16_t));
@@ -581,7 +585,7 @@ namespace takx::detail {
             int64_t const fast_rbias = 1LL << (fast_rsh - 1);
 
             thread_local std::vector<int16_t> tl_reg;
-            size_t const need = static_cast<size_t>(len + 32);
+            size_t const need = static_cast<size_t>(len) + size_t{32};
             if (tl_reg.size() < need) tl_reg.resize(need, 0);
             int16_t *__restrict reg = tl_reg.data();
             std::memset(reg, 0, 16u * sizeof(int16_t));
@@ -661,7 +665,7 @@ namespace takx::detail {
 
             alignas(32) int16_t w[T]{};
             thread_local std::vector<int16_t> tl_reg;
-            size_t const need = static_cast<size_t>(len + T + 16);
+            size_t const need = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
             if (tl_reg.size() < need) tl_reg.resize(need, 0);
             int16_t *__restrict reg = tl_reg.data();
 

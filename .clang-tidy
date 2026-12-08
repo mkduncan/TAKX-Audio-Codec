@@ -5,8 +5,6 @@ Checks: >
   -bugprone-branch-clone,
   -bugprone-easily-swappable-parameters,
   -bugprone-exception-escape,
-  -bugprone-implicit-widening-of-multiplication-result,
-  -bugprone-misplaced-widening-cast,
   -bugprone-signed-bitwise,
   -bugprone-signed-char-misuse,
   -bugprone-unchecked-optional-access,

@@ -29,7 +29,7 @@ namespace takx {
 
     TakxDecodeResult TakxCodec::decode_file(const std::string &takx_path, const std::string &wav_out_path,
                                             const TakxDecodeOptions &opts) {
-        std::vector<char> in_io_buf(512u * 1024u);
+        std::vector<char> in_io_buf(size_t{512} * 1024u);
         std::ifstream ifs;
         ifs.rdbuf()->pubsetbuf(in_io_buf.data(), static_cast<std::streamsize>(in_io_buf.size()));
         ifs.open(takx_path, std::ios::binary);
@@ -81,7 +81,7 @@ namespace takx {
         TakxDecodeResult res;
         DecodeCleanupGuard guard{write_path, false};
         {
-            std::vector<char> out_io_buf(512u * 1024u);
+            std::vector<char> out_io_buf(size_t{512} * 1024u);
             std::ofstream ofs;
             ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
             ofs.open(write_path, std::ios::binary | std::ios::trunc);

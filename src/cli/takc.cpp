@@ -733,8 +733,8 @@ static int run_takc_main(int argc, char **argv) {
                                                  "specify --pcm-bits=24 or -lossy");
                     }
                 }
-                int const drc = do_takx_decode(input_file, mid_wav.path, false, true, no_correction,
-                                               dec_corr_file, dec_req_corr, cfg.threads, seek_spec);
+                int const drc = do_takx_decode(input_file, mid_wav.path, false, true, no_correction, dec_corr_file,
+                                               dec_req_corr, cfg.threads, seek_spec);
                 if (drc != 0) return drc;
                 if (!had_wave_meta && !eff_cfg.require_exact_file) {
                     eff_cfg.wave_metadata_mode = 0;
@@ -795,8 +795,8 @@ static int run_takc_main(int argc, char **argv) {
 
             if (direct_wav_decode) {
                 if (use_takx) {
-                    ret = do_takx_decode(input_file, output_file, test_only, quiet, no_correction,
-                                         explicit_corr_file, require_correction, cfg.threads, seek_spec);
+                    ret = do_takx_decode(input_file, output_file, test_only, quiet, no_correction, explicit_corr_file,
+                                         require_correction, cfg.threads, seek_spec);
                 } else {
                     ret = do_decode(input_file, output_file, test_only, check_md5, quiet, no_correction,
                                     explicit_corr_file, require_correction, seek_spec, cfg.threads);
@@ -842,10 +842,16 @@ int main(int argc, char **argv) {
     // without requiring -municode or an extra shell32 link library flag.
     using CmdLineToArgvWFn = LPWSTR *(WINAPI *)(LPCWSTR, int *);
     HMODULE const shell32 = LoadLibraryW(L"shell32.dll");
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-function-type"
+#endif
     CmdLineToArgvWFn const to_argv_w =
-        shell32 != nullptr
-            ? reinterpret_cast<CmdLineToArgvWFn>(reinterpret_cast<void *>(GetProcAddress(shell32, "CommandLineToArgvW")))
-            : nullptr;
+        shell32 != nullptr ? reinterpret_cast<CmdLineToArgvWFn>(GetProcAddress(shell32, "CommandLineToArgvW"))
+                           : nullptr;
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (to_argv_w != nullptr) {
         int wargc = 0;
         LPWSTR *wargv = to_argv_w(GetCommandLineW(), &wargc);
@@ -867,7 +873,7 @@ int main(int argc, char **argv) {
                 WideCharToMultiByte(CP_UTF8, 0, ws, -1, s.data(), needed, nullptr, nullptr);
                 utf8_args.push_back(std::move(s));
             }
-            LocalFree(wargv);
+            LocalFree(static_cast<HLOCAL>(wargv));
             if (shell32 != nullptr) FreeLibrary(shell32);
             std::vector<char *> c_argv;
             c_argv.reserve(utf8_args.size() + 1u);
@@ -875,7 +881,7 @@ int main(int argc, char **argv) {
             c_argv.push_back(nullptr);
             return run_takc_main(wargc, c_argv.data());
         }
-        if (wargv != nullptr) LocalFree(wargv);
+        if (wargv != nullptr) LocalFree(static_cast<HLOCAL>(wargv));
     }
     if (shell32 != nullptr) FreeLibrary(shell32);
     return run_takc_main(argc, argv);

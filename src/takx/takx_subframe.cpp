@@ -703,16 +703,16 @@ namespace takx::detail {
         pref_r[0].fill(0.0);
 
         for (int a = 0; a < M; ++a) {
-            pref_r[static_cast<size_t>(a + 1)] = pref_r[static_cast<size_t>(a)];
+            pref_r[static_cast<size_t>(a) + size_t{1}] = pref_r[static_cast<size_t>(a)];
             int const s0 = bounds[static_cast<size_t>(a)];
-            int const s1 = bounds[static_cast<size_t>(a + 1)];
+            int const s1 = bounds[static_cast<size_t>(a) + size_t{1}];
             for (int lag = 0; lag <= kDpOrd; ++lag) {
                 double acc = 0.0;
                 int const i0 = std::max(s0, lag);
                 for (int i = i0; i < s1; ++i) {
                     acc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
                 }
-                pref_r[static_cast<size_t>(a + 1)][static_cast<size_t>(lag)] += acc;
+                pref_r[static_cast<size_t>(a) + size_t{1}][static_cast<size_t>(lag)] += acc;
             }
         }
 
@@ -748,7 +748,8 @@ namespace takx::detail {
         std::vector<double> cost_mat(static_cast<size_t>(M * (M + 1)), 1e30);
         for (int a = 0; a < M; ++a) {
             for (int b = a + 1; b <= M; ++b) {
-                cost_mat[static_cast<size_t>(a * (M + 1) + b)] = interval_cost(a, b);
+                cost_mat[static_cast<size_t>(a) * (static_cast<size_t>(M) + size_t{1}) + static_cast<size_t>(b)] =
+                    interval_cost(a, b);
             }
         }
 
@@ -767,7 +768,8 @@ namespace takx::detail {
                 int best_a = k - 1;
                 for (int a = k - 1; a < b; ++a) {
                     double const cand = dp[static_cast<size_t>(k - 1)][static_cast<size_t>(a)] +
-                                        cost_mat[static_cast<size_t>(a * (M + 1) + b)];
+                                        cost_mat[static_cast<size_t>(a) * (static_cast<size_t>(M) + size_t{1}) +
+                                                 static_cast<size_t>(b)];
                     if (cand < best_v) {
                         best_v = cand;
                         best_a = a;

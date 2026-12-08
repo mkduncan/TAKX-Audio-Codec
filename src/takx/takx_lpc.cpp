@@ -50,7 +50,7 @@ namespace takx::detail {
         std::array<uint8_t, 9> hdr{};
         hdr[0] = type;
         for (int i = 0; i < 8; ++i)
-            hdr[static_cast<size_t>(1 + i)] = static_cast<uint8_t>((payload_len >> (8 * i)) & 0xFFu);
+            hdr[size_t{1} + static_cast<size_t>(i)] = static_cast<uint8_t>((payload_len >> (8 * i)) & 0xFFu);
         uint32_t crc = crc32_update(0xFFFFFFFFu, hdr.data(), hdr.size());
         crc = crc32_update(crc, payload, static_cast<size_t>(payload_len));
         return crc ^ 0xFFFFFFFFu;
@@ -71,7 +71,7 @@ namespace takx::detail {
             int const max_w = small_hdr ? 8 : 12;
             int max_bw = 0;
             for (int j = 0; j < cnt; ++j) {
-                max_bw = std::max(max_bw, req_signed_bits(q[static_cast<size_t>(g + j)]));
+                max_bw = std::max(max_bw, req_signed_bits(q[static_cast<size_t>(g) + static_cast<size_t>(j)]));
             }
             if (max_bw == 0) {
                 bw.write_bits(0u, hdr_bits);
@@ -80,7 +80,8 @@ namespace takx::detail {
                 bw.write_bits(static_cast<uint64_t>(w - 1), hdr_bits);
                 uint32_t const mask = (1u << w) - 1u;
                 for (int j = 0; j < cnt; ++j) {
-                    uint32_t const uv = static_cast<uint32_t>(q[static_cast<size_t>(g + j)]) & mask;
+                    uint32_t const uv =
+                        static_cast<uint32_t>(q[static_cast<size_t>(g) + static_cast<size_t>(j)]) & mask;
                     bw.write_bits(uv, w);
                 }
             }
@@ -128,7 +129,7 @@ namespace takx::detail {
                 int32_t const val = static_cast<int32_t>((raw ^ sign_bit) - sign_bit);
                 int32_t const lim = parcor_code_limit(g + j, grid_mode);
                 if (val < -lim || val > lim) throw std::runtime_error("TAK-X PARCOR code out of range");
-                q_out[static_cast<size_t>(g + j)] = val;
+                q_out[static_cast<size_t>(g) + static_cast<size_t>(j)] = val;
             }
         }
         return r.pos();
@@ -145,7 +146,8 @@ namespace takx::detail {
             int const hdr_bits = small_hdr ? 3 : 4;
             int const max_w = small_hdr ? 8 : 12;
             int max_bw = 0;
-            for (int j = 0; j < cnt; ++j) max_bw = std::max(max_bw, req_signed_bits(q[static_cast<size_t>(g + j)]));
+            for (int j = 0; j < cnt; ++j)
+                max_bw = std::max(max_bw, req_signed_bits(q[static_cast<size_t>(g) + static_cast<size_t>(j)]));
             payload_bits += hdr_bits + ((max_bw == 0) ? 0 : cnt * std::clamp(max_bw, 2, max_w));
         }
         int const nbytes = (payload_bits + 7) / 8;
@@ -158,12 +160,12 @@ namespace takx::detail {
         out.push_back(static_cast<uint8_t>(P));
         if (P == 0) return;
         rans::FastBitWriter bw;
-        bw.reserve_bytes(static_cast<size_t>(P * 2));
+        bw.reserve_bytes(static_cast<size_t>(P) * size_t{2});
         for (int g = 0; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
             int max_bw = 0;
             for (int j = 0; j < cnt; ++j) {
-                max_bw = std::max(max_bw, req_signed_bits(c_lag[static_cast<size_t>(g + j)]));
+                max_bw = std::max(max_bw, req_signed_bits(c_lag[static_cast<size_t>(g) + static_cast<size_t>(j)]));
             }
             if (max_bw == 0) {
                 bw.write_bits(0u, 5);
@@ -172,7 +174,8 @@ namespace takx::detail {
                 bw.write_bits(static_cast<uint64_t>(w - 1), 5);
                 uint32_t const mask = (1u << w) - 1u;
                 for (int j = 0; j < cnt; ++j) {
-                    bw.write_bits(static_cast<uint32_t>(c_lag[static_cast<size_t>(g + j)]) & mask, w);
+                    bw.write_bits(static_cast<uint32_t>(c_lag[static_cast<size_t>(g) + static_cast<size_t>(j)]) & mask,
+                                  w);
                 }
             }
         }
@@ -212,7 +215,7 @@ namespace takx::detail {
                 uint32_t const raw = static_cast<uint32_t>(br.read_bits(w));
                 int32_t const val = static_cast<int32_t>((raw ^ sign_bit) - sign_bit);
                 if (val < -524287 || val > 524287) throw std::runtime_error("TAK-X direct LPC tap out of range");
-                c_lag_out[static_cast<size_t>(g + j)] = val;
+                c_lag_out[static_cast<size_t>(g) + static_cast<size_t>(j)] = val;
             }
         }
         return r.pos();
@@ -226,7 +229,8 @@ namespace takx::detail {
         for (int g = 0; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
             int max_bw = 0;
-            for (int j = 0; j < cnt; ++j) max_bw = std::max(max_bw, req_signed_bits(c_lag[static_cast<size_t>(g + j)]));
+            for (int j = 0; j < cnt; ++j)
+                max_bw = std::max(max_bw, req_signed_bits(c_lag[static_cast<size_t>(g) + static_cast<size_t>(j)]));
             payload_bits += 5 + ((max_bw == 0) ? 0 : cnt * std::clamp(max_bw, 2, 20));
         }
         int const nbytes = (payload_bits + 7) / 8;
@@ -1027,7 +1031,7 @@ namespace takx::detail {
             }
             if (max_ab <= 32767LL) {
                 int const p_pad = (P + 15) & ~15;
-                size_t const need = static_cast<size_t>(p_pad + steady_cnt + 16);
+                size_t const need = static_cast<size_t>(p_pad) + static_cast<size_t>(steady_cnt) + size_t{16};
                 thread_local std::vector<int16_t> tl_x16;
                 if (tl_x16.size() < need) tl_x16.resize(need, 0);
                 for (int idx = 0; idx < P + steady_cnt; ++idx) {
@@ -1067,7 +1071,7 @@ namespace takx::detail {
                                   std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
                                   std::vector<double> *guide_err_out) {
         q_out.assign(static_cast<size_t>(max_order), 0);
-        E_by_order.assign(static_cast<size_t>(max_order + 1), 1e30);
+        E_by_order.assign(static_cast<size_t>(max_order) + size_t{1}, 1e30);
         if (len < 4 || max_order <= 0) return;
 
         std::vector<double> f(static_cast<size_t>(len));
@@ -1107,7 +1111,7 @@ namespace takx::detail {
                 *guide_err_out = f;
             }
             double const cur_e = std::max(1e-12, f_sq / static_cast<double>(n));
-            E_by_order[static_cast<size_t>(m + 1)] = cur_e;
+            E_by_order[static_cast<size_t>(m) + size_t{1}] = cur_e;
             if (cur_e <= 1e-12) break;
         }
     }
@@ -1173,9 +1177,10 @@ namespace takx::detail {
         if (n <= 0) return true;
         for (int col = 0; col < n; ++col) {
             int piv = col;
-            double max_v = std::abs(A[static_cast<size_t>(col * n + col)]);
+            double max_v = std::abs(A[static_cast<size_t>(col) * static_cast<size_t>(n) + static_cast<size_t>(col)]);
             for (int r = col + 1; r < n; ++r) {
-                double const v = std::abs(A[static_cast<size_t>(r * n + col)]);
+                double const v =
+                    std::abs(A[static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(col)]);
                 if (v > max_v) {
                     max_v = v;
                     piv = r;
@@ -1184,16 +1189,18 @@ namespace takx::detail {
             if (!std::isfinite(max_v) || max_v < 1e-12) return false;
             if (piv != col) {
                 for (int j = col; j < n; ++j) {
-                    std::swap(A[static_cast<size_t>(col * n + j)], A[static_cast<size_t>(piv * n + j)]);
+                    std::swap(A[static_cast<size_t>(col) * static_cast<size_t>(n) + static_cast<size_t>(j)],
+                              A[static_cast<size_t>(piv) * static_cast<size_t>(n) + static_cast<size_t>(j)]);
                 }
                 std::swap(b[static_cast<size_t>(col)], b[static_cast<size_t>(piv)]);
             }
-            double const inv_d = 1.0 / A[static_cast<size_t>(col * n + col)];
+            double const inv_d = 1.0 / A[static_cast<size_t>(col) * static_cast<size_t>(n) + static_cast<size_t>(col)];
             for (int r = col + 1; r < n; ++r) {
-                double const f = A[static_cast<size_t>(r * n + col)] * inv_d;
+                double const f = A[static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(col)] * inv_d;
                 if (f == 0.0) continue;
                 for (int j = col + 1; j < n; ++j) {
-                    A[static_cast<size_t>(r * n + j)] -= f * A[static_cast<size_t>(col * n + j)];
+                    A[static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(j)] -=
+                        f * A[static_cast<size_t>(col) * static_cast<size_t>(n) + static_cast<size_t>(j)];
                 }
                 b[static_cast<size_t>(r)] -= f * b[static_cast<size_t>(col)];
             }
@@ -1201,9 +1208,10 @@ namespace takx::detail {
         for (int r = n - 1; r >= 0; --r) {
             double s = b[static_cast<size_t>(r)];
             for (int j = r + 1; j < n; ++j) {
-                s -= A[static_cast<size_t>(r * n + j)] * x[static_cast<size_t>(j)];
+                s -= A[static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(j)] *
+                     x[static_cast<size_t>(j)];
             }
-            double const d = A[static_cast<size_t>(r * n + r)];
+            double const d = A[static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(r)];
             if (!std::isfinite(d) || std::abs(d) < 1e-12) return false;
             double const val = s / d;
             if (!std::isfinite(val)) return false;
@@ -1221,7 +1229,7 @@ namespace takx::detail {
             double *Li = L.data() + static_cast<size_t>(i * n);
             for (int j = 0; j <= i; ++j) {
                 const double *Lj = L.data() + static_cast<size_t>(j * n);
-                double s = A[static_cast<size_t>(i * n + j)];
+                double s = A[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(j)];
                 for (int k = 0; k < j; ++k) s -= Li[k] * Lj[k];
                 if (i == j) {
                     if (!std::isfinite(s) || s <= 1e-18) return false;
@@ -1240,8 +1248,10 @@ namespace takx::detail {
         }
         for (int i = n - 1; i >= 0; --i) {
             double s = y[static_cast<size_t>(i)];
-            for (int k = i + 1; k < n; ++k) s -= L[static_cast<size_t>(k * n + i)] * x[static_cast<size_t>(k)];
-            double const val = s / L[static_cast<size_t>(i * n + i)];
+            for (int k = i + 1; k < n; ++k)
+                s -= L[static_cast<size_t>(k) * static_cast<size_t>(n) + static_cast<size_t>(i)] *
+                     x[static_cast<size_t>(k)];
+            double const val = s / L[static_cast<size_t>(i) * static_cast<size_t>(n) + static_cast<size_t>(i)];
             if (!std::isfinite(val)) return false;
             x[static_cast<size_t>(i)] = val;
         }
@@ -1295,23 +1305,27 @@ namespace takx::detail {
                 s_b += p_cur[t] * p_mc[t];
             }
             R[static_cast<size_t>(c)] = s_r0;
-            R[static_cast<size_t>(c * P)] = s_r0;
+            R[static_cast<size_t>(c) * static_cast<size_t>(P)] = s_r0;
             rhs[static_cast<size_t>(c)] = s_b;
         }
         for (int r = 0; r + 1 < P; ++r) {
             for (int c = r; c + 1 < P; ++c) {
-                double const val = R[static_cast<size_t>(r * P + c)] +
+                double const val = R[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(c)] +
                                    xf[static_cast<size_t>(P - 2 - r)] * xf[static_cast<size_t>(P - 2 - c)] -
                                    xf[static_cast<size_t>(len - 2 - r)] * xf[static_cast<size_t>(len - 2 - c)];
-                R[static_cast<size_t>((r + 1) * P + (c + 1))] = val;
-                R[static_cast<size_t>((c + 1) * P + (r + 1))] = val;
+                R[(static_cast<size_t>(r) + size_t{1}) * static_cast<size_t>(P) +
+                  (static_cast<size_t>(c) + size_t{1})] = val;
+                R[(static_cast<size_t>(c) + size_t{1}) * static_cast<size_t>(P) +
+                  (static_cast<size_t>(r) + size_t{1})] = val;
             }
         }
         double trace = 0.0;
-        for (int r = 0; r < P; ++r) trace += R[static_cast<size_t>(r * P + r)];
+        for (int r = 0; r < P; ++r)
+            trace += R[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)];
         if (trace <= 1e-12) return false;
         double const ridge = 1e-6 * (trace / static_cast<double>(P) + 1.0);
-        for (int r = 0; r < P; ++r) R[static_cast<size_t>(r * P + r)] += ridge;
+        for (int r = 0; r < P; ++r)
+            R[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += ridge;
 
         std::vector<double> sol;
         if (!cholesky_solve_spd(R, rhs, P, sol)) return false;
@@ -1332,7 +1346,7 @@ namespace takx::detail {
                     const double *xv = xf.data() + t;
                     double pred = 0.0;
                     for (int u = 0; u < P; ++u) pred += a_rev[static_cast<size_t>(u)] * xv[u];
-                    double const ae = std::abs(xf[static_cast<size_t>(P + t)] - pred);
+                    double const ae = std::abs(xf[static_cast<size_t>(P) + static_cast<size_t>(t)] - pred);
                     err[static_cast<size_t>(t)] = ae;
                     sum_abs += ae;
                     ++cnt_e;
@@ -1342,7 +1356,7 @@ namespace takx::detail {
                 std::fill(rw.begin(), rw.end(), 0.0);
                 for (int t = 0; t < n_rows; t += irls_step) {
                     double const wi = 1.0 / (eps + err[static_cast<size_t>(t)]);
-                    double const wy = wi * xf[static_cast<size_t>(P + t)];
+                    double const wy = wi * xf[static_cast<size_t>(P) + static_cast<size_t>(t)];
                     const double *xv = xf.data() + t;
                     for (int r = 0; r < P; ++r) {
                         double const wvr = wi * xv[r];
@@ -1353,11 +1367,14 @@ namespace takx::detail {
                 }
                 double tr_w = 0.0;
                 for (int r = 0; r < P; ++r) {
-                    for (int c = 0; c < r; ++c) Gw[static_cast<size_t>(r * P + c)] = Gw[static_cast<size_t>(c * P + r)];
-                    tr_w += Gw[static_cast<size_t>(r * P + r)];
+                    for (int c = 0; c < r; ++c)
+                        Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(c)] =
+                            Gw[static_cast<size_t>(c) * static_cast<size_t>(P) + static_cast<size_t>(r)];
+                    tr_w += Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)];
                 }
                 double const rw_ridge = 1e-6 * (tr_w / static_cast<double>(P) + 1.0);
-                for (int r = 0; r < P; ++r) Gw[static_cast<size_t>(r * P + r)] += rw_ridge;
+                for (int r = 0; r < P; ++r)
+                    Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += rw_ridge;
                 std::vector<double> sol_rev;
                 if (!cholesky_solve_spd(Gw, rw, P, sol_rev)) break;
                 a_rev = std::move(sol_rev);
@@ -1436,7 +1453,7 @@ namespace takx::detail {
             int max_bw = 0;
             int32_t saved[4]{};
             for (int j = 0; j < cnt; ++j) {
-                saved[j] = q[static_cast<size_t>(g + j)];
+                saved[j] = q[static_cast<size_t>(g) + static_cast<size_t>(j)];
                 max_bw = std::max(max_bw, req_signed_bits(saved[j]));
             }
             if (max_bw == 0) continue;
@@ -1450,14 +1467,14 @@ namespace takx::detail {
                     clamped = std::clamp(saved[j], lo, hi);
                 }
                 if (clamped != saved[j]) {
-                    q[static_cast<size_t>(g + j)] = clamped;
+                    q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped;
                     touched = true;
                 }
             }
             if (!touched) continue;
             if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
                 !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
-                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g + j)] = saved[j];
+                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
                 continue;
             }
             double const cand_rd = res_cost_bits(tmp_e1.data()) +
@@ -1467,7 +1484,7 @@ namespace takx::detail {
                 best_rd = cand_rd;
                 best_e1 = tmp_e1;
             } else {
-                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g + j)] = saved[j];
+                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }
     }

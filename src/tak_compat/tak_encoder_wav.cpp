@@ -33,7 +33,7 @@ namespace takenc {
                                                  0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
 
         // Guard against gigabyte header allocations on non-seekable streams.
-        constexpr size_t kMaxWavHeaderBytes = 64u * 1024u * 1024u;
+        constexpr size_t kMaxWavHeaderBytes = size_t{64} * 1024u * 1024u;
     } // namespace
 
     WavInfo read_wav_header(std::istream &is, bool ignore_header_size, bool allow_float) {

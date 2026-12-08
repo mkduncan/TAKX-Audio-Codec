@@ -890,7 +890,7 @@ def main() -> int:
 
     if args.json_path and json_data is not None:
         args.json_path.parent.mkdir(parents=True, exist_ok=True)
-        args.json_path.write_text(json.dumps(json_data, indent=2) + "\n", encoding="utf-8")
+        args.json_path.write_text(json.dumps(json_data, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(f"\nWrote JSON results to {args.json_path}")
     return rc
 

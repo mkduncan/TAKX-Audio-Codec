@@ -97,7 +97,9 @@ namespace takenc::detail {
                 fw.write_bits(static_cast<uint32_t>(14 - code_size), 3);
                 uint32_t const mask = (1u << code_size) - 1u;
                 for (int j = 0; j < 4; j++) {
-                    fw.write_bits(static_cast<uint32_t>(d.filter[static_cast<size_t>(i + j)]) & mask, code_size);
+                    fw.write_bits(static_cast<uint32_t>(d.filter[static_cast<size_t>(i) + static_cast<size_t>(j)]) &
+                                      mask,
+                                  code_size);
                 }
             }
         }
@@ -239,10 +241,10 @@ namespace takenc::detail {
             auto const key = arr[static_cast<size_t>(i)];
             int j = i - 1;
             while (j >= 0 && key.first < arr[static_cast<size_t>(j)].first) {
-                arr[static_cast<size_t>(j + 1)] = arr[static_cast<size_t>(j)];
+                arr[static_cast<size_t>(j) + size_t{1}] = arr[static_cast<size_t>(j)];
                 --j;
             }
-            arr[static_cast<size_t>(j + 1)] = key;
+            arr[static_cast<size_t>(j) + size_t{1}] = key;
         }
     }
 
@@ -474,7 +476,7 @@ namespace takenc::detail {
 
         int const max_exact = std::max(1, cfg.exact_frame_candidates);
         std::vector<StereoCand> chosen;
-        chosen.reserve(static_cast<size_t>(max_exact + 4));
+        chosen.reserve(static_cast<size_t>(max_exact) + size_t{4});
         auto already_in = [](const std::vector<StereoCand> &list, const StereoCand &s) {
             for (const auto &x : list) {
                 if (x.lpc0 == s.lpc0 && x.lpc1 == s.lpc1 && x.shift0 == s.shift0 && x.shift1 == s.shift1 &&
@@ -655,9 +657,9 @@ namespace takenc::detail {
                         e11 += c * c;
                         e01 += a * c;
                     }
-                    p00[static_cast<size_t>(b + 1)] = p00[static_cast<size_t>(b)] + e00;
-                    p11[static_cast<size_t>(b + 1)] = p11[static_cast<size_t>(b)] + e11;
-                    p01[static_cast<size_t>(b + 1)] = p01[static_cast<size_t>(b)] + e01;
+                    p00[static_cast<size_t>(b) + size_t{1}] = p00[static_cast<size_t>(b)] + e00;
+                    p11[static_cast<size_t>(b) + size_t{1}] = p11[static_cast<size_t>(b)] + e11;
+                    p01[static_cast<size_t>(b) + size_t{1}] = p01[static_cast<size_t>(b)] + e01;
                 }
 
                 // Volume-invariant stereo correlation change-point detector:

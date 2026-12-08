@@ -51,9 +51,9 @@ namespace takenc {
                 int w_mode = 0;
                 Encoder::best_single_mode(data + off, len, w_mode);
                 if (w_mode == 0) {
-                    nz[static_cast<size_t>(j + 1)] = nz[static_cast<size_t>(j)];
+                    nz[static_cast<size_t>(j) + size_t{1}] = nz[static_cast<size_t>(j)];
                 } else {
-                    nz[static_cast<size_t>(j + 1)] = nz[static_cast<size_t>(j)] + 1;
+                    nz[static_cast<size_t>(j) + size_t{1}] = nz[static_cast<size_t>(j)] + 1;
                     m_lo = std::min(m_lo, w_mode);
                     m_hi = std::max(m_hi, w_mode);
                 }
@@ -210,7 +210,7 @@ namespace takenc {
                     }
                     cur[static_cast<size_t>(k)] += acc;
                 }
-                pref[static_cast<size_t>(b + 1)] = cur;
+                pref[static_cast<size_t>(b) + size_t{1}] = cur;
             }
 
             // Precompute exact MDL cost matrix cost[a][b] for all 0 <= a < b <= B.
@@ -230,7 +230,8 @@ namespace takenc {
                                pref[static_cast<size_t>(a)][static_cast<size_t>(k)];
                     }
                     if (r[0] <= 1e-6) {
-                        seg_c[static_cast<size_t>(a * npos + b)] = 10.0; // silence segment
+                        seg_c[static_cast<size_t>(a) * static_cast<size_t>(npos) + static_cast<size_t>(b)] =
+                            10.0; // silence segment
                         continue;
                     }
                     double const raw_var = std::max(1.0, r[0] / static_cast<double>(n));
@@ -273,7 +274,7 @@ namespace takenc {
                             if (c < best_c) best_c = c;
                         }
                     }
-                    seg_c[static_cast<size_t>(a * npos + b)] = best_c;
+                    seg_c[static_cast<size_t>(a) * static_cast<size_t>(npos) + static_cast<size_t>(b)] = best_c;
                 }
             }
 
@@ -282,32 +283,35 @@ namespace takenc {
             std::vector<int> parent(static_cast<size_t>((max_k + 1) * npos), -1);
 
             for (int b = 1; b <= B; b++) {
-                dp[static_cast<size_t>(1 * npos + b)] = seg_c[static_cast<size_t>(b)];
+                dp[size_t{1} * static_cast<size_t>(npos) + static_cast<size_t>(b)] = seg_c[static_cast<size_t>(b)];
             }
             for (int k = 2; k <= max_k; k++) {
                 for (int b = k; b <= B; b++) {
                     double best_v = kInfD;
                     int best_a = -1;
                     for (int a = k - 1; a < b; a++) {
-                        double const prev_v = dp[static_cast<size_t>((k - 1) * npos + a)];
+                        double const prev_v = dp[(static_cast<size_t>(k) - size_t{1}) * static_cast<size_t>(npos) +
+                                                 static_cast<size_t>(a)];
                         if (prev_v >= kInfD * 0.5) continue;
-                        double const v = prev_v + seg_c[static_cast<size_t>(a * npos + b)] + 6.0;
+                        double const v =
+                            prev_v +
+                            seg_c[static_cast<size_t>(a) * static_cast<size_t>(npos) + static_cast<size_t>(b)] + 6.0;
                         if (v < best_v) {
                             best_v = v;
                             best_a = a;
                         }
                     }
-                    dp[static_cast<size_t>(k * npos + b)] = best_v;
-                    parent[static_cast<size_t>(k * npos + b)] = best_a;
+                    dp[static_cast<size_t>(k) * static_cast<size_t>(npos) + static_cast<size_t>(b)] = best_v;
+                    parent[static_cast<size_t>(k) * static_cast<size_t>(npos) + static_cast<size_t>(b)] = best_a;
                 }
             }
 
             // Rank k = 2..max_k by DP objective and return the top partitions that
             // actually improve on (or nearly match) the 1-segment spectral MDL cost.
-            double const single_cost = dp[static_cast<size_t>(1 * npos + B)];
+            double const single_cost = dp[size_t{1} * static_cast<size_t>(npos) + static_cast<size_t>(B)];
             std::vector<std::pair<double, int>> k_rank;
             for (int k = 2; k <= max_k; k++) {
-                double const c = dp[static_cast<size_t>(k * npos + B)];
+                double const c = dp[static_cast<size_t>(k) * static_cast<size_t>(npos) + static_cast<size_t>(B)];
                 if (c < single_cost + 32.0) {
                     k_rank.push_back({c, k});
                 }
@@ -322,7 +326,7 @@ namespace takenc {
                 cuts.reserve(static_cast<size_t>(k - 1));
                 int cur = B;
                 for (int s = k; s >= 2; s--) {
-                    cur = parent[static_cast<size_t>(s * npos + cur)];
+                    cur = parent[static_cast<size_t>(s) * static_cast<size_t>(npos) + static_cast<size_t>(cur)];
                     if (cur <= 0) {
                         cuts.clear();
                         break;
@@ -422,7 +426,9 @@ namespace takenc {
                     fw.write_bits(static_cast<uint32_t>(tmp - x), 2);
                     uint32_t const mask = (1u << x) - 1u;
                     for (int j = 0; j < 4; j++) {
-                        int const raw = f.predictors[static_cast<size_t>(4 + 4 * g + j)] >> shift;
+                        int const raw =
+                            f.predictors[size_t{4} + size_t{4} * static_cast<size_t>(g) + static_cast<size_t>(j)] >>
+                            shift;
                         fw.write_bits(static_cast<uint32_t>(raw) & mask, x);
                     }
                 }

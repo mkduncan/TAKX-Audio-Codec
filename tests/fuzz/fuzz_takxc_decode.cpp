@@ -93,7 +93,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         opts.verify_md5 = true;
         opts.threads = 1;
         (void)takx::TakxCodec::decode_stream(ti, nullptr, opts, &ci);
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        (void)e;
     }
 
     // 2. Hybrid --seek verify decode
@@ -109,7 +110,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         opts.has_end_sample = true;
         opts.end_sample = 256u;
         (void)takx::TakxCodec::decode_stream(ti, nullptr, opts, &ci);
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        (void)e;
     }
     return 0;
 }

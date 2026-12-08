@@ -71,7 +71,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     try {
         std::istringstream iss(blob);
         (void)takx::TakxCodec::inspect_stream(iss);
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        (void)e;
     }
 
     // 2. Sequential verify decode (single-threaded for deterministic fuzzing)
@@ -82,7 +83,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         opts.verify_md5 = true;
         opts.threads = 1;
         (void)takx::TakxCodec::decode_stream(iss, nullptr, opts);
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        (void)e;
     }
 
     // 3. Random-access --seek decode
@@ -98,7 +100,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             opts.has_end_sample = true;
             opts.end_sample = 512u;
             (void)takx::TakxCodec::decode_stream(iss, nullptr, opts);
-        } catch (const std::exception &) {
+        } catch (const std::exception &e) {
+            (void)e;
         }
     }
     return 0;

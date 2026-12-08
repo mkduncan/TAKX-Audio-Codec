@@ -27,7 +27,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             takdecomp::StreamInfo si;
             takdecomp::BitStreamReader gb(std::span<const uint8_t>(data, size));
             takdecomp::Decoder::decode_frame_header(gb, si);
-        } catch (const std::exception &) {
+        } catch (const std::exception &e) {
+            (void)e;
         }
         return 0;
     }
@@ -62,7 +63,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 pos += consumed;
             }
         }
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        (void)e;
     }
     return 0;
 }

@@ -41,7 +41,7 @@ namespace takx::detail {
 
             if (all_i16) {
                 thread_local std::vector<int16_t> tl_p16;
-                size_t const need = static_cast<size_t>(p_len + 32);
+                size_t const need = static_cast<size_t>(p_len) + size_t{32};
                 if (tl_p16.size() < need) tl_p16.resize(need, 0);
                 int16_t *__restrict p16 = tl_p16.data();
                 for (int k = 0; k < p_len; ++k) p16[k] = static_cast<int16_t>(pp[p_lo + k]);
@@ -130,7 +130,7 @@ namespace takx::detail {
 
             if (all_i32) {
                 thread_local std::vector<int32_t> tl_p32;
-                size_t const need = static_cast<size_t>(p_len + 8);
+                size_t const need = static_cast<size_t>(p_len) + size_t{8};
                 if (tl_p32.size() < need) tl_p32.resize(need, 0);
                 int32_t *__restrict p32 = tl_p32.data();
                 for (int k = 0; k < p_len; ++k) p32[k] = static_cast<int32_t>(pp[p_lo + k]);
@@ -373,11 +373,14 @@ namespace takx::detail {
         }
         double trace = 0.0;
         for (int r = 0; r < n_taps; ++r) {
-            for (int c = 0; c < r; ++c) G[static_cast<size_t>(r * n_taps + c)] = G[static_cast<size_t>(c * n_taps + r)];
-            trace += G[static_cast<size_t>(r * n_taps + r)];
+            for (int c = 0; c < r; ++c)
+                G[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(c)] =
+                    G[static_cast<size_t>(c) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
+            trace += G[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
         }
         double const ridge = 2e-4 * (trace / static_cast<double>(n_taps) + 1.0);
-        for (int r = 0; r < n_taps; ++r) G[static_cast<size_t>(r * n_taps + r)] += ridge;
+        for (int r = 0; r < n_taps; ++r)
+            G[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)] += ridge;
 
         std::vector<double> sol;
         if (!cholesky_solve_spd(G, rhs, n_taps, sol)) return false;
@@ -413,11 +416,13 @@ namespace takx::detail {
             double tr_w = 0.0;
             for (int r = 0; r < n_taps; ++r) {
                 for (int c = 0; c < r; ++c)
-                    Gw[static_cast<size_t>(r * n_taps + c)] = Gw[static_cast<size_t>(c * n_taps + r)];
-                tr_w += Gw[static_cast<size_t>(r * n_taps + r)];
+                    Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(c)] =
+                        Gw[static_cast<size_t>(c) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
+                tr_w += Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
             }
             double const rw_ridge = 2e-4 * (tr_w / static_cast<double>(n_taps) + 1.0);
-            for (int r = 0; r < n_taps; ++r) Gw[static_cast<size_t>(r * n_taps + r)] += rw_ridge;
+            for (int r = 0; r < n_taps; ++r)
+                Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)] += rw_ridge;
             std::vector<double> sol_w;
             if (cholesky_solve_spd(Gw, rw, n_taps, sol_w)) sol = std::move(sol_w);
         }
@@ -1033,7 +1038,7 @@ namespace takx::detail {
 
         // 4. Serialize frame header, decorrelation, post-LPC FIR, and channels in topological order.
         std::vector<uint8_t> out;
-        out.reserve(static_cast<size_t>(channels * n_samples));
+        out.reserve(static_cast<size_t>(channels) * static_cast<size_t>(n_samples));
         uint8_t const hdr0 = static_cast<uint8_t>((common_wb & 0x1Fu) | ((frame_diff & 0x03u) << 5));
         out.push_back(hdr0);
         out.push_back(decorr_type);

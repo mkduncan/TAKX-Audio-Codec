@@ -316,7 +316,7 @@ namespace takx::detail {
             lay.hi_res.resize(static_cast<size_t>(n_samples));
 
             rans::FastBitWriter tbw;
-            tbw.reserve_bytes(static_cast<size_t>(n_samples * 4));
+            tbw.reserve_bytes(static_cast<size_t>(n_samples) * size_t{4});
             for (int i = 0; i < n_samples; ++i) {
                 int64_t const q = q_planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
                 int ki = 0;

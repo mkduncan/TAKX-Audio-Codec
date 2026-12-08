@@ -27,8 +27,8 @@ namespace takdecomp {
      */
     class BufferedTakReader {
       public:
-        static constexpr size_t kDefaultReadChunk = 256u * 1024u;
-        static constexpr size_t kDefaultMinUnread = 1024u * 1024u; // Exceeds any valid TAK 2.3.3 frame
+        static constexpr size_t kDefaultReadChunk = size_t{256} * 1024u;
+        static constexpr size_t kDefaultMinUnread = size_t{1024} * 1024u; // Exceeds any valid TAK 2.3.3 frame
 
         explicit BufferedTakReader(std::istream &is, uint64_t byte_limit = std::numeric_limits<uint64_t>::max(),
                                    size_t min_unread = kDefaultMinUnread, size_t read_chunk = kDefaultReadChunk)
@@ -273,7 +273,7 @@ namespace takdecomp {
             uint64_t best_rel = 0;
             uint32_t best_fno = 0;
 
-            constexpr uint64_t kLinearThreshold = 128u * 1024u;
+            constexpr uint64_t kLinearThreshold = uint64_t{128} * 1024u;
             std::vector<uint8_t> probe_buf;
             for (int iter = 0; iter < 32 && (hi - lo) > kLinearThreshold; ++iter) {
                 uint64_t const mid = lo + (hi - lo) / 2u;
@@ -330,7 +330,7 @@ namespace takdecomp {
                                           uint64_t start_rel, uint64_t end_rel, const StreamInfo &base_si,
                                           std::vector<uint8_t> &buf, uint64_t &out_rel, uint32_t &out_fno) {
             if (start_rel >= end_rel || end_rel > audio_size) return false;
-            constexpr size_t kProbeWindow = 256u * 1024u;
+            constexpr size_t kProbeWindow = size_t{256} * 1024u;
             size_t const win = static_cast<size_t>(std::min<uint64_t>(kProbeWindow, end_rel - start_rel));
             if (win < 8u) return false;
             buf.resize(win);

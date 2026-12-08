@@ -570,7 +570,7 @@ TEST_CASE("io_containers_memory_safety_and_hangs") {
         sq.sample_rate = 44100u;
         sq.channels = 2u;
         sq.num_frames = 256u;
-        sq.wav_pcm.resize(256u * 4u);
+        sq.wav_pcm.resize(size_t{256} * 4u);
         for (size_t i = 0; i < 256u; ++i) {
             int16_t const v = ((i & 1u) == 0u) ? int16_t{32767} : int16_t{-32768};
             wr_le16(sq.wav_pcm.data() + i * 4u, static_cast<uint16_t>(v));
@@ -761,7 +761,7 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
     {
         fs::path const bad_wav = tmp_dir / "bad_takx_in.wav";
         fs::path const out_takx = tmp_dir / "keep.takx";
-        write_bytes(bad_wav, "RIFF\x24\x00\x00\x00WAVEfmt ");
+        write_bytes(bad_wav, std::string("RIFF\x24\x00\x00\x00WAVEfmt ", 16u));
         std::string const sentinel = "KEEP-EXISTING-TAKX-SENTINEL";
         write_bytes(out_takx, sentinel);
         size_t const before = count_entries();
@@ -793,7 +793,7 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
         // Supply 5000 frames + 2 trailing partial-sample bytes with ignore_header_size=true so
         // read_wav_header succeeds, output temp file is opened and frame 0 written, then mid-stream
         // read throws "Input ends with an incomplete audio sample".
-        wav.resize(wav.size() + 5000u * 4u + 2u, 0x11u);
+        wav.resize(wav.size() + size_t{5000} * 4u + 2u, 0x11u);
 
         fs::path const mid_wav = tmp_dir / "mid_trunc.wav";
         fs::path const out_tak = tmp_dir / "keep.tak";

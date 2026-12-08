@@ -279,19 +279,20 @@ namespace takx {
         }
 
         // Precompute normalized Bark spreading matrix S[src * num_barks + dst].
-        spread_mat_.assign(static_cast<size_t>(num_barks_ * num_barks_), 0.0);
+        spread_mat_.assign(static_cast<size_t>(num_barks_) * static_cast<size_t>(num_barks_), 0.0);
         for (int src = 0; src < num_barks_; src++) {
             double row_sum = 0.0;
             for (int dst = 0; dst < num_barks_; dst++) {
                 double const dz = bark_center_[static_cast<size_t>(dst)] - bark_center_[static_cast<size_t>(src)];
                 double const s = schroeder_spread(dz);
-                spread_mat_[static_cast<size_t>(src * num_barks_ + dst)] = s;
+                spread_mat_[static_cast<size_t>(src) * static_cast<size_t>(num_barks_) + static_cast<size_t>(dst)] = s;
                 row_sum += s;
             }
             if (row_sum > 0.0) {
                 double const inv = 1.0 / row_sum;
                 for (int dst = 0; dst < num_barks_; dst++) {
-                    spread_mat_[static_cast<size_t>(src * num_barks_ + dst)] *= inv;
+                    spread_mat_[static_cast<size_t>(src) * static_cast<size_t>(num_barks_) +
+                                static_cast<size_t>(dst)] *= inv;
                 }
             }
         }
@@ -341,7 +342,9 @@ namespace takx {
         for (int dst = 0; dst < num_barks_; dst++) {
             double acc = 0.0;
             for (int src = 0; src < num_barks_; src++) {
-                acc += band_e[static_cast<size_t>(src)] * spread_mat_[static_cast<size_t>(src * num_barks_ + dst)];
+                acc +=
+                    band_e[static_cast<size_t>(src)] *
+                    spread_mat_[static_cast<size_t>(src) * static_cast<size_t>(num_barks_) + static_cast<size_t>(dst)];
             }
             spread_e[static_cast<size_t>(dst)] = acc;
         }
@@ -422,7 +425,7 @@ namespace takx {
         std::vector<std::complex<double>> a_fft(static_cast<size_t>(n_fft_), std::complex<double>(0.0, 0.0));
         a_fft[0] = std::complex<double>(1.0, 0.0);
         for (int m = 0; m < got; m++) {
-            a_fft[static_cast<size_t>(m + 1)] = std::complex<double>(a_out[static_cast<size_t>(m)], 0.0);
+            a_fft[static_cast<size_t>(m) + size_t{1}] = std::complex<double>(a_out[static_cast<size_t>(m)], 0.0);
         }
         fft_radix2(a_fft, false);
 
@@ -517,32 +520,37 @@ namespace takx {
             }
 
             for (int i = 0; i < n; i++) {
-                in_buf[static_cast<size_t>(hop_ + i)] = static_cast<double>(src[static_cast<size_t>(i)]);
+                in_buf[static_cast<size_t>(hop_) + static_cast<size_t>(i)] =
+                    static_cast<double>(src[static_cast<size_t>(i)]);
             }
 
             int const right_need = ext_len - (hop_ + n);
             int const avail_next =
                 (next != nullptr && ch < static_cast<int>(next->size())) ? std::min(right_need, next_n) : 0;
             for (int i = 0; i < avail_next; i++) {
-                in_buf[static_cast<size_t>(hop_ + n + i)] =
+                in_buf[static_cast<size_t>(hop_) + static_cast<size_t>(n) + static_cast<size_t>(i)] =
                     static_cast<double>((*next)[static_cast<size_t>(ch)][static_cast<size_t>(i)]);
             }
             for (int i = avail_next; i < right_need; i++) {
                 int const back = i - avail_next;
                 int const src_idx = std::max(0, (hop_ + n + avail_next - 1) - back);
-                in_buf[static_cast<size_t>(hop_ + n + i)] = in_buf[static_cast<size_t>(src_idx)];
+                in_buf[static_cast<size_t>(hop_) + static_cast<size_t>(n) + static_cast<size_t>(i)] =
+                    in_buf[static_cast<size_t>(src_idx)];
             }
 
             if (n >= hop_) {
                 for (int i = 0; i < hop_; i++) {
-                    st.prev_tail[static_cast<size_t>(i)] = static_cast<double>(src[static_cast<size_t>(n - hop_ + i)]);
+                    st.prev_tail[static_cast<size_t>(i)] = static_cast<double>(
+                        src[static_cast<size_t>(n) - static_cast<size_t>(hop_) + static_cast<size_t>(i)]);
                 }
             } else {
                 int const keep = hop_ - n;
                 for (int i = 0; i < keep; i++)
-                    st.prev_tail[static_cast<size_t>(i)] = st.prev_tail[static_cast<size_t>(i + n)];
+                    st.prev_tail[static_cast<size_t>(i)] =
+                        st.prev_tail[static_cast<size_t>(i) + static_cast<size_t>(n)];
                 for (int i = 0; i < n; i++)
-                    st.prev_tail[static_cast<size_t>(keep + i)] = static_cast<double>(src[static_cast<size_t>(i)]);
+                    st.prev_tail[static_cast<size_t>(keep) + static_cast<size_t>(i)] =
+                        static_cast<double>(src[static_cast<size_t>(i)]);
             }
             st.initialized = true;
         }
@@ -612,7 +620,8 @@ namespace takx {
                 const auto &in_buf = ext_in[static_cast<size_t>(ch)];
                 double hop_e = 0.0;
                 for (int i = 0; i < n_fft_; i++) {
-                    double const s = in_buf[static_cast<size_t>(pos + i)] * window_[static_cast<size_t>(i)];
+                    double const s =
+                        in_buf[static_cast<size_t>(pos) + static_cast<size_t>(i)] * window_[static_cast<size_t>(i)];
                     fft_buf[static_cast<size_t>(i)] = std::complex<double>(s, 0.0);
                     hop_e += s * s;
                 }
@@ -743,7 +752,7 @@ namespace takx {
                 fft_radix2(fft_buf, true);
                 auto &out_buf = ext_out[static_cast<size_t>(ch)];
                 for (int i = 0; i < n_fft_; i++) {
-                    out_buf[static_cast<size_t>(pos + i)] +=
+                    out_buf[static_cast<size_t>(pos) + static_cast<size_t>(i)] +=
                         fft_buf[static_cast<size_t>(i)].real() * window_[static_cast<size_t>(i)];
                 }
             }

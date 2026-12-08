@@ -45,8 +45,8 @@ and script files carry `SPDX-License-Identifier: MIT` and a copyright notice):
 Third-party MIT attribution:
 - `src/io/native_qoa.cpp` incorporates the QOA ("Quite OK Audio") quantization,
   reciprocal, and dequantization lookup tables (`kQoaQuantTab`,
-  `kQoaReciprocalTab`, `kQoaDequantTab`) from the QOA format specification by
-  Dominic Szablewski (MIT License, https://qoaformat.org).
+  `kQoaReciprocalTab`, `kQoaDequantTab`) from the QOA format specification:
+  Copyright (c) 2023 Dominic Szablewski (MIT License, https://qoaformat.org).
 
 2. LGPL-2.1-or-Later Components (see LICENSE-LGPL-2.1)
 ------------------------------------------------------
@@ -80,17 +80,28 @@ MIT/LGPL boundary cleanup is documented below:
 | `simd_dot.hpp` | `3a662e8` (2026-12-03) | mkduncan | TAK-specific `reconstruct_subframe*` / `decorrelate_fir_avx2` / `clip_intp2_13` mirror `takdec.c` arithmetic; generic CPUID + `double` autocorr/Burg kernels are original | Split in v2.2.0: generic kernels -> `include/takx/simd_primitives.hpp` (**MIT**); TAK kernels restored to `include/tak_decoder/simd_dot.hpp` (**LGPL-2.1-or-later**) |
 | `psycho.hpp` | `3a662e8` (2026-12-03) | mkduncan | Original Bark/WOLA/Levinson psychoacoustic shaper authored by mkduncan; zero code from takdecomp or FFmpeg | Moved in v2.2.0 to `include/takx/psycho.hpp` (**MIT**) |
 | `worker_pool.hpp` | `3a662e8` (2026-12-03) | mkduncan | Original C++20 bounded-queue `std::thread` pool authored by mkduncan; zero code from takdecomp or FFmpeg | Moved in v2.2.0 to `include/takx/worker_pool.hpp` (**MIT**) |
-| `takx_psycho.cpp` | `1c748ca` (2026-12-06) | mkduncan | Original psychoacoustic implementation moved out of `src/tak_compat/psycho.cpp`; zero code from takdecomp or FFmpeg | `src/takx/takx_psycho.cpp` (**MIT**) |
+| `takx_psycho.cpp` | `3a662e8` (2026-12-03, originally `src/tak_compat/psycho.cpp`; moved in `1c748ca`) | mkduncan | Original psychoacoustic implementation moved out of `src/tak_compat/psycho.cpp`; zero code from takdecomp or FFmpeg | `src/takx/takx_psycho.cpp` (**MIT**) |
 | `seek_index.hpp` | `3a662e8` (2026-12-03) | mkduncan | Original `TKST` seek-index helper authored by mkduncan; kept LGPL-2.1-or-later because it lives inside `takdec_core` and includes `tak_decoder/` headers | `include/tak_decoder/seek_index.hpp` (**LGPL-2.1-or-later**) |
 | `trace.hpp` | `3a662e8` (2026-12-03) | mkduncan | Original bitstream trace macro authored by mkduncan; kept LGPL-2.1-or-later inside `include/tak_decoder/` | `include/tak_decoder/trace.hpp` (**LGPL-2.1-or-later**) |
-| `tests/damage_tak.py`, `make_wavs.py`, `run_all.py`, `run_all.sh`, `strip_wave_data.py`, `takdecomp_matrix.sh`, `wav_compare.py`, `tools/trace_bits.py` | `3a662e8` (2026-12-03) | mkduncan | Original test harnesses written by mkduncan for this repository (none exist in upstream `Snesnopic/takdecomp`); verified by owner | **MIT** (Copyright (c) 2026 mkduncan) |
+| `tests/damage_tak.py`, `make_wavs.py`, `run_all.py`, `run_all.sh`, `strip_wave_data.py`, `takdecomp_matrix.sh`, `wav_compare.py`, `tools/trace_bits.py` | `3a662e8` (2026-12-03) | mkduncan | Original test harnesses authored by mkduncan (absent from upstream `Snesnopic/takdecomp`; owner authorship confirmed in session and recorded in `docs/VERIFICATION.md`) | **MIT** (Copyright (c) 2026 mkduncan) |
+
+### Side-by-Side Comparison: `simd_dot.hpp` (LGPL) vs `simd_primitives.hpp` (MIT) vs FFmpeg `takdec.c`/`takdsp.c`
+
+| Routine | Upstream FFmpeg / takdecomp Counterpart | Disposition | Rationale |
+|---|---|---|---|
+| `clip_intp2_13`, `dot_i16_scalar`, `dot_i16_sse2`, `reconstruct_subframe_ord4`, `reconstruct_subframe_avx2_impl`, `reconstruct_subframe_sse2_impl`, `reconstruct_subframe_scalar` | `libavcodec/takdec.c` (`decode_subframe` filter recurrence, `av_clip_intp2(..., 13)`, `dshift`, `filter_quant`) | **LGPL-2.1-or-later** (`include/tak_decoder/simd_dot.hpp`) | Implements the TAK 2.3.3 subframe IIR recurrence and 13-bit saturating clip matching `takdec.c` |
+| `decorrelate_fir_avx2`, `decorrelate_fir_sse2`, `decorrelate_fir_scalar` | `libavcodec/takdsp.c` (`decorrelate_ls`/`sr`/`sm`/`sf` 16-bit/32-bit FIR decorrelation) | **LGPL-2.1-or-later** (`include/tak_decoder/simd_dot.hpp`) | Mirrors TAK 2.3.3 channel decorrelation arithmetic |
+| `cpu_supports_sse2`, `cpu_supports_avx2`, `cpu_supports_avx2_fma`, `simd_disabled`, `set_simd_disabled`, `hsum_epi32_128`, `hsum_pd_256` | None in `takdec.c` / `takdsp.c` | **MIT** (`include/takx/simd_primitives.hpp`) | Generic x86 CPUID feature detection and horizontal vector reduction helpers |
+| `autocorr_range_d_simd`, `burg_dot_d_simd`, `burg_update_d_simd` | None in `takdec.c` / `takdsp.c` (FFmpeg has decoder only, no encoder Burg/autocorrelation) | **MIT** (`include/takx/simd_primitives.hpp`) | Original `double`-precision AVX2/FMA autocorrelation and Burg lattice inner products authored for TAK-X & TAK encoding |
 
 4. Effective License of Built Libraries, Components & Release Binaries
 ----------------------------------------------------------------------
 - **MIT-only CMake component (`takx_mit`):** `cmake --install build --component takx_mit`
   installs only `takx::takx_core`, `takx::tak_io`, `include/takx/`, `include/tak_io/`,
   `LICENSE`, `NOTICE`, and CMake package files (`takxConfig.cmake`, `takxMitTargets.cmake`).
-  Zero LGPL headers, libraries, or license files are included. Verified automatically in CI.
+  Zero LGPL headers, libraries, or license files are included. Verified locally via
+  `cmake --install --component takx_mit` and `tools/check_docs.py` (see `docs/VERIFICATION.md`),
+  and configured in `.github/workflows/ci.yml` when CI is enabled.
 - **TAK 2.3.3 compatibility component (`takx_compat`):** installs `takx::takdec_core`,
   `takx::takenc_core`, `takc`, `include/tak_decoder/`, `include/tak_encoder/`, and
   `LICENSE-LGPL-2.1`. Governed by **GNU LGPL-2.1-or-later**.

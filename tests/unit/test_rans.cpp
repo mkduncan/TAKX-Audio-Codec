@@ -428,8 +428,8 @@ TEST_CASE("rans_exhaustive_edge_and_rejection_cases") {
         CHECK_THROWS_CONTAINS(decode_residuals(make_m4_traj(115u, +1), out128.data(), 128), "mode transition");
 
         // Short extra payload (1 byte truncated)
-        CHECK_THROWS_CONTAINS(decode_residuals(std::span<const uint8_t>(enc4.data(), enc4.size() - 1u), out128.data(), 128),
-                              "truncated");
+        CHECK_THROWS_CONTAINS(
+            decode_residuals(std::span<const uint8_t>(enc4.data(), enc4.size() - 1u), out128.data(), 128), "truncated");
 
         // Short rANS payload (set rans_bytes=1 so underrun occurs)
         uint32_t const rb4 = static_cast<uint32_t>(enc4[4u + meta4]) | (static_cast<uint32_t>(enc4[5u + meta4]) << 8) |
@@ -495,8 +495,8 @@ TEST_CASE("rans_exhaustive_edge_and_rejection_cases") {
         CHECK_THROWS_CONTAINS(decode_residuals(make_m5_traj(255u, false), out128.data(), 128), "mode transition");
 
         // Short extra payload
-        CHECK_THROWS_CONTAINS(decode_residuals(std::span<const uint8_t>(enc5.data(), enc5.size() - 1u), out128.data(), 128),
-                              "truncated");
+        CHECK_THROWS_CONTAINS(
+            decode_residuals(std::span<const uint8_t>(enc5.data(), enc5.size() - 1u), out128.data(), 128), "truncated");
 
         // Short rANS words (set rans_words = 0 to force underrun)
         auto m_und5 = enc5;

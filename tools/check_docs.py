@@ -182,11 +182,15 @@ def check_benchmarks(errors: list[str]) -> None:
         errors.append("Missing docs/assets/benchmark_synthetic.json")
     else:
         syn_json = json.loads(syn_json_path.read_text(encoding="utf-8"))
-        syn_bytes = {r["codec"]: int(r["bytes"]) for r in syn_json["rows"]}
-        if int(syn_json["pcm_bytes"]) != 3_730_860:
-            errors.append("benchmark_synthetic.json pcm_bytes != 3730860")
-        if t2_bytes != syn_bytes:
-            errors.append("README Table 2 rows/bytes differ from docs/assets/benchmark_synthetic.json")
+        syn_corpus = syn_json.get("corpus")
+        if not isinstance(syn_corpus, dict) or "versions" not in syn_json:
+            errors.append("benchmark_synthetic.json must use tools/benchmark.py --json schema (versions + corpus)")
+        else:
+            syn_bytes = {r["codec"]: int(r["bytes"]) for r in syn_corpus["rows"]}
+            if int(syn_corpus["pcm_bytes"]) != 3_730_860:
+                errors.append("benchmark_synthetic.json corpus.pcm_bytes != 3730860")
+            if t2_bytes != syn_bytes:
+                errors.append("README Table 2 rows/bytes differ from docs/assets/benchmark_synthetic.json")
 
     t3 = parse_table_after(readme, "### 3. Extended Mastering")
     ext_json_path = ROOT / "docs" / "assets" / "benchmark_extended.json"
@@ -194,28 +198,35 @@ def check_benchmarks(errors: list[str]) -> None:
         errors.append("Missing docs/assets/benchmark_extended.json")
     else:
         ext_json = json.loads(ext_json_path.read_text(encoding="utf-8"))
-        for r in ext_json["rows"]:
-            pcm_b = int(r["pcm_bytes"])
-            for key_b, key_s in (
-                ("takx_p2_bytes", "takx_p2"),
-                ("takx_p4_bytes", "takx_p4"),
-                ("wavpack_bytes", "wavpack"),
-                ("flac_bytes", "flac"),
-                ("tak233_bytes", "tak233"),
-            ):
-                if r.get(key_b) is not None:
-                    exp_s = f"{100.0 * int(r[key_b]) / pcm_b:.2f}%"
-                    if r[key_s] != exp_s:
-                        errors.append(
-                            f"benchmark_extended.json [{r['format']}] {key_s}='{r[key_s]}' != expected '{exp_s}'"
-                        )
-        exp_ext = [
-            [r["format"], r["takx_p2"], r["takx_p4"], r["wavpack"], r["flac"], r["tak233"]]
-            for r in ext_json["rows"]
-        ]
-        got_ext = [[strip_md(c) for c in row] for row in t3]
-        if got_ext != exp_ext:
-            errors.append("README Table 3 rows differ from docs/assets/benchmark_extended.json")
+        ext_sec = ext_json.get("extended")
+        if not isinstance(ext_sec, dict) or "versions" not in ext_json:
+            errors.append("benchmark_extended.json must use tools/benchmark.py --json schema (versions + extended)")
+        else:
+            exp_ext: list[list[str]] = []
+            for r in ext_sec["rows"]:
+                pcm_b = int(r["pcm_bytes"])
+                def _fmt_cell(b_key: str, st_key: str | None) -> str:
+                    b_val = r.get(b_key)
+                    if b_val is not None:
+                        pct_s = f"{100.0 * int(b_val) / pcm_b:.2f}%"
+                        if st_key and r.get(st_key) and r[st_key] != pct_s:
+                            errors.append(
+                                f"benchmark_extended.json [{r['format']}] {st_key}='{r[st_key]}' != expected '{pct_s}'"
+                            )
+                        return pct_s
+                    return str(r.get(st_key, "Unsupported")) if st_key else "Unsupported"
+
+                exp_ext.append([
+                    r["format"],
+                    _fmt_cell("takx_p2_bytes", None),
+                    _fmt_cell("takx_p4_bytes", None),
+                    _fmt_cell("wavpack_bytes", "wavpack_status"),
+                    _fmt_cell("flac_bytes", "flac_status"),
+                    _fmt_cell("tak233_bytes", "tak233_status"),
+                ])
+            got_ext = [[strip_md(c) for c in row] for row in t3]
+            if got_ext != exp_ext:
+                errors.append("README Table 3 rows differ from docs/assets/benchmark_extended.json")
 
     e01 = parse_table_after(exp, "## E001")
     e01_ours = sum(int(strip_md(r[1]).replace(" ", "")) for r in e01)
@@ -451,7 +462,8 @@ def check_coverage(errors: list[str]) -> None:
 def check_line_endings(errors: list[str]) -> None:
     try:
         out = subprocess.check_output(["git", "ls-files", "--eol"], cwd=str(ROOT), text=True)
-    except Exception:
+    except Exception as exc:
+        errors.append(f"check_line_endings failed to run git ls-files --eol: {exc}")
         return
     bad = [line.split("\t", 1)[1] for line in out.splitlines() if "i/crlf" in line]
     if bad:
@@ -465,6 +477,12 @@ def check_promotional_phrases(errors: list[str]) -> None:
         "ultra-fast",
         "100% bit-exact with AVX2!",
         "zero weight memory traffic!",
+        "huge speedup",
+        "zero loss!",
+        "100% backwards-compatible",
+        "zero serial dependency!",
+        "zero warmup loss!",
+        "fast & accurate!",
     ]
     scan_roots = ["include", "src"]
     for sub in scan_roots:
