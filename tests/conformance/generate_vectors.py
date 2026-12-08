@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import shutil
 import struct
 import subprocess
@@ -42,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 CONF_DIR = Path(__file__).resolve().parent
 VEC_DIR = CONF_DIR / "vectors"
 INV_DIR = CONF_DIR / "invalid"
+PINNED_DIR = CONF_DIR / "v2_1_1"
 MANIFEST_PATH = CONF_DIR / "manifest.json"
 
 if str(ROOT / "tests") not in sys.path:
@@ -1090,7 +1092,8 @@ def build_all_96_invalid_vectors(
 
     # --- 8.3 Random-Access Seek (R8.27-R8.32) ---
     add("R8.27", "seek_end_before_start", seek_takx, "Seek range end < start", seek="5000:1000")
-    add("R8.28", "seek_truncated_footer", seek_takx[:60], "Seekable file shorter than header + footer (< 83 bytes)", seek="0:100")
+    s_trunc_seek = make_header(rd.FMT_INT16, 44100, 1, 100, flags=0) + bytes(26)
+    add("R8.28", "seek_truncated_footer", s_trunc_seek, "Seekable file shorter than header + footer (< 83 bytes)", seek="0:100")
 
     # R8.29: Unknown chunk inserted inside seek stream before frames
     s = bytearray(make_header(rd.FMT_INT16, 44100, 1, 64, flags=0))
@@ -1184,9 +1187,10 @@ def build_all_96_invalid_vectors(
     add("R8.67", "res_unknown_mode_6", make_res_rule_stream(b"\x06\x00", 16), "Unknown residual mode 6")
     add("R8.68", "res_mode1_truncated", make_res_rule_stream(b"\x01\x02\x03", 16), "Truncated Mode 1 Constant payload")
 
-    # R8.69: Golomb-Rice q == 4097 (4097 zero bits + 1 bit)
+    # R8.69: Golomb-Rice q == 4097 (4097 zero bits + 1 bit) AND k == 32 > 31 (App2-E1)
     rice_4097 = bytes([2, 0]) + bytes(512) + bytes([0x02])
     add("R8.69", "res_rice_q_4097", make_res_rule_stream(rice_4097, 1), "Golomb-Rice unary quotient q=4097 > 4096")
+    add("R8.69", "res_rice_k_32", make_res_rule_stream(bytes([2, 32, 0, 0]), 16), "Golomb-Rice parameter k=32 > 31")
 
     # R8.70: Mode 3 freq sum == 2047
     m3_bad_sum = bytes([3, 0, 1, 0x80 | (2046 & 0x7F), 2046 >> 7]) + bytes(24)
@@ -1208,9 +1212,13 @@ def build_all_96_invalid_vectors(
     m5_res[1] |= 0x80
     add("R8.73", "res_mode5_reserved_flags", make_res_rule_stream(bytes(m5_res), 16), "Mode 5 reserved flag bit set")
 
-    # R8.74: Mode 5 mod_mode=2 with par_gain=0 (on stereo decorr=1 child with valid parent)
+    # R8.74: Mode 5 mod_mode=2 with par_gain=0, plus Mode 4/5 mod_mode=2 without parent (App2-E1)
     m5_pg0 = bytes([5, (2 << 5), 0]) + struct.pack("<H", 1) + bytes([0]) + bytes(24)
     add("R8.74", "res_mode5_par_gain_0", make_res_rule_stream(m5_pg0, 16, ch=2, decorr=1), "Mode 5 mod_mode=2 with par_gain=0")
+    m4_nop = bytes([4, (2 << 4), 1]) + struct.pack("<H", 1) + bytes([0]) + bytes(24)
+    add("R8.74", "res_mode4_mod2_no_parent", make_res_rule_stream(m4_nop, 32, ch=1, decorr=0), "Mode 4 mod_mode=2 on mono channel without parent")
+    m5_nop = bytes([5, (2 << 5), 1]) + struct.pack("<H", 1) + bytes([0]) + bytes(24)
+    add("R8.74", "res_mode5_mod2_no_parent", make_res_rule_stream(m5_nop, 16, ch=1, decorr=0), "Mode 5 mod_mode=2 on mono channel without parent")
 
     # R8.75: Mode 4 initial scale 116 > 115
     bw = BitWriter()
@@ -1225,14 +1233,22 @@ def build_all_96_invalid_vectors(
     m5_und[4 + mlen5u : 4 + mlen5u + 3] = b"\x00\x00\x00"
     add("R8.76", "res_mode5_underrun", make_res_rule_stream(bytes(m5_und), 64), "Mode 5 rANS payload underrun")
 
-    # --- 8.6 IEEE-754 Float Frames (R8.77-R8.81) ---
+    # --- 8.6 IEEE-754 Float Frames (R8.77-R8.81 + full Float32/Float64 App2-E2 coverage) ---
     add("R8.77", "float32_unknown_mode", make_single_frame_stream(rd.FMT_FLOAT32, 1, 16, b"\x05"), "Float32 unknown frame mode 0x05")
+    add("R8.77", "float64_unknown_mode", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, b"\x05"), "Float64 unknown frame mode 0x05")
     add("R8.78", "float32_expshift_65", make_single_frame_stream(rd.FMT_FLOAT32, 1, 16, struct.pack("<BbI", 0x02, 65, 0)), "Float32 exp_shift=65 > 64")
+    add("R8.78", "float32_expshift_neg65", make_single_frame_stream(rd.FMT_FLOAT32, 1, 16, struct.pack("<BbI", 0x02, -65, 0)), "Float32 exp_shift=-65 < -64")
+    add("R8.78", "float64_expshift_81", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, struct.pack("<BbI", 0x01, 81, 0)), "Float64 exp_shift=81 > 80")
+    add("R8.78", "float64_expshift_neg81", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, struct.pack("<BbI", 0x01, -81, 0)), "Float64 exp_shift=-81 < -80")
+    add("R8.79", "float32_truncated_int_layer", make_single_frame_stream(rd.FMT_FLOAT32, 1, 16, struct.pack("<BbI", 0x02, 0, 999) + b"\x00\x00"), "Float32 truncated integer core layer")
     add("R8.79", "float64_truncated_int_layer", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, struct.pack("<BbI", 0x01, 0, 999) + b"\x00\x00"), "Float64 truncated integer core layer")
 
     int_z = b"\x00\x00\x00\x01"
     add("R8.80", "float32_mant_tz_25", make_single_frame_stream(rd.FMT_FLOAT32, 1, 16, struct.pack("<BbI", 0x02, 0, len(int_z)) + int_z + bytes([25])), "Float32 mant_tz=25 > 24")
+    add("R8.80", "float64_mant_tz_54", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, struct.pack("<BbI", 0x01, 0, len(int_z)) + int_z + bytes([54])), "Float64 mant_tz=54 > 53")
+    add("R8.81", "float32_truncated_tail", make_single_frame_stream(rd.FMT_FLOAT32, 1, 16, struct.pack("<BbI", 0x02, 0, len(int_z)) + int_z + bytes([0]) + struct.pack("<I", 500) + b"\x00"), "Float32 truncated mantissa tail")
     add("R8.81", "float64_truncated_tail", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, struct.pack("<BbI", 0x01, 0, len(int_z)) + int_z + bytes([0]) + struct.pack("<I", 500) + b"\x00"), "Float64 truncated mantissa tail")
+    add("R8.81", "float64_truncated_hi_layer", make_single_frame_stream(rd.FMT_FLOAT64, 1, 16, struct.pack("<BbI", 0x01, 0, len(int_z)) + int_z + bytes([0]) + struct.pack("<II", 0, 500) + b"\x00"), "Float64 truncated hi residual layer")
 
     # --- 8.7 Hybrid Lossless Correction Sidecar (R8.82-R8.96) ---
     # Locate first CorrFrame and CorrFooter in hybrid_corr
@@ -1253,7 +1269,7 @@ def build_all_96_invalid_vectors(
         return cf_off, ft_off
 
     cf_off, ft_off = find_corr_offsets(hybrid_corr)
-    hyb_ref = "vectors/hybrid_lossy3.takx"
+    hyb_ref = "vectors/v22_hybrid_lossy3.takx"
 
     cb = bytearray(hybrid_corr)
     cb[0:4] = b"BADX"
@@ -1276,10 +1292,19 @@ def build_all_96_invalid_vectors(
     cb_wm = hybrid_corr[:62] + bad_wm + hybrid_corr[cf_off:]
     add("R8.86", "corr_wavemeta_64bit_wrap", hybrid_takx, "Sidecar WaveMeta 64-bit head_len+tail_len wrap", corr_bytes=cb_wm, shared_takx_ref=hyb_ref)
 
-    # R8.87: Unknown chunk type (0x42) inside .takxc before CorrFrame
+    # R8.87: Unknown chunk type (0x42), forbidden AudioFrame (0x10), bad chunk CRC, and oversized chunk in .takxc (App2-E1)
     bad_unk = make_chunk(0x42, b"\x01\x02\x03")
     cb_unk = hybrid_corr[:cf_off] + bad_unk + hybrid_corr[cf_off:]
     add("R8.87", "corr_unknown_chunk", hybrid_takx, "Unknown chunk type 0x42 inside .takxc", corr_bytes=cb_unk, shared_takx_ref=hyb_ref)
+    bad_0x10 = make_chunk(rd.CHUNK_AUDIO_FRAME, b"\x00" * 16)
+    cb_0x10 = hybrid_corr[:cf_off] + bad_0x10 + hybrid_corr[cf_off:]
+    add("R8.87", "corr_chunk_type_0x10", hybrid_takx, "AudioFrame chunk 0x10 forbidden inside .takxc", corr_bytes=cb_0x10, shared_takx_ref=hyb_ref)
+    cb_crc = bytearray(hybrid_corr)
+    cb_crc[cf_off + 12] ^= 0xFF
+    add("R8.87", "corr_bad_chunk_crc", hybrid_takx, "Sidecar CorrFrame chunk CRC-32 mismatch", corr_bytes=bytes(cb_crc), shared_takx_ref=hyb_ref)
+    bad_big = struct.pack("<BQ", rd.CHUNK_CORR_FRAME, (64 << 20) + 1) + b"\x00" * 16
+    cb_big = hybrid_corr[:cf_off] + bad_big
+    add("R8.87", "corr_oversized_chunk", hybrid_takx, "Sidecar CorrFrame exceeds 64 MiB safety limit", corr_bytes=cb_big, shared_takx_ref=hyb_ref)
 
     # R8.88: CorrFrame payload < 12 bytes
     short_cf = make_chunk(rd.CHUNK_CORR_FRAME, b"\x00" * 5)
@@ -1304,10 +1329,13 @@ def build_all_96_invalid_vectors(
     # R8.91: Missing CXKT footer
     add("R8.91", "corr_missing_footer", hybrid_takx, "Sidecar missing CXKT footer", corr_bytes=hybrid_corr[:ft_off], shared_takx_ref=hyb_ref)
 
-    # R8.92: Bad CXKT footer magic with valid CRC
+    # R8.92: Bad CXKT footer magic with valid CRC, AND bad CXKT footer CRC (App2-E1)
     cb = bytearray(hybrid_corr)
     cb[ft_off + 61 : ft_off + 65] = b"BADF"
     add("R8.92", "corr_bad_footer_magic", hybrid_takx, "Sidecar footer magic != CXKT", corr_bytes=fix_corr_ftr_crc(cb, ft_off), shared_takx_ref=hyb_ref)
+    cb_fcrc = bytearray(hybrid_corr)
+    cb_fcrc[ft_off + 58] ^= 0xFF
+    add("R8.92", "corr_bad_footer_crc", hybrid_takx, "Sidecar footer CRC-32 mismatch", corr_bytes=bytes(cb_fcrc), shared_takx_ref=hyb_ref)
 
     # R8.93: CorrFooter TotalSamples mismatch with valid CRC
     cb = bytearray(hybrid_corr)
@@ -1341,8 +1369,110 @@ def build_all_96_invalid_vectors(
     cf_ftr[61:65] = b"CXKT"
     add("R8.96", "corr_restored_int16_overflow", tx_z, "Restored hybrid Int16 sample exceeds [-32768, 32767]", corr_bytes=bytes(ch_h) + cf_ovf + bytes(cf_ftr))
 
-    assert len(cases) == 96, f"Expected 96 invalid rules R8.1-R8.96, got {len(cases)}"
+    assert len(cases) == 111, f"Expected 111 invalid test cases covering R8.1-R8.96, got {len(cases)}"
     return cases
+
+
+# Spec-defined expected diagnostic substrings per numbered rule R8.1-R8.96 (D7).
+# Prevents recording a wrong check firing (e.g. R8.28 hitting metadata instead of missing footer).
+RULE_EXPECTED_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    "R8.1": ("truncated container header",),
+    "R8.2": ("invalid file magic",),
+    "R8.3": ("header crc-32 mismatch",),
+    "R8.4": ("unsupported container version",),
+    "R8.5": ("reserved header flags",),
+    "R8.6": ("unknown sample format",),
+    "R8.7": ("bits_per_sample mismatch",),
+    "R8.8": ("stream parameters out of valid range",),
+    "R8.9": ("stream parameters out of valid range",),
+    "R8.10": ("invalid lossy quality",),
+    "R8.11": ("truncated chunk",),
+    "R8.12": ("chunk length exceeds safety limit",),
+    "R8.13": ("frame crc-32 mismatch", "chunk crc-32 mismatch"),
+    "R8.14": ("unknown container chunk type",),
+    "R8.15": ("malformed wavemeta",),
+    "R8.16": ("invalid tag entry lengths",),
+    "R8.17": ("malformed empty seek table",),
+    "R8.18": ("audio frame chunk too small",),
+    "R8.19": ("invalid frame sample count",),
+    "R8.20": ("non-contiguous frame sample index",),
+    "R8.21": ("truncated stream footer",),
+    "R8.22": ("invalid footer magic",),
+    "R8.23": ("footer crc-32 mismatch",),
+    "R8.24": ("decoded sample count does not match footer",),
+    "R8.25": ("decoded frame count does not match footer",),
+    "R8.26": ("md5 verification failed",),
+    "R8.27": ("end sample is before start sample",),
+    "R8.28": ("truncated file (missing footer)",),
+    "R8.29": ("unknown container chunk type",),
+    "R8.30": ("seek", "start"),
+    "R8.31": ("non-contiguous",),
+    "R8.32": ("ended before", "short", "truncated", "sample"),
+    "R8.33": ("truncated integer frame", "truncated"),
+    "R8.34": ("reserved",),
+    "R8.35": ("frame_diff", "frame diff"),
+    "R8.36": ("decorr",),
+    "R8.37": ("decorr", "stereo"),
+    "R8.38": ("decorr", "truncated"),
+    "R8.39": ("decorr", "edge"),
+    "R8.40": ("delay",),
+    "R8.41": ("tap",),
+    "R8.42": ("edge",),
+    "R8.43": ("edge", "direction", "mode 7", "decorr"),
+    "R8.44": ("cycle", "forest", "topological", "decorr"),
+    "R8.45": ("post", "fir"),
+    "R8.46": ("truncated", "channel"),
+    "R8.47": ("nlms", "shift"),
+    "R8.48": ("nlms", "reserved"),
+    "R8.49": ("huber", "stage"),
+    "R8.50": ("huber", "shift"),
+    "R8.51": ("clamp", "range"),
+    "R8.52": ("subframe",),
+    "R8.53": ("subframe",),
+    "R8.54": ("reserved", "subframe", "sf_flags"),
+    "R8.55": ("dshift", "downshift"),
+    "R8.56": ("lpc", "order"),
+    "R8.57": ("lpc", "parcor", "nbytes", "exceeds", "truncated"),
+    "R8.58": ("direct", "lpc", "group", "code"),
+    "R8.59": ("parcor",),
+    "R8.60": ("levinson", "overflow"),
+    "R8.61": ("pitch", "ltp", "lag"),
+    "R8.62": ("sparse",),
+    "R8.63": ("residual", "truncated", "length"),
+    "R8.64": ("cross-channel", "parent", "nlms"),
+    "R8.65": ("safety limit", "overflow", "exceeds"),
+    "R8.66": ("range", "overflow", "int16"),
+    "R8.67": ("residual", "mode"),
+    "R8.68": ("constant", "truncated"),
+    "R8.69": ("rice", "quotient"),
+    "R8.70": ("freq", "sum", "rans"),
+    "R8.71": ("initial state",),
+    "R8.72": ("reserved", "parametricggdrans", "mod_mode"),
+    "R8.73": ("reserved", "fastrans16", "mod_mode"),
+    "R8.74": ("par_gain", "parent"),
+    "R8.75": ("init mode", "mode transition", "scale"),
+    "R8.76": ("underrun", "truncated"),
+    "R8.77": ("float", "mode"),
+    "R8.78": ("exponent shift", "exp_shift"),
+    "R8.79": ("integer layer", "truncated"),
+    "R8.80": ("mant_tz",),
+    "R8.81": ("tail", "hi body", "hi len", "truncated"),
+    "R8.82": ("magic", "tkxc", "correction"),
+    "R8.83": ("header crc", "crc"),
+    "R8.84": ("version", "parameter", "format", "channels", "sample rate"),
+    "R8.85": ("mismatch", "do not match", "match"),
+    "R8.86": ("wavemeta", "wave"),
+    "R8.87": ("unknown", "chunk", "crc", "safety limit", "exceeds", "takxc"),
+    "R8.88": ("corrframe", "too small", "truncated", "correction"),
+    "R8.89": ("alignment", "mismatch", "frame"),
+    "R8.90": ("truncated", "float", "correction"),
+    "R8.91": ("footer", "truncated", "missing"),
+    "R8.92": ("footer", "magic", "crc"),
+    "R8.93": ("sample/frame count mismatch", "count mismatch"),
+    "R8.94": ("lossy md5", "md5", "wrong"),
+    "R8.95": ("orig", "md5", "lossless"),
+    "R8.96": ("range", "overflow", "int16"),
+}
 
 
 def resolve_takc(explicit: Optional[str]) -> Path:
@@ -1368,16 +1498,25 @@ def run_takc(takc: Path, args: List[str]) -> subprocess.CompletedProcess[str]:
 
 
 def extract_error_needle(stderr: str) -> str:
-    """Extract stable core error phrase from takc stderr for exact-error checking."""
+    """Extract the full diagnostic message from takc stderr without breaking on slashes like 'sample/frame'."""
     for line in stderr.splitlines():
         s = line.strip()
         if s.startswith("Error:"):
             s = s[len("Error:") :].strip()
-            # Drop file paths if present
-            if ": " in s and ("\\" in s or "/" in s):
-                s = s.split(": ", 1)[0]
+            # Only strip a genuine trailing filesystem path suffix, never prose slashes like 'sample/frame'.
+            s = re.sub(r":\s*(?:[A-Za-z]:\\|/tmp/|/var/|/home/|/Users/|tests[\\/]).*$", "", s).strip()
             return s
     return stderr.strip().splitlines()[-1] if stderr.strip() else ""
+
+
+def snapshot_pinned_dir(pinned: Path) -> Dict[str, str]:
+    if not pinned.is_dir() or not (pinned / "manifest.json").is_file():
+        raise RuntimeError(f"Pinned release vector directory missing: {pinned}")
+    return {
+        str(p.relative_to(pinned).as_posix()): sha256_file(p)
+        for p in sorted(pinned.rglob("*"))
+        if p.is_file()
+    }
 
 
 def main() -> int:
@@ -1386,6 +1525,11 @@ def main() -> int:
     args = parser.parse_args()
     takc = resolve_takc(args.takc)
 
+    # Refuse to ever overwrite or modify pinned v2.1.1 release vectors (N5 / D2).
+    if PINNED_DIR.resolve() in (VEC_DIR.resolve(), INV_DIR.resolve()) or PINNED_DIR.resolve() in VEC_DIR.resolve().parents:
+        raise RuntimeError(f"Refusing to write into pinned release vector directory: {PINNED_DIR}")
+    pinned_before = snapshot_pinned_dir(PINNED_DIR)
+
     if VEC_DIR.exists():
         shutil.rmtree(VEC_DIR)
     if INV_DIR.exists():
@@ -1393,23 +1537,23 @@ def main() -> int:
     VEC_DIR.mkdir(parents=True, exist_ok=True)
     INV_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Encoder-driven valid vectors
+    # 1. Encoder-driven valid vectors (vectors whose inputs diverged from v2.1.1 use distinct v22_ names, D2/N5)
     valid_specs = [
         ("int8_mono_p0", synth_int8_mono(), ["-e", "-x", "-p0", "-tn1", "-overwrite"], None, ["int8", "mono"]),
-        ("int16_stereo_p2", synth_int16_stereo(2048, False), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["int16", "stereo", "res_mode_5"]),
-        ("int16_stereo_p4m_clip", synth_int16_stereo(2048, True), ["-e", "-x", "-p4m", "-tn1", "-overwrite"], None, ["int16", "range_clamp", "huber_nlms"]),
+        ("v22_int16_stereo_p2", synth_int16_stereo(2048, False), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["int16", "stereo", "res_mode_5"]),
+        ("v22_int16_stereo_p4m_clip", synth_int16_stereo(2048, True), ["-e", "-x", "-p4m", "-tn1", "-overwrite"], None, ["int16", "range_clamp", "huber_nlms"]),
         ("int24_stereo_p3", synth_int24_stereo(), ["-e", "-x", "-p3", "-tn1", "-overwrite"], None, ["int24", "stereo"]),
         ("int32_mono_p1", synth_int32_mono(), ["-e", "-x", "-p1", "-tn1", "-overwrite"], None, ["int32", "mono"]),
-        ("float32_special", synth_float32_special(512, False), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["float32", "float_special_bits"]),
-        ("float64_special", synth_float64_special(256, False), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["float64", "float_special_bits", "float64_snan"]),
+        ("v22_float32_special", synth_float32_special(512, False), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["float32", "float_special_bits"]),
+        ("v22_float64_special", synth_float64_special(256, False), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["float64", "float_special_bits", "float64_snan"]),
         ("float32_multiframe", synth_float32_special(12000, True), ["-e", "-x", "-p0", "-tn1", "-overwrite"], None, ["float32", "multiframe"]),
         ("float64_multiframe", synth_float64_special(12000, True), ["-e", "-x", "-p0", "-tn1", "-overwrite"], None, ["float64", "multiframe"]),
         ("multich_6ch_p2", synth_multich_6ch(), ["-e", "-x", "-p2", "-tn1", "-overwrite"], None, ["multich_6ch", "decorr_4", "all_zero_ch"]),
-        ("hybrid_lossy3", synth_int16_stereo(2048, False, broadband=True), ["-e", "-x", "-p2", "-lossy3", "-c", "-tn1", "-overwrite"], "256:1280", ["hybrid_int16", "nonzero_correction"]),
+        ("v22_hybrid_lossy3", synth_int16_stereo(2048, False, broadband=True), ["-e", "-x", "-p2", "-lossy3", "-c", "-tn1", "-overwrite"], "256:1280", ["hybrid_int16", "nonzero_correction"]),
         ("hybrid_float32_lossy2", synth_float32_special(2048, broadband=True), ["-e", "-x", "-p1", "-lossy2", "-c", "-tn1", "-overwrite"], None, ["hybrid_float32", "nonzero_correction"]),
         ("hybrid_float64_lossy2", synth_float64_special(2048, broadband=True), ["-e", "-x", "-p1", "-lossy2", "-c", "-tn1", "-overwrite"], None, ["hybrid_float64", "nonzero_correction"]),
         ("hybrid_multiframe_seek", synth_int16_stereo(18000, False, broadband=True), ["-e", "-x", "-p0", "-lossy3", "-c", "-tn1", "-overwrite"], "4000:12000", ["hybrid_int16", "multiframe", "seek_cross_frame", "nonzero_correction"]),
-        ("seek_multiframe_p0", synth_int16_stereo(18000, False), ["-e", "-x", "-p0", "-tn1", "-overwrite"], "4000:12000", ["multiframe", "seek_cross_frame"]),
+        ("v22_seek_multiframe_p0", synth_int16_stereo(18000, False), ["-e", "-x", "-p0", "-tn1", "-overwrite"], "4000:12000", ["multiframe", "seek_cross_frame"]),
     ]
 
     manifest_valid: List[Dict[str, object]] = []
@@ -1522,17 +1666,17 @@ def main() -> int:
             }
             manifest_valid.append(entry)
 
-        # 3. Invalid vectors covering ALL 96 numbered rules R8.1-R8.96
+        # 3. Invalid vectors covering ALL 96 numbered rules R8.1-R8.96 (+ App2-E1/E2 sub-conditions)
         inv_cases = build_all_96_invalid_vectors(
-            base_takx=(VEC_DIR / "int16_stereo_p2.takx").read_bytes(),
-            seek_takx=(VEC_DIR / "seek_multiframe_p0.takx").read_bytes(),
-            hybrid_takx=(VEC_DIR / "hybrid_lossy3.takx").read_bytes(),
-            hybrid_corr=(VEC_DIR / "hybrid_lossy3.takxc").read_bytes(),
+            base_takx=(VEC_DIR / "v22_int16_stereo_p2.takx").read_bytes(),
+            seek_takx=(VEC_DIR / "v22_seek_multiframe_p0.takx").read_bytes(),
+            hybrid_takx=(VEC_DIR / "v22_hybrid_lossy3.takx").read_bytes(),
+            hybrid_corr=(VEC_DIR / "v22_hybrid_lossy3.takxc").read_bytes(),
             hybrid_corr_other=hybrid_corr_other_bytes,
             hybrid_f32_takx=(VEC_DIR / "hybrid_float32_lossy2.takx").read_bytes(),
             hybrid_f32_corr=(VEC_DIR / "hybrid_float32_lossy2.takxc").read_bytes(),
-            f32_takx=(VEC_DIR / "float32_special.takx").read_bytes(),
-            f64_takx=(VEC_DIR / "float64_special.takx").read_bytes(),
+            f32_takx=(VEC_DIR / "v22_float32_special.takx").read_bytes(),
+            f64_takx=(VEC_DIR / "v22_float64_special.takx").read_bytes(),
         )
 
         manifest_invalid: List[Dict[str, object]] = []
@@ -1590,8 +1734,16 @@ def main() -> int:
                     f"takc -d on invalid/{name} ({rule}) exited {p_d.returncode} (expected 1)! stderr={p_d.stderr!r}"
                 )
             needle = extract_error_needle(p_d.stderr)
-            if not needle:
-                raise RuntimeError(f"takc -d produced empty stderr on invalid/{name} ({rule})")
+            if not needle or len(needle) < 15 or needle.strip() == "TAK-X":
+                raise RuntimeError(
+                    f"takc -d produced overly short/generic needle '{needle}' on invalid/{name} ({rule}); stderr={p_d.stderr!r}"
+                )
+            exp_kws = RULE_EXPECTED_KEYWORDS.get(rule)
+            if not exp_kws or not any(kw in needle.lower() for kw in exp_kws):
+                raise RuntimeError(
+                    f"takc -d on invalid/{name} ({rule}) fired unexpected diagnostic '{needle}' "
+                    f"(expected one of {exp_kws})"
+                )
 
             if not seek_spec:
                 t_cmd = ["-t"]
@@ -1626,7 +1778,9 @@ def main() -> int:
         "valid": manifest_valid,
         "invalid": manifest_invalid,
     }
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if snapshot_pinned_dir(PINNED_DIR) != pinned_before:
+        raise RuntimeError(f"Pinned release directory {PINNED_DIR} was modified unexpectedly!")
     print(f"Generated and double-verified {len(manifest_valid)} valid and {len(manifest_invalid)} invalid conformance vectors (R8.1-R8.96).")
     return 0
 

@@ -36,12 +36,12 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | ID | Defect | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | D1 | 33 CRLF text files & `.gitattributes` + `i/crlf` check | `implemented` | `6c854c8`, `4d1a96f` | `tools/check_docs.py` (`check_line_endings`) | Awaiting clean final `check_docs.py` run |
-| D2 | Restored `v2.1.1` vectors + secondary hardening (`N4`, `N5`) | `open` | `4d1a96f` | `tests/test_conformance.py` (`v2.1.1/*`) | Core restored; secondary items (`N4`, `N5`, `.takxc` + seek checks) open |
+| D2 | Restored `v2.1.1` vectors + secondary hardening (`N4`, `N5`) | `implemented` | `4d1a96f`, `fix/2.2.1` | `tests/test_conformance.py` (`v2.1.1/*` incl. `.takxc` & seek), `tests/reference_decoder.py` | Renamed 6 colliding vectors (`v22_*`), refused `v2_1_1/` overwrite, fail-if-missing guard, exercised `.takxc` + seek |
 | D3 | Legacy 64-tap NLMS exact 64-bit `E` & compatibility note | `implemented` | `0a9b6c8`, `b1c2ff6` | `simd_vs_scalar_differential_all_kernels`, `docs/TAKX_FORMAT.md` §3.5 | Delegated Option (a) recorded; `2.0.0` AVX2 legacy-stream break documented in spec §3.5 |
 | D4 | `expand_parcor_levinson` raise bound `2^44` -> `2^48` + KAT | `verified` | `cbfad84` | `known_answer_predictor_arithmetic_from_spec` (`q30`/`q31`), Runs 5 & 6 (revert-confirmed) | Delegated Option (b): bound raised to `2^48` in code, spec, `reference_decoder.py`, and manifest |
 | D5 | Hybrid TAK 2.3.3 `FrameEncoder` frame size mismatch | `verified` | `4d1a96f` | `test_tak_compat_extended.py` (8-bit 96 kHz `-p4 -lossy2 -c`), Runs 2 & 6 (revert-confirmed) | Unconditional `corr_cfg.frame_size_limit = frame_samples` |
 | D6 | `31a6b3b` vs HEAD byte comparison + FP contraction + manifest | `verified` | `6e7279f` | Run 4 (`88/88` TAK-X + `30/30` TAK 2.3.3 byte-identical), Run 5 (MSVC Win32 `82/82` PASS) | `-ffp-contract=off`, `/fp:precise`, `-msse2 -mfpmath=sse`; all 7 TAK-X presets incl. `-pMax` |
-| D7 | Conformance error needles (`R8.28`, `R8.93`, float/R8 gaps) | `open` | — | Pending `generate_vectors.py` & `test_conformance.py` fixes | Open |
+| D7 | Conformance error needles (`R8.28`, `R8.93`, float/R8 gaps) | `implemented` | `fix/2.2.1` | `generate_vectors.py` (`RULE_EXPECTED_KEYWORDS`), `test_conformance.py` (111 invalid vectors) | Dropped `/` truncation heuristic; CLI `--seek` reaches `decode_stream` (`R8.27`/`R8.28`); added 15 `App2-E1`/`App2-E2` vectors |
 | D8 | Fuzz infrastructure (`fuzzer-no-link`, corpus, `N3` pairs, mutator) | `open` | `4d1a96f` | `fuzz_corpus_replay_takxc` | Partial; needs corpus, pairs, library instrumentation |
 | D9 | 32-bit length wrap tests (`0xFFFFFFFF`, `0x40000001`) on Win32 | `verified` | `4d1a96f`, `c2dda42` | `length_wrap_32bit_rejected`, Runs 5 & 6 (32-bit MSVC Win32 PASS + revert-confirmed) | Real 32-bit Win32 `size_t` verified & revert-confirmed |
 | D10 | Atomic temp output on all paths (incl. `.tak` decode) | `verified` | `4d1a96f`, `d9fd543`, `687b8c4` | `file_cleanup_guards_no_use_after_scope_on_failure`, `test_tak_compat_extended.py` (N2 `-ihs` + `<out>.tmp`), Run 6 (revert-confirmed) | All output paths use unique sibling temp files + atomic replace |
@@ -82,8 +82,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | N1 | Stack use-after-scope UB in 3 file cleanup guards | `implemented` | `3e6c372` | `file_cleanup_guards_no_use_after_scope_on_failure` (Run 3 ASan+UBSan 7/7 PASS) | Code + test landed and passed Run 3; review notes Windows Clang SEH ASan limitation |
 | N2 | Hollow D10 CLI test (`test_tak_compat_extended.py:470-481`) | `verified` | `687b8c4` | `test_tak_compat_extended.py` (`-ihs` incomplete trailing sample), `file_cleanup_guards_no_use_after_scope_on_failure`, Run 6 (revert-confirmed) | Confirmed failing on revert (sentinel clobbered) & passing with D10 |
 | N3 | Hollow `fuzz_corpus_replay_takxc` (no concatenated pairs) | `open` | — | Pending `.takx`+`.takxc` corpus pairs | Open |
-| N4 | Silent skip when `v2_1_1/` missing; sidecar & seek unchecked | `open` | — | Pending `test_conformance.py` update | Open |
-| N5 | `generate_vectors.py` lacks overwrite guard & reuses `v2.1.1` names | `open` | — | Pending `generate_vectors.py` update | Open |
+| N4 | Silent skip when `v2_1_1/` missing; sidecar & seek unchecked | `implemented` | `fix/2.2.1` | `tests/test_conformance.py`, `tests/reference_decoder.py` | Fails when `v2_1_1/manifest.json` absent; exercises `v2.1.1` `.takxc` (`-c`/`-noc`) & `seek_range` |
+| N5 | `generate_vectors.py` lacks overwrite guard & reuses `v2.1.1` names | `implemented` | `fix/2.2.1` | `tests/conformance/generate_vectors.py` | Refuses `v2_1_1/` writes + snapshots before/after; renamed 6 diverging vectors to `v22_*` |
 | N6 | MS-ADPCM `delta` upper clamp vs FFmpeg undocumented | `verified` | `d9fd543` | `pcm_containers.cpp`, `io_containers_memory_safety_and_hangs`, Runs 5 & 6 | Matched FFmpeg `INT_MAX / 768` and verified bit-exact sample output against FFmpeg 9.0.2 |
 | N7 | `v2.2.0` tagged without recorded run | `open` | `b1c2ff6` | Left `v2.2.0` untouched; releasing `v2.2.1` after full recorded verification | Delegated decision #1 |
 | N8 | Process discipline (small commits, Rule 15 revert checks, CHANGELOG) | `open` | — | Tracked across `fix/2.2.1` | Ongoing until final release |
@@ -203,12 +203,12 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | App2-D1 | Mode 4 conformance vectors (synthetic labeled clearly) | `open` | `160e413` | `synthetic_v2_mode4_mod012_row3_15` (`synthetic: true`) | Covers `mod_mode` 0/1/2 and row `(3,15)` |
 | App2-D2 | `decode_residuals_i32` documented as test-only or removed | `implemented` | `0a9b6c8` | `rans_roundtrip_all_modes_and_edge_lengths` | Removed silently truncating `decode_residuals_i32` |
 | App2-D3 | Remove `"TKX1"` acceptance | `implemented` | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | Same as `App1-D1` |
-| App2-E1 | Invalid vectors for all 71+ §8 conditions with expected error text | `open` | `160e413` | `test_conformance.py` (414/414), `reference_decoder.py` (128/128) | Complete `R8.1`–`R8.96` coverage (96 invalid vectors, exit code 1 + error text) |
-| App2-E2 | Invalid float vectors (mode, `exp_shift`, `mant_tz`, truncation) | `open` | `160e413` | `r8_77`..`r8_81` in `tests/conformance/invalid/` | Verified by both `takc` and `reference_decoder.py` |
+| App2-E1 | Invalid vectors for all 96 §8 rules + bundled sub-conditions | `implemented` | `160e413`, `fix/2.2.1` | `test_conformance.py`, `reference_decoder.py` (111 invalid vectors) | Full `R8.1`–`R8.96` + Rice `k=32`, Mode 4/5 `mod_mode=2` no parent, `.takxc` `0x10`/CRC/oversize/footer CRC; keyword-validated full needles |
+| App2-E2 | Invalid float vectors (Float32/Float64 mode, `exp_shift`, `mant_tz`, truncation) | `implemented` | `160e413`, `fix/2.2.1` | `r8_77`..`r8_81` (13 float invalid vectors) | Full Float32 + Float64 coverage incl. `exp_shift` `±65`/`±81`, `mant_tz` `25`/`54`, int/tail/hi truncation |
 | App2-E3 | Non-zero hybrid correction vector + Float32/64 hybrid + hybrid seek | `implemented` | `160e413` | `hybrid_lossy3`, `hybrid_float32_lossy2`, `hybrid_float64_lossy2`, `hybrid_multiframe_seek` | Asserts `lossy_sha256 != lossless_sha256` on all 4 |
 | App2-E4 | Valid vectors covering all missing §§4–6 features + manifest tags | `implemented` | `160e413` | `test_conformance.py` (`detect_stream_features`) | Fails if any declared feature disappears on regeneration |
 | App2-E5 | Fix vacuous header tests (`test_headers_and_seek.cpp`) | `implemented` | `160e413` | `takx_malformed_header_and_chunk_rejection` | Same as `App1-E1` |
-| App2-E6 | Expanded `test_rans.cpp` unit tests | `open` | `160e413` | `rans_exhaustive_edge_and_rejection_cases` | All Mode 3/4/5 edge, escape, trajectory & underrun checks + Rice `q` |
+| App2-E6 | Expanded `test_rans.cpp` unit tests | `implemented` | `160e413`, `fix/2.2.1` | `rans_exhaustive_edge_and_rejection_cases` | Added Mode 3 underrun, Mode 4 scale > 115, exact `CHECK_THROWS_CONTAINS` on all truncations |
 | App2-E7 | Expanded `test_sanitizers.py` (`.takxc`, Float32/64, structured lengths) + libFuzzer | `open` | `160e413` | Local Clang 23 ASan+UBSan: `cpp_unit_tests` (40/40), `conformance_vectors` (414/414), `fuzz_corpus_replay_{takx,tak,io}` (245/245), `test_sanitizers.py` (34/34, 300 fuzz streams, `san_hits=0`) | Live ASan+UBSan fully verified locally; remote CI remains disabled per owner directive |
 | App2-E8 | Sidecar rejection unit tests with repaired CRCs | `implemented` | `160e413` | `sidecar_rejection_with_repaired_crcs` | All header/footer/alignment/swapped/unknown-chunk checks |
 | App2-F1 | Normative rANS tables (`docs/takx_rans_tables.json` + SHA-256 + check) | `closed-spec` | `85f8dcb` | `tools/check_docs.py` (`check_rans_tables`), `docs/takx_rans_tables.json` | 7,680 values exported, SHA-256 verified against headers & spec |
@@ -218,10 +218,10 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | App2-F5 | Consistent MD5 rules across spec §§6.3, 7, 8 | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §§1.4, 2.4, 6.4, 7, 8 | Matches §2 implementation across all sections |
 | App2-F6 | Overflow-free `WaveMeta` rule in spec line 116 | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3 | Same as `App1-F2` |
 | App2-F7 | Float conventions (RNE, modular casts, trailing bytes) | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §5 | IEEE-754 RNE, modular `u32`/`u64`, trailing bytes ignored |
-| App2-F8 | Numbered complete §8 rejection checklist (incl. float/sidecar/meta) | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §8 (`R8.1`–`R8.96`) | 96 numbered rejection rules mapped to `reference_decoder.py` |
+| App2-F8 | Numbered complete §8 rejection checklist + check precedence | `closed-spec` | `85f8dcb`, `fix/2.2.1` | `docs/TAKX_FORMAT.md` §§8.0–8.7 (`R8.1`–`R8.96`) | 96 numbered rejection rules + §8.0 normative check precedence |
 | App2-F9 | Seek branch in spec §7 / §2.5 | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2.5, 7 | Complete seek & fallback rules |
 | App2-F10 | Decoder memory bound & trailing data after footer | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2, 7 | Documented in-flight memory bound & trailing byte behavior |
-| PartB-Ref | Independent Python reference decoder (`tests/reference_decoder.py`) | `open` | `85f8dcb` | `reference_decoder_conformance` CTest (19/19 PASS), `test_takx.py` | Zero shared code with `src/`; verifies full & seek bit-exactness |
+| PartB-Ref | Independent Python reference decoder (`tests/reference_decoder.py`) | `implemented` | `85f8dcb`, `fix/2.2.1` | `reference_decoder_conformance` (incl. `v2.1.1`), `test_takx.py` (11 round-trip cross-checks) | Zero shared code with `src/`; verifies full, hybrid, seek, `v2.1.1`, and multi-format fresh encodes |
 
 ---
 

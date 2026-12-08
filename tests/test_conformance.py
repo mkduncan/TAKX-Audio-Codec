@@ -361,6 +361,11 @@ def main() -> int:
             corr_rel = entry.get("takxc")
             seek_spec = entry.get("seek")
 
+            check(
+                f"invalid/{name}: specific expected_error needle",
+                len(exp_err) >= 15 and exp_err.strip() != "TAK-X",
+                f"too short/generic expected_error='{exp_err}'",
+            )
             check(f"invalid/{name}: vector sha256", inv_path.is_file() and sha256_file(inv_path) == entry["takx_sha256"])
             if corr_rel:
                 cpath = CONF_DIR / str(corr_rel)
@@ -394,9 +399,10 @@ def main() -> int:
                 f"rc={p_dec.returncode}, exp='{exp_err}', stderr='{p_dec.stderr.strip()}'",
             )
 
-        # Verify pinned v2.1.1 (31a6b3b) backwards-compatibility conformance vectors.
+        # Verify pinned v2.1.1 (31a6b3b) backwards-compatibility conformance vectors (FAIL if missing!).
         v211_dir = CONF_DIR / "v2_1_1"
         v211_manifest_path = v211_dir / "manifest.json"
+        check("v2.1.1: pinned manifest present", v211_manifest_path.is_file(), f"missing {v211_manifest_path}")
         if v211_manifest_path.is_file():
             v211 = json.loads(v211_manifest_path.read_text(encoding="utf-8"))
             for entry in v211.get("valid", []):
@@ -404,13 +410,46 @@ def main() -> int:
                 tpath = v211_dir / str(entry["takx"])
                 check(f"v2.1.1/{name}: vector sha256", tpath.is_file() and sha256_file(tpath) == entry["takx_sha256"])
                 out_w = tmp / f"v211_{name}.wav"
-                p_d = subprocess.run(
-                    [str(takc), "-d", "-overwrite", str(tpath), str(out_w)],
-                    capture_output=True,
-                    text=True,
-                )
+                d_args = [str(takc), "-d", "-overwrite"]
+                if entry.get("hybrid"):
+                    cpath = v211_dir / str(entry["takxc"])
+                    check(
+                        f"v2.1.1/{name}: sidecar sha256",
+                        cpath.is_file() and sha256_file(cpath) == entry["takxc_sha256"],
+                    )
+                    d_args.append(f"-c={cpath}")
+                d_args += [str(tpath), str(out_w)]
+                p_d = subprocess.run(d_args, capture_output=True, text=True)
                 ok_w = p_d.returncode == 0 and out_w.is_file() and sha256_file(out_w) == entry["expected_wav_sha256"]
                 check(f"v2.1.1/{name}: decode matches original 2.1.1 WAV sha256", ok_w, p_d.stderr.strip())
+
+                if entry.get("hybrid") and "expected_lossy_wav_sha256" in entry:
+                    out_l = tmp / f"v211_{name}_lossy.wav"
+                    p_l = subprocess.run(
+                        [str(takc), "-d", "-noc", "-overwrite", str(tpath), str(out_l)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    ok_l = (
+                        p_l.returncode == 0
+                        and out_l.is_file()
+                        and sha256_file(out_l) == entry["expected_lossy_wav_sha256"]
+                    )
+                    check(f"v2.1.1/{name}: standalone lossy (-noc) matches 2.1.1 sha256", ok_l, p_l.stderr.strip())
+
+                if "seek_range" in entry and "expected_seek_pcm_sha256" in entry:
+                    out_s = tmp / f"v211_{name}_seek.wav"
+                    s_args = [str(takc), "-d", f"--seek={entry['seek_range']}", "-overwrite"]
+                    if entry.get("hybrid"):
+                        s_args.append(f"-c={v211_dir / str(entry['takxc'])}")
+                    s_args += [str(tpath), str(out_s)]
+                    p_s = subprocess.run(s_args, capture_output=True, text=True)
+                    ok_s = (
+                        p_s.returncode == 0
+                        and out_s.is_file()
+                        and sha256_bytes(out_s.read_bytes()[44:]) == entry["expected_seek_pcm_sha256"]
+                    )
+                    check(f"v2.1.1/{name}: seek ({entry['seek_range']}) matches 2.1.1 sha256", ok_s, p_s.stderr.strip())
             for entry in v211.get("invalid", []):
                 name = str(entry["name"])
                 ipath = v211_dir / str(entry["takx"])

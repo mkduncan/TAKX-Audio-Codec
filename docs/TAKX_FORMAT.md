@@ -877,6 +877,17 @@ function decode_takx(stream, corr_stream = null, seek_range = null):
 
 A conforming decoder MUST reject (returning an error without reading out of bounds or silently producing corrupted PCM) every condition below. Rule IDs (`R8.1`–`R8.96`) are referenced directly by `tests/conformance/manifest.json` and `tests/reference_decoder.py`.
 
+### 8.0 Normative Check Precedence
+
+When multiple defects coexist in a single stream, decoders MUST evaluate container and frame checks in this outer-to-inner order so corrupt framing is rejected before interpreting inner payloads:
+
+1. **Stream header (`R8.1`–`R8.10`)**: length (`34` B), magic (`TKX2`), `HeaderCRC32`, version (`2`), reserved flags, `SampleFormat`/`BitsPerSample`/`Channels`/`SampleRate`/`LossyQuality`.
+2. **Paired sidecar header (`R8.82`–`R8.85`)**: length (`62` B), magic (`TKXC`), `HeaderCRC32`, version/parameters, and parameter agreement with `.takx`.
+3. **Random-access seek framing (`R8.28`, `R8.27`)** when `--seek` is active: file length `>= 83` B, valid `StreamFooter`, then `range_end >= range_start`.
+4. **Chunk envelope (`R8.11`–`R8.14`, `R8.87`)**: read `ChunkType` + `PayloadLength`, enforce per-type safety cap (`256 MiB` for `0x01`, `64 MiB` otherwise) before allocation, read payload + `ChunkCRC32`, verify `ChunkCRC32` before inspecting payload contents, then reject unknown chunk types (`R8.14` / `R8.87`).
+5. **Chunk payload & frame body (`R8.15`–`R8.20`, `R8.33`–`R8.81`, `R8.86`, `R8.88`–`R8.90`)**: metadata structure, frame `PayloadLength >= 12`, `n_samples`, contiguity, integer/float/residual decoding, `2^42` intermediate bound (`R8.65`), and integer PCM range (`R8.66` / `R8.96`).
+6. **Footer & whole-stream integrity (`R8.21`–`R8.26`, `R8.91`–`R8.95`)**: footer presence (`49` B / `65` B), magic (`2XKT` / `CXKT`), `FooterCRC32`, `TotalSamples` and `TotalFrames`, and PCM MD5 digests (`StreamFooter.MD5`, `CorrFooter.LossyMD5`, `CorrFooter.OrigMD5`).
+
 ### 8.1 Stream Header (`TKX2`)
 - **R8.1:** Truncated stream header (`< 34` bytes).
 - **R8.2:** `Magic != "TKX2"` (including `"TKX1"`).

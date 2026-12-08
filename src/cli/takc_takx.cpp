@@ -278,17 +278,41 @@ namespace takc_cli {
                     std::cerr << "Error: --seek requires a seekable .takx file input.\n";
                     return 1;
                 }
-                takx::TakxStreamInfo info = takx::TakxCodec::inspect_file(input_file);
+                size_t const colon = seek_spec.find(':');
+                std::string const s_part = (colon == std::string::npos) ? seek_spec : seek_spec.substr(0, colon);
+                std::string const e_part = (colon == std::string::npos) ? std::string() : seek_spec.substr(colon + 1);
+                bool const uses_seconds = (!s_part.empty() && (s_part.back() == 's' || s_part.back() == 'S')) ||
+                                          (!e_part.empty() && (e_part.back() == 's' || e_part.back() == 'S'));
                 uint64_t s_start = 0, s_end = 0;
-                if (!parse_seek_range(seek_spec, static_cast<int>(info.sample_rate), info.total_samples, s_start,
-                                      s_end)) {
-                    std::cerr << "Error: invalid --seek range '" << seek_spec << "'.\n";
-                    return 1;
+                if (uses_seconds) {
+                    takx::TakxStreamInfo info = takx::TakxCodec::inspect_file(input_file);
+                    if (!parse_seek_range(seek_spec, static_cast<int>(info.sample_rate), info.total_samples, s_start,
+                                          s_end)) {
+                        std::cerr << "Error: invalid --seek range '" << seek_spec << "'.\n";
+                        return 1;
+                    }
+                    opts.has_range = true;
+                    opts.start_sample = s_start;
+                    opts.has_end_sample = true;
+                    opts.end_sample = s_end;
+                } else {
+                    if (!parse_seek_position(s_part, 0, s_start)) {
+                        std::cerr << "Error: invalid --seek range '" << seek_spec << "'.\n";
+                        return 1;
+                    }
+                    opts.has_range = true;
+                    opts.start_sample = s_start;
+                    if (!e_part.empty()) {
+                        if (!parse_seek_position(e_part, 0, s_end)) {
+                            std::cerr << "Error: invalid --seek range '" << seek_spec << "'.\n";
+                            return 1;
+                        }
+                        opts.has_end_sample = true;
+                        opts.end_sample = s_end;
+                    } else {
+                        opts.has_end_sample = false;
+                    }
                 }
-                opts.has_range = true;
-                opts.start_sample = s_start;
-                opts.has_end_sample = true;
-                opts.end_sample = s_end;
                 opts.verify_md5 = false;
             }
 

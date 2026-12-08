@@ -343,7 +343,34 @@ TEST_CASE("rans_exhaustive_edge_and_rejection_cases") {
         CHECK_THROWS_CONTAINS(decode_residuals(bad_st, out.data(), 32), "initial state");
 
         // Truncate extra bits by 1 byte on sig (which has large magnitudes requiring extra bits)
-        CHECK_THROWS(decode_residuals(std::span<const uint8_t>(enc.data(), enc.size() - 1u), out.data(), 64));
+        CHECK_THROWS_CONTAINS(decode_residuals(std::span<const uint8_t>(enc.data(), enc.size() - 1u), out.data(), 64),
+                              "truncated");
+
+        // Mode 3 rANS payload underrun (set rans_bytes=0 on multi-symbol stream)
+        {
+            auto m3_und = enc;
+            size_t pos = 1u;
+            uint8_t const hdr = m3_und[pos++];
+            CHECK((hdr & 0x80u) == 0u);
+            int const max_s = static_cast<int>(hdr & 0x3Fu);
+            int const n_bm = (max_s + 8) / 8;
+            size_t n_act = 0u;
+            for (int i = 0; i < n_bm; ++i) {
+                uint8_t b = m3_und[pos++];
+                while (b != 0u) {
+                    n_act += (b & 1u);
+                    b >>= 1;
+                }
+            }
+            for (size_t i = 0; i < n_act; ++i) {
+                uint8_t const lo = m3_und[pos++];
+                if ((lo & 0x80u) != 0u) ++pos;
+            }
+            m3_und[pos + 0u] = 0u;
+            m3_und[pos + 1u] = 0u;
+            m3_und[pos + 2u] = 0u;
+            CHECK_THROWS_CONTAINS(decode_residuals(m3_und, out.data(), 64), "underrun");
+        }
     }
 
     // 5. Mode 4: reserved flags, mod_mode=3, par_gain=0, init state 2^23-1, trajectory < 0 & > 115, short rANS & extra
@@ -379,16 +406,16 @@ TEST_CASE("rans_exhaustive_edge_and_rejection_cases") {
         m_st4[st4_off + 3u] = static_cast<uint8_t>((bad4 >> 24) & 0xFFu);
         CHECK_THROWS_CONTAINS(decode_residuals(m_st4, out128.data(), 128), "initial state");
 
-        // Trajectory init > 115 and stepping < 0
-        auto make_m4_traj = [](uint8_t init_m, bool step_neg) {
+        // Trajectory init > 115, stepping < 0, and stepping > 115
+        auto make_m4_traj = [](uint8_t init_m, int step_dir) {
             std::vector<uint8_t> b = {static_cast<uint8_t>(ResidualMode::ParametricGgdRans), 0x00u}; // seg_len=32
             FastBitWriter bw;
             bw.write_bits(init_m, 7);
-            if (step_neg) {
-                // 01 + 1 -> delta -1 (0 - 1 = -1)
+            if (step_dir != 0) {
+                // 01 + 1 -> delta -1; 01 + 0 -> delta +1
                 bw.write_bits(0u, 1);
                 bw.write_bits(1u, 1);
-                bw.write_bits(1u, 1);
+                bw.write_bits(step_dir < 0 ? 1u : 0u, 1);
             }
             bw.flush();
             push_u16_le(b, static_cast<uint16_t>(bw.data().size()));
@@ -396,23 +423,24 @@ TEST_CASE("rans_exhaustive_edge_and_rejection_cases") {
             b.resize(b.size() + 32u, 0u);
             return b;
         };
-        CHECK_THROWS_CONTAINS(decode_residuals(make_m4_traj(116u, false), out128.data(), 128), "init mode");
-        CHECK_THROWS_CONTAINS(decode_residuals(make_m4_traj(0u, true), out128.data(), 128), "mode transition");
+        CHECK_THROWS_CONTAINS(decode_residuals(make_m4_traj(116u, 0), out128.data(), 128), "init mode");
+        CHECK_THROWS_CONTAINS(decode_residuals(make_m4_traj(0u, -1), out128.data(), 128), "mode transition");
+        CHECK_THROWS_CONTAINS(decode_residuals(make_m4_traj(115u, +1), out128.data(), 128), "mode transition");
 
         // Short extra payload (1 byte truncated)
-        CHECK_THROWS(decode_residuals(std::span<const uint8_t>(enc4.data(), enc4.size() - 1u), out128.data(), 128));
+        CHECK_THROWS_CONTAINS(decode_residuals(std::span<const uint8_t>(enc4.data(), enc4.size() - 1u), out128.data(), 128),
+                              "truncated");
 
-        // Short rANS payload (decrease rans_bytes by 1 so underrun occurs)
+        // Short rANS payload (set rans_bytes=1 so underrun occurs)
         uint32_t const rb4 = static_cast<uint32_t>(enc4[4u + meta4]) | (static_cast<uint32_t>(enc4[5u + meta4]) << 8) |
                              (static_cast<uint32_t>(enc4[6u + meta4]) << 16);
-        if (rb4 > 1u) {
-            auto m_und = enc4;
-            uint32_t const short_rb = 1u;
-            m_und[4u + meta4] = static_cast<uint8_t>(short_rb & 0xFFu);
-            m_und[5u + meta4] = static_cast<uint8_t>((short_rb >> 8) & 0xFFu);
-            m_und[6u + meta4] = static_cast<uint8_t>((short_rb >> 16) & 0xFFu);
-            CHECK_THROWS_CONTAINS(decode_residuals(m_und, out128.data(), 128), "underrun");
-        }
+        CHECK(rb4 > 1u);
+        auto m_und = enc4;
+        uint32_t const short_rb = 1u;
+        m_und[4u + meta4] = static_cast<uint8_t>(short_rb & 0xFFu);
+        m_und[5u + meta4] = static_cast<uint8_t>((short_rb >> 8) & 0xFFu);
+        m_und[6u + meta4] = static_cast<uint8_t>((short_rb >> 16) & 0xFFu);
+        CHECK_THROWS_CONTAINS(decode_residuals(m_und, out128.data(), 128), "underrun");
     }
 
     // 6. Mode 5: reserved flag bit 7, mod_mode=3, par_gain=0, init state 65535, trajectory < 0 & > 255, short rANS &
@@ -467,7 +495,8 @@ TEST_CASE("rans_exhaustive_edge_and_rejection_cases") {
         CHECK_THROWS_CONTAINS(decode_residuals(make_m5_traj(255u, false), out128.data(), 128), "mode transition");
 
         // Short extra payload
-        CHECK_THROWS(decode_residuals(std::span<const uint8_t>(enc5.data(), enc5.size() - 1u), out128.data(), 128));
+        CHECK_THROWS_CONTAINS(decode_residuals(std::span<const uint8_t>(enc5.data(), enc5.size() - 1u), out128.data(), 128),
+                              "truncated");
 
         // Short rANS words (set rans_words = 0 to force underrun)
         auto m_und5 = enc5;

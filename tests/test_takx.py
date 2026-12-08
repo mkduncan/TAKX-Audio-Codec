@@ -644,13 +644,71 @@ def main():
               "TAK-X v2.1 -p3 odd-length 24-bit/48kHz stereo SHA-256 exact",
               f"{os.path.getsize(out_24tx)} B")
 
-        # Cross-check freshly encoded v2.1 streams with the independent Python reference decoder
+        # Cross-check freshly encoded streams across all formats, hybrid, RF64, and --seek
+        # with the independent Python reference decoder (PartB-Ref).
         ref_24 = ref_dec.decode_takx_bytes(open(out_24tx, "rb").read())
         check(hashlib.sha256(ref_24.wav_bytes).hexdigest() == sha256_file(p_24odd),
               "Independent reference decoder matches -p3 24-bit odd-length stereo bit-for-bit")
         ref_clip = ref_dec.decode_takx_bytes(open(os.path.join(tmp, "v21_p2.takx"), "rb").read())
         check(hashlib.sha256(ref_clip.wav_bytes).hexdigest() == clip_sha,
               "Independent reference decoder matches -p2 clipped stereo (RangeClamp + Huber) bit-for-bit")
+
+        # Additional round-trip sweep formats verified directly through reference_decoder.py
+        ref_cases = []
+        p_ref_i8 = os.path.join(tmp, "ref_i8.wav")
+        write_wav(p_ref_i8, bytes([(i * 13 + 128) & 0xFF for i in range(2048)]), 22050, 1, 8)
+        ref_cases.append(("int8_mono_p0", p_ref_i8, ["-p0"]))
+
+        p_ref_i32 = os.path.join(tmp, "ref_i32.wav")
+        write_wav(p_ref_i32, pack_i32_interleaved([i32_L[:2048], i32_R[:2048]]), 44100, 2, 32)
+        ref_cases.append(("int32_extremes_p2", p_ref_i32, ["-p2"]))
+
+        p_ref_f32 = os.path.join(tmp, "ref_f32.wav")
+        write_wav(p_ref_f32, bytes(raw_f32[:2048 * 8]), 44100, 2, 32, is_float=True, tail=list_tail)
+        ref_cases.append(("float32_special_p2", p_ref_f32, ["-p2"]))
+
+        p_ref_f64 = os.path.join(tmp, "ref_f64.wav")
+        write_wav(p_ref_f64, bytes(raw_f64[:2048 * 16]), 44100, 2, 64, is_float=True, tail=list_tail)
+        ref_cases.append(("float64_special_p2", p_ref_f64, ["-p2"]))
+
+        p_ref_rf64 = os.path.join(tmp, "ref_rf64.wav")
+        write_wav(p_ref_rf64, pcm16[:2048 * 4], 44100, 2, 16, tail=list_tail, rf64=True)
+        ref_cases.append(("rf64_wavemeta_p2", p_ref_rf64, ["-p2"]))
+
+        for rlabel, rwav, rflags in ref_cases:
+            rtkx = os.path.join(tmp, f"ref_{rlabel}.takx")
+            re_r = run([TAKC, "-e", "-x", *rflags, "-overwrite", "-q", rwav, rtkx])
+            ref_r = ref_dec.decode_takx_bytes(open(rtkx, "rb").read()) if re_r.returncode == 0 else None
+            check(re_r.returncode == 0 and ref_r is not None and
+                  hashlib.sha256(ref_r.wav_bytes).hexdigest() == sha256_file(rwav),
+                  f"Independent reference decoder matches freshly encoded {rlabel} bit-for-bit")
+
+        # Fresh hybrid .takx + .takxc (lossless + standalone lossy + --seek) via reference_decoder.py
+        p_ref_hyb_wav = os.path.join(tmp, "ref_hyb.wav")
+        write_wav(p_ref_hyb_wav, pcm16[:2048 * 4], 44100, 2, 16, tail=list_tail)
+        p_ref_hyb_tx = os.path.join(tmp, "ref_hyb.takx")
+        p_ref_hyb_tc = p_ref_hyb_tx + "c"
+        re_rh = run([TAKC, "-e", "-x", "-p2", "-lossy3", "-c", "-overwrite", "-q", p_ref_hyb_wav, p_ref_hyb_tx])
+        rd_rh_noc = run([TAKC, "-d", "-noc", "-overwrite", "-q", p_ref_hyb_tx, os.path.join(tmp, "ref_hyb_noc.wav")])
+        if re_rh.returncode == 0 and rd_rh_noc.returncode == 0:
+            tx_b = open(p_ref_hyb_tx, "rb").read()
+            tc_b = open(p_ref_hyb_tc, "rb").read()
+            ref_h_ll = ref_dec.decode_takx_bytes(tx_b, tc_b)
+            ref_h_lo = ref_dec.decode_takx_bytes(tx_b, None)
+            ref_h_sk = ref_dec.decode_takx_bytes(tx_b, tc_b, (256, 1280))
+            check(hashlib.sha256(ref_h_ll.wav_bytes).hexdigest() == sha256_file(p_ref_hyb_wav),
+                  "Independent reference decoder matches freshly encoded hybrid lossless WAV bit-for-bit")
+            check(hashlib.sha256(ref_h_lo.wav_bytes).hexdigest() == sha256_file(os.path.join(tmp, "ref_hyb_noc.wav")),
+                  "Independent reference decoder matches freshly encoded hybrid -noc lossy WAV bit-for-bit")
+            check(ref_h_sk.pcm_bytes == pcm16[256 * 4:1280 * 4],
+                  "Independent reference decoder matches freshly encoded hybrid --seek=256:1280 bit-for-bit")
+        else:
+            check(False, "Fresh hybrid encode for reference decoder cross-check failed")
+
+        # Multi-frame SeekTable jump --seek cross-check on out_v
+        ref_mf_sk = ref_dec.decode_takx_bytes(open(out_v, "rb").read(), None, (51234, 53282))
+        check(ref_mf_sk.pcm_bytes == pcm16[51234 * 4:53282 * 4],
+              "Independent reference decoder matches multi-frame SeekTable --seek=51234:53282 bit-for-bit")
 
     print(f"\nTAK-X VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
     print(f"SUMMARY [test_takx]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")

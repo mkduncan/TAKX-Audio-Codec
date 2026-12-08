@@ -2068,7 +2068,8 @@ def decode_takx_bytes(
             if cfsize < K_CORR_HEADER_SIZE + K_CORR_FOOTER_SIZE:
                 raise TakxFormatError("R8.91", "truncated .takxc file")
             cfooter = parse_corr_footer(corr_data[cfsize - K_CORR_FOOTER_SIZE :])
-            if (hdr.flags & FLAG_HAS_MD5) and cfooter.lossy_md5 != footer.md5:
+            has_nonzero_md5 = any(b != 0 for b in footer.md5)
+            if ((hdr.flags & FLAG_HAS_MD5) or has_nonzero_md5) and cfooter.lossy_md5 != footer.md5:
                 raise TakxFormatError("R8.94", ".takxc lossy MD5 mismatch during --seek")
             if (chdr.flags & FLAG_HAS_SEEK_TABLE) and cfooter.seek_table_offset >= K_CORR_HEADER_SIZE and cfsize >= 13 and cfooter.seek_table_offset < cfsize - 13:
                 cst_off = cfooter.seek_table_offset
@@ -2447,6 +2448,59 @@ def run_conformance_check(conformance_dir: pathlib.Path) -> int:
                 failed += 1
             else:
                 print(f"  [PASS] invalid/{name} -> {exc}")
+                passed += 1
+
+    # Verify pinned v2.1.1 (31a6b3b) release vectors as well (N4 / PartB-Ref)
+    v211_dir = conformance_dir / "v2_1_1"
+    v211_manifest_path = v211_dir / "manifest.json"
+    if not v211_manifest_path.is_file():
+        print(f"  [FAIL] v2.1.1: pinned manifest missing at {v211_manifest_path}")
+        failed += 1
+    else:
+        v211 = json.loads(v211_manifest_path.read_text(encoding="utf-8"))
+        for vec in v211.get("valid", []):
+            name = vec["name"]
+            takx_bytes = (v211_dir / vec["takx"]).read_bytes()
+            corr_bytes = (v211_dir / vec["takxc"]).read_bytes() if "takxc" in vec else None
+            try:
+                res = decode_takx_bytes(takx_bytes, corr_bytes, None)
+                got_sha = hashlib.sha256(res.wav_bytes).hexdigest()
+                if got_sha != vec["expected_wav_sha256"]:
+                    print(f"  [FAIL] v2.1.1/valid/{name}: SHA-256 mismatch")
+                    failed += 1
+                else:
+                    print(f"  [PASS] v2.1.1/valid/{name}")
+                    passed += 1
+                if corr_bytes is not None and "expected_lossy_wav_sha256" in vec:
+                    res_l = decode_takx_bytes(takx_bytes, None, None)
+                    if hashlib.sha256(res_l.wav_bytes).hexdigest() != vec["expected_lossy_wav_sha256"]:
+                        print(f"  [FAIL] v2.1.1/valid/{name} (lossy): SHA-256 mismatch")
+                        failed += 1
+                    else:
+                        print(f"  [PASS] v2.1.1/valid/{name} (lossy)")
+                        passed += 1
+                if "seek_range" in vec and "expected_seek_pcm_sha256" in vec:
+                    s_str, e_str = vec["seek_range"].split(":", 1)
+                    sr = (int(s_str), int(e_str) if e_str else None)
+                    res_s = decode_takx_bytes(takx_bytes, corr_bytes, sr)
+                    if hashlib.sha256(res_s.pcm_bytes).hexdigest() != vec["expected_seek_pcm_sha256"]:
+                        print(f"  [FAIL] v2.1.1/valid/{name} (--seek={vec['seek_range']}): PCM SHA-256 mismatch")
+                        failed += 1
+                    else:
+                        print(f"  [PASS] v2.1.1/valid/{name} (--seek={vec['seek_range']})")
+                        passed += 1
+            except Exception as exc:
+                print(f"  [FAIL] v2.1.1/valid/{name}: unexpected error: {exc}")
+                failed += 1
+        for vec in v211.get("invalid", []):
+            name = vec["name"]
+            takx_bytes = (v211_dir / vec["takx"]).read_bytes()
+            try:
+                decode_takx_bytes(takx_bytes, None, None)
+                print(f"  [FAIL] v2.1.1/invalid/{name}: accepted corrupt stream!")
+                failed += 1
+            except TakxFormatError as exc:
+                print(f"  [PASS] v2.1.1/invalid/{name} -> {exc}")
                 passed += 1
 
     print(f"SUMMARY [reference_decoder_conformance]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
