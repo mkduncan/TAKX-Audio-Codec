@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -441,7 +442,7 @@ namespace takdecomp::simd {
         for (; i + 7 < n; i += 8) {
             __m256i const a = _mm256_and_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c0 + i)), mask);
             __m256i const b = _mm256_slli_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c1 + i)), 16);
-            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + static_cast<ptrdiff_t>(i) * 4),
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + static_cast<std::ptrdiff_t>(i) * 4),
                                 _mm256_or_si256(a, b));
         }
         for (; i < n; ++i) {
@@ -465,7 +466,7 @@ namespace takdecomp::simd {
             __m256i const v1 = _mm256_srai_epi32(
                 _mm256_slli_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(c0 + i + 8)), 16), 16);
             __m256i const p = _mm256_permute4x64_epi64(_mm256_packs_epi32(v0, v1), _MM_SHUFFLE(3, 1, 2, 0));
-            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + static_cast<ptrdiff_t>(i) * 2), p);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + static_cast<std::ptrdiff_t>(i) * 2), p);
         }
         for (; i < n; ++i) {
             uint32_t const v0 = static_cast<uint32_t>(c0[i]);
