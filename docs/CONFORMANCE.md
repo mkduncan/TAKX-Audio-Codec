@@ -37,8 +37,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 |---|---|---|---|---|---|
 | D1 | 33 CRLF text files & `.gitattributes` + `i/crlf` check | `implemented` | `6c854c8`, `4d1a96f` | `tools/check_docs.py` (`check_line_endings`) | Awaiting clean final `check_docs.py` run |
 | D2 | Restored `v2.1.1` vectors + secondary hardening (`N4`, `N5`) | `open` | `4d1a96f` | `tests/test_conformance.py` (`v2.1.1/*`) | Core restored; secondary items (`N4`, `N5`, `.takxc` + seek checks) open |
-| D3 | Legacy 64-tap NLMS exact 64-bit `E` & compatibility note | `owner-decision` | `0a9b6c8`, `b1c2ff6` | `simd_vs_scalar_differential_all_kernels` | Delegated decision (Option a) recorded in `docs/VERIFICATION.md`; doc break note open |
-| D4 | `expand_parcor_levinson` raise bound `2^44` -> `2^48` + KAT | `open` | `b1c2ff6` | Pending `2^48` KAT | Delegated decision (Option b) recorded; code/spec/KAT work next |
+| D3 | Legacy 64-tap NLMS exact 64-bit `E` & compatibility note | `implemented` | `0a9b6c8`, `b1c2ff6` | `simd_vs_scalar_differential_all_kernels`, `docs/TAKX_FORMAT.md` §3.5 | Delegated Option (a) recorded; `2.0.0` AVX2 legacy-stream break documented in spec §3.5 |
+| D4 | `expand_parcor_levinson` raise bound `2^44` -> `2^48` + KAT | `implemented` | `fix/2.2.1` | `known_answer_predictor_arithmetic_from_spec` (`q30`/`q30_alt` in `(2^44, 2^48]` + `q31` > `2^48`), `r8_60` | Delegated Option (b): bound raised to `2^48` in code, spec, `reference_decoder.py`, and manifest |
 | D5 | Hybrid TAK 2.3.3 `FrameEncoder` frame size mismatch | `implemented` | `4d1a96f` | `test_tak_compat_extended.py` (8-bit 96 kHz `-p4 -lossy2 -c`) | Passed Run 2; awaiting Rule 15 revert check |
 | D6 | `31a6b3b` vs HEAD byte comparison + FP contraction + manifest | `open` | — | Pending baseline comparison | Next step |
 | D7 | Conformance error needles (`R8.28`, `R8.93`, float/R8 gaps) | `open` | — | Pending `generate_vectors.py` & `test_conformance.py` fixes | Open |
@@ -99,14 +99,14 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | ID | Requirement / Defect | Status | Commit | Guarding Test / Vector | Decision / Notes |
 |---|---|---|---|---|---|
 | A1-01 | `WaveMeta` 64-bit wrap heap over-read (`takx_codec.cpp:2127`, `:1958`) | `implemented` | `53d708d` | `wavemeta_64bit_wrap_rejected_main_and_sidecar` | Subtraction check via `ByteReader` |
-| A1-02 | IMA-ADPCM stack overflow (`pcm_containers.cpp:374`, `ch > 32`) | `implemented` | `53d708d` | `io_containers_memory_safety_and_hangs` | Reject `ch == 0 \ | \ | ch > 32` at `fmt ` parse |
+| A1-02 | IMA-ADPCM stack overflow (`pcm_containers.cpp:374`, `ch > 32`) | `implemented` | `53d708d` | `io_containers_memory_safety_and_hangs` | Reject `ch == 0 \|\|ch > 32` at `fmt ` parse |
 | A1-03 | RF64 `ds64` heap over-read (`pcm_containers.cpp:307-308`) | `implemented` | `53d708d` | `io_containers_memory_safety_and_hangs` | Reject `ds64_data_sz > remaining` |
 | A1-04 | AIFF `SSND` 32-bit offset wrap (`pcm_containers.cpp:640`) | `implemented` | `53d708d` | `io_containers_memory_safety_and_hangs` | Check `offset <= body.size() - 8u` via `ByteReader` |
 | A1-05 | Unvalidated WAV/Wave64/CAF `block_align`/`bps` & G.711 div-by-zero | `implemented` | `53d708d` | `io_containers_memory_safety_and_hangs` | Validate layout & reject unknown tags / `ch == 0` |
 | A1-06 | Infinite loops: Wave64 `pos + adv` wrap & sidecar `--seek` skip | `implemented` | `53d708d` | `sidecar_seek_skip_oversized_length_no_hang`, `io_containers_memory_safety_and_hangs` | Subtraction advance; cap & CRC-verify sidecar skip |
 | A1-07 | 32-bit length wraps (`takx_predictor`, `takx_float`, `takx_codec`, `seek_index`) | `open` | `53d708d` | `length_wrap_32bit_rejected` | `ByteReader` subtraction checks & `seek_index` division check |
 | A1-08 | Unbounded allocations (`native_flac.cpp:400`, `native_qoa.cpp:73`, ADPCM) | `open` | `53d708d` | `io_containers_memory_safety_and_hangs` | Cap initial `reserve()` by input size & 64 MiB |
-| A1-09 | Signed overflow (`std::abs(INT64_MIN)`, Levinson, scalar LPC, FLAC FIXED/LPC, QOA enc, MS-ADPCM) | `open` | `53d708d` | `int64_min_residual_rejected_int_and_float32`, `levinson_and_dense_lpc_signed_overflow_safe`, `io_containers_memory_safety_and_hangs` | `exceeds_safety_limit()` + `takx::Int128` + `\ | a[j]\ | <= 2^44` + MS-ADPCM `int64_t` / clamped `delta` |
+| A1-09 | Signed overflow (`std::abs(INT64_MIN)`, Levinson, scalar LPC, FLAC FIXED/LPC, QOA enc, MS-ADPCM) | `open` | `53d708d` | `int64_min_residual_rejected_int_and_float32`, `levinson_and_dense_lpc_signed_overflow_safe`, `io_containers_memory_safety_and_hangs` | `exceeds_safety_limit()` + `takx::Int128` + `\|a[j]\|<= 2^44` + MS-ADPCM `int64_t` / clamped `delta` |
 | A1-10 | Unified bounds-checked reader (`include/takx/byte_reader.hpp`) | `open` | `53d708d` | `byte_reader_and_int128_arithmetic` | Adopted across `src/takx` & `src/io` |
 | A1-11 | `SECURITY.md` absolutes replaced with enforced checks & tested coverage | `open` | `53d708d` | `SECURITY.md` | Documented accurately |
 
@@ -153,7 +153,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | App1-B4 | `ExactFile` flag only when tail captured (`codec:1155-1156`) | `implemented` | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | Fails `--strict-archival` when tail uncaptured |
 | App1-B5 | Write zero MD5 in footer when `write_md5 == false` (`codec:1448`) | `implemented` | `0a9b6c8` | `md5_rules_and_crc_before_header_checks` | Footer bytes `25..40` stay zero; sidecar still carries digests |
 | App1-B6 | Per-type chunk caps in `inspect_stream` & range decode (`codec:1556,1869`) | `implemented` | `0a9b6c8` | `range_decode_integrity_and_fallback_and_write_errors` | 256 MiB for `WaveMeta`, 64 MiB for all other types |
-| App1-B7 | `expand_parcor_levinson` signed overflow (`takx_lpc.cpp:282-296`) | `owner-decision` | `53d708d` | `levinson_and_dense_lpc_signed_overflow_safe` | `Int128` + reject `\ | a[j]\ | > 2^44`; spec updated in §5 |
+| App1-B7 | `expand_parcor_levinson` signed overflow (`takx_lpc.cpp:282-296`) | `implemented` | `53d708d`, `fix/2.2.1` | `levinson_and_dense_lpc_signed_overflow_safe`, `known_answer_predictor_arithmetic_from_spec` (`q30`/`q31`) | Delegated D4 Option (b): `Int128` + reject `\|a[j]\| > 2^48`; KAT verifies `(2^44, 2^48]` accepted |
 | App1-B8 | Scalar dense LPC signed overflow (`takx_subframe.cpp:675`, `takx_lpc.cpp:547,846`) | `implemented` | `53d708d` | `levinson_and_dense_lpc_signed_overflow_safe` | Exact `Int128` accumulation; spec updated in §5 |
 | App1-D1 | Remove `"TKX1"` from `is_takx_magic` / transcoder / header | `implemented` | `0a9b6c8` | `exact_file_flag_and_tkx1_rejection` | `"TKX2"` only |
 | App1-D2 | Legacy `run_nlms` encode direction retained solely as test helper | `open` | `0a9b6c8` | `simd_vs_scalar_differential_all_kernels` | Used by differential & invertibility tests |
@@ -168,12 +168,12 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | App1-F1 | Spec line 144: SeekTable cap `count <= 11,184,808` | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | Cap `11,184,808`; encoder omits table & clears `HasSeekTable` |
 | App1-F2 | Spec line 116: overflow-free `WaveMeta` check | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3, `tests/reference_decoder.py` | `head_len <= PayloadLength - 16`, `tail_len == PayloadLength - 16 - head_len` |
 | App1-F3 | Spec §1.1 & line 386: `/` truncates toward zero | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §§1.1, 3.5 | Defined in §1.1 and cited in legacy NLMS |
-| App1-F4 | Spec lines 343–362, 459: Levinson & LPC overflow rules | `owner-decision` | `85f8dcb` | `docs/TAKX_FORMAT.md` §§3.4, 3.5 | Exact 128-bit/arbitrary precision; reject Levinson `\ | a[k]\ | > 2^44` & LPC `\ | v\ | > 2^42` |
-| App1-F5 | Spec line 383: normative 64-bit `E` in legacy NLMS | `owner-decision` | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.5 | Normative exact 64-bit unsigned sum across all architectures |
+| App1-F4 | Spec lines 343–362, 459: Levinson & LPC overflow rules | `closed-spec` | `85f8dcb`, `fix/2.2.1` | `docs/TAKX_FORMAT.md` §§3.4, 3.5, `R8.60`, `known_answer_predictor_arithmetic_from_spec` | Delegated D4 Option (b): exact 128-bit/arbitrary precision; reject Levinson `\|a[k]\| > 2^48` & LPC `\|v\| > 2^42` |
+| App1-F5 | Spec line 383: normative 64-bit `E` in legacy NLMS | `closed-spec` | `85f8dcb`, `fix/2.2.1` | `docs/TAKX_FORMAT.md` §3.5, `simd_vs_scalar_differential_all_kernels` | Delegated D3 Option (a): exact 64-bit unsigned sum normative; `2.0.0` AVX2 compatibility break documented |
 | App1-F6 | Spec line 62: chunk order, multiplicity & `WaveMeta` placement | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2 | Canonical order, repeat semantics, `WaveMeta` before first frame |
 | App1-F7 | Spec lines 63, 137: trailing bytes after footer / `FrameBody` | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §§2, 2.3 | Ignored on sequential decode; not emitted by encoders |
 | App1-F8 | Spec lines 78–79: `LossyQuality` & reserved header bytes | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.1 | `LossyQuality` validated only when `Lossy` set; reserved ignored |
-| App1-F9 | Spec lines 89, 111–112: `ExactFile` reconstruction rule | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3 | `head \ | \ | PCM \ | \ | tail` vs synthesized WAV/RF64; `.takxc` precedence |
+| App1-F9 | Spec lines 89, 111–112: `ExactFile` reconstruction rule | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.3 | `head \|\|PCM \|\|tail` vs synthesized WAV/RF64; `.takxc` precedence |
 | App1-F10 | Spec lines 175–178: range decode without usable SeekTable | `open` | `85f8dcb` | `docs/TAKX_FORMAT.md` §2.5 | Linear-scan fallback, scan CRC/type checks, non-seekable path |
 | App1-F11 | Spec lines 204, 216: Mode 6 edges' `parent`/`child` & planes | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.1 | Validated on parse, ignored on lifting steps; explicit plane mapping |
 | App1-F12 | Spec line 249: `all_zero` other `ch_hdr` bits | `closed-spec` | `85f8dcb` | `docs/TAKX_FORMAT.md` §3.3 | Bits `1..7` ignored when `all_zero == 1` |

@@ -500,6 +500,41 @@ TEST_CASE("known_answer_predictor_arithmetic_from_spec") {
         CHECK_EQ(lpc15.prog_rev[5][4], 37367);
     }
 
+    // 2b. D4 KAT: intermediates peaking strictly in (2^44, 2^48] MUST be accepted with exact 2.1.1 taps,
+    //     while intermediates peaking > 2^48 MUST be rejected.
+    {
+        // 30 codes of +2047 in grid 2: peak |a[k]| = 161,578,961,906,677 (~2^47.3), inside (2^44, 2^48]
+        // and UB-free in 2.1.1 signed 64-bit arithmetic (|Km * peak| < INT64_MAX).
+        const std::vector<int32_t> q30(30u, 2047);
+        ExpandedLpc lpc30;
+        CHECK(try_expand_parcor_levinson(q30, 2u, false, lpc30, 15));
+        CHECK_EQ(lpc30.order, 30);
+        CHECK_EQ(lpc30.c_rev32[0], -32752);
+        CHECK_EQ(lpc30.c_rev32[1], -981768);
+        CHECK_EQ(lpc30.c_rev32[2], -14224982);
+        CHECK_EQ(lpc30.c_rev32[3], -16777215);
+        CHECK_EQ(lpc30.c_rev32[28], -14231004);
+        CHECK_EQ(lpc30.c_rev32[29], -982216);
+
+        // 29 codes of +2047 followed by -2047 in grid 2: peak |a[k]| = 80,810,570,467,438 (~2^46.2).
+        std::vector<int32_t> q30_alt(29u, 2047);
+        q30_alt.push_back(-2047);
+        ExpandedLpc lpc30_alt;
+        CHECK(try_expand_parcor_levinson(q30_alt, 2u, false, lpc30_alt, 15));
+        CHECK_EQ(lpc30_alt.order, 30);
+        CHECK_EQ(lpc30_alt.c_rev32[0], 32752);
+        CHECK_EQ(lpc30_alt.c_rev32[1], 916264);
+        CHECK_EQ(lpc30_alt.c_rev32[2], 12326885);
+        CHECK_EQ(lpc30_alt.c_rev32[28], -12333834);
+        CHECK_EQ(lpc30_alt.c_rev32[29], -916744);
+
+        // 31 codes of +2047 in grid 2: peak |a[k]| = 312,987,100,758,935 > 2^48 (281,474,976,710,656) -> reject.
+        const std::vector<int32_t> q31(31u, 2047);
+        ExpandedLpc lpc31;
+        CHECK(!try_expand_parcor_levinson(q31, 2u, false, lpc31, 15));
+        CHECK_THROWS_CONTAINS(expand_parcor_levinson(q31, 2u, false, lpc31, 15), "Levinson expansion overflow");
+    }
+
     // 3. apply_edge_fir_range at both frame edges with delay = -3, 0, +3
     {
         const std::vector<int64_t> par = {1000, -2500, 4200, -1800, 900, 3100, -4000, 1200, 500, -700, 2200, -3300};

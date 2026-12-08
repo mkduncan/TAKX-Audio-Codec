@@ -870,7 +870,7 @@
       "takx": "invalid/r8_60_int_levinson_overflow.takx",
       "takx_sha256": "79a2e3ca94b7cbc486f681bfe179fda9b95bcc8d3c3372cc772dd4dc40db6914",
       "expected_error": "TAK-X PARCOR Levinson expansion overflow",
-      "reason": "Levinson expansion intermediate > 2^44"
+      "reason": "Levinson expansion intermediate > 2^48"
     },
     {
       "name": "r8_61_int_ltp_lag_31",

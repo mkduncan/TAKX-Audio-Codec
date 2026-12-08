@@ -34,7 +34,7 @@ namespace takx::detail {
     constexpr int kNlmsTaps = 64;
     constexpr int kMaxHuberStages = 4;
     constexpr int64_t kSampleSafetyLimit = (1LL << 42);
-    constexpr int64_t kLevinsonSafetyLimit = (1LL << 44);
+    constexpr int64_t kLevinsonSafetyLimit = (1LL << 48);
 
     struct RangeClamp {
         bool active = false;

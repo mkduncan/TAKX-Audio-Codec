@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 K_TABLES_SHA256 = "3d63d07019470646fd617daf16174aceff499a23698d7b79bb1b2e030c783e03"
 
 K_SAFETY_LIMIT = 1 << 42
-K_LEVINSON_LIMIT = 1 << 44
+K_LEVINSON_LIMIT = 1 << 48
 K_MAX_META_CHUNK = 256 * 1024 * 1024
 K_MAX_FRAME_CHUNK = 64 * 1024 * 1024
 K_MAX_SEEK_ENTRIES = 11_184_808
@@ -832,14 +832,14 @@ def expand_parcor_levinson(
             nj = aj + ((km * am + 16384) >> 15)
             nm = am + ((km * aj + 16384) >> 15)
             if abs(nj) > K_LEVINSON_LIMIT or abs(nm) > K_LEVINSON_LIMIT:
-                raise TakxFormatError("R8.60", "Levinson-Durbin expansion overflow > 2^44")
+                raise TakxFormatError("R8.60", "Levinson-Durbin expansion overflow > 2^48")
             a[j] = nj
             a[m - 1 - j] = nm
         if m & 1:
             mid = m // 2
             nmid = a[mid] + ((km * a[mid] + 16384) >> 15)
             if abs(nmid) > K_LEVINSON_LIMIT:
-                raise TakxFormatError("R8.60", "Levinson-Durbin expansion overflow > 2^44")
+                raise TakxFormatError("R8.60", "Levinson-Durbin expansion overflow > 2^48")
             a[mid] = nmid
         a[m] = km << 5
         order = m + 1

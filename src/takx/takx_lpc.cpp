@@ -257,7 +257,7 @@ namespace takx::detail {
     }
 
     // Exact integer Levinson-Durbin expansion (Q15 K_m -> Q20 internal -> Q13 or Q15 direct taps).
-    // Uses exact 128-bit intermediate products and rejects any intermediate |a[j]| > 2^44 (kLevinsonSafetyLimit).
+    // Uses exact 128-bit intermediate products and rejects any intermediate |a[j]| > 2^48 (kLevinsonSafetyLimit).
     bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
                                     ExpandedLpc &out, int qbits) noexcept {
         int P = static_cast<int>(q.size());

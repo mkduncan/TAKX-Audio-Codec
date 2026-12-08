@@ -380,7 +380,7 @@ Channels are serialized and decoded in topological order `ch_order` so that each
   - `m >= 32`: `min(a, 1365) * 24`.
 
 **Exact Q20 Levinson-Durbin expansion (`expand_parcor_levinson`):**
-Trim trailing zero codes from `q` so `P` is the effective order. Let `q_shift = 20 - qbits` (`7` for Q13, `5` for Q15), `q_round = 1 << (q_shift - 1)`, and `kMaxLevinsonCoeff = 2^44 = 17,592,186,044,416`. Maintain `a[0..P-1] = 0` in Q20. Intermediate products `Km * am`, `Km * aj`, and `Km * a[mid]` MUST be evaluated in exact 128-bit (or arbitrary-precision) signed integer arithmetic prior to `(+ 16384) >> 15` so 64-bit signed overflow cannot occur; after every coefficient update, if `|a[k]| > kMaxLevinsonCoeff`, the decoder MUST reject the frame:
+Trim trailing zero codes from `q` so `P` is the effective order. Let `q_shift = 20 - qbits` (`7` for Q13, `5` for Q15), `q_round = 1 << (q_shift - 1)`, and `kMaxLevinsonCoeff = 2^48 = 281,474,976,710,656`. Maintain `a[0..P-1] = 0` in Q20. Intermediate products `Km * am`, `Km * aj`, and `Km * a[mid]` MUST be evaluated in exact 128-bit (or arbitrary-precision) signed integer arithmetic prior to `(+ 16384) >> 15` so 64-bit signed overflow cannot occur; after every coefficient update, if `|a[k]| > kMaxLevinsonCoeff`, the decoder MUST reject the frame:
 ```text
 for m in 0 .. P-1:
     Km = i128(dequant_parcor_q15(m, q[m], grid_mode))
@@ -388,12 +388,12 @@ for m in 0 .. P-1:
         aj = i128(a[j]); am = i128(a[m - 1 - j])
         nj = aj + ((Km * am + 16384) >> 15)
         nm = am + ((Km * aj + 16384) >> 15)
-        require(|nj| <= 2^44 and |nm| <= 2^44)
+        require(|nj| <= 2^48 and |nm| <= 2^48)
         a[j] = i64(nj); a[m - 1 - j] = i64(nm)
     if (m & 1) != 0:
         mid = m / 2
         nmid = i128(a[mid]) + ((Km * i128(a[mid]) + 16384) >> 15)
-        require(|nmid| <= 2^44)
+        require(|nmid| <= 2^48)
         a[mid] = i64(nmid)
     a[m] = i64(Km << 5)
     ord = m + 1
@@ -423,7 +423,7 @@ For each non-zero channel `ch` in `ch_order`, let `par_lpc` be `planar[parent_of
      - `pred = i64(u64(i64(sum32 >> 12)) << nlms_shift)`.
      - `r_val = in[i]`; `e_val = r_val + pred` (check `|e_val| <= kSampleSafetyLimit`); `out[i] = e_val`.
      - If `r_val != 0`:
-       - **Normative energy `E`:** Exact 64-bit unsigned sum (no 32-bit intermediate wrap on any SIMD or scalar implementation): `E = sum_{j=0..63}(u64(i64(x_reg[j]) * i64(x_reg[j])))`.
+       - **Normative energy `E`:** Exact 64-bit unsigned sum (no 32-bit intermediate wrap on any SIMD or scalar implementation): `E = sum_{j=0..63}(u64(i64(x_reg[j]) * i64(x_reg[j])))`. *(Compatibility note: `takc 2.0.0` on AVX2 hosts summed each 32-tap half in signed 32-bit lanes before widening, which wrapped when 32 regressors averaged `> 11,585`. Exact 64-bit `E` is normative from `2.2.x` onward while keeping the `TKX2` format magic; such saturated `2.0.0` AVX2 legacy-NLMS streams decode to different PCM and fail default MD5 verification. Encoders `>= 2.1.0` do not emit legacy 64-tap NLMS.)*
        - `denom = (E >> 8) + 256`.
        - `r_sh = clamp(r_val >> nlms_shift, -2^30, 2^30)`.
        - `g = i16(clamp((r_sh * mu) / i64(denom), -16384, 16384))` where `/` truncates toward zero (§1.1).
@@ -933,7 +933,7 @@ A conforming decoder MUST reject (returning an error without reading out of boun
 - **R8.57:** Direct LPC or PARCOR `nbytes > 1024`, or truncated packed LPC buffer.
 - **R8.58:** Direct LPC group `code > 19` or tap magnitude `> 524287` (e.g., `-524288`).
 - **R8.59:** PARCOR group `code > max_code` (`7` or `11`), or `|q[m]| > parcor_code_limit(m, grid_mode)`.
-- **R8.60:** Levinson-Durbin expansion intermediate `|a[k]| > 2^44`.
+- **R8.60:** Levinson-Durbin expansion intermediate `|a[k]| > 2^48`.
 - **R8.61:** LTP `pitch_lag < 32`, `pitch_lag > 2048`, or `pitch_lag + 1 >= len`.
 - **R8.62:** Sparse LPC `k_sparse == 0` or `k_sparse > 8`, or any `sp_lag == 0` or `sp_lag > 512`.
 - **R8.63:** Truncated channel `res_len` or residual payload (`res_len > remaining`, including 32-bit wrap values).

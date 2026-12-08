@@ -1164,10 +1164,10 @@ def build_all_96_invalid_vectors(
     p_bad = bw.finish()
     add("R8.59", "int_parcor_code_exceeds_grid", make_int_rule_stream(1, 16, bytes([0, 0, 0, 0, 0, 0, 1, len(p_bad)]) + p_bad), "PARCOR code 600 > grid 0 limit 511")
 
-    # R8.60: Levinson overflow > 2^44 (64 codes of +2047/+1365 in grid 2)
+    # R8.60: Levinson overflow > 2^48 (64 codes of +2047/+1365 in grid 2)
     q_ovf = [2047] * 32 + [1365] * 32
     p_ovf = pack_parcor_q(q_ovf, 2)
-    add("R8.60", "int_levinson_overflow", make_int_rule_stream(1, 128, bytes([0, 0, 0, 0, 0, 2]) + p_ovf + struct.pack("<I", 1) + b"\x00"), "Levinson expansion intermediate > 2^44")
+    add("R8.60", "int_levinson_overflow", make_int_rule_stream(1, 128, bytes([0, 0, 0, 0, 0, 2]) + p_ovf + struct.pack("<I", 1) + b"\x00"), "Levinson expansion intermediate > 2^48")
 
     add("R8.61", "int_ltp_lag_31", make_int_rule_stream(1, 64, bytes([0, 0, 0, 0, 0, 0x08, 0]) + struct.pack("<Hhhh", 31, 0, 0, 0)), "LTP pitch_lag=31 < 32")
     add("R8.62", "int_sparse_count_9", make_int_rule_stream(1, 64, b"\x00\x00\x00\x00\x00\x10\x00\x09"), "Sparse LPC k_sparse=9 > 8")
