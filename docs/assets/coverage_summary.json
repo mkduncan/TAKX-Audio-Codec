@@ -1,56 +1,118 @@
 {
   "title": "Source-Based Code Coverage (Clang llvm-cov)",
-  "version": "2.2.0",
-  "host": "Intel Core i5-1135G7 (Windows x64, Clang 23.1.6 llvm-cov, RelWithDebInfo)",
-  "suites": "12/12 CTest suites (cpp_unit_tests, library_example, conformance_vectors, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,tak,io})",
-  "filter": "-ignore-filename-regex='tests[\\\\/]|examples[\\\\/]'",
+  "version": "2.2.1",
+  "commit": "3b620d6fcf78939660bea4508dfa1ab53a0717b3",
+  "date": "2026-12-07",
+  "host": "Intel Core i5-1135G7 (Windows 10 x64, Clang 23.1.6 llvm-cov, RelWithDebInfo, local)",
+  "suites": "13/13 CTest suites (cpp_unit_tests, library_example, conformance_vectors, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io})",
+  "filter": "-ignore-filename-regex='tests[\\\\\\\\/]|examples[\\\\\\\\/]'",
   "components": [
     {
       "component": "takx_core",
       "paths": "include/takx/, src/takx/",
       "license": "MIT",
-      "files": 23,
-      "lines": { "covered": 13000, "count": 13535 },
-      "functions": { "covered": 349, "count": 365 },
-      "regions": { "covered": 7891, "count": 8484 },
-      "branches": { "covered": 5349, "count": 6175 }
+      "files": 22,
+      "lines": {
+        "covered": 13168,
+        "count": 13664
+      },
+      "functions": {
+        "covered": 354,
+        "count": 368
+      },
+      "regions": {
+        "covered": 7971,
+        "count": 8536
+      },
+      "branches": {
+        "covered": 5422,
+        "count": 6203
+      }
     },
     {
       "component": "tak_compat",
       "paths": "include/tak_decoder/, include/tak_encoder/, src/tak_compat/",
       "license": "LGPL-2.1-or-later",
       "files": 23,
-      "lines": { "covered": 7669, "count": 8551 },
-      "functions": { "covered": 245, "count": 262 },
-      "regions": { "covered": 4864, "count": 5564 },
-      "branches": { "covered": 3316, "count": 4219 }
+      "lines": {
+        "covered": 7742,
+        "count": 8614
+      },
+      "functions": {
+        "covered": 245,
+        "count": 262
+      },
+      "regions": {
+        "covered": 4893,
+        "count": 5578
+      },
+      "branches": {
+        "covered": 3359,
+        "count": 4229
+      }
     },
     {
       "component": "tak_io",
       "paths": "include/tak_io/, src/io/",
       "license": "MIT",
       "files": 7,
-      "lines": { "covered": 3274, "count": 4059 },
-      "functions": { "covered": 114, "count": 117 },
-      "regions": { "covered": 3014, "count": 3777 },
-      "branches": { "covered": 1988, "count": 3047 }
+      "lines": {
+        "covered": 3281,
+        "count": 4051
+      },
+      "functions": {
+        "covered": 114,
+        "count": 117
+      },
+      "regions": {
+        "covered": 3023,
+        "count": 3774
+      },
+      "branches": {
+        "covered": 1998,
+        "count": 3045
+      }
     },
     {
       "component": "cli",
       "paths": "src/cli/",
       "license": "LGPL-2.1-or-later",
       "files": 5,
-      "lines": { "covered": 2022, "count": 2959 },
-      "functions": { "covered": 52, "count": 58 },
-      "regions": { "covered": 1810, "count": 2390 },
-      "branches": { "covered": 1138, "count": 1880 }
+      "lines": {
+        "covered": 2140,
+        "count": 3036
+      },
+      "functions": {
+        "covered": 55,
+        "count": 60
+      },
+      "regions": {
+        "covered": 1869,
+        "count": 2464
+      },
+      "branches": {
+        "covered": 1183,
+        "count": 1936
+      }
     }
   ],
   "totals": {
-    "files": 58,
-    "lines": { "covered": 25965, "count": 29104 },
-    "functions": { "covered": 760, "count": 802 },
-    "regions": { "covered": 17579, "count": 20215 },
-    "branches": { "covered": 11791, "count": 15321 }
+    "files": 57,
+    "lines": {
+      "covered": 26331,
+      "count": 29365
+    },
+    "functions": {
+      "covered": 768,
+      "count": 807
+    },
+    "regions": {
+      "covered": 17756,
+      "count": 20352
+    },
+    "branches": {
+      "covered": 11962,
+      "count": 15413
+    }
   }
 }

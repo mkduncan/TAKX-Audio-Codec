@@ -161,5 +161,154 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
   11. **S12** (`takx_decode.cpp` lossy int sample range check under `--seek`): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
 - **Logs**: `build/verification_logs/revert_checks_c2dda42.log`, `build/verification_logs/revert_n2_687b8c4.log`
 
+### Run 7a — Final `2.2.1` Clang 23.1.6 Release (18/18 CTest, Scalar Conformance & Single-Command Compile) on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean `fix/2.2.1` tree; zero source/test/build changes after this commit)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: Clang `23.1.6` Release (`x86_64-pc-windows-msvc`, `-DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON`), CMake `4.4.4`, Ninja `1.13.2`, Python `3.12.10` / `3.13`, `ffmpeg 9.0.2`
+- **Commands**:
+  1. `cmake --build build --parallel 2` (0 warnings under `-Wall -Wextra -Wpedantic -Werror`)
+  2. `ctest --test-dir build -V --output-on-failure`
+  3. `TAKX_DISABLE_SIMD=1 TAKC_BIN=build/bin/takc.exe python tests/test_conformance.py`
+  4. README single-command build: `clang++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp -o <tmp>/takc_onecmd.exe` + `-version` smoke test
+- **Duration**: 543.20 s (18 CTest suites) + ~146 s (build, scalar conformance, single-command build) = 689.4 s total
+- **Counts**:
+  - CTest Release: **18/18 PASS**, 0 FAIL (`SKIP=2` inside `tak_compat_extended` for FFmpeg `.ape`/`.shn` encoders):
+    - `cpp_unit_tests`: **43/43 PASS** (0.56 s)
+    - `fuzz_corpus_replay_takx`: **157 replayed, PASS** (0.07 s)
+    - `fuzz_corpus_replay_takxc`: **146 replayed, PASS** (0.06 s)
+    - `fuzz_corpus_replay_tak`: **17 replayed, PASS** (0.04 s)
+    - `fuzz_corpus_replay_io`: **136 replayed, PASS** (0.04 s)
+    - `library_example`: **PASS** (`TAKX Audio Codec 2.2.1 library example OK: 1908 B / 17640 B PCM (MD5 verified, byte-exact WAV)`, 0.15 s)
+    - `cli_version`, `cli_formats`: **PASS** (0.02 s each)
+    - `conformance_vectors` (AVX2): **611/611 PASS** (8.01 s)
+    - `reference_decoder_conformance`: **162/162 PASS** (4.95 s)
+    - `stream_hash_manifest`: **82/82 PASS** (26.60 s)
+    - `tak_compat_extended`: **97/97 PASS, SKIP=2** (12.91 s)
+    - `decorrelation_fixtures`: **4/4 PASS** (0.22 s)
+    - `takx_codec_suite`: **78/78 PASS** (incl. 11 fresh-encode `reference_decoder.py` cross-checks, 80.10 s)
+    - `multiformat_cli_suite`: **61/61 PASS, SKIP=0** (`ffmpeg=yes`, 47.32 s)
+    - `loud_stereo_suite`: **36/36 PASS** (37.91 s)
+    - `generate_test_wavs`: **270/270 PASS** (35.01 s)
+    - `roundtrip_suite`: **810/810 PASS** (289.15 s)
+  - `TAKX_DISABLE_SIMD=1` scalar conformance: **611/611 PASS**, 0 FAIL
+  - Single-command `clang++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror`: **0 warnings, PASS**, printed `TAKX Audio Codec 2.2.1`
+- **Logs**: `build/verification_logs/final_221_clang_rel.log`, `build/verification_logs/final_221_scalar_conf.log`
+
+### Run 7b — Final `2.2.1` Reference `Takc.exe 2.3.3` Compatibility Matrices & Fixture Verification on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: `build/bin/takc.exe` (Clang `23.1.6` Release), Reference `Takc.exe 2.3.3` (SHA-256 `a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195`), Git Bash `sh.exe`, Python `3.12.10`
+- **Commands**:
+  1. `python tests/test_decoder_matrix.py`
+  2. `python tests/test_encoder_matrix.py --shard 0/3` (and `1/3`, `2/3`)
+  3. `python tests/test_loud_stereo.py` (with `TAKC_EXE` set)
+  4. `sh tests/takdecomp_matrix.sh`
+  5. `python tests/regenerate_ref_fixtures.py --verify-only`
+- **Duration**: 361.7 s
+- **Counts**: **1,208/1,208 reference checks PASS**, 0 FAIL, 0 SKIP:
+  - `test_decoder_matrix.py`: **270/270 PASS**
+  - `test_encoder_matrix.py`: **270 + 270 + 270 = 810/810 PASS**
+  - `test_loud_stereo.py` (with `Takc.exe`): **48/48 PASS**
+  - `takdecomp_matrix.sh`: **69/69 PASS**
+  - `regenerate_ref_fixtures.py --verify-only`: **11/11 PASS** (verified `D17` odd 1-byte WAV footer & 20-sample partial final frames)
+- **Log**: `build/verification_logs/final_221_ref_compat.log`
+
+### Run 8 — Final `2.2.1` MSVC `19.51` x64 & 32-bit Win32 (`/W4 /WX`, Release) Verification & Release Smoke Tests on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: MSVC `19.51.36263.0` (`Visual Studio 18 2026`), CMake `4.4.4`, `/W4 /WX /fp:precise`, `-DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON`
+- **Commands**:
+  1. `cmake -S . -B build/msvc_x64 -G "Visual Studio 18 2026" -A x64 -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON && cmake --build build/msvc_x64 --config Release --parallel 2`
+  2. `cmake -S . -B build/msvc_x86 -G "Visual Studio 18 2026" -A Win32 -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON && cmake --build build/msvc_x86 --config Release --parallel 2`
+  3. CTest on both builds covering `cpp_unit_tests`, `conformance_vectors`, `stream_hash_manifest`, `fuzz_corpus_replay_{takx,takxc,tak,io}`, `library_example`, `cli_version`, `cli_formats`, and `decorrelation_fixtures` (exact `release.yml` smoke test)
+- **Duration**: 331.8 s (both builds + 10 core CTests each) + 24.04 s (`release.yml` 6-suite smoke tests on both builds)
+- **Counts**:
+  - **MSVC x64 (`/W4 /WX`)**: **0 compiler warnings**, **11/11 CTest suites PASS**: `cpp_unit_tests` **43/43**, `conformance_vectors` **611/611**, `stream_hash_manifest` **82/82**, `fuzz_corpus_replay_{takx,takxc,tak,io}` **157 / 146 / 17 / 136** (456 inputs), `decorrelation_fixtures` **4/4**, `library_example`, `cli_version`, `cli_formats`
+  - **MSVC 32-bit Win32 (`/W4 /WX`)**: **0 compiler warnings**, **11/11 CTest suites PASS**: `cpp_unit_tests` **43/43** on real 32-bit `size_t`, `conformance_vectors` **611/611**, `stream_hash_manifest` **82/82** (byte-identical to Clang x64 & MSVC x64!), `fuzz_corpus_replay_{takx,takxc,tak,io}` **157 / 146 / 17 / 136** (456 inputs), `decorrelation_fixtures` **4/4**, `library_example`, `cli_version`, `cli_formats`
+- **Logs**: `build/verification_logs/final_221_msvc_x64.log`, `build/verification_logs/final_221_msvc_x86.log`
+
+### Run 9 — Final `2.2.1` Clang 23.1.6 ASan + UBSan Suite on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: Clang `23.1.6` (`RelWithDebInfo`, `-DENABLE_SANITIZERS=ON -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON`), `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:abort_on_error=1`, `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`
+- **Command**:
+  `cmake --build build/baseline_san --parallel 2 && ctest --test-dir build/baseline_san -V -R "^(cpp_unit_tests|conformance_vectors|fuzz_corpus_replay_.*|sanitizer_fuzz_suite)$" --output-on-failure`
+- **Duration**: 659.8 s (build + 437.47 s CTest)
+- **Counts**: **7/7 CTest suites PASS**, 0 FAIL, 0 SKIP, **`san_hits=0`**:
+  - `cpp_unit_tests`: **43/43 PASS**
+  - `fuzz_corpus_replay_{takx,takxc,tak,io}`: **157 / 146 / 17 / 136 = 456 replayed, PASS** (incl. 29 committed seeds & 5 concatenated `.takx`+`.takxc` pairs)
+  - `conformance_vectors`: **611/611 PASS** (107.93 s)
+  - `sanitizer_fuzz_suite`: **35/35 PASS**, **336 fuzz streams**, `san_hits=0` (324.76 s)
+- **Log**: `build/verification_logs/final_221_asan_ubsan.log`
+
+### Run 10 — Final `2.2.1` Static Analysis (`clang-tidy`), Formatting, Benchmarks & Drift Checks on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64
+- **Toolchains**: `clang-tidy 23.1.6` (`--warnings-as-errors='*'` with both `bugprone-implicit-widening-of-multiplication-result` and `bugprone-misplaced-widening-cast` enabled), pinned `clang-format 23.1.5`, Python `3.12.10`, `ffmpeg 9.0.2`, Reference `Takc.exe 2.3.3`
+- **Results**:
+  - `clang-tidy`: **49/49 translation units CLEAN**, 0 findings (`build/verification_logs/final_221_static_and_pkg.log`)
+  - `clang-format 23.1.5 --dry-run --Werror`: **0 formatting diffs**
+  - `python tools/check_docs.py --tag v2.2.1`: **PASS** (version `2.2.1`, benchmark math & native schema, coverage table, charts, MIT fixtures, SPDX + Copyright headers, MIT purity, `0 i/crlf` in git index)
+  - `python tools/benchmark.py --dir <clean_18_syn> --glob "44100_2ch_*_*.wav" --presets full --skip-decode --json docs/assets/benchmark_synthetic.json` (18 files, `3,730,860` B PCM, `takc 2.2.1`, `FFmpeg 9.0.2`, `Takc.exe 2.3.3`): **PASS**, 100% lossless bit-exact verified (`build/verification_logs/benchmark_syn18_221.log`)
+  - `python tools/benchmark.py --extended --json docs/assets/benchmark_extended.json` (7 high-res/multichannel formats, `takc 2.2.1`, `FFmpeg 9.0.2`): **PASS**, 100% lossless bit-exact verified (`build/verification_logs/benchmark_221.log`)
+
+### Run 11 — Final `2.2.1` Clang `23.1.6` Source-Based Coverage (`llvm-cov`) & N3 Verification on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: Clang `23.1.6` (`RelWithDebInfo`, `-DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON`, `-fprofile-instr-generate -fcoverage-mapping`), `llvm-profdata` / `llvm-cov` `23.1.6`
+- **Commands**:
+  1. `ctest --test-dir build/cov_221 -V -R "^(cpp_unit_tests|library_example|conformance_vectors|stream_hash_manifest|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" --output-on-failure`
+  2. Isolated **N3** profile run: `build/cov_221/bin/takx_fuzz_replay_takxc.exe tests/fuzz/corpus/takxc tests/conformance/vectors tests/conformance/invalid`
+  3. `llvm-profdata merge -sparse --input-files=...` & `llvm-cov export --summary-only` across `takc.exe`, `takx_unit_tests.exe`, `takx_library_example.exe` (`-ignore-filename-regex='tests[\\/]|examples[\\/]'`)
+- **Duration**: 624.32 s (13/13 CTest suites; ~930 s total incl. instrumented build & merge)
+- **Counts**:
+  - Coverage CTest: **13/13 PASS** (`574` merged `.profraw` files)
+  - **Total (`57` executable files under `include/` + `src/`; `version.hpp` has 0 functions)**:
+    - Lines: **89.67%** (`26,331/29,365`)
+    - Functions: **95.17%** (`768/807`)
+    - Regions: **87.24%** (`17,756/20,352`)
+    - Branches: **77.61%** (`11,962/15,413`)
+  - Per-component lines: `takx_core` **96.37%** (`13,168/13,664`), `tak_compat` **89.88%** (`7,742/8,614`), `tak_io` **80.99%** (`3,281/4,051`), `cli` **70.49%** (`2,140/3,036`); exported to `docs/assets/coverage_summary.json`
+  - **N3 isolated replay proof** (`llvm-cov show` on `takx_fuzz_replay_takxc.exe` with `n3.profdata` alone): `read_seq_corr_frame` (`src/takx/takx_decode.cpp:598-632`) executed **4×** (header parse, CRC-32 check, alignment check, return), and all three correction decoders executed (`apply_correction_int`: **2×**, `apply_correction_float32`: **1×**, `apply_correction_float64`: **1×**)
+- **Log**: `build/verification_logs/final_221_cov.log`
+
+### Run 12 — Final `2.2.1` Packaging, MIT-Only Leak Check & Consumer Projects on `3b620d6`
+
+- **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64
+- **Toolchain**: Clang `23.1.6` Release, CMake `4.4.4`, Ninja `1.13.2`
+- **Results**:
+  - `cmake --install build --component takx_mit`: **0 LGPL files leaked**, `share/licenses/takx/{LICENSE,NOTICE}` present
+  - `examples/find_package_consumer` (Release) against MIT-only prefix: **PASS** (`TAKX Audio Codec 2.2.1 library example OK: 1908 B / 17640 B PCM (MD5 verified, byte-exact WAV)`)
+  - `examples/find_package_consumer` (Release) against full prefix: **PASS** (`TAKX Audio Codec 2.2.1 library example OK: 1908 B / 17640 B PCM (MD5 verified, byte-exact WAV)`)
+  - `examples/fetchcontent_consumer` (Release): **PASS** (`TAKX Audio Codec 2.2.1 library example OK: 1908 B / 17640 B PCM (MD5 verified, byte-exact WAV)`)
+- **Log**: `build/verification_logs/final_221_consumers.log`
+
+---
+
+## Release `v2.2.1` Artefact Checksums (Built Locally from Clean `3b620d6` MSVC `19.51` Release Trees)
+
+Both archives below were packaged directly from the verified clean-tree MSVC `19.51.36263.0` Release binaries (Run 8) together with `LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`, and final `README.md`, then extracted and smoke-tested (`-version` check + byte-exact WAV -> `.takx` -> WAV SHA-256 round-trip):
+
+| Artefact | Size (Bytes) | SHA-256 | Notes |
+| :--- | ---: | :--- | :--- |
+| `takx-windows-x64.zip` | `765,181` | `766d360d7484914620729ce0d02fc494485c27d43a3d7deb8afd51161b88b728` | Contains `takx-windows-x64/takc.exe` (`1,616,384` B, SHA-256 `bcdb9439e1855a61e3528734414b937b072e25c8523fad590dd3f7078c374647`), `LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`, `README.md` |
+| `takx-windows-x86.zip` | `693,008` | `a969d6552e1d38f7f526bcdeb142382bc7e7417e625b04569a0c89f8ab26bce2` | Contains `takx-windows-x86/takc.exe` (`1,444,864` B, SHA-256 `48ee7cffaad709e6e58ac7557db6771430dddb5660805cdb5d650e09c4aa162e`), `LICENSE`, `LICENSE-LGPL-2.1`, `NOTICE`, `README.md` |
+| `SHA256SUMS.txt` | `174` | `f384a32c867bd8e02cdd73efe18ee0787b5d447cfa69fbf3a6e274d5bc3da681` | Standard SHA-256 checksums for both Windows archives |
+
+
 
 
