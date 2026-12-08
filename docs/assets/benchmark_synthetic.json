@@ -1,23 +1,272 @@
 {
-  "title": "Reproducible Synthetic Corpus Compression (% of Raw PCM)",
-  "corpus": "18 stereo 44.1 kHz synthetic WAVs from tests/generate_test_wavs.py with anoisesrc=seed=42 (44100_2ch_*_*.wav, 8/16/24-bit across sine, silence, noise, long, short, impulse)",
-  "host": "Intel Core i5-1135G7 (4c/8t, AVX2/FMA, Windows x64)",
-  "tools": "takc 2.2.0 (Clang 23 Release, C++20), Reference Takc.exe 2.3.3, FFmpeg 9.0.2",
-  "note": "Measured on takc 2.2.0 against deterministic anoisesrc=seed=42 tracks from tests/generate_test_wavs.py; all lossless outputs verified bit-exact by tools/benchmark.py.",
-  "pcm_bytes": 3730860,
-  "ref_tak_codec": "Reference TAK 2.3.3 -p4m",
-  "flac_codec": "FLAC -8 (FFmpeg)",
-  "rows": [
-    {"codec": "TAK-X v2.1 -p4m", "bytes": 178785},
-    {"codec": "TAK-X v2.1 -p3", "bytes": 216020},
-    {"codec": "TAK-X v2.1 -p2", "bytes": 262629},
-    {"codec": "TAK-X v2.1 -p1", "bytes": 267576},
-    {"codec": "TAKX (TAK 2.3.3 mode) -p4m", "bytes": 444686},
-    {"codec": "TAKX (TAK 2.3.3 mode) -p2", "bytes": 474482},
-    {"codec": "TAK-X v2.1 -p0", "bytes": 500959},
-    {"codec": "Reference TAK 2.3.3 -p4m", "bytes": 538331},
-    {"codec": "Reference TAK 2.3.3 -p2", "bytes": 544910},
-    {"codec": "FLAC -8 (FFmpeg)", "bytes": 683417},
-    {"codec": "WavPack -hh (FFmpeg)", "bytes": 783472}
-  ]
+  "versions": {
+    "Host": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz (8 logical CPUs, Windows AMD64)",
+    "Python": "3.12.10",
+    "takc": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.2.1) | TAKX Audio Codec 2.2.1, 64 bit",
+    "Reference Takc.exe": "TAKC 2.3.3 | 32 bit",
+    "FFmpeg": "ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "corpus": {
+    "pcm_bytes": 3730860,
+    "total_duration_s": 21.15,
+    "files": [
+      {
+        "name": "44100_2ch_16b_impulse.wav",
+        "format": "Int16, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 88200
+      },
+      {
+        "name": "44100_2ch_16b_long.wav",
+        "format": "Int16, 2ch, 44100 Hz",
+        "duration_s": 5.0,
+        "pcm_bytes": 882000
+      },
+      {
+        "name": "44100_2ch_16b_noise.wav",
+        "format": "Int16, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 88200
+      },
+      {
+        "name": "44100_2ch_16b_short.wav",
+        "format": "Int16, 2ch, 44100 Hz",
+        "duration_s": 0.05,
+        "pcm_bytes": 8820
+      },
+      {
+        "name": "44100_2ch_16b_silence.wav",
+        "format": "Int16, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 88200
+      },
+      {
+        "name": "44100_2ch_16b_sine.wav",
+        "format": "Int16, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 88200
+      },
+      {
+        "name": "44100_2ch_24b_impulse.wav",
+        "format": "Int24, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 132300
+      },
+      {
+        "name": "44100_2ch_24b_long.wav",
+        "format": "Int24, 2ch, 44100 Hz",
+        "duration_s": 5.0,
+        "pcm_bytes": 1323000
+      },
+      {
+        "name": "44100_2ch_24b_noise.wav",
+        "format": "Int24, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 132300
+      },
+      {
+        "name": "44100_2ch_24b_short.wav",
+        "format": "Int24, 2ch, 44100 Hz",
+        "duration_s": 0.05,
+        "pcm_bytes": 13230
+      },
+      {
+        "name": "44100_2ch_24b_silence.wav",
+        "format": "Int24, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 132300
+      },
+      {
+        "name": "44100_2ch_24b_sine.wav",
+        "format": "Int24, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 132300
+      },
+      {
+        "name": "44100_2ch_8b_impulse.wav",
+        "format": "Int8, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 44100
+      },
+      {
+        "name": "44100_2ch_8b_long.wav",
+        "format": "Int8, 2ch, 44100 Hz",
+        "duration_s": 5.0,
+        "pcm_bytes": 441000
+      },
+      {
+        "name": "44100_2ch_8b_noise.wav",
+        "format": "Int8, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 44100
+      },
+      {
+        "name": "44100_2ch_8b_short.wav",
+        "format": "Int8, 2ch, 44100 Hz",
+        "duration_s": 0.05,
+        "pcm_bytes": 4410
+      },
+      {
+        "name": "44100_2ch_8b_silence.wav",
+        "format": "Int8, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 44100
+      },
+      {
+        "name": "44100_2ch_8b_sine.wav",
+        "format": "Int8, 2ch, 44100 Hz",
+        "duration_s": 0.5,
+        "pcm_bytes": 44100
+      }
+    ],
+    "long_file": null,
+    "ref_tak_codec": "Reference TAK 2.3.3 -p4m",
+    "flac_codec": "FLAC -8 (FFmpeg)",
+    "verified": true,
+    "rows": [
+      {
+        "codec": "TAK-X v2.1 -p4m",
+        "key": "takx_p4m",
+        "bytes": 178785,
+        "ratio_pct": 4.792059,
+        "vs_ref_pp": -9.637081,
+        "vs_flac_pp": -13.525889,
+        "encode_rt": 0.291,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "TAK-X v2.1 -p3",
+        "key": "takx_p3",
+        "bytes": 216020,
+        "ratio_pct": 5.790086,
+        "vs_ref_pp": -8.639054,
+        "vs_flac_pp": -12.527862,
+        "encode_rt": 1.313,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "TAK-X v2.1 -p2",
+        "key": "takx_p2",
+        "bytes": 262629,
+        "ratio_pct": 7.039369,
+        "vs_ref_pp": -7.389771,
+        "vs_flac_pp": -11.278579,
+        "encode_rt": 2.271,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "TAK-X v2.1 -p1",
+        "key": "takx_p1",
+        "bytes": 267576,
+        "ratio_pct": 7.171966,
+        "vs_ref_pp": -7.257174,
+        "vs_flac_pp": -11.145982,
+        "encode_rt": 7.955,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "TAKX (TAK 2.3.3 mode) -p4m",
+        "key": "compat_p4m",
+        "bytes": 444686,
+        "ratio_pct": 11.919129,
+        "vs_ref_pp": -2.510011,
+        "vs_flac_pp": -6.39882,
+        "encode_rt": 1.713,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "TAKX (TAK 2.3.3 mode) -p2",
+        "key": "compat_p2",
+        "bytes": 474482,
+        "ratio_pct": 12.717765,
+        "vs_ref_pp": -1.711375,
+        "vs_flac_pp": -5.600183,
+        "encode_rt": 3.472,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "TAK-X v2.1 -p0",
+        "key": "takx_p0",
+        "bytes": 500959,
+        "ratio_pct": 13.42744,
+        "vs_ref_pp": -1.001699,
+        "vs_flac_pp": -4.890508,
+        "encode_rt": 30.87,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "Reference TAK 2.3.3 -p4m",
+        "key": "ref_p4m",
+        "bytes": 538331,
+        "ratio_pct": 14.42914,
+        "vs_ref_pp": 0.0,
+        "vs_flac_pp": -3.888808,
+        "encode_rt": 25.687,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "Reference TAK 2.3.3 -p2",
+        "key": "ref_p2",
+        "bytes": 544910,
+        "ratio_pct": 14.60548,
+        "vs_ref_pp": 0.17634,
+        "vs_flac_pp": -3.712468,
+        "encode_rt": 42.601,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "FLAC -8 (FFmpeg)",
+        "key": "flac_8",
+        "bytes": 683417,
+        "ratio_pct": 18.317948,
+        "vs_ref_pp": 3.888808,
+        "vs_flac_pp": 0.0,
+        "encode_rt": 18.482,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      },
+      {
+        "codec": "WavPack -hh (FFmpeg)",
+        "key": "wv_hh",
+        "bytes": 783472,
+        "ratio_pct": 20.999769,
+        "vs_ref_pp": 6.57063,
+        "vs_flac_pp": 2.681821,
+        "encode_rt": 3.364,
+        "decode_1t_ms": null,
+        "decode_1t_rt": null,
+        "decode_auto_ms": null,
+        "decode_auto_rt": null
+      }
+    ]
+  }
 }

@@ -4,11 +4,13 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.2.0](https://img.shields.io/badge/Version-2.2.0-informational.svg)](include/takx/version.hpp)
+[![Version: 2.2.1](https://img.shields.io/badge/Version-2.2.1-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
-**TAKX Audio Codec** (`takc`) is a zero-dependency C++20 lossless and hybrid audio codec suite implementing **TAK-X** (`.takx`/`.takxc`, [specification](docs/TAKX_FORMAT.md)) alongside an open-source TAK 2.3.3-compatible encoder/decoder and built-in multi-format transcoder. On an 8-track studio music corpus (`22,842,000` B PCM), TAK-X `-p4m` compresses to **59.42%** of PCM (`-1.14 pp` vs Reference TAK 2.3.3 `-p4m`, `-3.15 pp` vs `FLAC -8`), while parallel TAK 2.3.3 `-p2` decoding reaches **1,352x** real-time (180 s track, `i5-1135G7`, AVX2).
+> **CI status (`N9`):** GitHub Actions CI is currently paused by the repository owner; the workflow badges above reflect the last CI run on `v2.1.1` (`31a6b3b`). Version `2.2.1` is built and verified locally on Windows (Clang 23.1.6 Release & ASan+UBSan, MSVC 19.51 x64 & 32-bit x86, pinned Reference `Takc.exe` 2.3.3, `clang-tidy`, `llvm-cov`) — see [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+
+**TAKX Audio Codec** (`takc`) is a zero-dependency C++20 lossless and hybrid audio codec suite implementing **TAK-X** (`.takx`/`.takxc`, [specification](docs/TAKX_FORMAT.md)) alongside an open-source TAK 2.3.3-compatible encoder/decoder and built-in multi-format transcoder. On an 8-track studio music corpus (`22,842,000` B PCM, measured with `takc 2.1.0`), TAK-X `-p4m` compresses to **59.42%** of PCM (`-1.14 pp` vs Reference TAK 2.3.3 `-p4m`, `-3.15 pp` vs `FLAC -8`), while parallel TAK 2.3.3 `-p2` decoding reaches **1,352x** real-time (provisional laptop timing: `takc 2.1.0`, 2026-12-06, 180 s track, `i5-1135G7`, AVX2).
 
 ---
 
@@ -22,25 +24,25 @@
   - Optional psychoacoustic lossy (`-lossy0..5`) and hybrid lossless restoration sidecar (`.takxc` / `"TKXC"`) with synchronized O(1) `--seek`.
 - **TAK 2.3.3 Compatibility (`tBaK`)**
   - Selectable via `.tak` extension or `-tak` / `--compat` / `--format=tak`; auto-detected on files and binary `stdin` (`-`) pipes by magic bytes.
-  - Cross-checked in CI against Thomas Becker's reference `Takc.exe` binary across 8/16/24-bit, 1/2/6-channel, 44.1–192 kHz matrices.
+  - Cross-checked against Thomas Becker's reference `Takc.exe` 2.3.3 binary across 8/16/24-bit, 1/2/6-channel, 44.1–192 kHz matrices (in CI through `v2.1.1` and locally on `2.2.1`; see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 - **SIMD & Threading Coverage**
   - **x86-64 & x86 32-bit**: runtime CPUID-dispatched AVX2 (and FMA where supported) plus SSE2 (with portable scalar fallback on pre-SSE2 32-bit x86) across LPC reconstruction, decorrelation FIR, Huber-NLMS, residual calculation, autocorrelation/Burg, and PCM packing.
   - **ARM64 (NEON)**: NEON currently accelerates **4 kernels** in [simd_primitives.hpp](include/takx/simd_primitives.hpp) (`autocorr_range_d_neon`, `burg_dot_d_neon`, `burg_update_d_neon`) and [simd_dot.hpp](include/tak_decoder/simd_dot.hpp) (`dot_i16_neon`), used by TAK 2.3.3 dot products and TAK 2.3.3 / TAK-X encoder autocorrelation and Burg estimation. The TAK-X DSP modules under [src/takx/](src/takx/) have no dedicated NEON kernels; ARM64 LPC reconstruction, decorrelation FIR, Huber-NLMS, and PCM packing run portable scalar C++20.
   - **Multi-threading**: persistent bounded-queue worker pool (`-tn#`) parallelizes encoding and decoding in both TAK 2.3.3 and TAK-X modes with deterministic byte-identical output across thread counts.
 - **Zero Compile-Time Third-Party Dependencies**
-  - Links only the C++20 standard library and OS threads (`Threads::Threads`). Builds with zero compiler warnings enforced via `-DTAKX_WERROR=ON` (`-Werror` / `/WX`) across all CI-verified platforms and compilers listed under [Building](#building).
+  - Links only the C++20 standard library and OS threads (`Threads::Threads`). Enforces `-DTAKX_WERROR=ON` (`-Werror` / `/WX`), verified locally on `2.2.1` with Windows Clang 23.1.6 and MSVC 19.51 (x64 & 32-bit x86), and configured for Linux GCC/Clang/ARM64/`-m32` and macOS ARM64 in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (CI currently paused).
 
 ---
 
 ## Benchmarks
 
-Every table below is backed by JSON data under [docs/assets/](docs/assets/) and generated by [tools/benchmark.py](tools/benchmark.py) (which supports `--json <path>` and verifies bit-exact PCM identity on every supported lossless output).
+Tables 2 and 3 below are backed by JSON generated directly by [tools/benchmark.py](tools/benchmark.py) (`--json`, verifying bit-exact PCM identity on every supported lossless output) under [docs/assets/](docs/assets/) (`benchmark_synthetic.json` and `benchmark_extended.json`); Table 1 is backed by [docs/assets/benchmark_studio.json](docs/assets/benchmark_studio.json) (measured with `takc 2.1.0` on the private 8-track studio corpus).
 
-**Measured environment (all three tables):**
-- **Host**: `11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz` (4 cores / 8 logical CPUs, AVX2/FMA, Windows AMD64)
-- **Tools**: `takc` `2.1.0` (Table 1) / `takc` `2.2.0` (Tables 2–3, Clang 23 Release, C++20), Reference `Takc.exe` `2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
-- **Timing & threading method (Table 1)**: Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads on the 4c/8t host for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
-- **Carry-over note**: The commercial studio-corpus figures in Table 1 were measured on `takc 2.1.0` and carry over unchanged because the deterministic stream-hash manifest ([tests/conformance/stream_hashes.json](tests/conformance/stream_hashes.json)) confirms byte-identical encoder output across presets; Tables 2 and 3 were measured on `takc 2.2.0` with deterministic seeds and real codec probing.
+**Measured environment (all three tables — provisional laptop timings):**
+- **Host**: `11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz` laptop (4 cores / 8 logical CPUs, AVX2/FMA, Windows AMD64)
+- **Tools & dates**: Table 1 measured `2026-12-06` with `takc 2.1.0` (Clang 23 Release, C++20); Tables 2–3 measured `2026-12-07` with `takc 2.2.1` (Clang 23.1.6 Release, C++20); Reference `Takc.exe 2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
+- **Timing & threading method (Table 1 — provisional laptop measurements)**: All encode/decode timings in Table 1 were measured on the `i5-1135G7` laptop on `2026-12-06` and are **provisional** (subject to thermal throttling and background laptop load; byte counts are deterministic). Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
+- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1`). Direct baseline comparison between a clean `v2.1.1` (`31a6b3b`) build and `2.2.1` recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) (Run 4) confirms byte-identical encoder output across `88/88` TAK-X streams (all 7 presets + hybrid, AVX2 and `TAKX_DISABLE_SIMD=1`) and `30/30` TAK 2.3.3 streams on the reproducible corpus; Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`.
 
 ### 1. Studio Music Corpus (8 Tracks, `22,842,000` B PCM) & 180 s WAV Decode (`31,752,000` B PCM)
 
@@ -112,7 +114,7 @@ python tools/benchmark.py --dir test_matrix --glob "44100_2ch_*_*.wav" --presets
 | FLAC `-8` (FFmpeg) | `683,417` | `18.32%` | `+3.89 pp` | `0.00 pp` |
 | WavPack `-hh` (FFmpeg) | `783,472` | `21.00%` | `+6.57 pp` | `+2.68 pp` |
 
-> **Note:** Synthetic test signals (`sine`, `silence`, `impulse`) are far more predictable than recorded music. `tests/generate_test_wavs.py` pins `anoisesrc=seed=42`, so every compressed byte count above is deterministically reproducible to the byte on `takc 2.2.0` + `FFmpeg 9.0.2` (and all lossless outputs are verified bit-exact by `tools/benchmark.py`). Timing columns are omitted here (`--skip-decode`) because 18 short files (`0.05–5.0 s`) are dominated by per-process startup overhead; see Table 1 for steady-state encode and decode throughput.
+> **Note:** Synthetic test signals (`sine`, `silence`, `impulse`) are far more predictable than recorded music. `tests/generate_test_wavs.py` pins `anoisesrc=seed=42`, so every compressed byte count above is deterministically reproducible to the byte on `takc 2.2.1` + `FFmpeg 9.0.2` (and all lossless outputs are verified bit-exact by `tools/benchmark.py --json`, recorded directly to `docs/assets/benchmark_synthetic.json` on `2026-12-07`). Timing columns are omitted here (`--skip-decode`) because 18 short files (`0.05–5.0 s`) are dominated by per-process startup overhead; see Table 1 for steady-state encode and decode throughput.
 
 ### 3. Extended Mastering & High-Resolution Formats (Deterministic Synthetic Corpus)
 
@@ -158,19 +160,19 @@ Run `takc --formats` at any time to display the built-in format table.
 
 Requires CMake `>= 3.16` and a C++20 compiler (`g++`, `clang++`, or MSVC).
 
-### CI-Verified Platforms & Compilers
+### CI-Configured Platforms & Compilers
 
-Every target below is compiled with `-Wall -Wextra -Wpedantic` (or `/W4` on MSVC) and tested via CTest in [.github/workflows/ci.yml](.github/workflows/ci.yml):
+All 7 targets below are configured with `-Wall -Wextra -Wpedantic -Werror` (or `/W4 /WX` on MSVC) and CTest in [.github/workflows/ci.yml](.github/workflows/ci.yml). All 7 ran green in CI through `v2.1.1` (`31a6b3b`); while GitHub Actions CI is paused, `2.2.1` is verified locally on **Windows Clang 23.1.6 (Release + ASan/UBSan)** and **Windows MSVC 19.51 (x64 & 32-bit x86)** (Linux GCC/Clang/ARM64/`-m32` and macOS ARM64 have not yet been run on `2.2.1` — see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)):
 
-| Platform | Architecture | Compiler | Verified in CI |
-| :--- | :--- | :--- | :--- |
-| Linux (`ubuntu-24.04`) | x86-64 | GCC, Clang | Build + CTest + ASan/UBSan fuzzing + Wine `Takc.exe` compat |
-| Linux (`ubuntu-24.04-arm`) | ARM64 | GCC | Build + CTest |
-| Linux (`ubuntu-24.04`) | x86 (32-bit, `-m32`) | GCC (`g++-multilib`) | Build + CTest |
-| macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest |
-| Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC | Build + CTest |
+| Platform | Architecture | Compiler | CI Workflow Role | `2.2.1` Status |
+| :--- | :--- | :--- | :--- | :--- |
+| Linux (`ubuntu-24.04`) | x86-64 | GCC, Clang | Build + CTest + ASan/UBSan + Wine `Takc.exe` compat | Configured in CI (paused) |
+| Linux (`ubuntu-24.04-arm`) | ARM64 | GCC | Build + CTest | Configured in CI (paused) |
+| Linux (`ubuntu-24.04`) | x86 (32-bit, `-m32`) | GCC (`g++-multilib`) | Build + CTest | Configured in CI (paused) |
+| macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest | Configured in CI (paused) |
+| Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC, Clang | Build + CTest | Verified locally on `2.2.1` |
 
-Prebuilt macOS release archives target Apple Silicon (`arm64`) only because GitHub Actions deprecated Intel (`macos-13`) runners; x86-64 macOS builds cleanly from source with CMake and Clang.
+Prebuilt macOS release archives (when CI builds them) target Apple Silicon (`arm64`) only; no Intel (`x86-64`) macOS runner is configured, and Intel macOS is untested.
 
 ### CMake (Recommended)
 
@@ -241,7 +243,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 
 ### CLI Options Reference
 
-**Exit codes & output safety:** `takc` exits `0` on success and `1` on any error (including invalid arguments, integrity failure, or a declined / non-interactive overwrite prompt). Every file-writing path writes to a sibling temporary file and renames atomically on success, so failed runs leave no partial output files and preserve pre-existing destinations.
+**Exit codes & output safety:** `takc` exits `0` on success and `1` on any error (including invalid arguments, integrity failure, or a declined / non-interactive overwrite prompt). Every single-file output path writes to a unique sibling temporary file and renames atomically on success (leaving no partial output file and preserving pre-existing destinations on failure); hybrid pairs (`.tak`/`.takc` and `.takx`/`.takxc`) are renamed sequentially (main file, then correction sidecar).
 
 | Flag | Description |
 | :--- | :--- |
@@ -284,7 +286,7 @@ find_package(takx CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 
 # Or via FetchContent / add_subdirectory (same takx:: target names):
-# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.2.0)
+# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.2.1)
 # FetchContent_MakeAvailable(takx_audio_codec)
 # target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 # Optional TAK 2.3.3 compatibility targets: takx::takdec_core takx::takenc_core
@@ -426,13 +428,13 @@ Measured with Clang 23.1.6 (`-fprofile-instr-generate -fcoverage-mapping`, `RelW
 - **Format ecosystem:** `.takx` (`TKX2`) is a custom format supported only by this codebase (plus its independent Python reference decoder `tests/reference_decoder.py`); no third-party audio player or upstream FFmpeg demuxer/decoder reads `.takx`.
 - **Optional runtime FFmpeg dependency:** Built-in Tier-1 codecs (`--backend=native`) need no external tools, but Tier-2 formats (`WavPack`, `ALAC`, `TTA`, `APE`, `MP3`, `Opus`, `Vorbis`, `AAC`, `AC-3`, `E-AC-3`, `MP2`, `WMA`) require `ffmpeg` and `ffprobe` on `PATH` at runtime.
 - **TAK 2.3.3 compatibility scope:** Interoperability with Reference `Takc.exe` is verified across standard 8/16/24-bit, 1, 2, and 6 channels, 44.1–192 kHz matrices, decorrelation fixtures, `-st` (`TKST`) / `-lossy3` / `-p5` extensions, and integrity checks, but because TAK 2.3.3 has no public specification, exhaustive conformance with every undocumented edge case of the proprietary binary is not claimed.
-- **Fuzzing scope:** Four structure-aware libFuzzer targets (`tests/fuzz/`) replay their regression corpora on every push and run time-boxed coverage-guided fuzzing on a weekly schedule (`.github/workflows/fuzz.yml`), supplemented by `tests/test_sanitizers.py` under ASan+UBSan; continuous 24/7 OSS-Fuzz integration is not configured.
+- **Fuzzing scope:** Four libFuzzer targets (`tests/fuzz/`) with 29 committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds (plus CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode` and `-fsanitize=fuzzer-no-link` library instrumentation) replay deterministically via CTest and are configured for weekly scheduled fuzzing (`.github/workflows/fuzz.yml`, currently paused with CI), supplemented by `tests/test_sanitizers.py` under ASan+UBSan; continuous 24/7 OSS-Fuzz integration is not configured.
 
 ---
 
 ## Development Approach
 
-The repository owner designs, specifies, and verifies the codec architecture, bitstream formats, and performance targets, and directs AI coding agents through the implementation. Every code change is validated locally and in CI against automated bit-exactness suites, ASan/UBSan sanitizer checks, reproducible benchmarks, and TAK 2.3.3 reference interoperability tests.
+The repository owner designs, specifies, and verifies the codec architecture, bitstream formats, and performance targets, and directs AI coding agents through the implementation. Code changes are validated against automated bit-exactness suites, ASan/UBSan sanitizer checks, reproducible benchmarks, and TAK 2.3.3 reference interoperability tests (locally in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) while CI is paused, and in CI when enabled).
 
 ---
 
@@ -445,7 +447,7 @@ GitHub's repository sidebar displays **MIT** because of the root [LICENSE](LICEN
 - **MIT License ([LICENSE](LICENSE))** — `include/takx/` (including `md5.hpp`, `byte_reader.hpp`, `simd_primitives.hpp`, `psycho.hpp`, `worker_pool.hpp`), `src/takx/` (including `takx_psycho.cpp`), `include/tak_io/`, `src/io/`, `examples/`, `cmake/`, original test/tool/fuzz suites and deterministic synthetic fixtures (`tests/unit/`, `tests/conformance/`, `tests/fuzz/`, `tests/fixtures/wavs/`, `tests/fixtures/ref/*.tak` regenerated from those MIT synthetic WAVs via `tests/regenerate_ref_fixtures.py`, `tests/reference_decoder.py`, `tests/test_conformance.py`, `tests/test_stream_hashes.py`, `tests/test_tak_compat_extended.py`, `tests/test_takx.py`, `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`, `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`, `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`, `tests/strip_wave_data.py`, `tests/wav_compare.py`, `tools/`), documentation (`README.md`, `docs/TAKX_FORMAT.md`, `docs/takx_rans_tables.json`, `docs/CONFORMANCE.md`, `docs/EXPERIMENTS.md`, `docs/assets/`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`), build/config files (`CMakeLists.txt`, `.clang-format`, `.clang-tidy`, `.gitignore`), and `.github/workflows/` are licensed under MIT.
 - **GNU LGPL-2.1-or-later ([LICENSE-LGPL-2.1](LICENSE-LGPL-2.1))** — `include/tak_decoder/` (including `simd_dot.hpp`), `include/tak_encoder/`, `src/tak_compat/`, `src/cli/`, `docs/TAK_FORMAT.md`, and the `Snesnopic/takdecomp` test scripts and fixtures (`tests/generate_test_wavs.py`, `tests/test_decoder_matrix.py`, `tests/test_decorrelation_fixtures.py`, `tests/test_encoder_matrix.py`, `tests/test_loud_stereo.py`, `tests/test_roundtrip.py`, `tests/data/decorrelation/*.tak`), which incorporate and extend code derived from [Snesnopic/takdecomp](https://github.com/Snesnopic/takdecomp) (Copyright (c) 2026 Snesnopic) and FFmpeg's TAK decoder (`libavcodec/tak*`, Copyright (c) 2012, 2015 Paul B Mahol).
 - **Effective license of built binaries and CMake install components:**
-  - **`takx::takx_core`** and **`takx::tak_io`** (`cmake --install build --component takx_mit`) are standalone **MIT-licensed** static libraries installing only MIT headers and `LICENSE`/`NOTICE` (enforced in CI by [tools/check_docs.py](tools/check_docs.py) and the MIT-only `consumer-find-package` check).
+  - **`takx::takx_core`** and **`takx::tak_io`** (`cmake --install build --component takx_mit`) are standalone **MIT-licensed** static libraries installing only MIT headers and `LICENSE`/`NOTICE` (verified locally via `cmake --install --component takx_mit` and [tools/check_docs.py](tools/check_docs.py), and configured in `ci.yml` when CI is enabled).
   - **`takx::takdec_core`**, **`takx::takenc_core`**, and the unified **`takc` executable** (`--component takx_compat`) are governed by **GNU LGPL-2.1-or-later**. See [NOTICE](NOTICE) for full attribution details, the licensing evidence table, and LGPL-2.1 §6 static-linking compliance.
 
 ### Relationship to TAK
