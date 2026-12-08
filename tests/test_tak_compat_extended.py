@@ -481,8 +481,9 @@ def main() -> int:
             "D5: 8-bit 96 kHz -p4 -lossy2 -c hybrid round-trips bit-exact",
         )
 
-        # D10 / N2 regression: valid-header WAV claiming 20,000 stereo frames truncated mid-PCM after 5,000 frames
-        # passes read_wav_header, opens the output temp file, encodes frame 0, and fails mid-stream.
+        # D10 / N2 regression: valid-header WAV with -ihs and 2 trailing partial-sample bytes (5000*4 + 2)
+        # passes read_wav_header, opens the output file, writes TAK header & frame 0, then throws
+        # "Input ends with an incomplete audio sample" mid-stream.
         # Pre-D10 code truncated the existing destination in place; fixed code preserves it intact.
         trunc_wav = tmp / "trunc_mid.wav"
         claimed_data = 20000 * 4
@@ -490,14 +491,17 @@ def main() -> int:
             "<4sI4s4sIHHIIHH4sI",
             b"RIFF", 36 + claimed_data, b"WAVE", b"fmt ", 16, 1, 2, 44100, 44100 * 4, 4, 16, b"data", claimed_data
         )
-        trunc_wav.write_bytes(hdr44 + pcm_multi[: 5000 * 4])
+        trunc_wav.write_bytes(hdr44 + pcm_multi[: 5000 * 4 + 2])
         keep_tak = tmp / "keep_existing.tak"
         sentinel = b"EXISTING-TAK-SENTINEL-DO-NOT-CLOBBER"
         keep_tak.write_bytes(sentinel)
-        r_trunc = run_cmd([takc, "-e", "-tak", "-p0", "-tn1", "-overwrite", "-q", str(trunc_wav), str(keep_tak)])
+        r_trunc = run_cmd([takc, "-e", "-tak", "-ihs", "-p0", "-tn1", "-overwrite", "-q", str(trunc_wav), str(keep_tak)])
         check(
-            r_trunc.returncode != 0 and keep_tak.is_file() and keep_tak.read_bytes() == sentinel,
-            "D10/N2: mid-PCM failed TAK -overwrite preserves pre-existing destination file",
+            r_trunc.returncode != 0
+            and b"incomplete audio sample" in r_trunc.stderr.lower()
+            and keep_tak.is_file()
+            and keep_tak.read_bytes() == sentinel,
+            "D10/N2: mid-stream -ihs incomplete-sample TAK -overwrite preserves pre-existing destination file",
         )
 
         # D10 remainder: .tak decode must use a unique sibling temp name and never clobber user's <out>.tmp file.

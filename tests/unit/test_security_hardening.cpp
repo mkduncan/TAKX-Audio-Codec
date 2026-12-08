@@ -790,8 +790,10 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
         put_le16(wav, 16u);
         put_str(wav, "data", 4);
         put_le32(wav, claimed_data);
-        // Only supply 5000 frames (20000 bytes) instead of 80000 bytes so read fails mid-stream after frame 0.
-        wav.resize(wav.size() + 5000u * 4u, 0x11u);
+        // Supply 5000 frames + 2 trailing partial-sample bytes with ignore_header_size=true so
+        // read_wav_header succeeds, output temp file is opened and frame 0 written, then mid-stream
+        // read throws "Input ends with an incomplete audio sample".
+        wav.resize(wav.size() + 5000u * 4u + 2u, 0x11u);
 
         fs::path const mid_wav = tmp_dir / "mid_trunc.wav";
         fs::path const out_tak = tmp_dir / "keep.tak";
@@ -806,13 +808,10 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
         takenc::EncoderConfig cfg;
         cfg.preset = 0;
         cfg.threads = 1;
-        bool threw = false;
-        try {
-            (void)takenc::Encoder::encode_file(mid_wav.string().c_str(), out_tak.string().c_str(), cfg);
-        } catch (const std::exception &) {
-            threw = true;
-        }
-        CHECK(threw);
+        cfg.ignore_header_size = true;
+        CHECK_THROWS_CONTAINS(
+            (void)takenc::Encoder::encode_file(mid_wav.string().c_str(), out_tak.string().c_str(), cfg),
+            "incomplete audio sample");
         CHECK_EQ(read_bytes(out_tak), sentinel);
         CHECK_EQ(count_entries(), before);
     }
