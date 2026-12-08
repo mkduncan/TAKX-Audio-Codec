@@ -83,33 +83,31 @@ namespace takenc {
 
         // Write to unique sibling temporary files and rename on success so a failed encode
         // never leaves a partial output or clobbers a pre-existing destination file.
+        // The inner block destroys and closes std::ofstream instances before the outer guards
+        // remove temporary files during unwinding (no dangling stream pointers).
         struct OutputGuard {
-            std::ofstream *stream = nullptr;
             std::string path;
             bool active = true;
             bool committed = false;
             ~OutputGuard() noexcept {
-                if (active && !committed) {
-                    if (stream != nullptr) stream->close();
+                if (active && !committed && !path.empty()) {
                     std::error_code ec;
-                    if (!path.empty()) std::filesystem::remove(path, ec);
+                    std::filesystem::remove(path, ec);
                 }
             }
         };
 
         EncodeResult res;
-        OutputGuard guard{nullptr, tmp_tak_path, true, false};
-        OutputGuard corr_guard{nullptr, tmp_corr_path, cfg.write_correction, false};
+        OutputGuard guard{tmp_tak_path, true, false};
+        OutputGuard corr_guard{tmp_corr_path, cfg.write_correction, false};
         {
             std::ofstream os(tmp_tak_path, std::ios::binary | std::ios::trunc);
             if (!os) throw std::runtime_error("Could not open TAK file for writing");
-            guard.stream = &os;
 
             std::ofstream corr_os;
             if (cfg.write_correction) {
                 corr_os.open(tmp_corr_path, std::ios::binary | std::ios::trunc);
                 if (!corr_os) throw std::runtime_error("Could not open TAKC correction file for writing");
-                corr_guard.stream = &corr_os;
             }
 
             res = encode_stream_impl(is, os, std::move(wav), cfg, progress, cfg.write_correction ? &corr_os : nullptr);
@@ -119,8 +117,6 @@ namespace takenc {
                 corr_os.flush();
                 if (!corr_os) throw std::runtime_error("Failed writing TAKC correction file");
             }
-            guard.stream = nullptr;
-            corr_guard.stream = nullptr;
         }
 
         std::error_code ec;

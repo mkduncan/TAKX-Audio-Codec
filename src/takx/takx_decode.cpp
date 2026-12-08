@@ -69,30 +69,26 @@ namespace takx {
             std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
         struct DecodeCleanupGuard {
-            std::ofstream *f = nullptr;
             std::string p;
             bool committed = false;
             ~DecodeCleanupGuard() noexcept {
-                if (!committed) {
-                    if (f != nullptr) f->close();
+                if (!committed && !p.empty()) {
                     std::error_code ec;
-                    if (!p.empty()) std::filesystem::remove(p, ec);
+                    std::filesystem::remove(p, ec);
                 }
             }
         };
         TakxDecodeResult res;
-        DecodeCleanupGuard guard{nullptr, write_path, false};
+        DecodeCleanupGuard guard{write_path, false};
         {
             std::vector<char> out_io_buf(512u * 1024u);
             std::ofstream ofs;
             ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
             ofs.open(write_path, std::ios::binary | std::ios::trunc);
             if (!ofs) throw std::runtime_error("TAK-X: cannot create output WAV file: " + wav_out_path);
-            guard.f = &ofs;
             res = decode_stream(ifs, &ofs, opts, corr_ptr);
             ofs.flush();
             if (!ofs) throw std::runtime_error("TAK-X: failed writing output WAV file: " + wav_out_path);
-            guard.f = nullptr;
         }
         std::error_code ec;
         std::filesystem::rename(write_path, wav_out_path, ec);

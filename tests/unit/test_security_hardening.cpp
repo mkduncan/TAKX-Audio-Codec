@@ -2,14 +2,18 @@
 // Copyright (c) 2026 mkduncan
 #include "audio_transcoder_internal.hpp"
 #include "tak_decoder/seek_index.hpp"
+#include "tak_encoder/encoder.hpp"
 #include "takx/byte_reader.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx_predictor_internal.hpp"
 #include "test_harness.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -620,5 +624,114 @@ TEST_CASE("io_containers_memory_safety_and_hangs") {
         auto dec = read_wav_bytes_any(wav.data(), wav.size());
         CHECK_EQ(dec.channels, uint16_t{1});
         CHECK_EQ(dec.num_frames, uint64_t{34});
+    }
+}
+
+TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
+    namespace fs = std::filesystem;
+    auto const stamp =
+        std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path const tmp_dir = fs::temp_directory_path() / ("takx_n1_guard_" + stamp);
+    fs::create_directories(tmp_dir);
+    struct DirCleanup {
+        fs::path d;
+        ~DirCleanup() noexcept {
+            std::error_code ec;
+            fs::remove_all(d, ec);
+        }
+    } dir_guard{tmp_dir};
+
+    auto write_bytes = [](const fs::path &p, const std::string &s) {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.write(s.data(), static_cast<std::streamsize>(s.size()));
+    };
+    auto read_bytes = [](const fs::path &p) -> std::string {
+        std::ifstream f(p, std::ios::binary);
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        return ss.str();
+    };
+    auto count_entries = [&]() -> size_t {
+        size_t n = 0;
+        for (auto const &e : fs::directory_iterator(tmp_dir)) {
+            (void)e;
+            ++n;
+        }
+        return n;
+    };
+
+    // 1. TakxCodec::decode_file failure path (corrupt .takx): exercises DecodeCleanupGuard unwind.
+    {
+        fs::path const bad_takx = tmp_dir / "bad.takx";
+        fs::path const out_wav = tmp_dir / "keep.wav";
+        write_bytes(bad_takx, "NOT_A_VALID_TAKX_STREAM_0123456789ABCDEF");
+        std::string const sentinel = "KEEP-EXISTING-WAV-SENTINEL";
+        write_bytes(out_wav, sentinel);
+        size_t const before = count_entries();
+
+        takx::TakxDecodeOptions opts;
+        CHECK_THROWS_CONTAINS((void)takx::TakxCodec::decode_file(bad_takx.string(), out_wav.string(), opts), "TAK-X");
+        CHECK_EQ(read_bytes(out_wav), sentinel);
+        CHECK_EQ(count_entries(), before);
+    }
+
+    // 2. TakxCodec::encode_file failure path (truncated WAV): exercises FileCleanupGuard unwind.
+    {
+        fs::path const bad_wav = tmp_dir / "bad_takx_in.wav";
+        fs::path const out_takx = tmp_dir / "keep.takx";
+        write_bytes(bad_wav, "RIFF\x24\x00\x00\x00WAVEfmt ");
+        std::string const sentinel = "KEEP-EXISTING-TAKX-SENTINEL";
+        write_bytes(out_takx, sentinel);
+        size_t const before = count_entries();
+
+        takx::TakxConfig cfg;
+        cfg.preset = 0;
+        CHECK_THROWS_CONTAINS((void)takx::TakxCodec::encode_file(bad_wav.string(), out_takx.string(), cfg), "WAV");
+        CHECK_EQ(read_bytes(out_takx), sentinel);
+        CHECK_EQ(count_entries(), before);
+    }
+
+    // 3. takenc::Encoder::encode_file mid-stream failure (valid header claiming 20000 frames, truncated after 4096):
+    //    header parsing succeeds, output temp file is opened, frame 0 encodes, then mid-stream read fails.
+    {
+        std::vector<uint8_t> wav;
+        put_str(wav, "RIFF", 4);
+        uint32_t const claimed_data = 20000u * 4u; // 20000 stereo 16-bit frames
+        put_le32(wav, 36u + claimed_data);
+        put_str(wav, "WAVEfmt ", 8);
+        put_le32(wav, 16u);
+        put_le16(wav, 1u);
+        put_le16(wav, 2u);
+        put_le32(wav, 44100u);
+        put_le32(wav, 44100u * 4u);
+        put_le16(wav, 4u);
+        put_le16(wav, 16u);
+        put_str(wav, "data", 4);
+        put_le32(wav, claimed_data);
+        // Only supply 5000 frames (20000 bytes) instead of 80000 bytes so read fails mid-stream after frame 0.
+        wav.resize(wav.size() + 5000u * 4u, 0x11u);
+
+        fs::path const mid_wav = tmp_dir / "mid_trunc.wav";
+        fs::path const out_tak = tmp_dir / "keep.tak";
+        {
+            std::ofstream f(mid_wav, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char *>(wav.data()), static_cast<std::streamsize>(wav.size()));
+        }
+        std::string const sentinel = "KEEP-EXISTING-TAK-SENTINEL";
+        write_bytes(out_tak, sentinel);
+        size_t const before = count_entries();
+
+        takenc::EncoderConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        bool threw = false;
+        try {
+            (void)takenc::Encoder::encode_file(mid_wav.string().c_str(), out_tak.string().c_str(), cfg);
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        CHECK(threw);
+        CHECK_EQ(read_bytes(out_tak), sentinel);
+        CHECK_EQ(count_entries(), before);
     }
 }

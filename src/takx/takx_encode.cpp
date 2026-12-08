@@ -56,15 +56,11 @@ namespace takx {
         std::string const tmp_corr_path = want_corr ? (corr_path + suffix) : std::string{};
 
         struct FileCleanupGuard {
-            std::ofstream *f1 = nullptr;
-            std::ofstream *f2 = nullptr;
             std::string p1;
             std::string p2;
             bool committed = false;
             ~FileCleanupGuard() noexcept {
                 if (!committed) {
-                    if (f1 != nullptr) f1->close();
-                    if (f2 != nullptr) f2->close();
                     std::error_code ec;
                     if (!p1.empty()) std::filesystem::remove(p1, ec);
                     if (!p2.empty()) std::filesystem::remove(p2, ec);
@@ -73,21 +69,19 @@ namespace takx {
         };
 
         TakxEncodeResult enc_res;
-        FileCleanupGuard guard{nullptr, nullptr, tmp_takx_path, tmp_corr_path, false};
+        FileCleanupGuard guard{tmp_takx_path, tmp_corr_path, false};
         {
             std::vector<char> out_io_buf(512u * 1024u);
             std::ofstream ofs;
             ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
             ofs.open(tmp_takx_path, std::ios::binary | std::ios::trunc);
             if (!ofs) throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + takx_path);
-            guard.f1 = &ofs;
 
             std::ofstream corr_ofs;
             std::ostream *corr_ptr = nullptr;
             if (want_corr) {
                 corr_ofs.open(tmp_corr_path, std::ios::binary | std::ios::trunc);
                 if (!corr_ofs) throw std::runtime_error("TAK-X: cannot create .takxc correction file: " + corr_path);
-                guard.f2 = &corr_ofs;
                 corr_ptr = &corr_ofs;
             }
 
@@ -98,8 +92,6 @@ namespace takx {
                 corr_ofs.flush();
                 if (!corr_ofs) throw std::runtime_error("TAK-X: failed writing .takxc correction file: " + corr_path);
             }
-            guard.f1 = nullptr;
-            guard.f2 = nullptr;
         }
 
         auto atomic_rename = [](const std::string &src, const std::string &dst) {
