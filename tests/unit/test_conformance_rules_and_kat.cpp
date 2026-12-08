@@ -164,10 +164,10 @@ TEST_CASE("container_rejection_with_valid_crcs") {
 
     // 2. Chunk length exceeding per-type cap (> 256 MiB WaveMeta, > 64 MiB AudioFrame/SeekTable/TagMeta)
     for (auto [ctype, bad_len] : std::vector<std::pair<uint8_t, uint64_t>>{
-             {0x01u, (256ULL << 20) + 1ULL},
-             {0x02u, (64ULL << 20) + 1ULL},
-             {0x03u, (64ULL << 20) + 1ULL},
-             {0x10u, (64ULL << 20) + 1ULL},
+             {uint8_t{0x01u}, (256ULL << 20) + 1ULL},
+             {uint8_t{0x02u}, (64ULL << 20) + 1ULL},
+             {uint8_t{0x03u}, (64ULL << 20) + 1ULL},
+             {uint8_t{0x10u}, (64ULL << 20) + 1ULL},
          }) {
         auto s = make_tkx2_header(0u, 1u, 16u, 44100u, 1u, 0u);
         s.push_back(ctype);
@@ -403,7 +403,8 @@ TEST_CASE("int_frame_level_rejection_rules") {
     }
 
     // LTP pitch_lag = 31, 2049, and lag + 1 == len (lag=32 on n=33)
-    for (auto [lag, n_len] : std::vector<std::pair<uint16_t, int>>{{31u, 64}, {2049u, 4096}, {32u, 33}}) {
+    for (auto [lag, n_len] :
+         std::vector<std::pair<uint16_t, int>>{{uint16_t{31u}, 64}, {uint16_t{2049u}, 4096}, {uint16_t{32u}, 33}}) {
         std::vector<uint8_t> b = {0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x08u, 0u}; // has_ltp, P=0
         push_u16(b, lag);
         push_i16(b, 0);
