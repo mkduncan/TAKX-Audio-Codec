@@ -21,7 +21,7 @@ When the optional FFmpeg bridge (`--backend=auto` or `--backend=ffmpeg`) is invo
 
 ## Supported Versions
 
-Security fixes are applied to the latest release on the `main` branch (`2.2.1`; versions `<= 2.1.1` are affected by the parser defects listed under `Security` in `CHANGELOG.md`, and tag `v2.2.0` was left unpublished).
+Security fixes are applied to the latest release on the `main` branch (`2.2.2`; versions `<= 2.1.1` are affected by the parser defects listed under `Security` in `CHANGELOG.md`, and tag `v2.2.0` was left unpublished).
 
 ## Reporting a Vulnerability
 

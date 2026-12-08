@@ -12,20 +12,20 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (Final Re-Audit on `2.2.1` Commit `3b620d6`)
+## Summary Totals (Final Re-Audit on `2.2.2` Commit `4db570e` / CI Runs 14–15)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
 | Part A §1 (Memory Safety & Hangs) | 11 | 10 | 0 | 1 | 0 | 0 |
 | Part A §2 (Decode Correctness & SIMD Parity) | 9 | 9 | 0 | 0 | 0 | 0 |
-| Part A §3 (Build Warnings, Gating & CI) | 8 | 2 | 5 | 1 | 0 | 0 |
+| Part A §3 (Build Warnings, Gating & CI) | 8 | 6 | 1 | 1 | 0 | 0 |
 | Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 22 | 0 | 17 | 0 | 0 |
 | Appendix 2 (Spec §§4–8 & Part B Ref Decoder) | 33 | 23 | 0 | 10 | 0 | 0 |
-| Appendix 3 (Product Claims, CLI, I/O, Compat, Licensing & Release) | 50 | 38 | 2 | 10 | 0 | 0 |
-| **Programme Subtotal** | **150** | **104** | **7** | **39** | **0** | **0** |
-| Review Defects (`D1`–`D22`) | 22 | 19 | 3 | 0 | 0 | 0 |
+| Appendix 3 (Product Claims, CLI, I/O, Compat, Licensing & Release) | 50 | 40 | 0 | 10 | 0 | 0 |
+| **Programme Subtotal** | **150** | **110** | **1** | **39** | **0** | **0** |
+| Review Defects (`D1`–`D22`) | 22 | 21 | 1 | 0 | 0 | 0 |
 | Spec/Code Mismatches (`S1`–`S12`) | 12 | 9 | 0 | 3 | 0 | 0 |
-| Round-2 New Defects (`N1`–`N9`) | 9 | 7 | 1 | 1 | 0 | 0 |
+| Round-2 New Defects (`N1`–`N9`) | 9 | 8 | 0 | 1 | 0 | 0 |
 
 ---
 
@@ -42,11 +42,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D5 | Hybrid TAK 2.3.3 `FrameEncoder` frame size mismatch | `verified` | `4d1a96f` | test_tak_compat_extended.py (8-bit 96 kHz -p4 -lossy2 -c), Runs 2, 6 (revert-confirmed), 7a | Unconditional corr_cfg.frame_size_limit = frame_samples |
 | D6 | `31a6b3b` vs HEAD byte comparison + FP contraction + manifest | `verified` | `6e7279f` | Run 4 (31a6b3b vs fix/2.2.1: 88/88 TAK-X + 30/30 TAK 2.3.3 identical), Runs 5, 7a, 8 (82/82 Clang x64, MSVC x64 & x86) | -ffp-contract=off, /fp:precise, -msse2 -mfpmath=sse; manifest covers all presets incl. -pMax |
 | D7 | Conformance error needles (`R8.28`, `R8.93`, float/R8 gaps) | `verified` | `a84556f` | generate_vectors.py (RULE_EXPECTED_KEYWORDS), test_conformance.py (611/611, 111 invalid), reference_decoder.py (162/162); Runs 7a, 8, 9 | Dropped / truncation heuristic; CLI --seek reaches decode_stream (R8.27/R8.28); added 15 App2-E1/E2 invalid vectors |
-| D8 | Fuzz infrastructure (`fuzzer-no-link`, corpus, `N3` pairs, mutator) | `implemented` | `4d1a96f, 7f79453` | fuzz_corpus_replay_{takx,takxc,tak,io} (456 inputs, 29 seeds), sanitizer_fuzz_suite (35/35, 336 streams), Run 9 & Run 11 (N3 verified) | Committed corpus, N3 hybrid-pair replay coverage, and ASan+UBSan verified locally; Linux libFuzzer -fsanitize=fuzzer-no-link & custom mutators inspected (fuzz.yml paused) |
+| D8 | Fuzz infrastructure (`fuzzer-no-link`, corpus, `N3` pairs, mutator) | `verified` | `4d1a96f, 7f79453, f24628d` | fuzz_corpus_replay_{takx,takxc,tak,io} (456 inputs, 29 seeds), sanitizer_fuzz_suite (35/35, 336 streams), Run 11 (N3 llvm-cov), Run 15 (CI fuzz.yml 4/4, 804,509 runs, 0 crashes) | Committed corpus, N3 replay coverage, ASan+UBSan, Linux libFuzzer -fsanitize=fuzzer-no-link & CRC-repairing mutators all verified in CI (48176542728) |
 | D9 | 32-bit length wrap tests (`0xFFFFFFFF`, `0x40000001`) on Win32 | `verified` | `4d1a96f, c2dda42` | length_wrap_32bit_rejected, Runs 5, 6 (Win32 revert-confirmed), 8 (MSVC Win32 43/43) | Verified on real 32-bit Win32 size_t with res_len=0xFFFFFFFF & TKST cnt=0x40000001 |
 | D10 | Atomic temp output on all paths (incl. `.tak` decode) | `verified` | `4d1a96f, d9fd543, 687b8c4` | file_cleanup_guards_no_use_after_scope_on_failure, test_tak_compat_extended.py (N2 -ihs + <out>.tmp); Runs 6 (revert-confirmed), 7a, 8, 9 | All output paths use unique sibling temp files + atomic replace; hybrid main/sidecar sequential rename documented |
 | D11 | MS-ADPCM signed overflow & FFmpeg upper clamp (`N6`) | `verified` | `4d1a96f, d9fd543` | io_containers_memory_safety_and_hangs (bit-exact vs FFmpeg 9.0.2), Runs 5, 6 (UBSan revert-confirmed), 7a, 8, 9 | int64_t MS-ADPCM prediction/adaptation with FFmpeg INT_MAX/768 (2,796,202) delta clamp |
-| D12 | Non-PR workflow concurrency (`github.run_id`) | `implemented` | `df9320f` | .github/workflows/{ci,matrix_compat,codeql,fuzz}.yml | Non-PR runs grouped by github.run_id so rapid pushes never cancel queued runs (CI paused) |
+| D12 | Non-PR workflow concurrency (`github.run_id`) | `verified` | `df9320f` | .github/workflows/{ci,matrix_compat,codeql,fuzz}.yml; Run 15 (CI runs 48176528519, 48176532734, 48176538044, 48176542728) | Non-PR runs grouped by github.run_id verified live across all 4 workflows in CI |
 | D13 | QOA trailing bytes (1–7 bytes accepted) | `verified` | `4d1a96f` | io_containers_memory_safety_and_hangs, Runs 1, 3, 5, 6 (revert-confirmed), 7a, 8, 9 | QOA stops cleanly when < 8 bytes remain or total_samples reached |
 | D14 | `HasSeekTable` on unseekable/stdout & header patch check | `verified` | `fa4cf39` | src/takx/takx_encode.cpp, test_takx.py (78/78 incl. pipes), docs/TAKX_FORMAT.md §2.3; Run 7a | Header-patch write failures propagate; spec clarifies SeekTableOffset == 0 authoritative on unseekable/stdout streams |
 | D15 | Sidecar MD5 check under `--seek` when `HasMd5` clear | `verified` | `4d1a96f, 8af10a0` | guards_for_d15_s1_s5_s8_s12_and_app2_a2, Runs 5, 6 (revert-confirmed), 7a, 8, 9 | Verifies sidecar LossyMD5 under --seek whenever HasMd5 set or main footer digest non-zero |
@@ -54,7 +54,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D17 | Fixture edge cases (`odd.tak`, `head.tak`, `tail2.tak`) | `verified` | `df9320f` | regenerate_ref_fixtures.py --verify-only (11/11), test_tak_compat_extended.py (D17 check); Runs 7a & 7b | Restored odd 1-byte WAV footer (odd.tak) and 20-sample partial final frames (head.tak, tail2.tak) from MIT WAVs via pinned Takc.exe |
 | D18 | `takdecomp_matrix.sh` `$REF` + E6 explicit `[SKIP]` | `verified` | `4d1a96f, 8af10a0` | takdecomp_matrix.sh (69/69), test_tak_compat_extended.py (97/97); Runs 7a & 7b | $REF variable fixed; E6 emits explicit [SKIP] when Takc.exe absent and cross-checks all 17 presets when present |
 | D19 | Windows UTF-8 across toolchains & console CP restore | `verified` | `df9320f` | test_tak_compat_extended.py (café_αβγ_テスト on Clang 23 & MSVC), binary activeCodePage manifest check; Runs 7a & 8 | Wide-argv GetCommandLineW + ConsoleCpGuard CP restore + UTF-8 manifest on MSVC & Clang-MSVC (MinGW .rc configured, untested locally) |
-| D20 | `release.yml` tag-push-only & latest workflow run check | `implemented` | `4d1a96f` | .github/workflows/release.yml | Pre-flight checks latest workflow run on SHA; publishes only on tag push (CI paused) |
+| D20 | `release.yml` tag-push-only & latest workflow run check | `implemented` | `4d1a96f` | .github/workflows/release.yml | Pre-flight checks latest workflow run on SHA; publishes only on tag push (awaiting v2.2.2 tag push) |
 | D21 | `-md5` help, dead `check_md5` param, `.tak` vs `.takx` rule | `verified` | `4d1a96f, b1c2ff6, df9320f` | takc.cpp (--help), takc_takx.cpp, test_tak_compat_extended.py (97/97), takdecomp_matrix.sh (69/69); Runs 7a & 7b | Delegated Option (a): .tak -t matches Takc.exe; .takx always verifies MD5; dead check_md5 parameter removed |
 | D22 | `.clang-tidy` enable widening checks & clean all TUs | `verified` | `7311ced, 0cb571d` | .clang-tidy, clang-tidy --warnings-as-errors='*' (49/49 TUs clean); Run 10 | Re-enabled both bugprone widening checks and resolved all 239 findings |
 
@@ -79,7 +79,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Defect | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| N1 | Stack use-after-scope UB in 3 file cleanup guards | `implemented` | `3e6c372` | file_cleanup_guards_no_use_after_scope_on_failure (Runs 3 & 9 Windows Clang ASan+UBSan PASS) | Fixed stack use-after-scope UB in all 3 file cleanup guards; Windows Clang SEH ASan does not instrument unwind use-after-scope, so Linux Itanium-ABI ASan verification deferred while CI paused |
+| N1 | Stack use-after-scope UB in 3 file cleanup guards | `verified` | `3e6c372` | file_cleanup_guards_no_use_after_scope_on_failure; Run 14 (WSL2 Linux GCC 15.2 ASan revert-confirmed: stack-use-after-scope RC=134 on revert vs 43/43 PASS fixed), Run 15 (Linux Clang ASan CI 48176528519 PASS) | Fixed stack use-after-scope UB in all 3 file cleanup guards; verified & revert-confirmed on real Linux Itanium-ABI ASan |
 | N2 | Hollow D10 CLI test (`test_tak_compat_extended.py:470-481`) | `verified` | `687b8c4` | test_tak_compat_extended.py (-ihs incomplete sample), file_cleanup_guards_no_use_after_scope_on_failure; Runs 6 (revert-confirmed), 7a | Confirmed failing on revert (sentinel clobbered) and passing with D10 |
 | N3 | Hollow `fuzz_corpus_replay_takxc` (no concatenated pairs) | `verified` | `7f79453` | tests/fuzz/corpus/takxc/ (5 concatenated pairs), isolated takx_fuzz_replay_takxc llvm-cov profile; Run 11 | Run 11 llvm-cov confirms read_seq_corr_frame executed 4x + apply_correction_{int,float32,float64} executed under replay |
 | N4 | Silent skip when `v2_1_1/` missing; sidecar & seek unchecked | `verified` | `a84556f` | test_conformance.py (611/611), reference_decoder.py (162/162); Runs 7a, 8, 9 | Fails if v2_1_1/manifest.json missing; verifies v2.1.1 .takxc (-c/-noc) and seek_range |
@@ -128,11 +128,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Requirement / Defect | Status | Commit | Guarding Test / Vector | Decision / Notes |
 |---|---|---|---|---|---|
-| A3-01 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) + `TAKX_WERROR` option | `implemented` | `53d708d, 4b13ec7, c2dda42` | Runs 7a (Clang 23 -Werror 0 warnings), 8 (MSVC x64 & Win32 /W4 /WX 0 warnings) | seek_index.hpp fixed & TAKX_WERROR=ON verified on Windows Clang/MSVC; Linux GCC -Warray-bounds CI job paused |
-| A3-02 | Top-level `permissions: contents: read`, `concurrency`, `timeout-minutes` | `implemented` | `4b13ec7, df9320f` | .github/workflows/{ci,matrix_compat,release,codeql,fuzz}.yml | Least-privilege permissions, github.run_id non-PR concurrency, timeouts on all jobs (CI paused) |
-| A3-03 | `release.yml` pre-flight check, least-privilege publish, attestations, `workflow_dispatch` | `implemented` | `4b13ec7, 4d1a96f` | .github/workflows/release.yml | Pre-flight checks latest workflow runs on SHA; least-privilege publish; SLSA attestations; tag-push-only (CI paused) |
-| A3-04 | Pin Chocolatey `ffmpeg` version (`ci.yml`) & `subprocess` timeout (`test_sanitizers.py`) | `implemented` | `4b13ec7` | ci.yml (choco ffmpeg 9.0.2), test_sanitizers.py (timeout_sec=15, Run 9 PASS) | Sanitizer subprocess timeout verified in Run 9; Chocolatey pin in ci.yml paused |
-| A3-05 | Shard `test_encoder_matrix.py` across 3 jobs in `matrix_compat.yml` | `implemented` | `4b13ec7` | test_encoder_matrix.py --shard 0/3..2/3 (810/810 PASS in Run 7b), matrix_compat.yml | 3-shard encoder matrix verified locally in Run 7b; matrix_compat.yml CI paused |
+| A3-01 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) + `TAKX_WERROR` option | `verified` | `53d708d, 4b13ec7, c2dda42, 5aa5ab1` | Run 15 (CI 48176528519: 0 warnings under -Werror / /WX across Linux x64 GCC/Clang, Linux ARM64 GCC, Linux x86 -m32 GCC, macOS ARM64 AppleClang, Windows x64/x86 MSVC) | seek_index.hpp fixed & TAKX_WERROR=ON verified across all 7 CI targets |
+| A3-02 | Top-level `permissions: contents: read`, `concurrency`, `timeout-minutes` | `verified` | `4b13ec7, df9320f, f24628d` | Run 15 (CI runs 48176528519, 48176532734, 48176538044, 48176542728) | Least-privilege permissions, github.run_id non-PR concurrency, and timeouts verified live across all workflows |
+| A3-03 | `release.yml` pre-flight check, least-privilege publish, attestations, `workflow_dispatch` | `implemented` | `4b13ec7, 4d1a96f` | .github/workflows/release.yml | Pre-flight checks latest workflow runs on SHA; least-privilege publish; SLSA attestations; tag-push-only (awaiting v2.2.2 tag push) |
+| A3-04 | Pin Chocolatey `ffmpeg` version (`ci.yml`) & `subprocess` timeout (`test_sanitizers.py`) | `verified` | `4b13ec7` | Run 15 (CI 48176528519: Windows Chocolatey ffmpeg 9.0.2 & Linux ASan test_sanitizers timeout_sec=15 PASS) | Both pinned Chocolatey ffmpeg 9.0.2 and sanitizer subprocess timeout verified live in CI |
+| A3-05 | Shard `test_encoder_matrix.py` across 3 jobs in `matrix_compat.yml` | `verified` | `4b13ec7` | Run 15 (CI 48176532734: 3/3 Encoder Matrix shards 810/810 PASS under Linux + Wine) | 3-shard encoder matrix verified live in CI |
 | A3-06 | Expand `.clang-tidy` (`src/io` + narrowing/widening checks) | `verified` | `4b13ec7, 7311ced, 0cb571d` | clang-tidy --warnings-as-errors='*' (49/49 TUs clean with both widening checks enabled); Run 10 | Same as D22 |
 | A3-07 | Windows/macOS `find_package` + `FetchContent` + `TAKX_REQUIRE_PYTHON` + README build cmds | `verified` | `4b13ec7` | Runs 7a (single-cmd clang++ & TAKX_REQUIRE_PYTHON=ON) & 12 (find_package full + takx_mit & FetchContent); ci.yml configured | All consumer & README build flows verified locally on Windows (Linux/macOS CI jobs paused) |
 | A3-08 | Branch protection & repo settings `gh api` commands committed | `closed-spec` | `0cb571d` | docs/REPOSITORY_SETTINGS.md | Exact gh api branch-protection commands committed; main kept unprotected while GitHub Actions is paused |
@@ -239,7 +239,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | App3-B3 | Validate WAV/Wave64/CAF `channels`, `bps`, `block_align`, tags | `verified` | `53d708d` | io_containers_memory_safety_and_hangs; Runs 7a, 8, 9 | Validated WAV/Wave64/CAF channels, bps, block_align, tags |
 | App3-B4 | Reject `ch == 0` on G.711 WAV (`pcm_containers.cpp:343-346`) | `verified` | `53d708d` | io_containers_memory_safety_and_hangs; Runs 7a, 8, 9 | Rejected ch == 0 on G.711 WAV |
 | App3-B5 | Cap `reserve()` in `native_flac.cpp:400` and `native_qoa.cpp:73` | `verified` | `53d708d` | io_containers_memory_safety_and_hangs; Runs 7a, 8, 9 | Capped reserve() in native_flac.cpp & native_qoa.cpp |
-| App3-B6 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) & enforce `-Werror`/`/WX` | `implemented` | `53d708d, 4b13ec7, c2dda42` | Runs 7a (Clang 23 -Werror 0 warnings), 8 (MSVC x64 & Win32 /W4 /WX 0 warnings) | Same as A3-01 (Linux GCC CI paused) |
+| App3-B6 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) & enforce `-Werror`/`/WX` | `verified` | `53d708d, 4b13ec7, c2dda42, 5aa5ab1` | Run 15 (CI 48176528519: 0 warnings across all 7 targets with -DTAKX_WERROR=ON) | Same as A3-01 |
 | App3-B7 | Split `simd_dot.hpp` (MIT -> `include/takx/simd_primitives.hpp`, TAK -> LGPL) | `verified` | `bc90b58, 0cb571d` | tools/check_docs.py (check_mit_library_purity), NOTICE §3 FFmpeg comparison table; Run 10 & Run 12 | simd_primitives.hpp MIT, simd_dot.hpp restored to LGPL-2.1-or-later; side-by-side comparison in NOTICE |
 | App3-B8 | Align `.tak` `-t` vs `-md5` documentation (`README.md`, `--help`) | `verified` | `4caec89, 4d1a96f, df9320f` | README.md, takc.cpp (--help), test_tak_compat_extended.py (97/97), takdecomp_matrix.sh (69/69); Runs 7a & 7b | Same as D21 |
 | App3-B9 | Non-zero exit on declined / non-interactive overwrite prompt (`takc.cpp:579`) | `verified` | `4caec89` | takdecomp_matrix.sh (69/69), test_tak_compat_extended.py (97/97); Runs 7a & 7b | Exits 1 and preserves destination on declined/non-interactive overwrite prompt |
@@ -267,7 +267,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | App3-E7 | Missing CLI option tests (`--in-format`, `-fsl#`, `-wm46`, `-c`, `-noc`, tags, 8/32-bit) | `verified` | `103d747, df9320f` | test_tak_compat_extended.py (97/97 incl. -wm46 header cap & 8/32-bit); Run 7a | All CLI options verified |
 | App3-E8 | `test_multiformat.py:389` explicit SKIP/fail when FFmpeg encoder missing | `verified` | `103d747` | test_multiformat.py (61/61, SKIP=0 with ffmpeg 9.0.2); Run 7a | Prints explicit [SKIP] and tracks SKIP= count when FFmpeg encoder missing |
 | App3-E9 | `TAKX_DISABLE_SIMD` scalar x86 verification mode | `verified` | `0a9b6c8` | simd_vs_scalar_differential_all_kernels, conformance_vectors under TAKX_DISABLE_SIMD=1 (611/611); Run 7a | Runtime env & API scalar switch verified |
-| App3-E10 | `UBSAN_OPTIONS=halt_on_error=1` on unit tests in sanitizer job | `implemented` | `4b13ec7` | Run 9 (local ASan+UBSan with UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 7/7 PASS); ci.yml configured | UBSAN_OPTIONS verified locally in Run 9; ci.yml sanitizer job paused |
+| App3-E10 | `UBSAN_OPTIONS=halt_on_error=1` on unit tests in sanitizer job | `verified` | `4b13ec7` | Run 15 (CI 48176528519: Linux ASan + UBSan Fuzzing with UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 7/7 PASS) | Verified live in CI sanitizer job |
 | App3-E11 | QOA full-scale square wave encode test & `int64_t` overflow fix | `verified` | `53d708d, 7f79453` | io_containers_memory_safety_and_hangs, test_sanitizers.py QOA PCM assertion; Runs 7a, 8, 9 | native_qoa.cpp:173 promoted to int64_t; full-scale square-wave PCM verified |
 | App3-F1 | Public header docs (`takx_codec.hpp`, `audio_transcoder.hpp`: throws, cleanup, threads, ABI) | `closed-spec` | `4caec89` | include/takx/takx_codec.hpp, include/tak_io/audio_transcoder.hpp | Documented exceptions, atomic cleanup, thread safety, static-lib ABI policy |
 | App3-F2 | Complete README CLI table (incl. TAK-X no-ops) | `closed-spec` | `4caec89` | README.md | Complete CLI table incl. TAK-X no-ops |

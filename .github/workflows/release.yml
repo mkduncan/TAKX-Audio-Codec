@@ -223,16 +223,19 @@ jobs:
       - name: Extract Release Notes from CHANGELOG.md
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'PY'
           import os, pathlib, re
           tag = os.environ["RELEASE_TAG"]
+          run_url = os.environ["RELEASE_RUN_URL"]
           ver = tag[1:] if tag.startswith("v") else tag
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.MULTILINE | re.DOTALL)
           if m and m.group(1).strip():
               body = m.group(1).strip()
-              body += "\n\n---\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions for the statically linked `takc` binary are published in this repository at tag `" + tag + "` (see `NOTICE` and `LICENSE-LGPL-2.1`).\n"
+              body += "\n\n---\n\n**CI Release Build Run**: " + run_url
+              body += "\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions for the statically linked `takc` binary are published in this repository at tag `" + tag + "` (see `NOTICE` and `LICENSE-LGPL-2.1`).\n"
               pathlib.Path("dist/RELEASE_NOTES.md").write_text(body, encoding="utf-8")
               print(f"Extracted CHANGELOG.md section for {ver}")
           else:

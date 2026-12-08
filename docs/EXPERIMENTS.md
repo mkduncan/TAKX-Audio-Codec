@@ -571,7 +571,7 @@ The table below records the initial ad-hoc timing session on the 180.0 s 16-bit/
 | Reference TAK 2.3.3 `-p4m` (`Takc.exe`) | `518.0 ms` (`347.5x` RT) | N/A |
 | WavPack `-hh` (FFmpeg) | `1,668.8 ms` (`107.9x` RT) | `693.7 ms` (`259.5x` RT) |
 
-**Conclusion.** Across both the initial E009 timing pass and the standardized `v2.1.0` `tools/benchmark.py` run in `README.md` (provisional laptop timings on `i5-1135G7`, 2026-12-06), multi-threaded TAK 2.3.3 `-p2` (`1,352x` RT in `README.md`) closely tracks `FLAC -8 (FFmpeg)` (`1,398x` RT), TAK-X v2.1 `-p0` (`1,025x` RT) and TAK 2.3.3 `-p4m` (`988x` RT) decode near `1,000x` RT, and TAK-X v2.1 `-p1`/`-p2` (`505x–768x` RT) decode faster than both `WavPack -hh (FFmpeg)` (`368x` RT) and single-threaded Reference `Takc.exe` (`361x` RT). AVX2 and scalar decode paths are verified bit-exact across local verification suites (including explicit `TAKX_DISABLE_SIMD=1` runs recorded in `docs/VERIFICATION.md`) and were verified in CI through `v2.1.1` (CI currently paused).
+**Conclusion.** Across both the initial E009 timing pass and the standardized `v2.1.0` `tools/benchmark.py` run in `README.md` (provisional laptop timings on `i5-1135G7`, 2026-12-06), multi-threaded TAK 2.3.3 `-p2` (`1,352x` RT in `README.md`) closely tracks `FLAC -8 (FFmpeg)` (`1,398x` RT), TAK-X v2.1 `-p0` (`1,025x` RT) and TAK 2.3.3 `-p4m` (`988x` RT) decode near `1,000x` RT, and TAK-X v2.1 `-p1`/`-p2` (`505x–768x` RT) decode faster than both `WavPack -hh (FFmpeg)` (`368x` RT) and single-threaded Reference `Takc.exe` (`361x` RT). AVX2 and scalar decode paths are verified bit-exact across CI and local verification suites (including explicit `TAKX_DISABLE_SIMD=1` runs recorded in `docs/VERIFICATION.md`).
 
 ---
 
