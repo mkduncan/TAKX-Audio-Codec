@@ -15,7 +15,7 @@ Every run entry below records: exact commit SHA, exact command, toolchain and ve
 - **CMake / Ninja**: `cmake version 4.4.4`, `ninja 1.13.2`.
 - **Formatter**: Pinned `clang-format version 23.1.5`.
 - **Python**: `Python 3.12.10` (`PATH`) and `Python 3.13` (resolved by CMake `FindPython3`).
-- **External reference tools (local only, untracked)**: Reference `Takc.exe 2.3.3` (32-bit, SHA-256 `4c44f5c7901f2d98a5f7510a2ba99fc4bf2f17da68437a0b04f6792a6a2a0b52`), `ffmpeg version 9.0.2-full_build-www.gyan.dev`, Git Bash `sh.exe`.
+- **External reference tools (local only, untracked)**: Reference `Takc.exe 2.3.3` (32-bit, SHA-256 `a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195`), `ffmpeg version 9.0.2-full_build-www.gyan.dev`, Git Bash `sh.exe`.
 
 ---
 
@@ -108,4 +108,19 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
   - `conformance_vectors`: **446/446 PASS**
   - `sanitizer_fuzz_suite`: **34/34 PASS**, **320 fuzz streams**, `san_hits=0`
 - **Log**: `build/verification_logs/n1_asan_3e6c372.log`
+
+### Run 4 — D6 Baseline Byte-for-Byte Comparison (`v2.1.1` `31a6b3b` vs `cbfad84`)
+
+- **Commits**: `31a6b3b` (tag `v2.1.1`, built in detached scratch worktree `build/wt_31a6b3b`) vs `cbfad84` (`fix/2.2.1` clean tree, post-N1 and post-D4 `2^48`)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: Clang `23.1.6` Release (`x86_64-pc-windows-msvc`), CMake `4.4.4`, Ninja `1.13.2`, Python `3.12.10`
+- **Scope**: 11 reproducible WAVs (all 7 `tests/fixtures/wavs/*.wav` + all 4 `tests/test_stream_hashes.py` Int8/Int16/Int24/Float32 WAVs) × 8 TAK-X modes (`-p0`, `-p1`, `-p2`, `-p3`, `-p4`, `-p4m`, `-pMax`, and hybrid `-p2 -lossy3 -c` checking both `.takx` and `.takxc`) at `-tn1` (default AVX2 and `TAKX_DISABLE_SIMD=1` scalar) + 10 integer WAVs × 3 TAK 2.3.3 modes (`-p0`, `-p2`, `-p4m`) at `-md5 -tn1`
+- **Duration**: 1189.42 s (build `31a6b3b` + 118 byte-for-byte comparisons)
+- **Counts**:
+  - TAK-X `31a6b3b` default vs `cbfad84` default (AVX2): **88/88 IDENTICAL**, 0 DIFF
+  - TAK-X `31a6b3b` default vs `cbfad84` scalar (`TAKX_DISABLE_SIMD=1`): **88/88 IDENTICAL**, 0 DIFF
+  - TAK 2.3.3 `31a6b3b` default vs `cbfad84` default: **30/30 IDENTICAL**, 0 DIFF
+- **Log**: `build/verification_logs/d6_compare_31a6b3b_vs_cbfad84.log`
+
 

@@ -36,7 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "tests" / "conformance" / "stream_hashes.json"
 
-TAKX_PRESETS = ["p0", "p1", "p2", "p3", "p4", "p4m"]
+TAKX_PRESETS = ["p0", "p1", "p2", "p3", "p4", "p4m", "pMax"]
 TAK233_PRESETS = ["p0", "p2", "p4m"]
 
 
@@ -277,17 +277,18 @@ def main() -> int:
             doc = {
                 "schema_version": 1,
                 "mode": "TAKX_DISABLE_SIMD=1 -tn1",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 88/88 TAK-X (default AVX2 + scalar) and 30/30 TAK 2.3.3 streams byte-identical (docs/VERIFICATION.md Run 4)",
                 "determinism_note": (
-                    "Generated with TAKX_DISABLE_SIMD=1 (portable scalar IEEE-754 path without FMA contraction) "
-                    "and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. "
-                    "If a host libm std::log2 differs by 1 ULP on a tie-break, pin to the CI x64 Clang runner."
+                    "Built with -ffp-contract=off (Clang/GCC), /fp:precise (MSVC), and -msse2 -mfpmath=sse on 32-bit x86; "
+                    "encoded with TAKX_DISABLE_SIMD=1 and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. "
+                    "Verified locally on Windows Clang 23.1.6 and MSVC x64/x86; cross-libm std::log2 tie-breaks on Linux/macOS require CI confirmation when Actions resumes."
                 ),
                 "generated_on": f"{platform.system()} {platform.machine()} | {ver_s}",
                 "corpus": {c["name"]: c["wav_sha256"] for c in corpus},
                 "entries": entries,
             }
             args.manifest.parent.mkdir(parents=True, exist_ok=True)
-            args.manifest.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            args.manifest.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
             print(f"Wrote {len(entries)} stream hashes to {args.manifest}")
 
         print(f"SUMMARY [stream_hashes]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")

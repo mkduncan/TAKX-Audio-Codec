@@ -1,11 +1,12 @@
 {
+  "baseline_verified_against": "v2.1.1 (31a6b3b): 88/88 TAK-X (default AVX2 + scalar) and 30/30 TAK 2.3.3 streams byte-identical (docs/VERIFICATION.md Run 4)",
   "corpus": {
     "float32_stereo": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248",
     "int16_stereo": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc",
     "int24_stereo": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac",
     "int8_mono": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
   },
-  "determinism_note": "Generated with TAKX_DISABLE_SIMD=1 (portable scalar IEEE-754 path without FMA contraction) and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. If a host libm std::log2 differs by 1 ULP on a tie-break, pin to the CI x64 Clang runner.",
+  "determinism_note": "Built with -ffp-contract=off (Clang/GCC), /fp:precise (MSVC), and -msse2 -mfpmath=sse on 32-bit x86; encoded with TAKX_DISABLE_SIMD=1 and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. Verified locally on Windows Clang 23.1.6 and MSVC x64/x86; cross-libm std::log2 tie-breaks on Linux/macOS require CI confirmation when Actions resumes.",
   "entries": {
     "tak233/int16_stereo/p0": {
       "bytes": 9557,
@@ -82,6 +83,11 @@
       "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
+    "takx/float32_stereo/pMax": {
+      "bytes": 13633,
+      "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
+      "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
+    },
     "takx/int16_stereo/p0": {
       "bytes": 9758,
       "sha256": "c99fcb011e5c472e0ccb13574ebacf9d80e23fc4e31555c9b65d2627335584c0",
@@ -108,6 +114,11 @@
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p4m": {
+      "bytes": 9040,
+      "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
+      "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
+    },
+    "takx/int16_stereo/pMax": {
       "bytes": 9040,
       "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
@@ -142,6 +153,11 @@
       "sha256": "6825391838783b453abc800c757e569b57efaa691779baedf744c0a285475424",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
+    "takx/int24_stereo/pMax": {
+      "bytes": 13300,
+      "sha256": "6825391838783b453abc800c757e569b57efaa691779baedf744c0a285475424",
+      "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+    },
     "takx/int8_mono/p0": {
       "bytes": 2627,
       "sha256": "69fc8d3b578dfcf91d78b314d8401d9b7c0e96b0382108ca732b1d5b3774bf89",
@@ -171,9 +187,14 @@
       "bytes": 2477,
       "sha256": "f49529a6dbda12be251f6ebec37ac7743ec98fc509b12d7570aa885e789825de",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+    },
+    "takx/int8_mono/pMax": {
+      "bytes": 2477,
+      "sha256": "f49529a6dbda12be251f6ebec37ac7743ec98fc509b12d7570aa885e789825de",
+      "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     }
   },
-  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.1.1) | TAKX Audio Codec 2.1.1, 64 bit",
+  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.2.0) | TAKX Audio Codec 2.2.0, 64 bit",
   "mode": "TAKX_DISABLE_SIMD=1 -tn1",
   "schema_version": 1
 }
