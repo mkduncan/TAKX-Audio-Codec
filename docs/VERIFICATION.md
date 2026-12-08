@@ -89,3 +89,23 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
   - CTest Release: **18/18 PASS**, 0 FAIL, 0 SKIP (`cpp_unit_tests`, `fuzz_corpus_replay_{takx,takxc,tak,io}`, `library_example`, `cli_version`, `cli_formats`, `conformance_vectors` 446/446, `reference_decoder_conformance` 128/128, `stream_hash_manifest` 74/74, `tak_compat_extended` 81/81, `decorrelation_fixtures` 4/4, `takx_codec_suite` 69/69, `multiformat_cli_suite` 61/61, `loud_stereo_suite` 36/36, `generate_test_wavs` 270/270, `roundtrip_suite` 810/810)
   - `TAKX_DISABLE_SIMD=1` scalar conformance: **446/446 PASS**, 0 FAIL
 - **Logs**: `build/verification_logs/baseline_rel_b1c2ff6.log`, `build/verification_logs/baseline_scalar_conf_b1c2ff6.log`
+
+### Run 3 — Post-N1 ASan + UBSan Suite on `3e6c372`
+
+- **Commit**: `3e6c372` (`Fix N1 stack use-after-scope UB in file cleanup guards and add regression test`; clean tree)
+- **Date**: 2026-12-07
+- **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
+- **Toolchain**: Clang `23.1.6` (`x86_64-pc-windows-msvc`), CMake `4.4.4`, Ninja `1.13.2`, `-DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_SANITIZERS=ON -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON`, `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:abort_on_error=1`, `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`
+- **Command**:
+  `cmake --build build/baseline_san --parallel 2 && ctest --test-dir build/baseline_san -V -R "^(cpp_unit_tests|conformance_vectors|fuzz_corpus_replay_takx|fuzz_corpus_replay_takxc|fuzz_corpus_replay_tak|fuzz_corpus_replay_io|sanitizer_fuzz_suite)$" --output-on-failure`
+- **Duration**: 171.73 s (build + 7 CTest suites: `cpp_unit_tests` 1.41 s, 4 replays 0.92 s, `conformance_vectors` 41.01 s, `sanitizer_fuzz_suite` 128.32 s)
+- **Counts**: **7/7 CTest suites PASS**, 0 FAIL, 0 SKIP:
+  - `cpp_unit_tests`: **41/41 PASS** (includes new `file_cleanup_guards_no_use_after_scope_on_failure` covering `TakxCodec::decode_file`, `TakxCodec::encode_file`, and `takenc::Encoder::encode_file` mid-PCM failure)
+  - `fuzz_corpus_replay_takx`: **126 replayed, PASS**
+  - `fuzz_corpus_replay_takxc`: **126 replayed, PASS**
+  - `fuzz_corpus_replay_tak`: **15 replayed, PASS**
+  - `fuzz_corpus_replay_io`: **104 replayed, PASS**
+  - `conformance_vectors`: **446/446 PASS**
+  - `sanitizer_fuzz_suite`: **34/34 PASS**, **320 fuzz streams**, `san_hits=0`
+- **Log**: `build/verification_logs/n1_asan_3e6c372.log`
+
