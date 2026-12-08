@@ -49,10 +49,10 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D12 | Non-PR workflow concurrency (`github.run_id`) | `open` | — | Workflows | Open |
 | D13 | QOA trailing bytes (1–7 bytes accepted) | `implemented` | `4d1a96f` | `io_containers_memory_safety_and_hangs` | Passed Runs 1–3; awaiting Rule 15 revert check |
 | D14 | `HasSeekTable` on unseekable/stdout & header patch check | `open` | — | Pending test | Tied to `S10` |
-| D15 | Sidecar MD5 check under `--seek` when `HasMd5` clear | `open` | `4d1a96f` | Pending unit test | Code landed; needs guarding test + revert check |
+| D15 | Sidecar MD5 check under `--seek` when `HasMd5` clear | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
 | D16 | Sanitizer mutation counts restored (40/25/25) | `implemented` | `4d1a96f` | `sanitizer_fuzz_suite` (320 streams) | Passed Runs 1 & 3 (34/34, 320 streams, `san_hits=0`) |
 | D17 | Fixture edge cases (`odd.tak`, `head.tak`, `tail2.tak`) | `open` | — | Pending regeneration & assertions | Open |
-| D18 | `takdecomp_matrix.sh` `$REF` + E6 explicit `[SKIP]` | `open` | `4d1a96f` | `takdecomp_matrix.sh` | `$REF` fixed; E6 `[SKIP]` in `test_tak_compat_extended.py` open |
+| D18 | `takdecomp_matrix.sh` `$REF` + E6 explicit `[SKIP]` | `implemented` | `4d1a96f`, `fix/2.2.1` | `takdecomp_matrix.sh`, `test_tak_compat_extended.py` | `$REF` fixed; E6 prints `[SKIP]` when absent and tests all 17 presets when `Takc.exe` present |
 | D19 | Windows UTF-8 across toolchains & console CP restore | `open` | — | Pending fix | Open |
 | D20 | `release.yml` tag-push-only & latest workflow run check | `implemented` | `4d1a96f` | `.github/workflows/release.yml` | Checked by reading (Actions disabled) |
 | D21 | `-md5` help, dead `check_md5` param, `.tak` vs `.takx` rule | `open` | `4d1a96f`, `b1c2ff6` | `takc.cpp`, `takc_takx.cpp` | Delegated Option (a); remove `(void)check_md5` & fix CHANGELOG |
@@ -62,25 +62,25 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Mismatch | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| S1 | Main `WaveMeta` after first `AudioFrame` ignored deterministically | `implemented` | `4d1a96f` | Pending unit test + revert check | Code landed; guard open |
+| S1 | Main `WaveMeta` after first `AudioFrame` ignored deterministically | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` (`-tn1` & `-tn4`) | Guarding test landed; awaiting revert check |
 | S2 | `.takxc` `WaveMeta` precedence with fallback to `.takx` `WaveMeta` | `open` | `b1c2ff6` | Pending C++ + `reference_decoder.py` + test | Delegated Option (a) |
 | S3 | `.takxc` `WaveMeta` with `head_len == 0` | `open` | — | Pending C++ + test | Open |
 | S4 | RIFF/RF64 choice vs advisory `TotalSamples` + spec header bytes | `open` | — | Pending C++ + spec + test | Open |
-| S5 | Corrupt CRC-valid `SeekTable` fallback on `--seek` | `implemented` | `4d1a96f` | Pending unit test + revert check | Code landed; guard open |
+| S5 | Corrupt CRC-valid `SeekTable` fallback on `--seek` | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
 | S6 | Spec contradiction (`:75` vs `:209` metadata validation on seek) | `open` | — | Pending spec update | Open |
 | S7 | Validate later `.takxc` `WaveMeta`/`TagMeta`/`SeekTable` payloads | `open` | — | Pending C++ + test | Open |
-| S8 | Verify `CorrFrame` CRC before `< 12` size check under `--seek` | `implemented` | `4d1a96f` | Pending unit test + revert check | Code landed; guard open |
+| S8 | Verify `CorrFrame` CRC before `< 12` size check under `--seek` | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
 | S9 | Spec `gi == 0` clamp wording (`docs/TAKX_FORMAT.md`) | `open` | — | Pending spec update | Open |
 | S10 | `HasSeekTable` on stdout / failed header patch | `open` | — | Tied to `D14` | Open |
 | S11 | Spec memory bound + cap `TagMeta` accumulation | `open` | — | Pending C++ + spec + test | Open |
-| S12 | Lossy int sample range check on `--seek` hybrid path | `implemented` | `4d1a96f` | Pending unit test + revert check | Code landed; guard open |
+| S12 | Lossy int sample range check on `--seek` hybrid path | `implemented` | `4d1a96f`, `fix/2.2.1` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` | Guarding test landed; awaiting revert check |
 
 ### Round-2 New Defects `N1`–`N9`
 
 | ID | Defect | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | N1 | Stack use-after-scope UB in 3 file cleanup guards | `implemented` | `3e6c372` | `file_cleanup_guards_no_use_after_scope_on_failure` (Run 3 ASan+UBSan 7/7 PASS) | Code + test landed and passed Run 3; review notes Windows Clang SEH ASan limitation |
-| N2 | Hollow D10 CLI test (`test_tak_compat_extended.py:470-481`) | `open` | — | Pending mid-PCM truncation test + revert check | Open |
+| N2 | Hollow D10 CLI test (`test_tak_compat_extended.py:470-481`) | `implemented` | `fix/2.2.1` | `test_tak_compat_extended.py` (mid-PCM 20k->5k truncation + `<out>.tmp` preservation) | Replaced 64-byte header fail with real mid-PCM failure; awaiting revert check |
 | N3 | Hollow `fuzz_corpus_replay_takxc` (no concatenated pairs) | `open` | — | Pending `.takx`+`.takxc` corpus pairs | Open |
 | N4 | Silent skip when `v2_1_1/` missing; sidecar & seek unchecked | `open` | — | Pending `test_conformance.py` update | Open |
 | N5 | `generate_vectors.py` lacks overwrite guard & reuses `v2.1.1` names | `open` | — | Pending `generate_vectors.py` update | Open |

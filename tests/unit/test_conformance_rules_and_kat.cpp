@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
+#include "takx/md5.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
 #include "takx_predictor_internal.hpp"
@@ -776,5 +777,299 @@ TEST_CASE("sidecar_rejection_with_repaired_crcs") {
         append_chunk(unk, 0x42u, {1u, 2u, 3u});
         std::string c = corr1.substr(0u, cf_off) + to_str(unk) + corr1.substr(cf_off);
         decode_expect(takx1, c, "unknown .takxc chunk type");
+    }
+}
+
+// =========================================================================
+// Guards for D15, S1, S5, S8, S12, and App2-A2 (single correction flip)
+// =========================================================================
+TEST_CASE("guards_for_d15_s1_s5_s8_s12_and_app2_a2") {
+    using namespace takx;
+
+    auto make_mono_const_frame = [](int64_t val) -> std::vector<uint8_t> {
+        std::vector<uint8_t> body = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
+        push_u32(body, 9u);
+        body.push_back(1u); // ResidualMode::Constant
+        push_u64(body, static_cast<uint64_t>(val));
+        return body;
+    };
+
+    auto build_mono16_pair = [&](int64_t main_val, int64_t corr_val, uint64_t n_samp,
+                                 const std::array<uint8_t, 16> &lossy_md5, const std::array<uint8_t, 16> &orig_md5,
+                                 uint8_t main_flags) -> std::pair<std::string, std::string> {
+        // Main .takx
+        std::vector<uint8_t> tx;
+        std::vector<uint8_t> hdr =
+            make_tkx2_header(main_flags, static_cast<uint8_t>(SampleFormat::Int16), 16u, 44100u, 1u, n_samp);
+        hdr[26] = 2u; // lossy quality 2 (valid when Lossy flag is set)
+        uint32_t const mhcrc = detail::crc32_ieee(hdr.data(), 30u);
+        for (int i = 0; i < 4; ++i)
+            hdr[30u + static_cast<size_t>(i)] = static_cast<uint8_t>((mhcrc >> (i * 8)) & 0xFFu);
+        tx.insert(tx.end(), hdr.begin(), hdr.end());
+        std::vector<uint8_t> fp;
+        push_u64(fp, 0ULL);
+        push_u32(fp, static_cast<uint32_t>(n_samp));
+        auto fb = make_mono_const_frame(main_val);
+        fp.insert(fp.end(), fb.begin(), fb.end());
+        append_chunk(tx, 0x10u, fp);
+        std::vector<uint8_t> ftr(49u, 0u);
+        ftr[0] = 0xFFu;
+        for (int i = 0; i < 8; ++i)
+            ftr[1u + static_cast<size_t>(i)] = static_cast<uint8_t>((n_samp >> (i * 8)) & 0xFFu);
+        ftr[9] = 1u; // total_frames = 1
+        std::memcpy(ftr.data() + 25u, lossy_md5.data(), 16u);
+        uint32_t const fcrc = detail::crc32_ieee(ftr.data(), 41u);
+        for (int i = 0; i < 4; ++i) ftr[41u + static_cast<size_t>(i)] = static_cast<uint8_t>((fcrc >> (i * 8)) & 0xFFu);
+        ftr[45] = '2';
+        ftr[46] = 'X';
+        ftr[47] = 'K';
+        ftr[48] = 'T';
+        tx.insert(tx.end(), ftr.begin(), ftr.end());
+
+        // Sidecar .takxc
+        std::vector<uint8_t> cx(62u, 0u);
+        cx[0] = 'T';
+        cx[1] = 'K';
+        cx[2] = 'X';
+        cx[3] = 'C';
+        cx[4] = 2u;
+        cx[5] = static_cast<uint8_t>(SampleFormat::Int16);
+        cx[6] = 16u;
+        cx[7] = 0u;
+        uint32_t const sr = 44100u;
+        for (int i = 0; i < 4; ++i) cx[8u + static_cast<size_t>(i)] = static_cast<uint8_t>((sr >> (i * 8)) & 0xFFu);
+        cx[12] = 1u;
+        cx[13] = 0u;
+        for (int i = 0; i < 8; ++i)
+            cx[14u + static_cast<size_t>(i)] = static_cast<uint8_t>((n_samp >> (i * 8)) & 0xFFu);
+        std::memcpy(cx.data() + 22u, lossy_md5.data(), 16u);
+        std::memcpy(cx.data() + 38u, orig_md5.data(), 16u);
+        uint32_t const hcrc = detail::crc32_ieee(cx.data(), 58u);
+        for (int i = 0; i < 4; ++i) cx[58u + static_cast<size_t>(i)] = static_cast<uint8_t>((hcrc >> (i * 8)) & 0xFFu);
+
+        std::vector<uint8_t> cfp;
+        push_u64(cfp, 0ULL);
+        push_u32(cfp, static_cast<uint32_t>(n_samp));
+        auto cfb = make_mono_const_frame(corr_val);
+        cfp.insert(cfp.end(), cfb.begin(), cfb.end());
+        append_chunk(cx, 0x11u, cfp);
+
+        std::vector<uint8_t> cftr(65u, 0u);
+        cftr[0] = 0xFFu;
+        for (int i = 0; i < 8; ++i)
+            cftr[1u + static_cast<size_t>(i)] = static_cast<uint8_t>((n_samp >> (i * 8)) & 0xFFu);
+        cftr[9] = 1u;
+        std::memcpy(cftr.data() + 25u, lossy_md5.data(), 16u);
+        std::memcpy(cftr.data() + 41u, orig_md5.data(), 16u);
+        uint32_t const cfcrc = detail::crc32_ieee(cftr.data(), 57u);
+        for (int i = 0; i < 4; ++i)
+            cftr[57u + static_cast<size_t>(i)] = static_cast<uint8_t>((cfcrc >> (i * 8)) & 0xFFu);
+        cftr[61] = 'C';
+        cftr[62] = 'X';
+        cftr[63] = 'K';
+        cftr[64] = 'T';
+        cx.insert(cx.end(), cftr.begin(), cftr.end());
+        return {to_str(tx), to_str(cx)};
+    };
+
+    auto md5_of_const_s16 = [](int16_t v, size_t n) -> std::array<uint8_t, 16> {
+        std::vector<uint8_t> raw(n * 2u);
+        for (size_t i = 0; i < n; ++i) {
+            raw[i * 2u] = static_cast<uint8_t>(static_cast<uint16_t>(v) & 0xFFu);
+            raw[i * 2u + 1u] = static_cast<uint8_t>((static_cast<uint16_t>(v) >> 8) & 0xFFu);
+        }
+        takx::Md5 m;
+        m.update(raw.data(), raw.size());
+        m.finalize();
+        return m.digest();
+    };
+
+    // 1. App2-A2: Single correction sample flip inside valid-CRC CorrFrame must fail hybrid lossless MD5.
+    {
+        auto const l_md5 = md5_of_const_s16(1000, 16u);
+        auto const o_md5 = md5_of_const_s16(1005, 16u);
+        auto [tx_ok, cx_ok] = build_mono16_pair(1000, 5, 16u, l_md5, o_md5, 0x24u);
+        {
+            std::istringstream ti(tx_ok), ci(cx_ok);
+            TakxDecodeOptions opts;
+            opts.verify_only = true;
+            opts.verify_md5 = true;
+            auto r = TakxCodec::decode_stream(ti, nullptr, opts, &ci);
+            CHECK(r.md5_verified);
+            CHECK(r.used_correction);
+        }
+        auto [tx_bad, cx_bad] = build_mono16_pair(1000, 6, 16u, l_md5, o_md5, 0x24u);
+        std::istringstream ti(tx_bad), ci(cx_bad);
+        TakxDecodeOptions opts;
+        opts.verify_only = true;
+        opts.verify_md5 = true;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(ti, nullptr, opts, &ci),
+                              "hybrid lossless MD5 verification FAILED");
+    }
+
+    // 2. D15: Swapped sidecar under --seek with HasMd5 flag CLEAR (0x20) but non-zero footer digest (2.1.1 stream).
+    {
+        auto const l_md5_a = md5_of_const_s16(1000, 16u);
+        auto const l_md5_b = md5_of_const_s16(2000, 16u);
+        auto const o_md5_b = md5_of_const_s16(2005, 16u);
+        auto [tx_a, cx_a] = build_mono16_pair(1000, 5, 16u, l_md5_a, md5_of_const_s16(1005, 16u), 0x20u); // HasMd5=0!
+        auto [tx_b, cx_b] = build_mono16_pair(2000, 5, 16u, l_md5_b, o_md5_b, 0x20u);
+        (void)cx_a;
+        (void)tx_b;
+        std::istringstream ti(tx_a), ci(cx_b);
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.has_range = true;
+        opts.start_sample = 0u;
+        opts.has_end_sample = true;
+        opts.end_sample = 8u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(ti, &wo, opts, &ci), "lossy MD5 mismatch");
+    }
+
+    // 3. S12: Out-of-range lossy sample (+40000) compensated by sidecar (-40000 -> 0) MUST still be rejected on --seek.
+    {
+        std::array<uint8_t, 16> zero_md5{};
+        auto [tx_s12, cx_s12] = build_mono16_pair(40000, -40000, 16u, zero_md5, zero_md5, 0x20u);
+        std::istringstream ti(tx_s12), ci(cx_s12);
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.has_range = true;
+        opts.start_sample = 0u;
+        opts.has_end_sample = true;
+        opts.end_sample = 8u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(ti, &wo, opts, &ci), "decoded 16-bit sample out of range");
+    }
+
+    // 4. S8: Corrupt CorrFrame CRC with payload < 12 bytes under --seek MUST report CRC mismatch before frame size.
+    {
+        auto const l_md5 = md5_of_const_s16(1000, 16u);
+        auto const o_md5 = md5_of_const_s16(1005, 16u);
+        auto [tx, cx] = build_mono16_pair(1000, 5, 16u, l_md5, o_md5, 0x24u);
+        // Replace CorrFrame (at byte 62) with a 4-byte payload (< 12) whose CRC is deliberately corrupted.
+        std::string bad_cx = cx.substr(0u, 62u);
+        std::vector<uint8_t> short_cf;
+        append_chunk(short_cf, 0x11u, {0x01u, 0x02u, 0x03u, 0x04u});
+        short_cf.back() ^= 0xFFu; // corrupt CRC
+        bad_cx += to_str(short_cf);
+        bad_cx += cx.substr(cx.size() - 65u); // valid CorrFooter
+
+        std::istringstream ti(tx), ci(bad_cx);
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.has_range = true;
+        opts.start_sample = 0u;
+        opts.has_end_sample = true;
+        opts.end_sample = 8u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(ti, &wo, opts, &ci), "CRC-32 mismatch");
+    }
+
+    // 5. S1: WaveMeta appearing AFTER the first AudioFrame MUST be ignored identically for threads=1 and threads=4.
+    {
+        std::string const wav = build_wav_s16_stereo(44100u, 2048u, 440.0);
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.wave_metadata_mode = 0; // no leading WaveMeta
+        (void)TakxCodec::encode_stream(wi, to, cfg, wav.size());
+        std::string s = to.str();
+        // Set ExactFile + HasWaveMeta flags in header and insert a custom WaveMeta chunk AFTER the audio frame.
+        s[5] = static_cast<char>(static_cast<uint8_t>(s[5]) | 0x09u);
+        uint32_t const hcrc = detail::crc32_ieee(reinterpret_cast<const uint8_t *>(s.data()), 30u);
+        for (int i = 0; i < 4; ++i) s[30u + static_cast<size_t>(i)] = static_cast<char>((hcrc >> (i * 8)) & 0xFFu);
+
+        std::vector<uint8_t> fake_wm_pay;
+        std::string const custom_head = "FAKE_POST_FRAME_WAVEMETA_HEADER_0123456789ABCDEF";
+        push_u64(fake_wm_pay, custom_head.size());
+        push_u64(fake_wm_pay, 0ULL);
+        fake_wm_pay.insert(fake_wm_pay.end(), custom_head.begin(), custom_head.end());
+        std::vector<uint8_t> wm_chunk;
+        append_chunk(wm_chunk, 0x01u, fake_wm_pay);
+
+        size_t const foff = s.size() - 49u;
+        std::string const s_post_wm = s.substr(0u, foff) + to_str(wm_chunk) + s.substr(foff);
+
+        std::string out_t1, out_t4;
+        for (int th : {1, 4}) {
+            std::istringstream ti(s_post_wm);
+            std::ostringstream wo;
+            TakxDecodeOptions opts;
+            opts.threads = th;
+            opts.restore_wave_meta = true;
+            (void)TakxCodec::decode_stream(ti, &wo, opts);
+            std::string const got = wo.str();
+            CHECK(got.size() >= 44u);
+            CHECK(got.substr(0u, 4u) == "RIFF");
+            CHECK(got.find("FAKE_POST_FRAME") == std::string::npos);
+            if (th == 1)
+                out_t1 = got;
+            else
+                out_t4 = got;
+        }
+        CHECK_EQ(out_t1, out_t4);
+    }
+
+    // 6. S5: Corrupt CRC-valid SeekTable payload falls back cleanly to linear scan under --seek.
+    {
+        std::string const wav = build_wav_s16_stereo(44100u, 20000u, 330.0);
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        cfg.wave_metadata_mode = 0;
+        cfg.write_seek_table = true;
+        (void)TakxCodec::encode_stream(wi, to, cfg, wav.size());
+        std::string const valid = to.str();
+
+        std::istringstream ii(valid);
+        TakxStreamInfo const info = TakxCodec::inspect_stream(ii);
+        CHECK(info.has_seek_table);
+        CHECK(info.seek_table_offset >= 34ULL);
+
+        // Reference slice via valid stream
+        std::string exp_slice;
+        {
+            std::istringstream ti(valid);
+            std::ostringstream wo;
+            TakxDecodeOptions opts;
+            opts.has_range = true;
+            opts.start_sample = 4000u;
+            opts.has_end_sample = true;
+            opts.end_sample = 12000u;
+            (void)TakxCodec::decode_stream(ti, &wo, opts);
+            exp_slice = wo.str();
+        }
+
+        // Corrupt SeekTable count field to 9999 (mismatching payload length) AND repair SeekTable CRC.
+        std::string bad_st = valid;
+        size_t const st_off = static_cast<size_t>(info.seek_table_offset);
+        uint64_t plen = 0;
+        for (int i = 0; i < 8; ++i) {
+            plen |= static_cast<uint64_t>(static_cast<uint8_t>(bad_st[st_off + 1u + static_cast<size_t>(i)]))
+                    << (i * 8);
+        }
+        uint32_t const bad_cnt = 9999u;
+        for (int i = 0; i < 4; ++i) {
+            bad_st[st_off + 9u + static_cast<size_t>(i)] = static_cast<char>((bad_cnt >> (i * 8)) & 0xFFu);
+        }
+        uint32_t const ncrc =
+            detail::crc32_chunk(0x02u, plen, reinterpret_cast<const uint8_t *>(bad_st.data() + st_off + 9u));
+        for (int i = 0; i < 4; ++i) {
+            bad_st[st_off + 9u + static_cast<size_t>(plen) + static_cast<size_t>(i)] =
+                static_cast<char>((ncrc >> (i * 8)) & 0xFFu);
+        }
+
+        std::istringstream ti(bad_st);
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.has_range = true;
+        opts.start_sample = 4000u;
+        opts.has_end_sample = true;
+        opts.end_sample = 12000u;
+        auto r = TakxCodec::decode_stream(ti, &wo, opts);
+        CHECK_EQ(r.decoded_samples, uint64_t{8000});
+        CHECK_EQ(wo.str(), exp_slice);
     }
 }

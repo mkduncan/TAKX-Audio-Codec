@@ -244,7 +244,8 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                 std::vector<int32_t> c_lag(static_cast<size_t>(P), 0);
                 for (int j = 0; j < P; ++j) {
                     if (mode == 2 && j < 20) {
-                        c_lag[static_cast<size_t>(j)] = ((j & 1) ? -45000 : 45000) / (j + 1);
+                        // App1-E5: >16 taps strictly above int16 range (+-32767) to stress i32 & ovf paths.
+                        c_lag[static_cast<size_t>(j)] = (j & 1) ? -45000 : 45000;
                     } else if (mode == 1 && j == 0) {
                         c_lag[static_cast<size_t>(j)] = 40000; // triggers ovf fixup on fits_i16
                     } else {
@@ -259,6 +260,14 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                 for (int i = 0; i < kLen; ++i) {
                     orig[static_cast<size_t>(i)] =
                         static_cast<int64_t>(std::llround(static_cast<double>(amp) * std::sin(0.11 * i)));
+                }
+                // App1-E5: exercise exact int16 and int32 boundary history samples.
+                if (mode == 0) {
+                    orig[0] = -32768LL;
+                    orig[1] = 32767LL;
+                } else if (mode == 2) {
+                    orig[0] = -2147483648LL;
+                    orig[1] = 2147483647LL;
                 }
                 RangeClamp clamp{};
                 clamp.active = (mode == 1);
@@ -414,6 +423,13 @@ TEST_CASE("encoder_and_metadata_caps_enforced") {
         CHECK_THROWS_CONTAINS(detail::write_chunk_internal(os, 0x03u, oversize, written), "exceeds format limit");
         CHECK_EQ(os.str().size(), size_t{0});
         CHECK_EQ(written, uint64_t{0});
+    }
+
+    // 4. App1-A3 / App1-A4: serialize_seek_table_payload rejects 11,184,809 entries (> kMaxSeekTableEntries).
+    {
+        std::vector<SeekEntry> too_many_entries(static_cast<size_t>(detail::kMaxSeekTableEntries) + 1u);
+        CHECK_THROWS_CONTAINS((void)detail::serialize_seek_table_payload_internal(too_many_entries),
+                              "exceeds 11,184,808");
     }
 }
 
@@ -708,7 +724,7 @@ TEST_CASE("range_decode_integrity_and_fallback_and_write_errors") {
         CHECK_THROWS_CONTAINS(TakxCodec::inspect_stream(mi), "metadata chunk too large");
     }
 
-    // (f) Output stream write error is not silently cleared on decode_stream exit.
+    // (f) Output stream write error is not silently cleared on decode_stream exit (both sequential & --seek).
     {
         FailingBuf fb;
         fb.limit = 44u; // allows WAV header, fails on PCM / flush
@@ -716,6 +732,19 @@ TEST_CASE("range_decode_integrity_and_fallback_and_write_errors") {
         std::istringstream mi(valid);
         TakxDecodeOptions dopts;
         dopts.verify_only = false;
-        CHECK_THROWS(TakxCodec::decode_stream(mi, &bad_out, dopts));
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi, &bad_out, dopts), "write error");
+
+        // A2-06: range (--seek) path write error check
+        FailingBuf fb_seek;
+        fb_seek.limit = 44u;
+        std::ostream bad_seek_out(&fb_seek);
+        std::istringstream mi_seek(valid);
+        TakxDecodeOptions sopts;
+        sopts.verify_only = false;
+        sopts.has_range = true;
+        sopts.start_sample = 4000u;
+        sopts.has_end_sample = true;
+        sopts.end_sample = 12000u;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi_seek, &bad_seek_out, sopts), "write error");
     }
 }

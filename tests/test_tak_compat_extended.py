@@ -171,6 +171,19 @@ def main() -> int:
                 ok = rs.returncode == 0 and out_w.is_file() and read_wav_pcm(out_w) == pcm_multi[a * 4 : b * 4]
                 check(ok, f"TAK 2.3.3 --seek={a}:{b} ({rng_label}, {mode_label})")
 
+        # App3-E2: multi-entry TKST seek table (8 frames via -fsl4096 -> TKST stores frames 0 and 4)
+        tak_st_many = tmp / "seek_st_many.tak"
+        r_st_many = run_cmd([takc, "-e", "-tak", "-p1", "-fsl4096", "-st", "-md5", "-overwrite", "-q", str(w_multi), str(tak_st_many)])
+        out_st_many = tmp / "seek_st_many_dec.wav"
+        r_st_seek = run_cmd([takc, "-d", "--seek=20000:28000", "-overwrite", "-q", str(tak_st_many), str(out_st_many)])
+        check(
+            r_st_many.returncode == 0
+            and r_st_seek.returncode == 0
+            and out_st_many.is_file()
+            and read_wav_pcm(out_st_many) == pcm_multi[20000 * 4 : 28000 * 4],
+            "TAK 2.3.3 -fsl4096 -st --seek=20000:28000 resolves non-zero TKST entry",
+        )
+
         # Hybrid .tak + .takc seek
         tak_hyb = tmp / "seek_hyb.tak"
         takc_custom = tmp / "custom_sidecar.takc"
@@ -225,9 +238,10 @@ def main() -> int:
             "p4", "p4e", "p4m",
             "pMax", "p5",
         ]
-        ref_check_presets = {"p0e", "p2m", "p4m", "pMax", "p5"}
         ref_prefix = ([str(ref_takc)] if os.name == "nt" else ["wine", str(ref_takc)]) if ref_takc else None
         ref_env = {**os.environ, "WINEDEBUG": "-all"}
+        if not ref_prefix:
+            skip("Reference Takc.exe preset decode cross-check (all 17 presets)", "Reference Takc.exe not found")
 
         for pr in presets:
             t_out = tmp / f"pr_{pr}.tak"
@@ -238,7 +252,7 @@ def main() -> int:
                 rt_e.returncode == 0 and rt_d.returncode == 0 and read_wav_pcm(t_dec) == pcm_short,
                 f"TAK 2.3.3 -{pr} roundtrip",
             )
-            if ref_prefix and pr in ref_check_presets:
+            if ref_prefix:
                 ref_w = tmp / f"pr_{pr}_ref.wav"
                 rr = run_cmd(ref_prefix + ["-d", "-overwrite", "-silent", str(t_out), str(ref_w)], env=ref_env)
                 check(
@@ -467,17 +481,34 @@ def main() -> int:
             "D5: 8-bit 96 kHz -p4 -lossy2 -c hybrid round-trips bit-exact",
         )
 
-        # D10 regression: failed TAK encode with -overwrite preserves pre-existing destination file
+        # D10 / N2 regression: valid-header WAV claiming 20,000 stereo frames truncated mid-PCM after 5,000 frames
+        # passes read_wav_header, opens the output temp file, encodes frame 0, and fails mid-stream.
+        # Pre-D10 code truncated the existing destination in place; fixed code preserves it intact.
         trunc_wav = tmp / "trunc_mid.wav"
-        good_wav_bytes = w_short.read_bytes()
-        trunc_wav.write_bytes(good_wav_bytes[:64])  # claims full data size in header, truncated mid-sample
+        claimed_data = 20000 * 4
+        hdr44 = struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF", 36 + claimed_data, b"WAVE", b"fmt ", 16, 1, 2, 44100, 44100 * 4, 4, 16, b"data", claimed_data
+        )
+        trunc_wav.write_bytes(hdr44 + pcm_multi[: 5000 * 4])
         keep_tak = tmp / "keep_existing.tak"
         sentinel = b"EXISTING-TAK-SENTINEL-DO-NOT-CLOBBER"
         keep_tak.write_bytes(sentinel)
-        r_trunc = run_cmd([takc, "-e", "-tak", "-p0", "-overwrite", "-q", str(trunc_wav), str(keep_tak)])
+        r_trunc = run_cmd([takc, "-e", "-tak", "-p0", "-tn1", "-overwrite", "-q", str(trunc_wav), str(keep_tak)])
         check(
             r_trunc.returncode != 0 and keep_tak.is_file() and keep_tak.read_bytes() == sentinel,
-            "D10: failed TAK -overwrite preserves pre-existing destination file",
+            "D10/N2: mid-PCM failed TAK -overwrite preserves pre-existing destination file",
+        )
+
+        # D10 remainder: .tak decode must use a unique sibling temp name and never clobber user's <out>.tmp file.
+        dec_out = tmp / "dec_keep_tmp.wav"
+        user_tmp = tmp / "dec_keep_tmp.wav.tmp"
+        tmp_sentinel = b"USER-TMP-FILE-DO-NOT-CLOBBER"
+        user_tmp.write_bytes(tmp_sentinel)
+        r_dtmp = run_cmd([takc, "-d", "-overwrite", "-q", str(tak_st), str(dec_out)])
+        check(
+            r_dtmp.returncode == 0 and user_tmp.is_file() and user_tmp.read_bytes() == tmp_sentinel,
+            "D10: .tak decode uses unique temp name and preserves pre-existing <out>.tmp",
         )
 
     print(f"\nSUMMARY [tak_compat_extended]: PASS={passed}, FAIL={failed}, SKIP={skipped}, TOTAL={passed + failed}")
