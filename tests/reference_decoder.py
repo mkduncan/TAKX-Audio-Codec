@@ -2225,6 +2225,12 @@ def decode_takx_bytes(
                     raise TakxFormatError("R8.87", f"unknown .takxc chunk type 0x{ct:02x}")
                 if crc32_chunk(ct, cplen, body) != ccrc:
                     raise TakxFormatError("R8.87", ".takxc chunk CRC mismatch")
+                if ct == CHUNK_WAVE_META:
+                    parse_wave_meta(body, "R8.86")
+                elif ct == CHUNK_TAGS:
+                    parse_tags(body)
+                elif ct == CHUNK_SEEK_TABLE:
+                    parse_seek_table(body)
                 continue
             if crc32_chunk(CHUNK_CORR_FRAME, cplen, body) != ccrc:
                 raise TakxFormatError("R8.87", ".takxc CorrFrame CRC mismatch")
@@ -2262,10 +2268,12 @@ def decode_takx_bytes(
 
         if ct == CHUNK_WAVE_META:
             h, t = parse_wave_meta(payload, "R8.15")
-            if decoded_frames == 0 and main_wave_head is None:
+            if decoded_frames == 0:
                 main_wave_head, main_wave_tail = h, t
         elif ct == CHUNK_TAGS:
             tags.update(parse_tags(payload))
+            if len(tags) > 65536 or sum(len(k.encode("utf-8")) + len(v.encode("utf-8")) for k, v in tags.items()) > K_MAX_FRAME_CHUNK:
+                raise TakxFormatError("R8.16", "cumulative TagMeta exceeds 65536 entries or 64 MiB")
         elif ct == CHUNK_SEEK_TABLE:
             parse_seek_table(payload)
         elif ct == CHUNK_AUDIO_FRAME:
@@ -2320,6 +2328,12 @@ def decode_takx_bytes(
             ccrc = cr.read_u32("R8.87", "truncated .takxc trailing CRC")
             if crc32_chunk(ct, cplen, cbody) != ccrc:
                 raise TakxFormatError("R8.87", ".takxc trailing chunk CRC mismatch")
+            if ct == CHUNK_WAVE_META:
+                parse_wave_meta(cbody, "R8.86")
+            elif ct == CHUNK_TAGS:
+                parse_tags(cbody)
+            elif ct == CHUNK_SEEK_TABLE:
+                parse_seek_table(cbody)
         if cfooter is None:
             raise TakxFormatError("R8.91", ".takxc missing CXKT footer")
         if cfooter.total_samples != expected_sample or cfooter.total_frames != decoded_frames:
@@ -2344,9 +2358,9 @@ def decode_takx_bytes(
             md5_hex = hashlib.md5(pcm_out).hexdigest()
 
     pcm_b = bytes(pcm_out)
-    if cr is not None and restore_wave_meta and (chdr.flags & FLAG_EXACT_FILE) and corr_wave_head:
+    if cr is not None and restore_wave_meta and (chdr.flags & FLAG_EXACT_FILE) and corr_wave_head is not None:
         wav_bytes = corr_wave_head + pcm_b + (corr_wave_tail or b"")
-    elif cr is None and restore_wave_meta and (hdr.flags & FLAG_EXACT_FILE) and main_wave_head is not None:
+    elif restore_wave_meta and (hdr.flags & FLAG_EXACT_FILE) and main_wave_head is not None:
         wav_bytes = main_wave_head + pcm_b + (main_wave_tail or b"")
     else:
         wav_bytes = build_wav_header(hdr, expected_sample) + pcm_b

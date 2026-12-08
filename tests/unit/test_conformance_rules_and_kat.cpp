@@ -1074,3 +1074,200 @@ TEST_CASE("guards_for_d15_s1_s5_s8_s12_and_app2_a2") {
         CHECK_EQ(wo.str(), exp_slice);
     }
 }
+
+// =========================================================================
+// Spec/Code Parity Guards: S2, S3, S4, S7, S11
+// =========================================================================
+TEST_CASE("spec_parity_s2_s3_s4_s7_s11") {
+    using namespace takx;
+
+    auto make_mono_const_frame = [](int64_t val) -> std::vector<uint8_t> {
+        std::vector<uint8_t> body = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
+        push_u32(body, 9u);
+        body.push_back(1u); // ResidualMode::Constant
+        push_u64(body, static_cast<uint64_t>(val));
+        return body;
+    };
+
+    auto md5_of_const_s16 = [](int16_t v, size_t n) -> std::array<uint8_t, 16> {
+        std::vector<uint8_t> raw(n * 2u);
+        for (size_t i = 0; i < n; ++i) {
+            raw[i * 2u] = static_cast<uint8_t>(static_cast<uint16_t>(v) & 0xFFu);
+            raw[i * 2u + 1u] = static_cast<uint8_t>((static_cast<uint16_t>(v) >> 8) & 0xFFu);
+        }
+        takx::Md5 m;
+        m.update(raw.data(), raw.size());
+        m.finalize();
+        return m.digest();
+    };
+
+    auto build_wm_chunk = [](const std::string &h, const std::string &t) -> std::vector<uint8_t> {
+        std::vector<uint8_t> pay;
+        push_u64(pay, h.size());
+        push_u64(pay, t.size());
+        pay.insert(pay.end(), h.begin(), h.end());
+        pay.insert(pay.end(), t.begin(), t.end());
+        std::vector<uint8_t> ch;
+        append_chunk(ch, 0x01u, pay);
+        return ch;
+    };
+
+    auto build_custom_pair =
+        [&](const std::vector<uint8_t> &main_wm, uint8_t main_flags, const std::vector<uint8_t> &corr_wm,
+            uint8_t corr_flags,
+            const std::vector<uint8_t> &corr_trailing_chunk) -> std::pair<std::string, std::string> {
+        constexpr uint64_t kN = 16ULL;
+        auto const l_md5 = md5_of_const_s16(100, kN);
+        auto const o_md5 = md5_of_const_s16(105, kN);
+
+        std::vector<uint8_t> tx =
+            make_tkx2_header(main_flags, static_cast<uint8_t>(SampleFormat::Int16), 16u, 44100u, 1u, kN);
+        tx[26] = 2u;
+        uint32_t const mhcrc = detail::crc32_ieee(tx.data(), 30u);
+        for (int i = 0; i < 4; ++i) tx[30u + static_cast<size_t>(i)] = static_cast<uint8_t>((mhcrc >> (i * 8)) & 0xFFu);
+        tx.insert(tx.end(), main_wm.begin(), main_wm.end());
+
+        std::vector<uint8_t> fp;
+        push_u64(fp, 0ULL);
+        push_u32(fp, static_cast<uint32_t>(kN));
+        auto fb = make_mono_const_frame(100);
+        fp.insert(fp.end(), fb.begin(), fb.end());
+        append_chunk(tx, 0x10u, fp);
+
+        std::vector<uint8_t> ftr(49u, 0u);
+        ftr[0] = 0xFFu;
+        for (int i = 0; i < 8; ++i) ftr[1u + static_cast<size_t>(i)] = static_cast<uint8_t>((kN >> (i * 8)) & 0xFFu);
+        ftr[9] = 1u;
+        std::memcpy(ftr.data() + 25u, l_md5.data(), 16u);
+        uint32_t const fcrc = detail::crc32_ieee(ftr.data(), 41u);
+        for (int i = 0; i < 4; ++i) ftr[41u + static_cast<size_t>(i)] = static_cast<uint8_t>((fcrc >> (i * 8)) & 0xFFu);
+        std::memcpy(ftr.data() + 45u, "2XKT", 4u);
+        tx.insert(tx.end(), ftr.begin(), ftr.end());
+
+        std::vector<uint8_t> cx(62u, 0u);
+        std::memcpy(cx.data(), "TKXC", 4u);
+        cx[4] = 2u;
+        cx[5] = static_cast<uint8_t>(SampleFormat::Int16);
+        cx[6] = 16u;
+        cx[7] = corr_flags;
+        uint32_t const sr = 44100u;
+        for (int i = 0; i < 4; ++i) cx[8u + static_cast<size_t>(i)] = static_cast<uint8_t>((sr >> (i * 8)) & 0xFFu);
+        cx[12] = 1u;
+        for (int i = 0; i < 8; ++i) cx[14u + static_cast<size_t>(i)] = static_cast<uint8_t>((kN >> (i * 8)) & 0xFFu);
+        std::memcpy(cx.data() + 22u, l_md5.data(), 16u);
+        std::memcpy(cx.data() + 38u, o_md5.data(), 16u);
+        uint32_t const ch_crc = detail::crc32_ieee(cx.data(), 58u);
+        for (int i = 0; i < 4; ++i)
+            cx[58u + static_cast<size_t>(i)] = static_cast<uint8_t>((ch_crc >> (i * 8)) & 0xFFu);
+        cx.insert(cx.end(), corr_wm.begin(), corr_wm.end());
+
+        std::vector<uint8_t> cfp;
+        push_u64(cfp, 0ULL);
+        push_u32(cfp, static_cast<uint32_t>(kN));
+        auto cfb = make_mono_const_frame(5);
+        cfp.insert(cfp.end(), cfb.begin(), cfb.end());
+        append_chunk(cx, 0x11u, cfp);
+        cx.insert(cx.end(), corr_trailing_chunk.begin(), corr_trailing_chunk.end());
+
+        std::vector<uint8_t> cftr(65u, 0u);
+        cftr[0] = 0xFFu;
+        for (int i = 0; i < 8; ++i) cftr[1u + static_cast<size_t>(i)] = static_cast<uint8_t>((kN >> (i * 8)) & 0xFFu);
+        cftr[9] = 1u;
+        std::memcpy(cftr.data() + 25u, l_md5.data(), 16u);
+        std::memcpy(cftr.data() + 41u, o_md5.data(), 16u);
+        uint32_t const cfcrc = detail::crc32_ieee(cftr.data(), 57u);
+        for (int i = 0; i < 4; ++i)
+            cftr[57u + static_cast<size_t>(i)] = static_cast<uint8_t>((cfcrc >> (i * 8)) & 0xFFu);
+        std::memcpy(cftr.data() + 61u, "CXKT", 4u);
+        cx.insert(cx.end(), cftr.begin(), cftr.end());
+        return {to_str(tx), to_str(cx)};
+    };
+
+    // 1. S2: .takxc without WaveMeta falls back to main .takx WaveMeta when main ExactFile is set.
+    {
+        auto main_wm = build_wm_chunk("MAIN_CUSTOM_HEAD", "MAIN_TAIL");
+        auto [tx, cx] = build_custom_pair(main_wm, 0x2Du, {}, 0x00u, {});
+        std::istringstream ti(tx), ci(cx);
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.restore_wave_meta = true;
+        (void)TakxCodec::decode_stream(ti, &wo, opts, &ci);
+        std::string const got = wo.str();
+        CHECK(got.starts_with("MAIN_CUSTOM_HEAD"));
+        CHECK(got.ends_with("MAIN_TAIL"));
+        CHECK_EQ(got.size(), size_t{16} + 32u + 9u);
+    }
+
+    // 2. S3: .takxc with valid WaveMeta having head_len == 0 emits empty header + PCM + tail (no synthesized RIFF).
+    {
+        auto main_wm = build_wm_chunk("MAIN_IGNORED", "");
+        auto corr_wm = build_wm_chunk("", "CORR_ONLY_TAIL");
+        auto [tx, cx] = build_custom_pair(main_wm, 0x2Du, corr_wm, 0x09u, {});
+        std::istringstream ti(tx), ci(cx);
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.restore_wave_meta = true;
+        (void)TakxCodec::decode_stream(ti, &wo, opts, &ci);
+        std::string const got = wo.str();
+        CHECK(got.substr(0u, 4u) != "RIFF");
+        CHECK(got.ends_with("CORR_ONLY_TAIL"));
+        CHECK_EQ(got.size(), size_t{32} + 14u);
+    }
+
+    // 3. S7: Malformed trailing WaveMeta (valid CRC, bad head_len) inside .takxc MUST be rejected.
+    {
+        std::vector<uint8_t> bad_wm_pay;
+        push_u64(bad_wm_pay, 9999ULL); // exceeds remaining
+        push_u64(bad_wm_pay, 0ULL);
+        std::vector<uint8_t> bad_wm_chunk;
+        append_chunk(bad_wm_chunk, 0x01u, bad_wm_pay);
+        auto [tx, cx] = build_custom_pair({}, 0x24u, {}, 0x00u, bad_wm_chunk);
+        std::istringstream ti(tx), ci(cx);
+        TakxDecodeOptions opts;
+        opts.verify_only = true;
+        CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(ti, nullptr, opts, &ci), "malformed .takxc WaveMeta");
+    }
+
+    // 4. S4: 2-frame stream with advisory Header.TotalSamples > 4 GiB (so frame 0 drains before footer and writes
+    //    an 80-byte RF64 header). Patching back to 32 samples at EOF MUST keep the 80-byte RF64 header intact
+    //    instead of overwriting bytes [0..43] with a 44-byte RIFF header.
+    {
+        std::vector<uint8_t> tx =
+            make_tkx2_header(0x00u, static_cast<uint8_t>(SampleFormat::Int16), 16u, 44100u, 1u, 3000000000ULL);
+        for (uint64_t fstart : {0ULL, 16ULL}) {
+            std::vector<uint8_t> fp;
+            push_u64(fp, fstart);
+            push_u32(fp, 16u);
+            auto fb = make_mono_const_frame(1234);
+            fp.insert(fp.end(), fb.begin(), fb.end());
+            append_chunk(tx, 0x10u, fp);
+        }
+        append_footer(tx, 32ULL, 2ULL);
+
+        std::istringstream ti(to_str(tx));
+        std::ostringstream wo;
+        TakxDecodeOptions opts;
+        opts.threads = 1;
+        opts.restore_wave_meta = false;
+        (void)TakxCodec::decode_stream(ti, &wo, opts);
+        std::string const got = wo.str();
+        CHECK(got.starts_with("RF64"));
+        CHECK_EQ(got.size(), size_t{80} + 64u);
+        // Verify first decoded PCM sample at byte 80 is intact (1234 LE = 0xD2, 0x04).
+        CHECK_EQ(static_cast<uint8_t>(got[80]), uint8_t{0xD2u});
+        CHECK_EQ(static_cast<uint8_t>(got[81]), uint8_t{0x04u});
+    }
+
+    // 5. S11: Cumulative TagMeta accumulation across repeated chunks enforces 64 MiB cap.
+    {
+        std::map<std::string, std::string> accum;
+        std::vector<uint8_t> chunk1 = detail::serialize_tags_payload_internal({{"a", std::string(15u << 20, 'x')},
+                                                                               {"b", std::string(15u << 20, 'x')},
+                                                                               {"c", std::string(15u << 20, 'x')}});
+        detail::parse_tags_payload_internal(chunk1, accum);
+        CHECK_EQ(accum.size(), size_t{3});
+        std::vector<uint8_t> chunk2 = detail::serialize_tags_payload_internal(
+            {{"d", std::string(15u << 20, 'y')}, {"e", std::string(10u << 20, 'y')}});
+        CHECK_THROWS_CONTAINS(detail::parse_tags_payload_internal(chunk2, accum), "exceeds 64 MiB");
+    }
+}

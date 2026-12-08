@@ -2,10 +2,10 @@
 
 **Status:** Normative specification for container version `2` (`"TKX2"`, TAK-X v2 and v2.1 extensions) and hybrid lossless correction sidecar (`"TKXC"`).  
 **Normative frequency tables:** [`docs/takx_rans_tables.json`](takx_rans_tables.json) (SHA-256: `3d63d07019470646fd617daf16174aceff499a23698d7b79bb1b2e030c783e03`).  
-**Reference implementation:** [`include/takx/takx_codec.hpp`](../include/takx/takx_codec.hpp), [`include/takx/takx_rans.hpp`](../include/takx/takx_rans.hpp), [`include/takx/takx_rans_tables.hpp`](../include/takx/takx_rans_tables.hpp), [`src/takx/takx_codec.cpp`](../src/takx/takx_codec.cpp), and [`src/takx/takx_*.cpp`](../src/takx/).  
+**Reference implementation:** [`include/takx/takx_codec.hpp`](../include/takx/takx_codec.hpp), [`include/takx/takx_rans_models.hpp`](../include/takx/takx_rans_models.hpp), [`include/takx/takx_rans_tables.hpp`](../include/takx/takx_rans_tables.hpp), [`src/takx/takx_codec.cpp`](../src/takx/takx_codec.cpp), and [`src/takx/takx_*.cpp`](../src/takx/).  
 **Independent reference decoder & conformance suite:** [`tests/reference_decoder.py`](../tests/reference_decoder.py), [`tests/conformance/`](../tests/conformance/), and [`tests/test_conformance.py`](../tests/test_conformance.py).
 
-This specification defines the container layout, bitstream syntax, integer and floating-point arithmetic, entropy coding, and error-rejection rules required to implement an independent, bit-exact TAK-X decoder. It is verified against both the C++ decoder and the independent Python reference decoder (`tests/reference_decoder.py`) across the conformance suite. Where a frozen table or API behavior has a historical quirk, this document specifies the normative decoder behavior explicitly.
+This specification defines the container layout, bitstream syntax, integer and floating-point arithmetic, entropy coding, and error-rejection rules required to implement an independent, bit-exact TAK-X decoder. Conformance against both the C++ decoder and the independent Python reference decoder (`tests/reference_decoder.py`) is checked by the conformance test suite (see `docs/VERIFICATION.md` for recorded runs). Where a frozen table or API behavior has a historical quirk, this document specifies the normative decoder behavior explicitly.
 
 ---
 
@@ -72,7 +72,8 @@ A `.takx` file consists of:
 
 **Chunk order, multiplicity, and trailing bytes:**
 - **Canonical encoder order:** optional `WaveMeta` (`0x01`), optional `TagMeta` (`0x03`), zero or more `AudioFrame` (`0x10`) chunks in strictly contiguous `start_sample` order, optional `SeekTable` (`0x02`), terminated by `StreamFooter` (`0xFF`).
-- **Permitted decoder order & repeats:** `WaveMeta`, `TagMeta`, and `SeekTable` chunks may appear at any chunk boundary before `StreamFooter`; each MUST pass size-cap, CRC-32, and payload validation. Only a `WaveMeta` chunk preceding the first `AudioFrame` is used for `ExactFile` WAV/RF64 header/trailer reconstruction (a `WaveMeta` appearing after audio has begun is still validated for CRC and sizes, then ignored for output framing). Repeated `TagMeta` chunks merge entries (later values overwrite earlier values for the same key). Repeated `SeekTable` chunks replace the previously parsed seek table.
+- **Permitted decoder order & repeats (full sequential vs `--seek`):** `WaveMeta`, `TagMeta`, and `SeekTable` chunks may appear at any chunk boundary before `StreamFooter`. On full sequential decode, every encountered chunk MUST pass size-cap, CRC-32, and payload validation (including a malformed `SeekTable`, which is rejected on full sequential decode). On seekable `--seek` range decode (§2.5), a corrupt or unparseable `SeekTable` falls back cleanly to linear scan, and non-`AudioFrame` chunks skipped during scanning MUST pass chunk-type, size-cap, and CRC-32 checks without requiring payload parsing. Only the last `WaveMeta` chunk preceding the first `AudioFrame` is used for `ExactFile` WAV/RF64 header/trailer reconstruction (any `WaveMeta` appearing after the first `AudioFrame` is still validated on sequential decode, then ignored for output framing). Repeated `TagMeta` chunks merge entries (later values overwrite earlier values for the same key), subject to cumulative limits of `<= 65,536` distinct keys and `<= 64 MiB` total key+value bytes. Repeated `SeekTable` chunks replace the previously parsed seek table.
+- **Header flags vs chunk presence:** `HasWaveMeta`, `HasTags`, and `HasSeekTable` in `StreamHeader.Flags` are advisory hints (for example, on non-seekable outputs where the encoder cannot seek back to clear `HasSeekTable`, `StreamFooter.SeekTableOffset == 0` is authoritative). Decoders process chunks actually present in the stream; `ExactFile` (`0x08`) gates `WaveMeta` header/trailer reconstruction, `HasMd5` (`0x04`) gates `.takx` PCM MD5 checking, and `Lossy` (`0x20`) gates `LossyQuality` validation.
 - **Trailing bytes after `StreamFooter`:** Encoders MUST NOT emit bytes after `StreamFooter`. Sequential decoders stop parsing once `StreamFooter` (`0xFF`) is verified; bytes after `StreamFooter` are ignored during sequential decode. Note that seekable `--seek` reads `StreamFooter` from the final 49 bytes of the file, so streams intended for random access MUST end immediately at `StreamFooter`.
 
 ### 2.1 `StreamHeader` (34 Bytes)
@@ -131,8 +132,16 @@ Every chunk except `StreamFooter` (`0xFF`) uses this 13-byte envelope:
 - `head_len <= PayloadLength - 16` and `tail_len == PayloadLength - 16 - head_len`.
 
 **WAV/RF64 reconstruction rule:**
-- When `ExactFile` (`0x08`) is set, full non-range decode with metadata restoration is active, and a valid `WaveMeta` chunk precedes the first `AudioFrame`, the decoder emits `WaveMeta.head`, followed by canonical decoded PCM bytes, followed by `WaveMeta.tail`. (When a `.takxc` sidecar is attached and its `ExactFile` flag is set with a leading `WaveMeta`, `.takxc`'s `WaveMeta` takes precedence.)
-- In all other cases (`ExactFile` clear, no leading `WaveMeta`, metadata restoration disabled, or `--seek` range decode), the decoder emits a synthesized canonical RIFF WAVE header (using `WAVEFORMATEXTENSIBLE` when `Channels > 2` or `ChannelMask != 0`, and RF64 when PCM payload bytes exceed `0xFFFFFF00`), followed by canonical PCM bytes and no trailer.
+- When full non-range decode with metadata restoration is active:
+  1. If a `.takxc` sidecar is attached, `CorrHeader.Flags & ExactFile` is set, and a valid leading `WaveMeta` chunk precedes the first `CorrFrame` (even if `head_len == 0`), the decoder emits `.takxc` `WaveMeta.head`, followed by canonical decoded PCM bytes, followed by `.takxc` `WaveMeta.tail`.
+  2. Otherwise, if `StreamHeader.Flags & ExactFile` (`0x08`) is set and a valid leading `WaveMeta` chunk precedes the first `AudioFrame` (even if `head_len == 0`), the decoder emits `.takx` `WaveMeta.head`, followed by canonical decoded PCM bytes, followed by `.takx` `WaveMeta.tail`.
+  3. In all other cases (`ExactFile` clear, no leading `WaveMeta`, metadata restoration disabled, or `--seek` range decode), the decoder emits a synthesized canonical RIFF/RF64 WAVE header followed by canonical PCM bytes and no trailer.
+- **Synthesized canonical WAV/RF64 header layout (byte-for-byte):** Let `bytes_per_sample = BitsPerSample / 8`, `block_align = Channels * bytes_per_sample`, `data_bytes = num_samples * block_align`, `byte_rate = SampleRate * block_align` (truncated to `u32`), `is_float = (SampleFormat in {4, 5})`, `extensible = (Channels > 2 or ChannelMask != 0)`, `fmt_chunk_sz = 40 if extensible else 16`, and `is_rf64 = (data_bytes > 0xFFFFFF00)`. Let `riff_payload = 4 + (36 if is_rf64 else 0) + (8 + fmt_chunk_sz) + 8 + data_bytes`.
+  - Bytes `0..11`: `"RF64"` + `u32(0xFFFFFFFF)` + `"WAVE"` if `is_rf64`, else `"RIFF"` + `u32(riff_payload)` + `"WAVE"`.
+  - If `is_rf64`: 36-byte `"ds64"` chunk: `"ds64"` + `u32(28)` + `u64(riff_payload)` + `u64(data_bytes)` + `u64(num_samples)` + `u32(0)`.
+  - `"fmt "` chunk: `"fmt "` + `u32(fmt_chunk_sz)` + `u16(0xFFFE if extensible else (3 if is_float else 1))` + `u16(Channels)` + `u32(SampleRate)` + `u32(byte_rate)` + `u16(block_align)` + `u16(BitsPerSample)`. If `extensible`, append `u16(22)` + `u16(BitsPerSample)` + `u32(ChannelMask)` + 16-byte KSDATAFORMAT subtype GUID (`01 00 00 00 00 00 10 00 80 00 00 AA 00 38 9B 71` for PCM, first byte `03` for IEEE float).
+  - `"data"` chunk header: `"data"` + `u32(0xFFFFFFFF if is_rf64 else data_bytes)`.
+  - Streaming seekable decoders that emit an initial synthesized header using advisory `StreamHeader.TotalSamples` MUST preserve the chosen RIFF vs RF64 header length when patching `num_samples` at EOF, and reject streams that overflow the 4 GiB RIFF header initially written instead of overwriting PCM bytes.
 
 #### `TagMeta` (`ChunkType = 0x03`)
 
@@ -166,7 +175,7 @@ Let `kMaxSeekTableEntries = 11,184,808` (`floor((67,108,864 - 12) / 6)`, the exa
 | Empty (`count == 0`) | `count: u32 = 0` | `PayloadLength` MUST equal `4`. |
 | Non-empty (`1 <= count <= 11,184,808`) | `count: u32`, `base_offset: u64`, then `count` entries of `(delta_offset: u32, n_samples_minus_1: u16)` | `PayloadLength` MUST equal `12 + 6 * count` (`<= 67,108,860 <= 64 MiB`). |
 
-**Encoder policy for streams with `> 11,184,808` frames:** If a stream exceeds `11,184,808` frames, the encoder MUST omit the `SeekTable` chunk, write `StreamFooter.SeekTableOffset = 0`, and clear `HasSeekTable` (`0x02`) in `StreamHeader.Flags` so the decoder never encounters an oversized seek table.
+**Encoder policy for streams with `> 11,184,808` frames:** If a stream exceeds `11,184,808` frames, the encoder MUST omit the `SeekTable` chunk, write `StreamFooter.SeekTableOffset = 0`, and — when writing to a seekable output — clear `HasSeekTable` (`0x02`) in `StreamHeader.Flags` (propagating any header-patch write error rather than ignoring it). On non-seekable outputs (e.g., `stdout`), `StreamFooter.SeekTableOffset == 0` is authoritative and signals the absence of a seek table even if `HasSeekTable` could not be cleared retroactively.
 
 Entry reconstruction:
 ```text
@@ -494,11 +503,12 @@ For each non-zero channel `ch = 0..C-1`:
      (Legacy Q13 always uses fixed rounding bias `4096` even when `dshift > 0`; Q15 uses `1 << (qbits - dshift - 1)`.)
      All dot-product sums in both warmup and main body MUST be accumulated in exact 128-bit (or arbitrary-precision) signed integer arithmetic before shifting right by `rshift`, clamping (when `RangeClamp` is active), and adding to the residual; the updated sample MUST satisfy `|v| <= kSampleSafetyLimit` (2^42) without signed overflow:
      - Warmup samples (only when `pos < P`, for `gi = pos .. min(pos + len, P) - 1`):
-       - `gi == 0`: unchanged (`pred = 0`).
-       - Else if `gi < prog_rev.size()`: `pred = (i128(bias) + sum_{j=0..gi-1}(i128(prog_rev[gi][j]) * i128(planar[ch][j] >> dshift))) >> rshift`.
-       - Else (whenever no progressive taps exist for `gi`: direct LPC, or any subframe with `pos > 0`): `pred = i128(planar[ch][gi - 1])`.
-       - If `RangeClamp` active: `pred = clamp(pred, i128(lo), i128(hi))`.
-       - `v = i128(planar[ch][gi]) + pred`; require `|v| <= kSampleSafetyLimit`; `planar[ch][gi] = i64(v)`.
+       - `gi == 0`: unchanged (no prediction and no `RangeClamp` applied; `planar[ch][0]` is untouched, still subject to the `|v| <= kSampleSafetyLimit` residual check already performed).
+       - For `gi >= 1`:
+         - If `gi < prog_rev.size()`: `pred = (i128(bias) + sum_{j=0..gi-1}(i128(prog_rev[gi][j]) * i128(planar[ch][j] >> dshift))) >> rshift`.
+         - Else (whenever no progressive taps exist for `gi`: direct LPC, or any subframe with `pos > 0`): `pred = i128(planar[ch][gi - 1])`.
+         - If `RangeClamp` active: `pred = clamp(pred, i128(lo), i128(hi))`.
+         - `v = i128(planar[ch][gi]) + pred`; require `|v| <= kSampleSafetyLimit`; `planar[ch][gi] = i64(v)`.
      - Main body (`gi = max(pos, P) .. pos + len - 1`):
        ```text
        sum  = i128(bias) + sum_{j=0..P-1}(i128(c_rev32[j]) * i128(planar[ch][gi - P + j] >> dshift))
@@ -746,7 +756,7 @@ A `.takxc` file consists of:
    - Any other non-`0xFF` chunk type (including `AudioFrame` `0x10`) MUST be rejected during both sequential decode and `--seek`.
    - Safety caps: `WaveMeta <= 256 MiB`, all other chunks (`CorrFrame`, `SeekTable`, `TagMeta`) `<= 64 MiB`.
    - Canonical encoder order: optional `WaveMeta` (`0x01`) preceding the first `CorrFrame`, `CorrFrame` (`0x11`) chunks in exact 1-to-1 `(start_sample, n_samples)` correspondence with `.takx` `AudioFrame` chunks, optional `SeekTable` (`0x02`), terminated by `CorrFooter` (`0xFF`).
-   - **Exact-file restoration precedence:** When a `.takxc` sidecar is attached, `CorrHeader.Flags & ExactFile` is set, and a valid `WaveMeta` chunk precedes the first `CorrFrame`, `.takxc`'s `WaveMeta` is used for original RIFF/RF64 header/trailer reconstruction (taking precedence over any `WaveMeta` in `.takx`).
+   - **Exact-file restoration precedence & later metadata:** When a `.takxc` sidecar is attached, `CorrHeader.Flags & ExactFile` is set, and a valid leading `WaveMeta` chunk precedes the first `CorrFrame` (last leading `WaveMeta` wins; `head_len == 0` is valid), `.takxc`'s `WaveMeta` is used for original RIFF/RF64 reconstruction; if `.takxc` carries no leading `WaveMeta` (or its `ExactFile` flag is clear), the decoder falls back to `.takx`'s leading `WaveMeta` when `.takx` `ExactFile` is set. On full sequential decode, any `WaveMeta`, `TagMeta`, or `SeekTable` chunk appearing after the first `CorrFrame` (or before `CorrFooter`) MUST pass both CRC-32 and payload validation.
 3. A fixed 65-byte `CorrFooter` (`0xFF`) terminating the stream. Trailing bytes after `CorrFooter` are not emitted by encoders and are ignored on sequential decode; seekable `--seek` reads `CorrFooter` from the final 65 bytes of the `.takxc` file.
 
 ### 6.2 `CorrHeader` (62 Bytes)
@@ -791,7 +801,7 @@ Chunk CRC-32 MUST be verified before inspecting payload fields. `PayloadLength` 
 
 ## 7. Normative Decoder Pseudocode
 
-**Memory bound:** A sequential single-threaded decoder holds at most one `AudioFrame` (`<= 64 MiB`), optional `CorrFrame` (`<= 64 MiB`), optional `WaveMeta` (`<= 256 MiB`), and optional `SeekTable` (`<= 64 MiB`). A parallel decoder allowing up to `M` frames in flight bounds in-flight frame memory to `O(M * max_frame_chunk_size)` (`M = 2 * threads` in the reference implementation).
+**Memory bound:** Container chunk payloads are read incrementally in bounded 64 KiB slabs (never pre-allocating a declared chunk length before input bytes arrive). A sequential single-threaded decoder holds at most: one `AudioFrame` (`<= 64 MiB`), one `CorrFrame` (`<= 64 MiB`), up to two `WaveMeta` chunks (`<= 256 MiB` each when both `.takx` and `.takxc` carry leading `WaveMeta`), cumulative `TagMeta` entries (`<= 65,536` keys and `<= 64 MiB` total key+value bytes), and an optional in-memory `SeekTable` (`<= 64 MiB` encoded, expanding to at most `11,184,808 * 24 B` ≈ `268.4 MiB` in-memory `SeekEntry` structs when parsed). A parallel decoder allowing up to `M` frames in flight bounds in-flight frame memory to `O(M * max_frame_chunk_size)` (`M = 2 * threads` in the reference implementation).
 
 ```text
 function decode_takx(stream, corr_stream = null, seek_range = null):

@@ -455,6 +455,10 @@ namespace takx {
             ByteReader r(payload);
             uint32_t const count = r.read_u32_le("TAK-X: truncated tags chunk");
             if (count > 65536u) throw std::runtime_error("TAK-X: excessive tag count");
+            uint64_t existing_bytes = 0ULL;
+            for (const auto &[ek, ev] : tags) {
+                existing_bytes += static_cast<uint64_t>(ek.size()) + static_cast<uint64_t>(ev.size());
+            }
             for (uint32_t i = 0; i < count; ++i) {
                 if (!r.has(8u)) throw std::runtime_error("TAK-X: truncated tag entry");
                 uint32_t const klen = r.read_u32_le("TAK-X: truncated tag entry");
@@ -465,6 +469,18 @@ namespace takx {
                 }
                 std::string key = r.read_string(klen, "TAK-X: invalid tag entry lengths");
                 std::string val = r.read_string(vlen, "TAK-X: invalid tag entry lengths");
+                auto it = tags.find(key);
+                if (it != tags.end()) {
+                    existing_bytes -=
+                        static_cast<uint64_t>(it->first.size()) + static_cast<uint64_t>(it->second.size());
+                } else if (tags.size() >= 65536u) {
+                    throw std::runtime_error("TAK-X: cumulative tag count exceeds 65536");
+                }
+                uint64_t const entry_bytes = static_cast<uint64_t>(key.size()) + static_cast<uint64_t>(val.size());
+                if (entry_bytes > kMaxFrameChunkBytes || existing_bytes > kMaxFrameChunkBytes - entry_bytes) {
+                    throw std::runtime_error("TAK-X: cumulative tag metadata exceeds 64 MiB limit");
+                }
+                existing_bytes += entry_bytes;
                 tags[std::move(key)] = std::move(val);
             }
             if (!r.eof()) throw std::runtime_error("TAK-X: trailing garbage in tags chunk");

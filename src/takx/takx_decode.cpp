@@ -425,6 +425,7 @@ namespace takx {
         }
 
         // Pre-scan correction metadata chunks if .takxc is attached.
+        bool has_corr_wave_meta = false;
         if (use_corr) {
             while (true) {
                 int const ct = corr_in->peek();
@@ -455,8 +456,28 @@ namespace takx {
                 auto tspan = wm.read_span_u64(tlen, "TAK-X: malformed .takxc WaveMeta");
                 corr_wave_head.assign(hspan.begin(), hspan.end());
                 corr_wave_tail.assign(tspan.begin(), tspan.end());
+                has_corr_wave_meta = true;
             }
         }
+
+        // Helper (S7): validate payload of non-frame metadata chunks appearing inside .takxc.
+        std::map<std::string, std::string> corr_tags;
+        auto validate_corr_meta_payload = [&](uint8_t ctype, std::span<const uint8_t> body) {
+            if (ctype == kChunkWaveMeta) {
+                if (body.size() < 16u) throw std::runtime_error("TAK-X: malformed .takxc WaveMeta");
+                ByteReader wm(body);
+                uint64_t const hlen = wm.read_u64_le("TAK-X: malformed .takxc WaveMeta");
+                uint64_t const tlen = wm.read_u64_le("TAK-X: malformed .takxc WaveMeta");
+                if (hlen > wm.remaining() || tlen != wm.remaining() - hlen) {
+                    throw std::runtime_error("TAK-X: malformed .takxc WaveMeta");
+                }
+            } else if (ctype == kChunkTags) {
+                parse_tags_payload(body, corr_tags);
+            } else if (ctype == kChunkSeekTable) {
+                std::vector<SeekEntry> tmp_st;
+                parse_seek_table_payload(body, tmp_st);
+            }
+        };
 
         // Full sequential O(frame)-RAM streaming decode (parallelized across WorkerPool).
         int num_threads = opts.threads;
@@ -478,16 +499,35 @@ namespace takx {
 
         bool wrote_wav_header = false;
         bool synthesized_header = false;
+        bool synthesized_header_is_rf64 = false;
+        size_t synthesized_header_size = 0;
+        bool has_main_wave_meta = false;
+        std::vector<uint8_t> main_wave_head;
+        std::vector<uint8_t> main_wave_tail;
         std::vector<uint8_t> meta_tail;
 
         auto ensure_output_header = [&]() {
             if (opts.verify_only || wav_out == nullptr || wrote_wav_header) return;
+            // S2 & S3: .takxc WaveMeta takes precedence when present (even with head_len == 0),
+            // falling back to main .takx WaveMeta when .takxc carries none.
             if (use_corr && opts.restore_wave_meta && (corr_info.flags & kFlagExactFile) != 0u && !opts.has_range &&
-                !corr_wave_head.empty()) {
-                wav_out->write(reinterpret_cast<const char *>(corr_wave_head.data()),
-                               static_cast<std::streamsize>(corr_wave_head.size()));
-                if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV header");
+                has_corr_wave_meta) {
+                if (!corr_wave_head.empty()) {
+                    wav_out->write(reinterpret_cast<const char *>(corr_wave_head.data()),
+                                   static_cast<std::streamsize>(corr_wave_head.size()));
+                    if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV header");
+                }
                 meta_tail = corr_wave_tail;
+                wrote_wav_header = true;
+                return;
+            }
+            if (opts.restore_wave_meta && info.exact_file_reconstructible && !opts.has_range && has_main_wave_meta) {
+                if (!main_wave_head.empty()) {
+                    wav_out->write(reinterpret_cast<const char *>(main_wave_head.data()),
+                                   static_cast<std::streamsize>(main_wave_head.size()));
+                    if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV header");
+                }
+                meta_tail = main_wave_tail;
                 wrote_wav_header = true;
                 return;
             }
@@ -496,6 +536,8 @@ namespace takx {
             if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write WAV header");
             wrote_wav_header = true;
             synthesized_header = true;
+            synthesized_header_is_rf64 = (wh.size() >= 4u && wh[0] == 'R' && wh[1] == 'F');
+            synthesized_header_size = wh.size();
         };
 
         struct DecodedFrameJobResult {
@@ -576,6 +618,7 @@ namespace takx {
                     if (detail::crc32_chunk(ctype, cplen, body.data()) != read_u32(ccrc_b)) {
                         throw std::runtime_error("TAK-X: .takxc chunk CRC-32 mismatch");
                     }
+                    validate_corr_meta_payload(ctype, body);
                     continue;
                 }
                 if (detail::crc32_chunk(kChunkCorrFrame, cplen, body.data()) != read_u32(ccrc_b)) {
@@ -635,17 +678,10 @@ namespace takx {
                     auto hspan = wm.read_span_u64(hlen, "TAK-X: malformed WaveMeta sizes");
                     auto tspan = wm.read_span_u64(tlen, "TAK-X: malformed WaveMeta sizes");
 
-                    if (!use_corr && !opts.verify_only && wav_out != nullptr && opts.restore_wave_meta &&
-                        info.exact_file_reconstructible && !opts.has_range && !wrote_wav_header && !saw_audio_frame) {
-                        if (!hspan.empty()) {
-                            wav_out->write(reinterpret_cast<const char *>(hspan.data()),
-                                           static_cast<std::streamsize>(hspan.size()));
-                            if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV header");
-                        }
-                        if (!tspan.empty()) {
-                            meta_tail.assign(tspan.begin(), tspan.end());
-                        }
-                        wrote_wav_header = true;
+                    if (!saw_audio_frame) {
+                        main_wave_head.assign(hspan.begin(), hspan.end());
+                        main_wave_tail.assign(tspan.begin(), tspan.end());
+                        has_main_wave_meta = true;
                     }
                 } else if (type == kChunkTags) {
                     parse_tags_payload(payload, info.tags);
@@ -766,14 +802,15 @@ namespace takx {
                 if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
                     throw std::runtime_error("TAK-X: unknown .takxc trailing chunk type");
                 }
-                std::vector<uint8_t> body(static_cast<size_t>(cplen));
+                std::vector<uint8_t> body;
                 uint8_t ccrc_b[4]{};
-                if (!read_exact(*corr_in, body.data(), body.size()) || !read_exact(*corr_in, ccrc_b, 4u)) {
+                if (!read_chunk_payload(*corr_in, cplen, body) || !read_exact(*corr_in, ccrc_b, 4u)) {
                     throw std::runtime_error("TAK-X: truncated .takxc trailing chunk body");
                 }
                 if (detail::crc32_chunk(ctype, cplen, body.data()) != read_u32(ccrc_b)) {
                     throw std::runtime_error("TAK-X: .takxc trailing chunk CRC-32 mismatch");
                 }
+                validate_corr_meta_payload(ctype, body);
             }
             if (!saw_cfooter) throw std::runtime_error("TAK-X: .takxc missing CXKT footer");
             if (corr_info.total_samples != res.decoded_samples || corr_info.total_frames != res.decoded_frames) {
@@ -817,7 +854,11 @@ namespace takx {
                 wav_out->seekp(0, std::ios::beg);
                 if (*wav_out) {
                     uint64_t const hdr_samples = opts.has_range ? written_range_samples : res.decoded_samples;
-                    auto fixed = build_wav_header(info, hdr_samples, false);
+                    auto fixed = build_wav_header(info, hdr_samples, synthesized_header_is_rf64);
+                    if (fixed.size() != synthesized_header_size) {
+                        throw std::runtime_error(
+                            "TAK-X: synthesized WAV exceeded 4 GiB RIFF limit without RF64 header");
+                    }
                     wav_out->write(reinterpret_cast<const char *>(fixed.data()),
                                    static_cast<std::streamsize>(fixed.size()));
                     if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to patch WAV header");

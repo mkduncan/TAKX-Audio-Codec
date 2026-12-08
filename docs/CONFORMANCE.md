@@ -48,7 +48,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D11 | MS-ADPCM signed overflow & FFmpeg upper clamp (`N6`) | `verified` | `4d1a96f`, `d9fd543` | `io_containers_memory_safety_and_hangs` (exact FFmpeg samples), Runs 5 & 6 (UBSan revert-confirmed) | Aligned upper `delta` clamp to FFmpeg `INT_MAX / 768` (`2796202`), verified bit-exact vs FFmpeg 9.0.2 |
 | D12 | Non-PR workflow concurrency (`github.run_id`) | `open` | — | Workflows | Open |
 | D13 | QOA trailing bytes (1–7 bytes accepted) | `verified` | `4d1a96f` | `io_containers_memory_safety_and_hangs`, Runs 1, 3, 5, 6 (revert-confirmed) | Stops cleanly when `< 8` bytes remain or `total_samples` reached |
-| D14 | `HasSeekTable` on unseekable/stdout & header patch check | `open` | — | Pending test | Tied to `S10` |
+| D14 | `HasSeekTable` on unseekable/stdout & header patch check | `implemented` | `fix/2.2.1` | `src/takx/takx_encode.cpp`, `docs/TAKX_FORMAT.md` §2.3 | Propagates header-patch write failures; spec clarifies `SeekTableOffset == 0` is authoritative on non-seekable streams |
 | D15 | Sidecar MD5 check under `--seek` when `HasMd5` clear | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Compares `LossyMD5` when `HasMd5` set or footer digest non-zero |
 | D16 | Sanitizer mutation counts restored (40/25/25) | `implemented` | `4d1a96f` | `sanitizer_fuzz_suite` (320 streams) | Passed Runs 1 & 3 (34/34, 320 streams, `san_hits=0`) |
 | D17 | Fixture edge cases (`odd.tak`, `head.tak`, `tail2.tak`) | `open` | — | Pending regeneration & assertions | Open |
@@ -63,16 +63,16 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | ID | Mismatch | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | S1 | Main `WaveMeta` after first `AudioFrame` ignored deterministically | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2` (`-tn1` & `-tn4`), Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
-| S2 | `.takxc` `WaveMeta` precedence with fallback to `.takx` `WaveMeta` | `open` | `b1c2ff6` | Pending C++ + `reference_decoder.py` + test | Delegated Option (a) |
-| S3 | `.takxc` `WaveMeta` with `head_len == 0` | `open` | — | Pending C++ + test | Open |
-| S4 | RIFF/RF64 choice vs advisory `TotalSamples` + spec header bytes | `open` | — | Pending C++ + spec + test | Open |
+| S2 | `.takxc` `WaveMeta` precedence with fallback to `.takx` `WaveMeta` | `implemented` | `fix/2.2.1` | `spec_parity_s2_s3_s4_s7_s11`, `tests/reference_decoder.py` | Delegated Option (a): `.takxc` `WaveMeta` wins when present, else falls back to `.takx` `WaveMeta` |
+| S3 | `.takxc` `WaveMeta` with `head_len == 0` | `implemented` | `fix/2.2.1` | `spec_parity_s2_s3_s4_s7_s11`, `tests/reference_decoder.py` | Tracks `has_corr_wave_meta` boolean so `head_len == 0` matches `.takx` behavior |
+| S4 | RIFF/RF64 choice vs advisory `TotalSamples` + spec header bytes | `implemented` | `fix/2.2.1` | `spec_parity_s2_s3_s4_s7_s11`, `docs/TAKX_FORMAT.md` §2.3 | Preserves initial RIFF/RF64 header size on patch and documents synthesized header byte-for-byte |
 | S5 | Corrupt CRC-valid `SeekTable` fallback on `--seek` | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
-| S6 | Spec contradiction (`:75` vs `:209` metadata validation on seek) | `open` | — | Pending spec update | Open |
-| S7 | Validate later `.takxc` `WaveMeta`/`TagMeta`/`SeekTable` payloads | `open` | — | Pending C++ + test | Open |
+| S6 | Spec contradiction (`:75` vs `:209` metadata validation on seek) | `closed-spec` | `fix/2.2.1` | `docs/TAKX_FORMAT.md` §§2, 2.5 | Reconciled sequential payload validation vs `--seek` CRC/type skip & SeekTable linear fallback |
+| S7 | Validate later `.takxc` `WaveMeta`/`TagMeta`/`SeekTable` payloads | `implemented` | `fix/2.2.1` | `spec_parity_s2_s3_s4_s7_s11`, `tests/reference_decoder.py` | Validates later `.takxc` metadata payloads in both C++ and Python reference decoder |
 | S8 | Verify `CorrFrame` CRC before `< 12` size check under `--seek` | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
-| S9 | Spec `gi == 0` clamp wording (`docs/TAKX_FORMAT.md`) | `open` | — | Pending spec update | Open |
-| S10 | `HasSeekTable` on stdout / failed header patch | `open` | — | Tied to `D14` | Open |
-| S11 | Spec memory bound + cap `TagMeta` accumulation | `open` | — | Pending C++ + spec + test | Open |
+| S9 | Spec `gi == 0` clamp wording (`docs/TAKX_FORMAT.md`) | `closed-spec` | `fix/2.2.1` | `docs/TAKX_FORMAT.md` §3.5 | Clarified `gi == 0` skips prediction and `RangeClamp` matching C++ & Python reference decoder |
+| S10 | `HasSeekTable` on stdout / failed header patch | `implemented` | `fix/2.2.1` | `src/takx/takx_encode.cpp`, `docs/TAKX_FORMAT.md` §2.3 | Tied to `D14` |
+| S11 | Spec memory bound + cap `TagMeta` accumulation | `implemented` | `fix/2.2.1` | `spec_parity_s2_s3_s4_s7_s11`, `docs/TAKX_FORMAT.md` §7 | Enforced cumulative 65,536-key / 64 MiB `TagMeta` cap and stated real memory bounds incl. 268 MiB SeekTable & 2x WaveMeta |
 | S12 | Lossy int sample range check on `--seek` hybrid path | `verified` | `4d1a96f`, `8af10a0` | `guards_for_d15_s1_s5_s8_s12_and_app2_a2`, Runs 5 & 6 (revert-confirmed) | Guarding test passed & revert-confirmed |
 
 ### Round-2 New Defects `N1`–`N9`

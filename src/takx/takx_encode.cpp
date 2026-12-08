@@ -475,9 +475,13 @@ namespace takx {
                 auto patched = serialize_header(hdr_info);
                 takx_out.write(reinterpret_cast<const char *>(patched.data()),
                                static_cast<std::streamsize>(patched.size()));
+                if (!takx_out) throw std::runtime_error("TAK-X: failed to patch stream header");
                 takx_out.seekp(0, std::ios::end);
+                if (!takx_out) throw std::runtime_error("TAK-X: failed to seek to end after patching header");
+            } else {
+                // Non-seekable custom ostream: StreamFooter.SeekTableOffset == 0 is authoritative.
+                takx_out.clear();
             }
-            takx_out.clear();
         }
         takx_out.flush();
         if (!takx_out) throw std::runtime_error("TAK-X: failed to flush output stream");
@@ -509,9 +513,12 @@ namespace takx {
                     auto ch_patched = serialize_corr_header(corr_hdr);
                     corr_out->write(reinterpret_cast<const char *>(ch_patched.data()),
                                     static_cast<std::streamsize>(ch_patched.size()));
+                    if (!(*corr_out)) throw std::runtime_error("TAK-X: failed to patch correction header");
                     corr_out->seekp(0, std::ios::end);
+                    if (!(*corr_out)) throw std::runtime_error("TAK-X: failed to seek correction stream to end");
+                } else {
+                    corr_out->clear();
                 }
-                corr_out->clear();
             }
             corr_out->flush();
             if (!(*corr_out)) throw std::runtime_error("TAK-X: failed to flush correction stream");
