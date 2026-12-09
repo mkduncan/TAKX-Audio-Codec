@@ -60,9 +60,9 @@ Beyond the interoperable TAK 2.3.3 lossless bitstream, `takc` writes several opt
    - Bytes `8..11`: `uint32` `entry_count`
    - Bytes `12 .. 12 + 12 * entry_count - 1`: repeated 12-byte entries `[uint32 frame_num][uint64 rel_offset]` where `rel_offset` is the byte offset of the frame relative to the start of audio data
    - Trailing 3 bytes: big-endian CRC-24 over all preceding bytes of the block body
-   - *Reference `Takc.exe` behavior:* verified locally via `tests/takdecomp_matrix.sh` (see `docs/VERIFICATION.md`) that `Takc.exe 2.3.3 -t` and `-d` accept streams containing a `TKST` `0x02` block and decode bit-identical PCM. On streams without a `TKST` block (including files written by official `Takc.exe`), `takc --seek` falls back to binary/sync-word search (`0xA0FF`) using embedded periodic `StreamInfo` headers.
+   - *Reference `Takc.exe` behavior:* verified in CI (Linux + Wine) and locally via `tests/takdecomp_matrix.sh` (see `docs/VERIFICATION.md`) that `Takc.exe 2.3.3 -t` and `-d` accept streams containing a `TKST` `0x02` block and decode bit-identical PCM. On streams without a `TKST` block (including files written by official `Takc.exe`), `takc --seek` falls back to binary/sync-word search (`0xA0FF`) using embedded periodic `StreamInfo` headers.
 3. **Psychoacoustic lossy mode (`-lossy[0..5]`).** Quantizes input audio prior to standard TAK 2.3.3 lossless coding, emitting an ordinary `tBaK` stream whose frames use standard TAK syntax.
-   - *Reference `Takc.exe` behavior:* verified locally via `tests/takdecomp_matrix.sh` (see `docs/VERIFICATION.md`) that `Takc.exe 2.3.3 -t` and `-d` verify and decode `-lossy3` main `.tak` streams to the same PCM as `takc -d -noc`.
+   - *Reference `Takc.exe` behavior:* verified in CI (Linux + Wine) and locally via `tests/takdecomp_matrix.sh` (see `docs/VERIFICATION.md`) that `Takc.exe 2.3.3 -t` and `-d` verify and decode `-lossy3` main `.tak` streams to the same PCM as `takc -d -noc`.
 4. **Hybrid correction sidecar (`.takc`, `-lossy -c[=path]`).** Stores the exact difference between original and lossy PCM inside a 43-byte `TAKC` wrapper header immediately followed by a standard `tBaK` stream (`src/tak_compat/tak_encoder.cpp`):
    - Bytes `0..3`: ASCII magic `"TAKC"`
    - Byte `4`: version (`1`)

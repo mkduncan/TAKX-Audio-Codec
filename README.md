@@ -4,11 +4,9 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.2.1](https://img.shields.io/badge/Version-2.2.1-informational.svg)](include/takx/version.hpp)
+[![Version: 2.2.2](https://img.shields.io/badge/Version-2.2.2-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
-
-> **CI status (`N9`):** GitHub Actions CI is currently paused by the repository owner; the workflow badges above reflect the last CI run on `v2.1.1` (`31a6b3b`). Version `2.2.1` is built and verified locally on Windows (Clang 23.1.6 Release & ASan+UBSan, MSVC 19.51 x64 & 32-bit x86, pinned Reference `Takc.exe` 2.3.3, `clang-tidy`, `llvm-cov`) — see [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 
 **TAKX Audio Codec** (`takc`) is a zero-dependency C++20 lossless and hybrid audio codec suite implementing **TAK-X** (`.takx`/`.takxc`, [specification](docs/TAKX_FORMAT.md)) alongside an open-source TAK 2.3.3-compatible encoder/decoder and built-in multi-format transcoder. On an 8-track studio music corpus (`22,842,000` B PCM, measured with `takc 2.1.0`), TAK-X `-p4m` compresses to **59.42%** of PCM (`-1.14 pp` vs Reference TAK 2.3.3 `-p4m`, `-3.15 pp` vs `FLAC -8`), while parallel TAK 2.3.3 `-p2` decoding reaches **1,352x** real-time (provisional laptop timing: `takc 2.1.0`, 2026-12-06, 180 s track, `i5-1135G7`, AVX2).
 
@@ -24,13 +22,13 @@
   - Optional psychoacoustic lossy (`-lossy0..5`) and hybrid lossless restoration sidecar (`.takxc` / `"TKXC"`) with synchronized O(1) `--seek`.
 - **TAK 2.3.3 Compatibility (`tBaK`)**
   - Selectable via `.tak` extension or `-tak` / `--compat` / `--format=tak`; auto-detected on files and binary `stdin` (`-`) pipes by magic bytes.
-  - Cross-checked against Thomas Becker's reference `Takc.exe` 2.3.3 binary across 8/16/24-bit, 1/2/6-channel, 44.1–192 kHz matrices (in CI through `v2.1.1` and locally on `2.2.1`; see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
+  - Cross-checked in CI (Linux + Wine) against Thomas Becker's reference `Takc.exe` 2.3.3 binary across 8/16/24-bit, 1/2/6-channel, 44.1–192 kHz matrices (see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 - **SIMD & Threading Coverage**
   - **x86-64 & x86 32-bit**: runtime CPUID-dispatched AVX2 (and FMA where supported) plus SSE2 (with portable scalar fallback on pre-SSE2 32-bit x86) across LPC reconstruction, decorrelation FIR, Huber-NLMS, residual calculation, autocorrelation/Burg, and PCM packing.
   - **ARM64 (NEON)**: NEON currently accelerates **4 kernels** in [simd_primitives.hpp](include/takx/simd_primitives.hpp) (`autocorr_range_d_neon`, `burg_dot_d_neon`, `burg_update_d_neon`) and [simd_dot.hpp](include/tak_decoder/simd_dot.hpp) (`dot_i16_neon`), used by TAK 2.3.3 dot products and TAK 2.3.3 / TAK-X encoder autocorrelation and Burg estimation. The TAK-X DSP modules under [src/takx/](src/takx/) have no dedicated NEON kernels; ARM64 LPC reconstruction, decorrelation FIR, Huber-NLMS, and PCM packing run portable scalar C++20.
   - **Multi-threading**: persistent bounded-queue worker pool (`-tn#`) parallelizes encoding and decoding in both TAK 2.3.3 and TAK-X modes with deterministic byte-identical output across thread counts.
 - **Zero Compile-Time Third-Party Dependencies**
-  - Links only the C++20 standard library and OS threads (`Threads::Threads`). Enforces `-DTAKX_WERROR=ON` (`-Werror` / `/WX`), verified locally on `2.2.1` with Windows Clang 23.1.6 and MSVC 19.51 (x64 & 32-bit x86), and configured for Linux GCC/Clang/ARM64/`-m32` and macOS ARM64 in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (CI currently paused).
+  - Links only the C++20 standard library and OS threads (`Threads::Threads`). Enforces zero compiler warnings via `-DTAKX_WERROR=ON` (`-Werror` / `/WX`) across all 7 CI-verified platform/compiler targets in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---
 
@@ -160,19 +158,19 @@ Run `takc --formats` at any time to display the built-in format table.
 
 Requires CMake `>= 3.16` and a C++20 compiler (`g++`, `clang++`, or MSVC).
 
-### CI-Configured Platforms & Compilers
+### CI-Verified Platforms & Compilers
 
-All 7 targets below are configured with `-Wall -Wextra -Wpedantic -Werror` (or `/W4 /WX` on MSVC) and CTest in [.github/workflows/ci.yml](.github/workflows/ci.yml). All 7 ran green in CI through `v2.1.1` (`31a6b3b`); while GitHub Actions CI is paused, `2.2.1` is verified locally on **Windows Clang 23.1.6 (Release + ASan/UBSan)** and **Windows MSVC 19.51 (x64 & 32-bit x86)** (Linux GCC/Clang/ARM64/`-m32` and macOS ARM64 have not yet been run on `2.2.1` — see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)):
+All 7 targets below are built with `-Wall -Wextra -Wpedantic -Werror` (or `/W4 /WX` on MSVC) and verified via CTest in [.github/workflows/ci.yml](.github/workflows/ci.yml) (see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)):
 
-| Platform | Architecture | Compiler | CI Workflow Role | `2.2.1` Status |
-| :--- | :--- | :--- | :--- | :--- |
-| Linux (`ubuntu-24.04`) | x86-64 | GCC, Clang | Build + CTest + ASan/UBSan + Wine `Takc.exe` compat | Configured in CI (paused) |
-| Linux (`ubuntu-24.04-arm`) | ARM64 | GCC | Build + CTest | Configured in CI (paused) |
-| Linux (`ubuntu-24.04`) | x86 (32-bit, `-m32`) | GCC (`g++-multilib`) | Build + CTest | Configured in CI (paused) |
-| macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest | Configured in CI (paused) |
-| Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC, Clang | Build + CTest | Verified locally on `2.2.1` |
+| Platform | Architecture | Compiler | CI Workflow Role |
+| :--- | :--- | :--- | :--- |
+| Linux (`ubuntu-24.04`) | x86-64 | GCC, Clang | Build + CTest + ASan/UBSan + Coverage + Code Quality + Wine `Takc.exe` compat + libFuzzer |
+| Linux (`ubuntu-24.04-arm`) | ARM64 | GCC | Build + CTest |
+| Linux (`ubuntu-24.04`) | x86 (32-bit, `-m32`) | GCC (`g++-multilib`) | Build + CTest |
+| macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest + Consumer jobs |
+| Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC | Build + CTest + Consumer jobs |
 
-Prebuilt macOS release archives (when CI builds them) target Apple Silicon (`arm64`) only; no Intel (`x86-64`) macOS runner is configured, and Intel macOS is untested.
+Prebuilt macOS release archives target Apple Silicon (`arm64`) only; no Intel (`x86-64`) macOS runner is configured, and Intel macOS is untested.
 
 ### CMake (Recommended)
 
@@ -278,7 +276,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 
 ## Using as a C++20 Library
 
-Consume the libraries either from an installed prefix via `find_package(takx CONFIG REQUIRED)` or directly from source via `FetchContent` / `add_subdirectory` (tests, examples, CLI, and install rules default to `OFF` automatically when consumed as a subproject, and can be overridden with `TAKX_BUILD_*` / `TAKX_INSTALL`). Both flows expose identical `takx::` targets and are compiled and executed locally on `2.2.1` (see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)) and configured in CI ([examples/find_package_consumer](examples/find_package_consumer/CMakeLists.txt), [examples/fetchcontent_consumer](examples/fetchcontent_consumer/CMakeLists.txt), and [examples/library_example.cpp](examples/library_example.cpp)):
+Consume the libraries either from an installed prefix via `find_package(takx CONFIG REQUIRED)` or directly from source via `FetchContent` / `add_subdirectory` (tests, examples, CLI, and install rules default to `OFF` automatically when consumed as a subproject, and can be overridden with `TAKX_BUILD_*` / `TAKX_INSTALL`). Both flows expose identical `takx::` targets and are compiled and executed in CI across Linux, macOS, and Windows ([examples/find_package_consumer](examples/find_package_consumer/CMakeLists.txt), [examples/fetchcontent_consumer](examples/fetchcontent_consumer/CMakeLists.txt), and [examples/library_example.cpp](examples/library_example.cpp)):
 
 ```cmake
 # Installed package (after `cmake --install build --prefix /path/to/prefix`):
@@ -286,7 +284,7 @@ find_package(takx CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 
 # Or via FetchContent / add_subdirectory (same takx:: target names):
-# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.2.1)
+# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.2.2)
 # FetchContent_MakeAvailable(takx_audio_codec)
 # target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 # Optional TAK 2.3.3 compatibility targets: takx::takdec_core takx::takenc_core
@@ -335,41 +333,41 @@ ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --out
 python tests/test_sanitizers.py build_san/bin/takc
 ```
 
-### Verification Suite Inventory (Measured Check Counts on `2.2.1`)
+### Verification Suite Inventory (Measured Check Counts on `2.2.2`)
 
-Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` line reporting its executed check count. All counts below are recorded from clean-tree local `2.2.1` runs in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) (GitHub Actions CI workflows are configured identically but currently paused):
+Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` line reporting its executed check count. All counts below are recorded from GitHub Actions CI runs in [`docs/VERIFICATION.md`](docs/VERIFICATION.md):
 
 | Suite | Executed Checks | Where It Runs | Coverage |
 | :--- | ---: | :--- | :--- |
-| `tests/unit/` (`cpp_unit_tests`) | `43` | CTest (local `2.2.1`; `ci.yml` when enabled) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, SIMD-vs-scalar differential kernels, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
-| `tests/test_conformance.py` | `611` | CTest (local `2.2.1` AVX2 & `TAKX_DISABLE_SIMD=1`; `ci.yml` when enabled) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors + 111 invalid vectors (`R8.1`–`R8.96` & sub-conditions) + 16 pinned `v2.1.1` (`31a6b3b`) backwards-compat vectors (incl. `.takxc` & seek) |
-| `tests/reference_decoder.py` | `162` | CTest (local `2.2.1`; `ci.yml` when enabled) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid, 111 invalid, and 16 pinned `v2.1.1` vectors |
-| `tests/test_stream_hashes.py` | `82` | CTest (local `2.2.1` Clang x64, MSVC x64 & x86; `ci.yml` when enabled) | Deterministic encoder stream-hash manifest (37 pinned SHA-256 hashes incl. `-pMax` under `TAKX_DISABLE_SIMD=1`, thread determinism, round-trip) |
-| `tests/test_tak_compat_extended.py` | `97` (`SKIP=2`) | CTest (local `2.2.1`; `ci.yml` when enabled) | TAK 2.3.3 `--seek` (`-st`, sync-search, hybrid), `-tn1/-tn4/-tn8`, all 17 presets, 8-bit 96 kHz hybrid, CLI edge cases, atomic outputs, fixture properties, UTF-8 filenames (`SKIP=2` for FFmpeg `.ape`/`.shn`) |
-| `tests/test_takx.py` | `78` | CTest (local `2.2.1`; `ci.yml` when enabled) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, 11 fresh-encode `reference_decoder.py` cross-checks |
-| `tests/test_multiformat.py` | `61` (`42` native-only) | CTest (local `2.2.1`; `ci.yml` when enabled) | Native FLAC/QOA/G.711/ADPCM/containers, `.tak` <-> `.takx` APEv2/TagMeta tags, pipes + FFmpeg bridge checks |
-| `tests/test_decorrelation_fixtures.py` | `4` | CTest (local `2.2.1`; `ci.yml` when enabled) | Reference `Takc.exe` MD5 parity on stereo decorrelation modes 4–7 beyond `int16` |
-| `tests/test_loud_stereo.py` | `36` (`48` with `Takc.exe`) | CTest (local `2.2.1`; `ci.yml` + `matrix_compat.yml`) | High-amplitude 16/24-bit stereo decorrelation regression across presets `-p0`/`-p2`/`-p4` |
-| `tests/test_roundtrip.py` | `810` | CTest (local `2.2.1`; `ci.yml` when enabled) | TAK 2.3.3 self round-trip across 5 sample rates × 3 ch configs (`1`/`2`/`6` ch) × 3 bit depths × 6 signals × 3 presets |
-| `tests/test_decoder_matrix.py` | `270` | Local `2.2.1` w/ `Takc.exe` (`matrix_compat.yml` when enabled) | Reference `Takc.exe` encode -> `takc` decode bit-exact PCM & header check |
-| `tests/test_encoder_matrix.py` | `810` | Local `2.2.1` w/ `Takc.exe` (`matrix_compat.yml` 3 shards) | `takc` encode (`-p0`/`-p2`/`-p4`) -> Reference `Takc.exe` decode bit-exact check |
-| `tests/takdecomp_matrix.sh` | `69` | Local `2.2.1` w/ `Takc.exe` (`matrix_compat.yml` when enabled) | Reference `Takc.exe` cross-check (incl. `-st` `TKST` and `-lossy3`), CRC/MD5 corruption rejection, exit codes, `-v`, `-fi`, `-ihs` |
-| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `456` corpus replays | CTest ASan+UBSan (local `2.2.1`; `ci.yml` + `fuzz.yml`) | 4 libFuzzer targets (`takx`, `takxc`, `tak`, `io`) with 29 committed seeds (incl. 5 `.takx`+`.takxc` pairs), CRC-repairing mutators, deterministic corpus replay (`157`/`146`/`17`/`136`), and ASan+UBSan hostile suite (`0` sanitizer hits) |
-| `examples/library_example.cpp` | `1` | CTest + consumer tests (local `2.2.1`; `ci.yml` when enabled) | C++20 `takx::takx_core` + `takx::tak_io` encode/inspect/decode round-trip (CTest, `find_package`, `FetchContent`, and MIT-only `--component takx_mit` install check) |
+| `tests/unit/` (`cpp_unit_tests`) | `43` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, SIMD-vs-scalar differential kernels, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
+| `tests/test_conformance.py` | `611` | CTest (`ci.yml` AVX2 & `TAKX_DISABLE_SIMD=1` + sanitizers) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors + 111 invalid vectors (`R8.1`–`R8.96` & sub-conditions) + 16 pinned `v2.1.1` (`31a6b3b`) backwards-compat vectors (incl. `.takxc` & seek) |
+| `tests/reference_decoder.py` | `162` | CTest (`ci.yml`) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid, 111 invalid, and 16 pinned `v2.1.1` vectors |
+| `tests/test_stream_hashes.py` | `82` | CTest (`ci.yml` all 7 targets) | Deterministic encoder stream-hash manifest (37 pinned SHA-256 hashes incl. `-pMax` under `TAKX_DISABLE_SIMD=1` with exact per-`libm` profiles for Windows UCRT, Linux glibc, and macOS libSystem, plus thread determinism & round-trip) |
+| `tests/test_tak_compat_extended.py` | `80`–`97` (`SKIP=2`–`3`) | CTest (`ci.yml`) | TAK 2.3.3 `--seek` (`-st`, sync-search, hybrid), `-tn1/-tn4/-tn8`, all 17 presets, 8-bit 96 kHz hybrid, CLI edge cases, atomic outputs, fixture properties, UTF-8 filenames (`97` when `Takc.exe` present; `80` without `Takc.exe`) |
+| `tests/test_takx.py` | `78` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, 11 fresh-encode `reference_decoder.py` cross-checks |
+| `tests/test_multiformat.py` | `61` (`42` native-only) | CTest (`ci.yml`) | Native FLAC/QOA/G.711/ADPCM/containers, `.tak` <-> `.takx` APEv2/TagMeta tags, pipes + FFmpeg bridge checks |
+| `tests/test_decorrelation_fixtures.py` | `4` | CTest (`ci.yml`) | Reference `Takc.exe` MD5 parity on stereo decorrelation modes 4–7 beyond `int16` |
+| `tests/test_loud_stereo.py` | `36` (`48` with `Takc.exe`) | CTest (`ci.yml`) + `matrix_compat.yml` | High-amplitude 16/24-bit stereo decorrelation regression across presets `-p0`/`-p2`/`-p4` |
+| `tests/test_roundtrip.py` | `810` | CTest (`ci.yml`) | TAK 2.3.3 self round-trip across 5 sample rates × 3 ch configs (`1`/`2`/`6` ch) × 3 bit depths × 6 signals × 3 presets |
+| `tests/test_decoder_matrix.py` | `270` | `matrix_compat.yml` (Linux + Wine w/ `Takc.exe`) | Reference `Takc.exe` encode -> `takc` decode bit-exact PCM & header check |
+| `tests/test_encoder_matrix.py` | `810` | `matrix_compat.yml` (3 shards, Linux + Wine) | `takc` encode (`-p0`/`-p2`/`-p4`) -> Reference `Takc.exe` decode bit-exact check |
+| `tests/takdecomp_matrix.sh` | `69` | `matrix_compat.yml` (Linux + Wine) | Reference `Takc.exe` cross-check (incl. `-st` `TKST` and `-lossy3`), CRC/MD5 corruption rejection, exit codes, `-v`, `-fi`, `-ihs` |
+| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `456` corpus replays | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 4 libFuzzer targets (`takx`, `takxc`, `tak`, `io`) with 29 committed seeds (incl. 5 `.takx`+`.takxc` pairs), CRC-repairing mutators, `-fsanitize=fuzzer-no-link`, deterministic corpus replay (`157`/`146`/`17`/`136`), scheduled libFuzzer CI runs, and ASan+UBSan hostile suite (`0` sanitizer hits) |
+| `examples/library_example.cpp` | `1` | CTest (`ci.yml` + Linux/macOS/Windows consumer jobs) | C++20 `takx::takx_core` + `takx::tak_io` encode/inspect/decode round-trip (CTest, `find_package`, `FetchContent`, and MIT-only `--component takx_mit` install check) |
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured locally on `2.2.1` (commit `3b620d6`, `2026-12-07`, Windows 10 x64 `i5-1135G7`, Clang 23.1.6 `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`) across all 13 coverage CTest suites (excluding `tests/` and `examples/`, 57 files containing executable lines/functions — `version.hpp` has 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) (Run 11), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI (`ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, commit `3ce637e`, `2026-12-08`) across all 13 coverage CTest suites (excluding `tests/` and `examples/`, 57 files containing executable lines/functions — `version.hpp` has 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) (Run 15), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `takx_core` (MIT) | `22` | `96.37%` (`13,168/13,664`) | `96.20%` (`354/368`) | `93.38%` (`7,971/8,536`) | `87.41%` (`5,422/6,203`) |
-| `tak_compat` (LGPL-2.1+) | `23` | `89.88%` (`7,742/8,614`) | `93.51%` (`245/262`) | `87.72%` (`4,893/5,578`) | `79.43%` (`3,359/4,229`) |
-| `tak_io` (MIT) | `7` | `80.99%` (`3,281/4,051`) | `97.44%` (`114/117`) | `80.10%` (`3,023/3,774`) | `65.62%` (`1,998/3,045`) |
-| `cli` (LGPL-2.1+) | `5` | `70.49%` (`2,140/3,036`) | `91.67%` (`55/60`) | `75.85%` (`1,869/2,464`) | `61.11%` (`1,183/1,936`) |
-| **Total (`include/` + `src/`)** | **`57`** | **`89.67%`** (`26,331/29,365`) | **`95.17%`** (`768/807`) | **`87.24%`** (`17,756/20,352`) | **`77.61%`** (`11,962/15,413`) |
+| `takx_core` (MIT) | `22` | `96.22%` (`13,139/13,655`) | `95.92%` (`353/368`) | `93.40%` (`7,911/8,470`) | `87.72%` (`5,423/6,182`) |
+| `tak_compat` (LGPL-2.1+) | `23` | `89.85%` (`7,734/8,608`) | `93.51%` (`245/262`) | `87.87%` (`4,866/5,538`) | `80.25%` (`3,393/4,228`) |
+| `tak_io` (MIT) | `7` | `80.62%` (`3,182/3,947`) | `97.32%` (`109/112`) | `79.81%` (`2,909/3,645`) | `65.61%` (`1,950/2,972`) |
+| `cli` (LGPL-2.1+) | `5` | `70.18%` (`2,088/2,975`) | `89.66%` (`52/58`) | `75.51%` (`1,801/2,385`) | `61.27%` (`1,174/1,916`) |
+| **Total (`include/` + `src/`)** | **`57`** | **`89.58%`** (`26,143/29,185`) | **`94.88%`** (`759/800`) | **`87.27%`** (`17,487/20,038`) | **`78.05%`** (`11,940/15,298`) |
 
-- **CI workflow configuration (when enabled):** `Linux x64 (GCC)` runs `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks; `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3. While CI is paused, the Windows equivalents of all of these jobs are executed and recorded locally in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+- **CI log visibility & coverage:** `Linux x64 (GCC)` runs `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks; `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.
 
 ---
@@ -394,7 +392,7 @@ Measured locally on `2.2.1` (commit `3b620d6`, `2026-12-07`, Windows 10 x64 `i5-
 │   ├── EXPERIMENTS.md          # Numbered compression & performance experiment log
 │   ├── CONFORMANCE.md          # Living conformance & hardening ledger (Rule 14 statuses)
 │   ├── VERIFICATION.md         # Clean-tree local verification run log & delegated owner decisions
-│   ├── REPOSITORY_SETTINGS.md  # Deferred GitHub branch-protection `gh api` commands (while CI paused)
+│   ├── REPOSITORY_SETTINGS.md  # GitHub branch-protection & repository settings `gh api` reference
 │   └── assets/                 # Generated light/dark SVG + PNG benchmark charts & JSON data
 ├── examples/
 │   ├── library_example.cpp     # C++20 library consumer example (compiled & run by CI)
@@ -432,13 +430,13 @@ Measured locally on `2.2.1` (commit `3b620d6`, `2026-12-07`, Windows 10 x64 `i5-
 - **Format ecosystem:** `.takx` (`TKX2`) is a custom format supported only by this codebase (plus its independent Python reference decoder `tests/reference_decoder.py`); no third-party audio player or upstream FFmpeg demuxer/decoder reads `.takx`.
 - **Optional runtime FFmpeg dependency:** Built-in Tier-1 codecs (`--backend=native`) need no external tools, but Tier-2 formats (`WavPack`, `ALAC`, `TTA`, `APE`, `MP3`, `Opus`, `Vorbis`, `AAC`, `AC-3`, `E-AC-3`, `MP2`, `WMA`) require `ffmpeg` and `ffprobe` on `PATH` at runtime.
 - **TAK 2.3.3 compatibility scope:** Interoperability with Reference `Takc.exe` is verified across standard 8/16/24-bit, 1, 2, and 6 channels, 44.1–192 kHz matrices, decorrelation fixtures, `-st` (`TKST`) / `-lossy3` / `-p5` extensions, and integrity checks, but because TAK 2.3.3 has no public specification, exhaustive conformance with every undocumented edge case of the proprietary binary is not claimed.
-- **Fuzzing scope:** Four libFuzzer targets (`tests/fuzz/`) with 29 committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds (plus CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode` and `-fsanitize=fuzzer-no-link` library instrumentation) replay deterministically via CTest and are configured for weekly scheduled fuzzing (`.github/workflows/fuzz.yml`, currently paused with CI), supplemented by `tests/test_sanitizers.py` under ASan+UBSan; continuous 24/7 OSS-Fuzz integration is not configured.
+- **Fuzzing scope:** Four libFuzzer targets (`tests/fuzz/`) with 29 committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds (plus CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode` and `-fsanitize=fuzzer-no-link` library instrumentation) replay deterministically via CTest and run weekly in CI (`.github/workflows/fuzz.yml`), supplemented by `tests/test_sanitizers.py` under ASan+UBSan; continuous 24/7 OSS-Fuzz integration is not configured.
 
 ---
 
 ## Development Approach
 
-The repository owner designs, specifies, and verifies the codec architecture, bitstream formats, and performance targets, and directs AI coding agents through the implementation. Code changes are validated against automated bit-exactness suites, ASan/UBSan sanitizer checks, reproducible benchmarks, and TAK 2.3.3 reference interoperability tests (locally in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) while CI is paused, and in CI when enabled).
+The repository owner designs, specifies, and verifies the codec architecture, bitstream formats, and performance targets, and directs AI coding agents through the implementation. Code changes are validated in CI against automated bit-exactness suites, ASan/UBSan sanitizer and libFuzzer checks, reproducible benchmarks, and TAK 2.3.3 reference interoperability tests (recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 
 ---
 
@@ -451,7 +449,7 @@ GitHub's repository sidebar displays **MIT** because of the root [LICENSE](LICEN
 - **MIT License ([LICENSE](LICENSE))** — `include/takx/` (including `md5.hpp`, `byte_reader.hpp`, `simd_primitives.hpp`, `psycho.hpp`, `worker_pool.hpp`), `src/takx/` (including `takx_psycho.cpp`), `include/tak_io/`, `src/io/`, `examples/`, `cmake/`, original test/tool/fuzz suites and deterministic synthetic fixtures (`tests/unit/`, `tests/conformance/`, `tests/fuzz/`, `tests/fixtures/wavs/`, `tests/fixtures/ref/*.tak` regenerated from those MIT synthetic WAVs via `tests/regenerate_ref_fixtures.py`, `tests/reference_decoder.py`, `tests/test_conformance.py`, `tests/test_stream_hashes.py`, `tests/test_tak_compat_extended.py`, `tests/test_takx.py`, `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`, `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`, `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`, `tests/strip_wave_data.py`, `tests/wav_compare.py`, `tools/`), documentation (`README.md`, `docs/TAKX_FORMAT.md`, `docs/takx_rans_tables.json`, `docs/CONFORMANCE.md`, `docs/EXPERIMENTS.md`, `docs/assets/`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`), build/config files (`CMakeLists.txt`, `.clang-format`, `.clang-tidy`, `.gitignore`), and `.github/workflows/` are licensed under MIT.
 - **GNU LGPL-2.1-or-later ([LICENSE-LGPL-2.1](LICENSE-LGPL-2.1))** — `include/tak_decoder/` (including `simd_dot.hpp`), `include/tak_encoder/`, `src/tak_compat/`, `src/cli/`, `docs/TAK_FORMAT.md`, and the `Snesnopic/takdecomp` test scripts and fixtures (`tests/generate_test_wavs.py`, `tests/test_decoder_matrix.py`, `tests/test_decorrelation_fixtures.py`, `tests/test_encoder_matrix.py`, `tests/test_loud_stereo.py`, `tests/test_roundtrip.py`, `tests/data/decorrelation/*.tak`), which incorporate and extend code derived from [Snesnopic/takdecomp](https://github.com/Snesnopic/takdecomp) (Copyright (c) 2026 Snesnopic) and FFmpeg's TAK decoder (`libavcodec/tak*`, Copyright (c) 2012, 2015 Paul B Mahol).
 - **Effective license of built binaries and CMake install components:**
-  - **`takx::takx_core`** and **`takx::tak_io`** (`cmake --install build --component takx_mit`) are standalone **MIT-licensed** static libraries installing only MIT headers and `LICENSE`/`NOTICE` (verified locally via `cmake --install --component takx_mit` and [tools/check_docs.py](tools/check_docs.py), and configured in `ci.yml` when CI is enabled).
+  - **`takx::takx_core`** and **`takx::tak_io`** (`cmake --install build --component takx_mit`) are standalone **MIT-licensed** static libraries installing only MIT headers and `LICENSE`/`NOTICE` (verified automatically in CI across Linux, macOS, and Windows and by [tools/check_docs.py](tools/check_docs.py)).
   - **`takx::takdec_core`**, **`takx::takenc_core`**, and the unified **`takc` executable** (`--component takx_compat`) are governed by **GNU LGPL-2.1-or-later**. See [NOTICE](NOTICE) for full attribution details, the licensing evidence table, and LGPL-2.1 §6 static-linking compliance.
 
 ### Relationship to TAK

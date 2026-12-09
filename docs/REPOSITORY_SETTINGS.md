@@ -2,7 +2,9 @@
 <!-- Copyright (c) 2026 mkduncan -->
 # Repository Settings & Branch Protection Commands (`A3-08`)
 
-> **Important:** GitHub Actions CI is currently paused by the repository owner to avoid billed Actions usage. **Do NOT apply branch protection requiring status checks while GitHub Actions is disabled**, or pushes and merges to `main` will be blocked. Run the commands below only after the owner explicitly re-enables GitHub Actions and fresh CI runs succeed on `main`.
+This document records the exact `gh api` commands for repository hygiene, security alerts, and `main` branch protection. Context names in §2 match the live GitHub Actions job names in `.github/workflows/{ci,matrix_compat,codeql}.yml`.
+
+> **Note:** Apply branch protection only with explicit repository owner authorization and while GitHub Actions is enabled (`"enabled": true`).
 
 ## 1. Repository Metadata & Merge Hygiene
 
@@ -11,7 +13,7 @@ Enable automatic branch deletion on PR merge, disable unused Wiki/Projects tabs,
 ```bash
 # Disable wiki and projects; enable auto-delete head branches after PR merge; set homepage
 gh api --method PATCH repos/mkduncan/TAKX-Audio-Codec \
-  -f homepage="https://mkduncan.github.io" \
+  -f homepage="https://mkduncan.github.io/#takx" \
   -F has_wiki=false \
   -F has_projects=false \
   -F delete_branch_on_merge=true
@@ -24,9 +26,9 @@ gh api --method PUT repos/mkduncan/TAKX-Audio-Codec/automated-security-fixes
 gh api --method PUT repos/mkduncan/TAKX-Audio-Codec/private-vulnerability-reporting
 ```
 
-## 2. Branch Protection for `main` (Run Only After CI Is Re-Enabled)
+## 2. Branch Protection for `main`
 
-Requires pull requests with up-to-date status checks across Build & Test, Sanitizers, Code Quality, CodeQL, and Reference Compatibility, blocks force-pushes and branch deletion, and enforces rules for administrators as well:
+Requires pull requests with up-to-date status checks across Build & Test (all 7 platform targets, ASan+UBSan, Code Quality, Code Coverage, and all 6 consumer jobs), CodeQL, and TAK 2.3.3 Reference Compatibility (all 4 Wine matrix jobs), blocks force-pushes and branch deletion, and enforces rules for administrators:
 
 ```bash
 gh api --method PUT repos/mkduncan/TAKX-Audio-Codec/branches/main/protection \
@@ -38,17 +40,24 @@ gh api --method PUT repos/mkduncan/TAKX-Audio-Codec/branches/main/protection \
       "Linux x64 (GCC)",
       "Linux x64 (Clang)",
       "Linux ARM64 (GCC)",
-      "Linux x86 32-bit (GCC -m32)",
-      "macOS ARM64 (AppleClang)",
+      "Linux x86 32-bit (GCC)",
+      "macOS ARM64",
       "Windows x64 (MSVC)",
-      "Windows x86 32-bit (MSVC)",
-      "ASan + UBSan (Linux Clang)",
-      "Docs, Licensing & Format Audit",
+      "Windows x86 (MSVC)",
+      "Linux ASan + UBSan Fuzzing (Clang)",
+      "Code Quality (Docs, Format, Tidy, README Build Commands)",
+      "Code Coverage (Linux Clang llvm-cov)",
+      "Library Consumer (find_package - Linux x64)",
+      "Library Consumer (find_package - macOS ARM64)",
+      "Library Consumer (find_package - Windows x64)",
+      "Library Consumer (FetchContent - Linux x64)",
+      "Library Consumer (FetchContent - macOS ARM64)",
+      "Library Consumer (FetchContent - Windows x64)",
       "Analyze (C++)",
       "Encoder Matrix Shard 0/3 (Linux + Wine)",
       "Encoder Matrix Shard 1/3 (Linux + Wine)",
       "Encoder Matrix Shard 2/3 (Linux + Wine)",
-      "Decoder, Round-Trip, Loud-Stereo & takdecomp Matrix (Linux + Wine)"
+      "Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)"
     ]
   },
   "enforce_admins": true,
@@ -64,9 +73,7 @@ gh api --method PUT repos/mkduncan/TAKX-Audio-Codec/branches/main/protection \
 EOF
 ```
 
-## 3. Verifying Actions Disabled Status (Pre-Push Safety Gate)
-
-While GitHub Actions remains paused, verify `"enabled": false` before every push, tag, or release:
+## 3. Verifying GitHub Actions Permissions
 
 ```bash
 gh api repos/mkduncan/TAKX-Audio-Codec/actions/permissions

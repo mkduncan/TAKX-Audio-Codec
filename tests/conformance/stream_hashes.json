@@ -6,7 +6,7 @@
     "int24_stereo": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac",
     "int8_mono": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
   },
-  "determinism_note": "Built with -ffp-contract=off (Clang/GCC), /fp:precise (MSVC), and -msse2 -mfpmath=sse on 32-bit x86; encoded with TAKX_DISABLE_SIMD=1 and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. Verified locally on Windows Clang 23.1.6 and MSVC x64/x86; cross-libm std::log2 tie-breaks on Linux/macOS require CI confirmation when Actions resumes.",
+  "determinism_note": "Built with -ffp-contract=off (Clang/GCC), /fp:precise (MSVC), and -msse2 -mfpmath=sse on 32-bit x86; encoded with TAKX_DISABLE_SIMD=1 and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. All 9 TAK 2.3.3 entries and 12 lower TAK-X entries (21/37) match bit-for-bit across Windows UCRT, Linux glibc (x64 GCC/Clang, ARM64 GCC, x86 -m32 GCC), and macOS ARM64 AppleClang libSystem. High-preset TAK-X entries where glibc (15 entries) or Apple libSystem (12 entries) std::cos/std::log2 0.5-ULP tie-breaks pick a different RD candidate carry exact pinned per-OS platform_overrides; within each libm family all architectures and compilers match bit-for-bit.",
   "entries": {
     "tak233/int16_stereo/p0": {
       "bytes": 9557,
@@ -70,21 +70,61 @@
     },
     "takx/float32_stereo/p3": {
       "bytes": 14671,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 14669,
+          "sha256": "dba233ad0f3e4c69733d72a74a001b05a11d9af92cff3a155037503b24b2caf6"
+        },
+        "Linux": {
+          "bytes": 14673,
+          "sha256": "6d347ab3d4565d45e3c646c0dd541a035979e762e9318ef04f097abfece66385"
+        }
+      },
       "sha256": "e6f1c63de0c883f538f9f6071ee977c304a76ec84ea2120f121394ed29e24712",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p4": {
       "bytes": 13613,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13606,
+          "sha256": "24f619737519d25b51a7b2381b6bb93e2d110954dfecf4d6608e31e597fe787b"
+        },
+        "Linux": {
+          "bytes": 13609,
+          "sha256": "0f96e60c97879f3344a6d67b5837f9f9982e2b9b89432b160d68dd7104a848d4"
+        }
+      },
       "sha256": "1ff9406e9adb42118d7ea978b5db9fb3b0ea82a676e823466f789828aa6e537a",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p4m": {
       "bytes": 13633,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13636,
+          "sha256": "3a4f04c484970624cb20a70a786a5db4280432468a50d3d20145fab946821c84"
+        },
+        "Linux": {
+          "bytes": 13637,
+          "sha256": "97bfc157902e63869df18892b17e8709f54f3648677241a30f8995d7f56b1889"
+        }
+      },
       "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/pMax": {
       "bytes": 13633,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13636,
+          "sha256": "3a4f04c484970624cb20a70a786a5db4280432468a50d3d20145fab946821c84"
+        },
+        "Linux": {
+          "bytes": 13637,
+          "sha256": "97bfc157902e63869df18892b17e8709f54f3648677241a30f8995d7f56b1889"
+        }
+      },
       "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
@@ -100,26 +140,72 @@
     },
     "takx/int16_stereo/p2": {
       "bytes": 9076,
+      "platform_overrides": {
+        "Linux": {
+          "bytes": 9076,
+          "sha256": "ab56795f5456088b2392e34921111714d52548faf0f40be40e8017161742b847"
+        }
+      },
       "sha256": "3afb78f2d3f2286ddeb53f32f8c43aa25edc66c6778baaaff46b1f90c47009d1",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p3": {
       "bytes": 9039,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 9048,
+          "sha256": "842e63e6f76fcfcaab35bb5ae6d032cb18bcc95b195563e0f9ceee471b3483af"
+        },
+        "Linux": {
+          "bytes": 9043,
+          "sha256": "ae3608fefcee4c798a4c203afda94cbbffc334fb2e701b63a6be5f399e678b8f"
+        }
+      },
       "sha256": "073f4c76a2e1c2b9b9ad0770e0c84f0559cf14c0073bfc2cf854c955ad174550",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p4": {
       "bytes": 9061,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 9060,
+          "sha256": "aedbbf710e9e79d7871e3f6da4bef83686d68ebee271147e661ac1bc2d333a15"
+        },
+        "Linux": {
+          "bytes": 9062,
+          "sha256": "477a0d271f6cc12c730fd1837bbe498d1b56a81a26efe48b843d99c003abd454"
+        }
+      },
       "sha256": "bfaee79799aa262b92c74e62cb0665aa1004d036959721c5ab629e57bf6526e4",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p4m": {
       "bytes": 9040,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 9040,
+          "sha256": "3e595015d6b42825a3d95a7557c0b65fb3d6627529e478ce725f9c77b884349e"
+        },
+        "Linux": {
+          "bytes": 9041,
+          "sha256": "e6cf1b3a490500c1a581b7f1c12e9b5868663b3a3f405e967b2d0eabbdd42df0"
+        }
+      },
       "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/pMax": {
       "bytes": 9040,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 9040,
+          "sha256": "3e595015d6b42825a3d95a7557c0b65fb3d6627529e478ce725f9c77b884349e"
+        },
+        "Linux": {
+          "bytes": 9041,
+          "sha256": "e6cf1b3a490500c1a581b7f1c12e9b5868663b3a3f405e967b2d0eabbdd42df0"
+        }
+      },
       "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
@@ -135,26 +221,68 @@
     },
     "takx/int24_stereo/p2": {
       "bytes": 13347,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13347,
+          "sha256": "9074314263e04cad9057f90859cf3fcfaefc7bbe958ab2fbd6587fd105ffc19a"
+        }
+      },
       "sha256": "528600cccd0142ae5e02af263144ca00179e9f23af9858f8ce72252b4dbc57f8",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p3": {
       "bytes": 13308,
+      "platform_overrides": {
+        "Linux": {
+          "bytes": 13304,
+          "sha256": "8223b60629afe46005654b5c6bc3d93b72ea77fbf599fd07ca3a9f5ce9249a49"
+        }
+      },
       "sha256": "e844c3247a27894ac9985ab55ff3273ac5ff21543df73917bed73d151e92438f",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p4": {
       "bytes": 13364,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13366,
+          "sha256": "f4dac73ddef750ba8e30ca23f76e3b9a1452073d4cb3d3852a6ea30f853b69f2"
+        },
+        "Linux": {
+          "bytes": 13360,
+          "sha256": "e1552cc05a6f3898bc3a9a0054a612be3a11b91c9c9222763d7fb932d9723714"
+        }
+      },
       "sha256": "82f5c4f6d7efc390597f4480ea06c2e32660b24016f5752ce5a9182763843d49",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p4m": {
       "bytes": 13300,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13300,
+          "sha256": "8b8234cda6fc860e71923d53ac2457daf29e4427abe604a42bc128165bfa9dd2"
+        },
+        "Linux": {
+          "bytes": 13300,
+          "sha256": "d6aea499bd597d61102fdca6096e093fd5d2709930755245a7d9d473fdfda377"
+        }
+      },
       "sha256": "6825391838783b453abc800c757e569b57efaa691779baedf744c0a285475424",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/pMax": {
       "bytes": 13300,
+      "platform_overrides": {
+        "Darwin": {
+          "bytes": 13300,
+          "sha256": "8b8234cda6fc860e71923d53ac2457daf29e4427abe604a42bc128165bfa9dd2"
+        },
+        "Linux": {
+          "bytes": 13300,
+          "sha256": "d6aea499bd597d61102fdca6096e093fd5d2709930755245a7d9d473fdfda377"
+        }
+      },
       "sha256": "6825391838783b453abc800c757e569b57efaa691779baedf744c0a285475424",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
@@ -185,16 +313,28 @@
     },
     "takx/int8_mono/p4m": {
       "bytes": 2477,
+      "platform_overrides": {
+        "Linux": {
+          "bytes": 2479,
+          "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b"
+        }
+      },
       "sha256": "f49529a6dbda12be251f6ebec37ac7743ec98fc509b12d7570aa885e789825de",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     },
     "takx/int8_mono/pMax": {
       "bytes": 2477,
+      "platform_overrides": {
+        "Linux": {
+          "bytes": 2479,
+          "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b"
+        }
+      },
       "sha256": "f49529a6dbda12be251f6ebec37ac7743ec98fc509b12d7570aa885e789825de",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     }
   },
-  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.2.0) | TAKX Audio Codec 2.2.0, 64 bit",
+  "generated_on": "Windows UCRT + Linux glibc (x64/ARM64/x86) + macOS ARM64 libSystem | TAKX Audio Codec 2.2.2",
   "mode": "TAKX_DISABLE_SIMD=1 -tn1",
-  "schema_version": 1
+  "schema_version": 2
 }

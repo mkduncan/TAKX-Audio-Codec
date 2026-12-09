@@ -422,8 +422,8 @@ else
     # -st (TKST seek table in metadata type 0x02) and -lossy3 main stream.
     if [ -n "$REF" ] && [ -f "$REF" ]; then
         if "$T" -e -tak -p2 -st -silent -overwrite "$SRC" "$INT/ext_st.tak" >/dev/null 2>&1 \
-           && run_ref -t -silent "$INT/ext_st.tak" >/dev/null 2>&1 \
-           && run_ref -d -overwrite -silent "$INT/ext_st.tak" "$INT/ext_st_ref.wav" >/dev/null 2>&1 \
+           && run_ref -t -silent "$(ref_path "$INT/ext_st.tak")" >/dev/null 2>&1 \
+           && run_ref -d -overwrite -silent "$(ref_path "$INT/ext_st.tak")" "$(ref_path "$INT/ext_st_ref.wav")" >/dev/null 2>&1 \
            && "$T" -d -overwrite -silent "$INT/ext_st.tak" "$INT/ext_st_ours.wav" >/dev/null 2>&1 \
            && cmp -s "$INT/ext_st_ref.wav" "$INT/ext_st_ours.wav"; then
             echo "ref acceptance (-st TKST): Takc.exe -t and -d match our decoder"; pass=$((pass+1))
@@ -432,8 +432,8 @@ else
         fi
 
         if "$T" -e -tak -p2 -lossy3 -silent -overwrite "$SRC" "$INT/ext_lossy3.tak" >/dev/null 2>&1 \
-           && run_ref -t -silent "$INT/ext_lossy3.tak" >/dev/null 2>&1 \
-           && run_ref -d -overwrite -silent "$INT/ext_lossy3.tak" "$INT/ext_lossy3_ref.wav" >/dev/null 2>&1 \
+           && run_ref -t -silent "$(ref_path "$INT/ext_lossy3.tak")" >/dev/null 2>&1 \
+           && run_ref -d -overwrite -silent "$(ref_path "$INT/ext_lossy3.tak")" "$(ref_path "$INT/ext_lossy3_ref.wav")" >/dev/null 2>&1 \
            && "$T" -d -noc -overwrite -silent "$INT/ext_lossy3.tak" "$INT/ext_lossy3_ours.wav" >/dev/null 2>&1 \
            && cmp -s "$INT/ext_lossy3_ref.wav" "$INT/ext_lossy3_ours.wav"; then
             echo "ref acceptance (-lossy3 main): Takc.exe -t and -d match our decoder"; pass=$((pass+1))

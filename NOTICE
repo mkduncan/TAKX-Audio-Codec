@@ -99,9 +99,9 @@ MIT/LGPL boundary cleanup is documented below:
 - **MIT-only CMake component (`takx_mit`):** `cmake --install build --component takx_mit`
   installs only `takx::takx_core`, `takx::tak_io`, `include/takx/`, `include/tak_io/`,
   `LICENSE`, `NOTICE`, and CMake package files (`takxConfig.cmake`, `takxMitTargets.cmake`).
-  Zero LGPL headers, libraries, or license files are included. Verified locally via
-  `cmake --install --component takx_mit` and `tools/check_docs.py` (see `docs/VERIFICATION.md`),
-  and configured in `.github/workflows/ci.yml` when CI is enabled.
+  Zero LGPL headers, libraries, or license files are included. Verified automatically
+  in CI across Linux, macOS, and Windows (`.github/workflows/ci.yml`) and by
+  `tools/check_docs.py` (see `docs/VERIFICATION.md`).
 - **TAK 2.3.3 compatibility component (`takx_compat`):** installs `takx::takdec_core`,
   `takx::takenc_core`, `takc`, `include/tak_decoder/`, `include/tak_encoder/`, and
   `LICENSE-LGPL-2.1`. Governed by **GNU LGPL-2.1-or-later**.

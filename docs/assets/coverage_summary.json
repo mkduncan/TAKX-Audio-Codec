@@ -1,11 +1,12 @@
 {
-  "title": "Source-Based Code Coverage (Clang llvm-cov)",
-  "version": "2.2.1",
-  "commit": "3b620d6fcf78939660bea4508dfa1ab53a0717b3",
-  "date": "2026-12-07",
-  "host": "Intel Core i5-1135G7 (Windows 10 x64, Clang 23.1.6 llvm-cov, RelWithDebInfo, local)",
+  "title": "Source-Based Code Coverage (Linux Clang CI llvm-cov)",
+  "version": "2.2.2",
+  "commit": "3ce637e3fb716a7246c01b91502dac18e782ec4d",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176528519",
+  "date": "2026-12-08",
+  "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
   "suites": "13/13 CTest suites (cpp_unit_tests, library_example, conformance_vectors, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io})",
-  "filter": "-ignore-filename-regex='tests[\\\\\\\\/]|examples[\\\\\\\\/]'",
+  "filter": "-ignore-filename-regex='tests/|examples/'",
   "components": [
     {
       "component": "takx_core",
@@ -13,20 +14,20 @@
       "license": "MIT",
       "files": 22,
       "lines": {
-        "covered": 13168,
-        "count": 13664
+        "covered": 13139,
+        "count": 13655
       },
       "functions": {
-        "covered": 354,
+        "covered": 353,
         "count": 368
       },
       "regions": {
-        "covered": 7971,
-        "count": 8536
+        "covered": 7911,
+        "count": 8470
       },
       "branches": {
-        "covered": 5422,
-        "count": 6203
+        "covered": 5423,
+        "count": 6182
       }
     },
     {
@@ -35,20 +36,20 @@
       "license": "LGPL-2.1-or-later",
       "files": 23,
       "lines": {
-        "covered": 7742,
-        "count": 8614
+        "covered": 7734,
+        "count": 8608
       },
       "functions": {
         "covered": 245,
         "count": 262
       },
       "regions": {
-        "covered": 4893,
-        "count": 5578
+        "covered": 4866,
+        "count": 5538
       },
       "branches": {
-        "covered": 3359,
-        "count": 4229
+        "covered": 3393,
+        "count": 4228
       }
     },
     {
@@ -57,20 +58,20 @@
       "license": "MIT",
       "files": 7,
       "lines": {
-        "covered": 3281,
-        "count": 4051
+        "covered": 3182,
+        "count": 3947
       },
       "functions": {
-        "covered": 114,
-        "count": 117
+        "covered": 109,
+        "count": 112
       },
       "regions": {
-        "covered": 3023,
-        "count": 3774
+        "covered": 2909,
+        "count": 3645
       },
       "branches": {
-        "covered": 1998,
-        "count": 3045
+        "covered": 1950,
+        "count": 2972
       }
     },
     {
@@ -79,40 +80,40 @@
       "license": "LGPL-2.1-or-later",
       "files": 5,
       "lines": {
-        "covered": 2140,
-        "count": 3036
+        "covered": 2088,
+        "count": 2975
       },
       "functions": {
-        "covered": 55,
-        "count": 60
+        "covered": 52,
+        "count": 58
       },
       "regions": {
-        "covered": 1869,
-        "count": 2464
+        "covered": 1801,
+        "count": 2385
       },
       "branches": {
-        "covered": 1183,
-        "count": 1936
+        "covered": 1174,
+        "count": 1916
       }
     }
   ],
   "totals": {
     "files": 57,
     "lines": {
-      "covered": 26331,
-      "count": 29365
+      "covered": 26143,
+      "count": 29185
     },
     "functions": {
-      "covered": 768,
-      "count": 807
+      "covered": 759,
+      "count": 800
     },
     "regions": {
-      "covered": 17756,
-      "count": 20352
+      "covered": 17487,
+      "count": 20038
     },
     "branches": {
-      "covered": 11962,
-      "count": 15413
+      "covered": 11940,
+      "count": 15298
     }
   }
 }

@@ -599,10 +599,12 @@ namespace takio::detail {
                         for (int k = 0; k < 4; ++k) {
                             uint64_t const f0 = pos + static_cast<uint64_t>(g * 8 + k * 2);
                             uint64_t const f1 = f0 + 1ULL;
-                            int16_t const v0 =
-                                (f0 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f0, ch_i, 16)) : 0;
-                            int16_t const v1 =
-                                (f1 < a.num_frames) ? static_cast<int16_t>(read_int_sample(a, f1, ch_i, 16)) : 0;
+                            int16_t const v0 = (f0 < a.num_frames)
+                                                   ? static_cast<int16_t>(read_int_sample(a, f0, ch_i, 16))
+                                                   : int16_t{0};
+                            int16_t const v1 = (f1 < a.num_frames)
+                                                   ? static_cast<int16_t>(read_int_sample(a, f1, ch_i, 16))
+                                                   : int16_t{0};
                             uint8_t const n0 = ima_encode_sample(v0, pred[ch_i], sidx[ch_i]);
                             uint8_t const n1 = ima_encode_sample(v1, pred[ch_i], sidx[ch_i]);
                             gp[static_cast<size_t>(ch_i) * 4u + static_cast<size_t>(k)] =

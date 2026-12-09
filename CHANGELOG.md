@@ -7,6 +7,21 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-08
+
+> **CI Verification & Multi-Platform Release Note:** GitHub Actions CI resumed on standard free GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2022`). Version `2.2.2` fixes every cross-platform issue uncovered by the first independent CI baseline on `v2.2.1` (`e8c787a`), adds the recorded Linux Itanium-ABI ASan Rule 15 revert check for `N1`, verifies all 7 platform/compiler targets, ASan+UBSan, CodeQL, Reference Compatibility (Linux + Wine), libFuzzer, `llvm-cov`, and Linux/macOS/Windows consumer jobs in CI, and ships prebuilt archives for all 6 platforms (Linux x64/ARM64/x86, macOS ARM64, Windows x64/x86) plus `SHA256SUMS.txt` and build-provenance attestations via `.github/workflows/release.yml`.
+
+### Fixed
+- **Linux Clang portability (`include/tak_decoder/simd_dot.hpp`):** Included `<cstddef>` and qualified `std::ptrdiff_t` on lines 444 and 468, restoring Linux Clang Release, ASan+UBSan, `llvm-cov`, and `clang-tidy-18` builds.
+- **`clang-tidy-18` narrowing warning (`src/io/pcm_containers.cpp`):** Replaced `: 0` with `: int16_t{0}` on lines 603 and 605 so `bugprone-narrowing-conversions` passes cleanly under both `clang-tidy-18` (Linux CI) and `clang-tidy 23` (Windows).
+- **Windows CI UTF-8 stdout (`tests/test_tak_compat_extended.py`):** Reconfigured `sys.stdout` and `sys.stderr` to UTF-8 (`errors="replace"`) so printing the `café_αβγ_テスト` pass label never raises `UnicodeEncodeError` under piped `cp1252` on Windows CI runners.
+- **Wine path translation (`tests/takdecomp_matrix.sh`):** Wrapped the `-st` (`TKST`) and `-lossy3` paths passed to `run_ref` with `$(ref_path ...)`, passing `69/69` checks under Linux + Wine.
+- **Scheduled libFuzzer workflow (`.github/workflows/fuzz.yml`):** Fixed the pinned `actions/upload-artifact` commit SHA to `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (`v7.0.2`), enabling all 4 libFuzzer targets (`fuzz_takx_decode`, `fuzz_takxc_decode`, `fuzz_tak_decode`, `fuzz_io_containers`) to compile with `-fsanitize=fuzzer-no-link` and fuzz cleanly in CI.
+
+### Changed
+- **Cross-platform `libm` stream-hash manifest (`tests/conformance/stream_hashes.json`, `tests/test_stream_hashes.py`):** Upgraded to schema v2 keeping `37/37` exact pinned SHA-256 + byte-size checks across every platform: `21/37` entries (all 9 TAK 2.3.3 presets and 12 lower TAK-X presets) match bit-for-bit across Windows UCRT, Linux glibc (`x64` GCC/Clang, `ARM64` GCC, `x86 -m32` GCC), and macOS ARM64 Apple `libSystem`; the high-preset TAK-X entries where `libm` `std::cos`/`std::log2` 0.5-ULP tie-breaks differ carry exact per-OS `platform_overrides` (`15` Linux glibc, `12` Darwin libSystem).
+- **Verification & documentation:** Recorded Linux Itanium-ABI GCC `15.2.0` ASan Rule 15 revert proof for `N1` (`stack-use-after-scope` in `~OutputGuard`) and all CI runs in `docs/VERIFICATION.md`, updated `docs/assets/coverage_summary.json` and `README.md` from the Linux CI `llvm-cov` report (`89.58%` lines / `94.88%` functions / `87.27%` regions / `78.05%` branches), promoted `N1` and verified CI workflow rows in `docs/CONFORMANCE.md`, and updated `docs/REPOSITORY_SETTINGS.md` with exact live GitHub check-run context names.
+
 ## [2.2.1] - 2026-12-07
 
 > **Release & Verification Note:** Tag `v2.2.0` (`4d1a96f`) was pushed while GitHub Actions CI was disabled and without a recorded verification run on the tagged commit; `v2.2.0` is left untouched and unpublished. `2.2.1` resolves all review findings on branch `fix/2.2.1` and is built and verified locally on Windows (`i5-1135G7`, Clang 23.1.6 Release & ASan+UBSan, MSVC 19.51 x64 & 32-bit x86, pinned Reference `Takc.exe` 2.3.3, `clang-tidy`, `llvm-cov`) without GitHub Actions CI; every recorded clean-tree run is logged in `docs/VERIFICATION.md`.
@@ -170,7 +185,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.2...HEAD
+[2.2.2]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.0...v2.1.1
