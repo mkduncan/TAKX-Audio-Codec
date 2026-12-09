@@ -372,6 +372,31 @@ Both archives below were packaged directly from the verified clean-tree MSVC `19
      - `Library Consumer (find_package)` (full + MIT-only `--component takx_mit`) & `Library Consumer (FetchContent)` across **Linux x64, macOS ARM64, Windows x64**: **6/6 PASS**
      - `macOS ARM64`: built with 0 warnings under AppleClang `-Werror`, passed `17/18` CTest (`70/82` on `stream_hash_manifest`, matching Windows UCRT on `25/37` entries); the 12 exact `Darwin` `libSystem` high-preset hashes were captured from the CI log and added to `tests/conformance/stream_hashes.json` in commit `4db570e`.
 
+### Run 16 — Full 21/21 Green CI on `2.2.2` Release Candidate Commit `e2eb527`
+
+- **Commit**: `e2eb527ed39e12e44e286bac5ec490bc4decd33c` (`fix/2.2.1-followup`; clean tree; zero source/test/workflow changes after this commit)
+- **Date**: 2026-12-08
+- **Environment**: Standard free GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2022`)
+- **Workflow Runs (ALL 3 REQUIRED WORKFLOWS — 21/21 JOBS 100% GREEN)**:
+  1. **Build & Test (`ci.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190850690` — **SUCCESS (16/16 jobs)**:
+     - `Linux x64 (GCC)`: **PASS** (0 warnings `-Werror`, `18/18` CTest + `TAKX_DISABLE_SIMD=1` scalar parity)
+     - `Linux x64 (Clang)`: **PASS** (0 warnings `-Werror`, `18/18` CTest)
+     - `Linux ARM64 (GCC)`: **PASS** (0 warnings `-Werror`, `18/18` CTest)
+     - `Linux x86 32-bit (GCC)`: **PASS** (0 warnings `-Werror`, `18/18` CTest)
+     - `macOS ARM64`: **PASS** (0 warnings AppleClang `-Werror`, **`18/18` CTest** in 665.20s incl. `stream_hash_manifest` `82/82` with Darwin `libSystem` overrides)
+     - `Windows x64 (MSVC)`: **PASS** (0 warnings `/W4 /WX`, `18/18` CTest)
+     - `Windows x86 (MSVC)`: **PASS** (0 warnings `/W4 /WX`, `18/18` CTest)
+     - `Linux ASan + UBSan Fuzzing (Clang)`: **PASS** (`7/7` CTest: `43/43` unit incl. **N1**, `456` corpus replays, `611/611` conformance, `35/35` sanitizer suite over `336` fuzz streams, `san_hits=0`)
+     - `Code Quality (Docs, Format, Tidy, README Build Commands)`: **PASS** (`check_docs.py`, pinned `clang-format 23.1.5`, `clang-tidy-18 --warnings-as-errors='*'` with both widening checks, README `cmake Ninja` + single-command `clang++` & `g++` `-Werror`)
+     - `Code Coverage (Linux Clang llvm-cov)`: **PASS** (`13/13` CTest)
+     - `Library Consumer (find_package)` (full + `--component takx_mit` MIT-only leak check) & `Library Consumer (FetchContent)` across **Linux x64, macOS ARM64, Windows x64**: **6/6 PASS**
+  2. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190854587` — **SUCCESS (4/4 jobs)**:
+     - `Encoder Matrix Shard 0/3`, `1/3`, `2/3` (Linux + Wine): **3/3 PASS** (`810/810`)
+     - `Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)`: **PASS** (`270/270` decoder matrix, `48/48` loud stereo, `69/69` `takdecomp_matrix.sh`)
+  3. **CodeQL (`codeql.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190857809` — **SUCCESS (1/1 job)** (`Analyze (C++)`)
+  - Plus **Scheduled libFuzzer Fuzzing (`fuzz.yml`)** on identical code (`3ce637e`, Run 15): `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176542728` — **SUCCESS (4/4 jobs, `804,509` runs, 0 crashes)**.
+
+
 
 
 
