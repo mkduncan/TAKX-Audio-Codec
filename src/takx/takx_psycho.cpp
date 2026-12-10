@@ -1,18 +1,44 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
+#include "takx/det_math.hpp"
 #include "takx/psycho.hpp"
 #include "takx/simd_primitives.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <complex>
 #include <cstddef>
 #include <limits>
 #include <vector>
 
 namespace takx {
     namespace {
-        constexpr double kPi = 3.14159265358979323846;
+        constexpr double kPi = takx::det::kPi;
+
+        struct Cpx {
+            double re = 0.0;
+            double im = 0.0;
+        };
+        inline Cpx operator+(Cpx a, Cpx b) noexcept {
+            return {a.re + b.re, a.im + b.im};
+        }
+        inline Cpx operator-(Cpx a, Cpx b) noexcept {
+            return {a.re - b.re, a.im - b.im};
+        }
+        inline Cpx operator*(Cpx a, Cpx b) noexcept {
+            return {a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re};
+        }
+        inline Cpx operator*(Cpx a, double s) noexcept {
+            return {a.re * s, a.im * s};
+        }
+        inline Cpx operator*(double s, Cpx a) noexcept {
+            return {s * a.re, s * a.im};
+        }
+        inline Cpx cpx_conj(Cpx a) noexcept {
+            return {a.re, -a.im};
+        }
+        inline double cpx_norm(Cpx a) noexcept {
+            return a.re * a.re + a.im * a.im;
+        }
 
         // Fast order-24 Levinson-Durbin LPC bit-cost proxy used to rank psychoacoustic
         // noise-shaping and joint-stereo quantization candidates.
@@ -69,7 +95,7 @@ namespace takx {
                 }
             }
             double const scale_bits = static_cast<double>(sh);
-            double const per_sample = std::max(0.5, 0.5 * std::log2(std::max(1.0, var)) + scale_bits + 1.5);
+            double const per_sample = std::max(0.5, 0.5 * takx::det::det_log2(std::max(1.0, var)) + scale_bits + 1.5);
             return per_sample * static_cast<double>(n);
         }
 
@@ -85,7 +111,7 @@ namespace takx {
         }
 
         // In-place iterative radix-2 Cooley-Tukey FFT.
-        void fft_radix2(std::vector<std::complex<double>> &buf, bool inverse) {
+        void fft_radix2(std::vector<Cpx> &buf, bool inverse) {
             size_t const n = buf.size();
             if (n <= 1u) return;
 
@@ -101,22 +127,22 @@ namespace takx {
             double const sign = inverse ? 1.0 : -1.0;
             for (size_t len = 2u; len <= n; len <<= 1u) {
                 double const ang = sign * 2.0 * kPi / static_cast<double>(len);
-                std::complex<double> const wlen(std::cos(ang), std::sin(ang));
+                Cpx const wlen{takx::det::det_cos(ang), takx::det::det_sin(ang)};
                 size_t const half = len >> 1u;
                 for (size_t i = 0u; i < n; i += len) {
-                    std::complex<double> w(1.0, 0.0);
+                    Cpx w{1.0, 0.0};
                     for (size_t j = 0u; j < half; j++) {
-                        std::complex<double> const u = buf[i + j];
-                        std::complex<double> const v = buf[i + j + half] * w;
+                        Cpx const u = buf[i + j];
+                        Cpx const v = buf[i + j + half] * w;
                         buf[i + j] = u + v;
                         buf[i + j + half] = u - v;
-                        w *= wlen;
+                        w = w * wlen;
                     }
                 }
             }
             if (inverse) {
                 double const inv_n = 1.0 / static_cast<double>(n);
-                for (auto &c : buf) c *= inv_n;
+                for (auto &c : buf) c = c * inv_n;
             }
         }
 
@@ -124,7 +150,7 @@ namespace takx {
         double hz_to_bark(double f_hz) {
             double const f = std::max(0.0, f_hz);
             double const fk = f / 7500.0;
-            return 13.0 * std::atan(0.00076 * f) + 3.5 * std::atan(fk * fk);
+            return 13.0 * takx::det::det_atan(0.00076 * f) + 3.5 * takx::det::det_atan(fk * fk);
         }
 
         // Terhardt Absolute Threshold of Hearing (dB SPL), capped safely for ultrasonics.
@@ -132,8 +158,9 @@ namespace takx {
             double const f_clamped = std::clamp(f_hz, 20.0, 24000.0);
             double const fk = f_clamped * 0.001;
             double const ear_dip = fk - 3.3;
+            double const fk4 = (fk * fk) * (fk * fk);
             double ath =
-                3.64 * std::pow(fk, -0.8) - 6.5 * std::exp(-0.6 * ear_dip * ear_dip) + 1e-3 * std::pow(fk, 4.0);
+                3.64 * takx::det::det_pow(fk, -0.8) - 6.5 * takx::det::det_exp(-0.6 * ear_dip * ear_dip) + 1e-3 * fk4;
             if (f_hz > 20000.0) {
                 double const extra = (f_hz - 20000.0) * 0.006;
                 ath = std::max(ath, 85.0 + extra);
@@ -145,7 +172,7 @@ namespace takx {
         double schroeder_spread(double dz) {
             double const x = dz + 0.474;
             double const db = 15.81 + 7.5 * x - 17.5 * std::sqrt(1.0 + x * x);
-            return std::pow(10.0, std::clamp(db, -80.0, 0.0) * 0.1);
+            return takx::det::det_pow10(std::clamp(db, -80.0, 0.0) * 0.1);
         }
 
         double smoothstep01(double t) {
@@ -237,7 +264,7 @@ namespace takx {
         window_.resize(static_cast<size_t>(n_fft_));
         for (int i = 0; i < n_fft_; i++) {
             window_[static_cast<size_t>(i)] =
-                std::sin(kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(n_fft_));
+                takx::det::det_sin(kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(n_fft_));
         }
 
         // Precompute per-bin frequency, Bark band mapping, and critical-band ATH density.
@@ -275,7 +302,8 @@ namespace takx {
             int const b = bin_bark_[static_cast<size_t>(k)];
             int const cnt = std::max(1, bark_count_[static_cast<size_t>(b)]);
             double const ath_spl = ath_db_spl(f);
-            ath_pow_[static_cast<size_t>(k)] = std::pow(10.0, (ath_spl - spl_ref_) * 0.1) / static_cast<double>(cnt);
+            ath_pow_[static_cast<size_t>(k)] =
+                takx::det::det_pow10((ath_spl - spl_ref_) * 0.1) / static_cast<double>(cnt);
         }
 
         // Precompute normalized Bark spreading matrix S[src * num_barks + dst].
@@ -332,7 +360,7 @@ namespace takx {
             int const b = bin_bark_[static_cast<size_t>(k)];
             double const p = std::max(kEps, power_bins[k]);
             band_e[static_cast<size_t>(b)] += p;
-            band_log_sum[static_cast<size_t>(b)] += std::log(p);
+            band_log_sum[static_cast<size_t>(b)] += takx::det::det_log(p);
             if (p > band_peak[static_cast<size_t>(b)]) band_peak[static_cast<size_t>(b)] = p;
         }
 
@@ -359,11 +387,11 @@ namespace takx {
             double alpha = 0.5;
             if (cnt >= 2) {
                 double const am = band_e[static_cast<size_t>(b)] / static_cast<double>(cnt);
-                double const gm = std::exp(band_log_sum[static_cast<size_t>(b)] / static_cast<double>(cnt));
-                double const sfm_db = 10.0 * std::log10(std::max(1e-12, gm / std::max(kEps, am)));
+                double const gm = takx::det::det_exp(band_log_sum[static_cast<size_t>(b)] / static_cast<double>(cnt));
+                double const sfm_db = 10.0 * takx::det::det_log10(std::max(1e-12, gm / std::max(kEps, am)));
                 double const alpha_sfm = std::clamp(sfm_db / -45.0, 0.0, 1.0);
                 double const crest_db =
-                    10.0 * std::log10(std::max(1.0, band_peak[static_cast<size_t>(b)] / std::max(kEps, am)));
+                    10.0 * takx::det::det_log10(std::max(1.0, band_peak[static_cast<size_t>(b)] / std::max(kEps, am)));
                 double const alpha_crest = std::clamp((crest_db - 2.0) / 10.0, 0.0, 1.0);
                 alpha = std::max(alpha_sfm, alpha_crest);
             } else {
@@ -374,12 +402,12 @@ namespace takx {
             double const tmn_db = std::clamp(19.0 + 0.45 * bark_center_[static_cast<size_t>(b)], 19.0, 28.0);
             double const nmt_db = 10.5;
             double const offset_db = alpha * tmn_db + (1.0 - alpha) * nmt_db + params_.mask_margin_db;
-            double const thr = spread_e[static_cast<size_t>(b)] * std::pow(10.0, -offset_db * 0.1);
+            double const thr = spread_e[static_cast<size_t>(b)] * takx::det::det_pow10(-offset_db * 0.1);
             band_thresh[static_cast<size_t>(b)] = thr / static_cast<double>(cnt);
         }
 
         // Combine simultaneous masking with critical-band ATH density.
-        double const ath_scale = std::pow(10.0, -params_.mask_margin_db * 0.1);
+        double const ath_scale = takx::det::det_pow10(-params_.mask_margin_db * 0.1);
         for (int k = 0; k < n_bins_; k++) {
             int const b = bin_bark_[static_cast<size_t>(k)];
             double const t_ath = ath_pow_[static_cast<size_t>(k)] * ath_scale;
@@ -398,23 +426,23 @@ namespace takx {
             if (mask_sample_var[k] < m_min) m_min = mask_sample_var[k];
         }
         m_min = std::max(m_min, 1e-8);
-        double const m_cap = m_min * std::pow(10.0, std::clamp(max_shape_db, 0.0, 24.0) * 0.1);
+        double const m_cap = m_min * takx::det::det_pow10(std::clamp(max_shape_db, 0.0, 24.0) * 0.1);
 
         // Build full Hermitian inverse spectrum W[k] = 1 / clamped_mask[k], IFFT -> autocorrelation r[0..ord].
-        std::vector<std::complex<double>> spec(static_cast<size_t>(n_fft_), std::complex<double>(0.0, 0.0));
+        std::vector<Cpx> spec(static_cast<size_t>(n_fft_), Cpx{0.0, 0.0});
         for (int k = 0; k < n_bins_; k++) {
             double const m_clamped = std::clamp(mask_sample_var[k], m_min, m_cap);
             double const w = 1.0 / m_clamped;
-            spec[static_cast<size_t>(k)] = std::complex<double>(w, 0.0);
+            spec[static_cast<size_t>(k)] = Cpx{w, 0.0};
             if (k > 0 && k < n_fft_ - k) {
-                spec[static_cast<size_t>(n_fft_ - k)] = std::complex<double>(w, 0.0);
+                spec[static_cast<size_t>(n_fft_ - k)] = Cpx{w, 0.0};
             }
         }
         fft_radix2(spec, true);
 
         double r[kMaxOrder + 1]{};
         for (int m = 0; m <= ord; m++) {
-            r[m] = spec[static_cast<size_t>(m)].real();
+            r[m] = spec[static_cast<size_t>(m)].re;
         }
         r[0] *= 1.0005;
 
@@ -422,10 +450,10 @@ namespace takx {
 
         // Evaluate exact frequency response |A(e^{j*w_k})|^2 across all bins and find
         // the exact worst-case noise-to-mask ratio R_max = max_k |A(w_k)|^2 / mask[k].
-        std::vector<std::complex<double>> a_fft(static_cast<size_t>(n_fft_), std::complex<double>(0.0, 0.0));
-        a_fft[0] = std::complex<double>(1.0, 0.0);
+        std::vector<Cpx> a_fft(static_cast<size_t>(n_fft_), Cpx{0.0, 0.0});
+        a_fft[0] = Cpx{1.0, 0.0};
         for (int m = 0; m < got; m++) {
-            a_fft[static_cast<size_t>(m) + size_t{1}] = std::complex<double>(a_out[static_cast<size_t>(m)], 0.0);
+            a_fft[static_cast<size_t>(m) + size_t{1}] = Cpx{a_out[static_cast<size_t>(m)], 0.0};
         }
         fft_radix2(a_fft, false);
 
@@ -433,7 +461,7 @@ namespace takx {
         double r_max_flat = 0.0;
         for (int k = 0; k < n_bins_; k++) {
             double const m_true = std::max(1e-8, mask_sample_var[k]);
-            double const mag2 = std::norm(a_fft[static_cast<size_t>(k)]);
+            double const mag2 = cpx_norm(a_fft[static_cast<size_t>(k)]);
             double const ratio_s = mag2 / m_true;
             double const ratio_f = 1.0 / m_true;
             if (ratio_s > r_max_shaped) r_max_shaped = ratio_s;
@@ -446,7 +474,7 @@ namespace takx {
             if (r_max <= 0.0 || !std::isfinite(r_max)) return 0;
             double const max_step2 = 1.0 / (q_var_coeff * r_max);
             if (max_step2 < 4.0) return 0;
-            int const b = static_cast<int>(std::floor(0.5 * std::log2(max_step2)));
+            int const b = takx::det::floor_log2_pos(max_step2) >> 1;
             return std::clamp(b, 0, std::min(std::max(0, bps_ - 3), 16));
         };
 
@@ -595,13 +623,13 @@ namespace takx {
                     lpf_gain[static_cast<size_t>(k)] = 0.0;
                 } else if (f > f_start) {
                     double const t = (f - f_start) / (f_stop - f_start);
-                    lpf_gain[static_cast<size_t>(k)] = 0.5 * (1.0 + std::cos(kPi * t));
+                    lpf_gain[static_cast<size_t>(k)] = 0.5 * (1.0 + takx::det::det_cos(kPi * t));
                 }
             }
         }
 
-        std::vector<std::vector<std::complex<double>>> hop_fft(
-            static_cast<size_t>(ch_cnt), std::vector<std::complex<double>>(static_cast<size_t>(n_fft_)));
+        std::vector<std::vector<Cpx>> hop_fft(static_cast<size_t>(ch_cnt),
+                                              std::vector<Cpx>(static_cast<size_t>(n_fft_)));
         std::vector<std::vector<double>> hop_pow(static_cast<size_t>(ch_cnt),
                                                  std::vector<double>(static_cast<size_t>(n_bins_)));
         std::vector<std::vector<double>> hop_mask(static_cast<size_t>(ch_cnt),
@@ -622,7 +650,7 @@ namespace takx {
                 for (int i = 0; i < n_fft_; i++) {
                     double const s =
                         in_buf[static_cast<size_t>(pos) + static_cast<size_t>(i)] * window_[static_cast<size_t>(i)];
-                    fft_buf[static_cast<size_t>(i)] = std::complex<double>(s, 0.0);
+                    fft_buf[static_cast<size_t>(i)] = Cpx{s, 0.0};
                     hop_e += s * s;
                 }
                 fft_radix2(fft_buf, false);
@@ -630,7 +658,7 @@ namespace takx {
                 auto &p_bins = hop_pow[static_cast<size_t>(ch)];
                 for (int k = 0; k < n_bins_; k++) {
                     double const sc = (k == 0 || k == n_bins_ - 1) ? 0.5 : 1.0;
-                    p_bins[static_cast<size_t>(k)] = std::norm(fft_buf[static_cast<size_t>(k)]) * pow_norm * sc;
+                    p_bins[static_cast<size_t>(k)] = cpx_norm(fft_buf[static_cast<size_t>(k)]) * pow_norm * sc;
                 }
 
                 auto &st = ch_state_[static_cast<size_t>(ch)];
@@ -652,7 +680,7 @@ namespace takx {
                     if (ch_cnt == 2 && stereo_corr > 0.35 && bin_freq_[static_cast<size_t>(k)] < 1800.0) {
                         double const f_fac = 1.0 - smoothstep01((bin_freq_[static_cast<size_t>(k)] - 600.0) / 1200.0);
                         double const bmld_db = 6.0 * (stereo_corr - 0.35) / 0.65 * f_fac;
-                        m_eff *= std::pow(10.0, -bmld_db * 0.1);
+                        m_eff *= takx::det::det_pow10(-bmld_db * 0.1);
                     }
                     if (m_eff < h_min) h_min = m_eff;
                 }
@@ -708,12 +736,13 @@ namespace takx {
                     st.prev_gain[static_cast<size_t>(k)] = gt;
                 }
 
-                fft_buf[0] *= gain_sm[0];
-                fft_buf[static_cast<size_t>(n_bins_ - 1)] *= gain_sm[static_cast<size_t>(n_bins_ - 1)];
+                fft_buf[0] = fft_buf[0] * gain_sm[0];
+                fft_buf[static_cast<size_t>(n_bins_ - 1)] =
+                    fft_buf[static_cast<size_t>(n_bins_ - 1)] * gain_sm[static_cast<size_t>(n_bins_ - 1)];
                 for (int k = 1; k < n_bins_ - 1; k++) {
                     double const g = gain_sm[static_cast<size_t>(k)];
-                    fft_buf[static_cast<size_t>(k)] *= g;
-                    fft_buf[static_cast<size_t>(n_fft_ - k)] *= g;
+                    fft_buf[static_cast<size_t>(k)] = fft_buf[static_cast<size_t>(k)] * g;
+                    fft_buf[static_cast<size_t>(n_fft_ - k)] = fft_buf[static_cast<size_t>(n_fft_ - k)] * g;
                 }
             }
 
@@ -725,9 +754,9 @@ namespace takx {
                     double const freq = bin_freq_[static_cast<size_t>(k)];
                     if (freq <= params_.ms_high_hz) continue;
                     double const ramp = smoothstep01((freq - params_.ms_high_hz) / 2500.0);
-                    std::complex<double> const m_c = 0.5 * (f0[static_cast<size_t>(k)] + f1[static_cast<size_t>(k)]);
-                    std::complex<double> const s_c = 0.5 * (f0[static_cast<size_t>(k)] - f1[static_cast<size_t>(k)]);
-                    double const p_s = std::norm(s_c) * pow_norm;
+                    Cpx const m_c = 0.5 * (f0[static_cast<size_t>(k)] + f1[static_cast<size_t>(k)]);
+                    Cpx const s_c = 0.5 * (f0[static_cast<size_t>(k)] - f1[static_cast<size_t>(k)]);
+                    double const p_s = cpx_norm(s_c) * pow_norm;
                     double const e_allow =
                         std::min(hop_mask[0][static_cast<size_t>(k)], hop_mask[1][static_cast<size_t>(k)]) *
                         (0.45 * params_.spectral_strength);
@@ -737,11 +766,11 @@ namespace takx {
                         double const g_sm =
                             1.0 - ramp * params_.spectral_strength * (1.0 - smoothstep01((r - 1.0) / 3.0));
                         double const g_s = std::max(g_floor, g_sm);
-                        std::complex<double> const s_new = s_c * g_s;
+                        Cpx const s_new = s_c * g_s;
                         f0[static_cast<size_t>(k)] = m_c + s_new;
                         f1[static_cast<size_t>(k)] = m_c - s_new;
-                        f0[static_cast<size_t>(n_fft_ - k)] = std::conj(f0[static_cast<size_t>(k)]);
-                        f1[static_cast<size_t>(n_fft_ - k)] = std::conj(f1[static_cast<size_t>(k)]);
+                        f0[static_cast<size_t>(n_fft_ - k)] = cpx_conj(f0[static_cast<size_t>(k)]);
+                        f1[static_cast<size_t>(n_fft_ - k)] = cpx_conj(f1[static_cast<size_t>(k)]);
                     }
                 }
             }
@@ -753,7 +782,7 @@ namespace takx {
                 auto &out_buf = ext_out[static_cast<size_t>(ch)];
                 for (int i = 0; i < n_fft_; i++) {
                     out_buf[static_cast<size_t>(pos) + static_cast<size_t>(i)] +=
-                        fft_buf[static_cast<size_t>(i)].real() * window_[static_cast<size_t>(i)];
+                        fft_buf[static_cast<size_t>(i)].re * window_[static_cast<size_t>(i)];
                 }
             }
         }
@@ -784,7 +813,7 @@ namespace takx {
                 if (ch_cnt == 2 && stereo_corr > 0.35 && bin_freq_[static_cast<size_t>(k)] < 1800.0) {
                     double const f_fac = 1.0 - smoothstep01((bin_freq_[static_cast<size_t>(k)] - 600.0) / 1200.0);
                     double const bmld_db = 6.0 * (stereo_corr - 0.35) / 0.65 * f_fac;
-                    m *= std::pow(10.0, -bmld_db * 0.1);
+                    m *= takx::det::det_pow10(-bmld_db * 0.1);
                 }
 
                 double const mv = std::max(1e-8, m * var_scale);
@@ -795,9 +824,10 @@ namespace takx {
             // Compute flat shift (zero feedback) and shaped shift + filter.
             double const q_var_coeff = (1.0 / 12.0) + (params_.dither_amp * params_.dither_amp) * (1.0 / 6.0);
             double const flat_step2 = (r_max_flat > 0.0) ? (1.0 / (q_var_coeff * r_max_flat)) : 0.0;
-            int const b_f = (flat_step2 >= 4.0) ? std::clamp(static_cast<int>(std::floor(0.5 * std::log2(flat_step2))),
-                                                             0, std::min(std::max(0, bps_ - 3), 16))
-                                                : 0;
+            int const b_f =
+                (flat_step2 >= 4.0 && std::isfinite(flat_step2))
+                    ? std::clamp(takx::det::floor_log2_pos(flat_step2) >> 1, 0, std::min(std::max(0, bps_ - 3), 16))
+                    : 0;
             shifts_flat[static_cast<size_t>(ch)] = b_f;
             shifts[static_cast<size_t>(ch)] =
                 design_noise_shaper(mask_var.data(), params_.shape_order, params_.dither_amp, params_.max_shape_db,
@@ -1230,7 +1260,7 @@ namespace takx {
                 // Integer residual coding cannot go below ~1.25 bits/sample for non-zero
                 // prediction errors (even when sub-LSB variance approaches 0.0833).
                 double const var = std::max(0.25, E);
-                double const bps = std::max(1.25, 0.5 * std::log2(var) + 2.05);
+                double const bps = std::max(1.25, 0.5 * takx::det::det_log2(var) + 2.05);
                 return {E, static_cast<double>(len) * bps};
             };
 

@@ -4,6 +4,7 @@
 #define TAKX_PREDICTOR_INTERNAL_HPP
 
 #include "takx/byte_reader.hpp"
+#include "takx/det_math.hpp"
 #include "takx/simd_primitives.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
@@ -594,7 +595,7 @@ namespace takx::detail {
         double const ma = sum_abs / static_cast<double>(std::max(1, cnt));
         double const target = std::max(ma * 8.0, static_cast<double>(peak) * 0.25);
         if (target <= 1.0) return -6;
-        int const sh = std::clamp(static_cast<int>(std::ceil(std::log2(target))) - 12, -8, 24);
+        int const sh = std::clamp(takx::det::ceil_log2_pos(target) - 12, -8, 24);
         return static_cast<int8_t>(sh);
     }
 

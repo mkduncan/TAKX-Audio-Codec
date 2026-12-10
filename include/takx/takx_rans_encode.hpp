@@ -3,6 +3,7 @@
 #ifndef TAKX_RANS_ENCODE_HPP
 #define TAKX_RANS_ENCODE_HPP
 
+#include "takx/det_math.hpp"
 #include "takx/takx_rans_models.hpp"
 #include <algorithm>
 #include <array>
@@ -167,7 +168,9 @@ namespace takx {
                         if (mu >= kMus[j]) m = j;
                     }
                 } else {
-                    m = std::clamp(12 + static_cast<int>(std::llround(4.0 * std::log2(mu / 8.0))), 12, 115);
+                    int const delta = static_cast<int>(
+                        takx::det::round_bounded_i64(4.0 * takx::det::det_log2(std::clamp(mu / 8.0, 1.0, 1.0e18))));
+                    m = std::clamp(12 + delta, 12, 115);
                 }
                 center_m[static_cast<size_t>(b)] = m;
             }
@@ -797,7 +800,8 @@ namespace takx {
                 }
                 double const mean_abs = sum_abs / static_cast<double>(cnt);
                 // Differential entropy of Gaussian with E[|r|] = m (sigma = m * sqrt(pi/2)) is log2(m) + 2.373
-                double const bps = (mean_abs < 0.25) ? (mean_abs * 4.3 + 0.10) : (std::log2(mean_abs + 0.30) + 2.36);
+                double const bps =
+                    (mean_abs < 0.25) ? (mean_abs * 4.3 + 0.10) : (takx::det::det_log2(mean_abs + 0.30) + 2.36);
                 bits += static_cast<double>(cnt) * bps + 2.0; // +2 bits Viterbi mode delta
             }
             return all_zero ? 8.0 : bits;

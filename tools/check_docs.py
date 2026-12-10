@@ -497,6 +497,90 @@ def check_promotional_phrases(errors: list[str]) -> None:
                         errors.append(f"Banned promotional phrase '{phrase}' in {p.relative_to(ROOT)}")
 
 
+def check_takx_no_libm_transcendentals(errors: list[str]) -> None:
+    """Fail if any TAK-X header/source calls a platform-dependent libm transcendental."""
+    allowlist: dict[str, set[str]] = {}
+    trans_re = re.compile(
+        r"\b(?:std::)?(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|"
+        r"exp|exp2|expm1|log|log2|log10|log1p|pow|cbrt|hypot|erf|erfc|tgamma|lgamma|fma)[fl]?\s*\("
+    )
+    for sub in ("include/takx", "src/takx"):
+        base = ROOT / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not (p.is_file() and p.suffix in {".hpp", ".h", ".cpp", ".cc", ".c"}):
+                continue
+            rel = str(p.relative_to(ROOT)).replace("\\", "/")
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            # Strip comments while preserving 1-based line numbers
+            txt = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), txt, flags=re.S)
+            allowed = allowlist.get(rel, set())
+            for lineno, raw_line in enumerate(txt.splitlines(), 1):
+                code = raw_line.split("//", 1)[0]
+                for m in trans_re.finditer(code):
+                    fn = m.group(1)
+                    if fn not in allowed:
+                        errors.append(
+                            f"Forbidden libm transcendental '{m.group(0).strip()}' in {rel}:{lineno}; "
+                            "use takx::det::* in include/takx/det_math.hpp"
+                        )
+
+
+def check_takx_no_unstable_sort(errors: list[str]) -> None:
+    """Fail if any TAK-X header/source calls unstable std::sort/partial_sort/nth_element."""
+    allowlist: dict[str, set[str]] = {}
+    sort_re = re.compile(r"\bstd::(sort|partial_sort|nth_element)\s*\(")
+    for sub in ("include/takx", "src/takx"):
+        base = ROOT / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not (p.is_file() and p.suffix in {".hpp", ".h", ".cpp", ".cc", ".c"}):
+                continue
+            rel = str(p.relative_to(ROOT)).replace("\\", "/")
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            txt = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), txt, flags=re.S)
+            allowed = allowlist.get(rel, set())
+            for lineno, raw_line in enumerate(txt.splitlines(), 1):
+                code = raw_line.split("//", 1)[0]
+                for m in sort_re.finditer(code):
+                    fn = m.group(1)
+                    if fn not in allowed:
+                        errors.append(
+                            f"Forbidden unstable sort 'std::{fn}' in {rel}:{lineno}; "
+                            "use std::stable_sort with deterministic tie-breaking"
+                        )
+
+
+def check_stream_hashes_no_overrides(errors: list[str]) -> None:
+    path = ROOT / "tests" / "conformance" / "stream_hashes.json"
+    if not path.is_file():
+        errors.append("Missing tests/conformance/stream_hashes.json")
+        return
+    raw = path.read_text(encoding="utf-8")
+    if "platform_overrides" in raw:
+        errors.append("tests/conformance/stream_hashes.json must not contain per-OS 'platform_overrides'")
+
+
+def check_fuzz_harness_licenses(errors: list[str]) -> None:
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    seen: dict[str, str] = {}
+    for m in re.finditer(
+        r"takx_add_(?:fuzz_replay|libfuzzer)\(\s*[^\s]+\s+(tests/fuzz/[^\s]+)\s+\"([^\"]+)\"\s*\)",
+        cmake,
+    ):
+        src_rel, libs = m.group(1), m.group(2)
+        expected = "LGPL-2.1-or-later" if ("takdec_core" in libs or "takenc_core" in libs) else "MIT"
+        if src_rel in seen and seen[src_rel] != expected:
+            errors.append(f"Conflicting link license expectations for fuzz harness {src_rel}")
+            continue
+        seen[src_rel] = expected
+        spdx = read_spdx(ROOT / src_rel)
+        if spdx != expected:
+            errors.append(f"Fuzz harness {src_rel} links '{libs}' -> expected SPDX '{expected}', got '{spdx}'")
+
+
 def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
     if proc.returncode != 0:
@@ -514,6 +598,10 @@ def main() -> int:
     check_coverage(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
+    check_takx_no_libm_transcendentals(errors)
+    check_takx_no_unstable_sort(errors)
+    check_stream_hashes_no_overrides(errors)
+    check_fuzz_harness_licenses(errors)
     check_rans_tables(errors)
     check_line_endings(errors)
     check_promotional_phrases(errors)
@@ -527,7 +615,8 @@ def main() -> int:
         return 1
 
     print(
-        f"PASS [check_docs]: version={ver}, benchmark math, coverage, charts, MIT fixtures, SPDX headers, and MIT library purity all verified."
+        f"PASS [check_docs]: version={ver}, benchmark math, coverage, charts, MIT fixtures, SPDX headers, "
+        "deterministic TAK-X math hygiene, stream_hashes uniformity, fuzz licenses, and MIT library purity all verified."
     )
     return 0
 

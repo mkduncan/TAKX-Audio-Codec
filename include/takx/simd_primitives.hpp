@@ -177,91 +177,57 @@ namespace takx::simd {
     }
 
 #if defined(__clang__) || defined(__GNUC__)
-    __attribute__((target("avx2,fma")))
+    __attribute__((target("avx2")))
 #endif
-    inline void autocorr_range_d_avx2_fma(const double *__restrict data, int len, double *__restrict r, int lag_lo,
-                                          int lag_hi) {
-        int k = lag_lo;
-        for (; k + 3 <= lag_hi; k += 4) {
-            int const n_common = len - (k + 3);
-            __m256d c0 = _mm256_setzero_pd();
-            __m256d c1 = _mm256_setzero_pd();
-            __m256d c2 = _mm256_setzero_pd();
-            __m256d c3 = _mm256_setzero_pd();
-            const double *a0 = data + k;
-            const double *a1 = data + k + 1;
-            const double *a2 = data + k + 2;
-            const double *a3 = data + k + 3;
-            int i = 0;
-            for (; i + 3 < n_common; i += 4) {
-                __m256d const vb = _mm256_loadu_pd(data + i);
-                c0 = _mm256_fmadd_pd(_mm256_loadu_pd(a0 + i), vb, c0);
-                c1 = _mm256_fmadd_pd(_mm256_loadu_pd(a1 + i), vb, c1);
-                c2 = _mm256_fmadd_pd(_mm256_loadu_pd(a2 + i), vb, c2);
-                c3 = _mm256_fmadd_pd(_mm256_loadu_pd(a3 + i), vb, c3);
-            }
-            double s0 = hsum_pd_256(c0);
-            double s1 = hsum_pd_256(c1);
-            double s2 = hsum_pd_256(c2);
-            double s3 = hsum_pd_256(c3);
-            for (int j = i; j < len - k; j++) s0 += a0[j] * data[j];
-            for (int j = i; j < len - (k + 1); j++) s1 += a1[j] * data[j];
-            for (int j = i; j < len - (k + 2); j++) s2 += a2[j] * data[j];
-            for (int j = i; j < len - (k + 3); j++) s3 += a3[j] * data[j];
-            r[k] = s0;
-            r[k + 1] = s1;
-            r[k + 2] = s2;
-            r[k + 3] = s3;
-        }
-        for (; k <= lag_hi; k++) {
+    inline double hsum_pd_256_ordered(__m256d v) {
+        // Matches scalar (v[0] + v[1]) + (v[2] + v[3]) bit-for-bit across architectures.
+        __m256d const h = _mm256_hadd_pd(v, v);
+        __m128d const lo = _mm256_castpd256_pd128(h);
+        __m128d const hi = _mm256_extractf128_pd(h, 1);
+        return _mm_cvtsd_f64(_mm_add_sd(lo, hi));
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline void autocorr_range_d_avx2(const double *__restrict data, int len, double *__restrict r, int lag_lo,
+                                      int lag_hi) {
+        for (int k = lag_lo; k <= lag_hi; ++k) {
             const double *a = data + k;
+            const double *b = data;
             int const n = len - k;
-            __m256d c0 = _mm256_setzero_pd();
-            __m256d c1 = _mm256_setzero_pd();
+            __m256d acc = _mm256_setzero_pd();
             int i = 0;
-            for (; i + 7 < n; i += 8) {
-                c0 = _mm256_fmadd_pd(_mm256_loadu_pd(a + i), _mm256_loadu_pd(data + i), c0);
-                c1 = _mm256_fmadd_pd(_mm256_loadu_pd(a + i + 4), _mm256_loadu_pd(data + i + 4), c1);
-            }
             for (; i + 3 < n; i += 4) {
-                c0 = _mm256_fmadd_pd(_mm256_loadu_pd(a + i), _mm256_loadu_pd(data + i), c0);
+                __m256d const va = _mm256_loadu_pd(a + i);
+                __m256d const vb = _mm256_loadu_pd(b + i);
+                acc = _mm256_add_pd(acc, _mm256_mul_pd(va, vb));
             }
-            double sum = hsum_pd_256(_mm256_add_pd(c0, c1));
-            for (; i < n; i++) sum += a[i] * data[i];
+            double sum = hsum_pd_256_ordered(acc);
+            for (; i < n; ++i) sum += a[i] * b[i];
             r[k] = sum;
         }
     }
 
 #if defined(__clang__) || defined(__GNUC__)
-    __attribute__((target("avx2,fma")))
+    __attribute__((target("avx2")))
 #endif
-    inline void burg_dot_d_avx2_fma(const double *__restrict fp, const double *__restrict bp,
-                                    const double *__restrict wp, int n, double &num_out, double &den_out) {
-        __m256d n0 = _mm256_setzero_pd();
-        __m256d n1 = _mm256_setzero_pd();
-        __m256d d0 = _mm256_setzero_pd();
-        __m256d d1 = _mm256_setzero_pd();
+    inline void burg_dot_d_avx2(const double *__restrict fp, const double *__restrict bp, const double *__restrict wp,
+                                int n, double &num_out, double &den_out) {
+        __m256d n_acc = _mm256_setzero_pd();
+        __m256d d_acc = _mm256_setzero_pd();
         int i = 0;
         if (wp == nullptr) {
-            for (; i + 7 < n; i += 8) {
-                __m256d const f0 = _mm256_loadu_pd(fp + i);
-                __m256d const b0 = _mm256_loadu_pd(bp + i);
-                __m256d const f1 = _mm256_loadu_pd(fp + i + 4);
-                __m256d const b1 = _mm256_loadu_pd(bp + i + 4);
-                n0 = _mm256_fmadd_pd(f0, b0, n0);
-                n1 = _mm256_fmadd_pd(f1, b1, n1);
-                d0 = _mm256_fmadd_pd(f0, f0, _mm256_fmadd_pd(b0, b0, d0));
-                d1 = _mm256_fmadd_pd(f1, f1, _mm256_fmadd_pd(b1, b1, d1));
-            }
             for (; i + 3 < n; i += 4) {
                 __m256d const f0 = _mm256_loadu_pd(fp + i);
                 __m256d const b0 = _mm256_loadu_pd(bp + i);
-                n0 = _mm256_fmadd_pd(f0, b0, n0);
-                d0 = _mm256_fmadd_pd(f0, f0, _mm256_fmadd_pd(b0, b0, d0));
+                n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(f0, b0));
+                __m256d const sq = _mm256_add_pd(_mm256_mul_pd(f0, f0), _mm256_mul_pd(b0, b0));
+                d_acc = _mm256_add_pd(d_acc, sq);
             }
-            double num = hsum_pd_256(_mm256_add_pd(n0, n1));
-            double den = hsum_pd_256(_mm256_add_pd(d0, d1));
-            for (; i < n; i++) {
+            double num = hsum_pd_256_ordered(n_acc);
+            double den = hsum_pd_256_ordered(d_acc);
+            for (; i < n; ++i) {
                 double const fi = fp[i], bi = bp[i];
                 num += fi * bi;
                 den += fi * fi + bi * bi;
@@ -269,35 +235,17 @@ namespace takx::simd {
             num_out = num;
             den_out = den;
         } else {
-            for (; i + 7 < n; i += 8) {
-                __m256d const w0 = _mm256_loadu_pd(wp + i);
-                __m256d const f0 = _mm256_loadu_pd(fp + i);
-                __m256d const b0 = _mm256_loadu_pd(bp + i);
-                __m256d const wf0 = _mm256_mul_pd(w0, f0);
-                __m256d const wb0 = _mm256_mul_pd(w0, b0);
-                n0 = _mm256_fmadd_pd(wf0, b0, n0);
-                d0 = _mm256_fmadd_pd(wf0, f0, _mm256_fmadd_pd(wb0, b0, d0));
-
-                __m256d const w1 = _mm256_loadu_pd(wp + i + 4);
-                __m256d const f1 = _mm256_loadu_pd(fp + i + 4);
-                __m256d const b1 = _mm256_loadu_pd(bp + i + 4);
-                __m256d const wf1 = _mm256_mul_pd(w1, f1);
-                __m256d const wb1 = _mm256_mul_pd(w1, b1);
-                n1 = _mm256_fmadd_pd(wf1, b1, n1);
-                d1 = _mm256_fmadd_pd(wf1, f1, _mm256_fmadd_pd(wb1, b1, d1));
-            }
             for (; i + 3 < n; i += 4) {
                 __m256d const w0 = _mm256_loadu_pd(wp + i);
                 __m256d const f0 = _mm256_loadu_pd(fp + i);
                 __m256d const b0 = _mm256_loadu_pd(bp + i);
-                __m256d const wf0 = _mm256_mul_pd(w0, f0);
-                __m256d const wb0 = _mm256_mul_pd(w0, b0);
-                n0 = _mm256_fmadd_pd(wf0, b0, n0);
-                d0 = _mm256_fmadd_pd(wf0, f0, _mm256_fmadd_pd(wb0, b0, d0));
+                n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, f0), b0));
+                __m256d const sq = _mm256_add_pd(_mm256_mul_pd(f0, f0), _mm256_mul_pd(b0, b0));
+                d_acc = _mm256_add_pd(d_acc, _mm256_mul_pd(w0, sq));
             }
-            double num = hsum_pd_256(_mm256_add_pd(n0, n1));
-            double den = hsum_pd_256(_mm256_add_pd(d0, d1));
-            for (; i < n; i++) {
+            double num = hsum_pd_256_ordered(n_acc);
+            double den = hsum_pd_256_ordered(d_acc);
+            for (; i < n; ++i) {
                 double const wi = wp[i], fi = fp[i], bi = bp[i];
                 num += wi * fi * bi;
                 den += wi * (fi * fi + bi * bi);
@@ -308,42 +256,28 @@ namespace takx::simd {
     }
 
 #if defined(__clang__) || defined(__GNUC__)
-    __attribute__((target("avx2,fma")))
+    __attribute__((target("avx2")))
 #endif
-    inline double burg_update_d_avx2_fma(double *__restrict f_out, const double *__restrict bp,
-                                         double *__restrict b_out, int n, double k) {
+    inline double burg_update_d_avx2(double *__restrict f_out, const double *__restrict bp, double *__restrict b_out,
+                                     int n, double k) {
         __m256d const vk = _mm256_set1_pd(k);
-        __m256d sq0 = _mm256_setzero_pd();
-        __m256d sq1 = _mm256_setzero_pd();
+        double f_sq = 0.0;
         int j = 0;
-        for (; j + 7 < n; j += 8) {
-            __m256d const f0 = _mm256_loadu_pd(f_out + j);
-            __m256d const b0 = _mm256_loadu_pd(bp + j);
-            __m256d const fn0 = _mm256_fmadd_pd(vk, b0, f0);
-            __m256d const bn0 = _mm256_fmadd_pd(vk, f0, b0);
-            _mm256_storeu_pd(f_out + j, fn0);
-            _mm256_storeu_pd(b_out + j, bn0);
-            sq0 = _mm256_fmadd_pd(fn0, fn0, sq0);
-
-            __m256d const f1 = _mm256_loadu_pd(f_out + j + 4);
-            __m256d const b1 = _mm256_loadu_pd(bp + j + 4);
-            __m256d const fn1 = _mm256_fmadd_pd(vk, b1, f1);
-            __m256d const bn1 = _mm256_fmadd_pd(vk, f1, b1);
-            _mm256_storeu_pd(f_out + j + 4, fn1);
-            _mm256_storeu_pd(b_out + j + 4, bn1);
-            sq1 = _mm256_fmadd_pd(fn1, fn1, sq1);
-        }
         for (; j + 3 < n; j += 4) {
             __m256d const f0 = _mm256_loadu_pd(f_out + j);
             __m256d const b0 = _mm256_loadu_pd(bp + j);
-            __m256d const fn0 = _mm256_fmadd_pd(vk, b0, f0);
-            __m256d const bn0 = _mm256_fmadd_pd(vk, f0, b0);
-            _mm256_storeu_pd(f_out + j, fn0);
-            _mm256_storeu_pd(b_out + j, bn0);
-            sq0 = _mm256_fmadd_pd(fn0, fn0, sq0);
+            __m256d const fn = _mm256_add_pd(f0, _mm256_mul_pd(vk, b0));
+            __m256d const bn = _mm256_add_pd(b0, _mm256_mul_pd(vk, f0));
+            _mm256_storeu_pd(f_out + j, fn);
+            _mm256_storeu_pd(b_out + j, bn);
+            alignas(32) double sq[4];
+            _mm256_store_pd(sq, _mm256_mul_pd(fn, fn));
+            f_sq += sq[0];
+            f_sq += sq[1];
+            f_sq += sq[2];
+            f_sq += sq[3];
         }
-        double f_sq = hsum_pd_256(_mm256_add_pd(sq0, sq1));
-        for (; j < n; j++) {
+        for (; j < n; ++j) {
             double const fi = f_out[j];
             double const bi = bp[j];
             double const fn = fi + k * bi;
@@ -366,10 +300,10 @@ namespace takx::simd {
             float64x2_t acc1 = vdupq_n_f64(0.0);
             int i = 0;
             for (; i + 3 < n; i += 4) {
-                acc0 = vfmaq_f64(acc0, vld1q_f64(a + i), vld1q_f64(b + i));
-                acc1 = vfmaq_f64(acc1, vld1q_f64(a + i + 2), vld1q_f64(b + i + 2));
+                acc0 = vaddq_f64(acc0, vmulq_f64(vld1q_f64(a + i), vld1q_f64(b + i)));
+                acc1 = vaddq_f64(acc1, vmulq_f64(vld1q_f64(a + i + 2), vld1q_f64(b + i + 2)));
             }
-            double sum = vaddvq_f64(vaddq_f64(acc0, acc1));
+            double sum = vaddvq_f64(acc0) + vaddvq_f64(acc1);
             for (; i < n; ++i) sum += a[i] * b[i];
             r[k] = sum;
         }
@@ -377,40 +311,52 @@ namespace takx::simd {
 
     inline void burg_dot_d_neon(const double *__restrict fp, const double *__restrict bp, const double *__restrict wp,
                                 int n, double &num_out, double &den_out) {
-        float64x2_t vnum = vdupq_n_f64(0.0);
-        float64x2_t vden = vdupq_n_f64(0.0);
+        float64x2_t n0 = vdupq_n_f64(0.0);
+        float64x2_t n1 = vdupq_n_f64(0.0);
+        float64x2_t d0 = vdupq_n_f64(0.0);
+        float64x2_t d1 = vdupq_n_f64(0.0);
         int i = 0;
         if (wp == nullptr) {
-            for (; i + 1 < n; i += 2) {
-                float64x2_t f = vld1q_f64(fp + i);
-                float64x2_t b = vld1q_f64(bp + i);
-                vnum = vfmaq_f64(vnum, f, b);
-                vden = vfmaq_f64(vden, f, f);
-                vden = vfmaq_f64(vden, b, b);
+            for (; i + 3 < n; i += 4) {
+                float64x2_t const f0 = vld1q_f64(fp + i);
+                float64x2_t const b0 = vld1q_f64(bp + i);
+                n0 = vaddq_f64(n0, vmulq_f64(f0, b0));
+                d0 = vaddq_f64(d0, vaddq_f64(vmulq_f64(f0, f0), vmulq_f64(b0, b0)));
+
+                float64x2_t const f1 = vld1q_f64(fp + i + 2);
+                float64x2_t const b1 = vld1q_f64(bp + i + 2);
+                n1 = vaddq_f64(n1, vmulq_f64(f1, b1));
+                d1 = vaddq_f64(d1, vaddq_f64(vmulq_f64(f1, f1), vmulq_f64(b1, b1)));
             }
-            double num = vaddvq_f64(vnum);
-            double den = vaddvq_f64(vden);
+            double num = vaddvq_f64(n0) + vaddvq_f64(n1);
+            double den = vaddvq_f64(d0) + vaddvq_f64(d1);
             for (; i < n; ++i) {
-                num += fp[i] * bp[i];
-                den += fp[i] * fp[i] + bp[i] * bp[i];
+                double const fi = fp[i], bi = bp[i];
+                num += fi * bi;
+                den += fi * fi + bi * bi;
             }
             num_out = num;
             den_out = den;
         } else {
-            for (; i + 1 < n; i += 2) {
-                float64x2_t w = vld1q_f64(wp + i);
-                float64x2_t f = vld1q_f64(fp + i);
-                float64x2_t b = vld1q_f64(bp + i);
-                float64x2_t wf = vmulq_f64(w, f);
-                vnum = vfmaq_f64(vnum, wf, b);
-                vden = vfmaq_f64(vden, wf, f);
-                vden = vfmaq_f64(vden, vmulq_f64(w, b), b);
+            for (; i + 3 < n; i += 4) {
+                float64x2_t const w0 = vld1q_f64(wp + i);
+                float64x2_t const f0 = vld1q_f64(fp + i);
+                float64x2_t const b0 = vld1q_f64(bp + i);
+                n0 = vaddq_f64(n0, vmulq_f64(vmulq_f64(w0, f0), b0));
+                d0 = vaddq_f64(d0, vmulq_f64(w0, vaddq_f64(vmulq_f64(f0, f0), vmulq_f64(b0, b0))));
+
+                float64x2_t const w1 = vld1q_f64(wp + i + 2);
+                float64x2_t const f1 = vld1q_f64(fp + i + 2);
+                float64x2_t const b1 = vld1q_f64(bp + i + 2);
+                n1 = vaddq_f64(n1, vmulq_f64(vmulq_f64(w1, f1), b1));
+                d1 = vaddq_f64(d1, vmulq_f64(w1, vaddq_f64(vmulq_f64(f1, f1), vmulq_f64(b1, b1))));
             }
-            double num = vaddvq_f64(vnum);
-            double den = vaddvq_f64(vden);
+            double num = vaddvq_f64(n0) + vaddvq_f64(n1);
+            double den = vaddvq_f64(d0) + vaddvq_f64(d1);
             for (; i < n; ++i) {
-                num += wp[i] * fp[i] * bp[i];
-                den += wp[i] * (fp[i] * fp[i] + bp[i] * bp[i]);
+                double const wi = wp[i], fi = fp[i], bi = bp[i];
+                num += wi * fi * bi;
+                den += wi * (fi * fi + bi * bi);
             }
             num_out = num;
             den_out = den;
@@ -419,19 +365,20 @@ namespace takx::simd {
 
     inline double burg_update_d_neon(double *__restrict f_out, const double *__restrict bp, double *__restrict b_out,
                                      int n, double k) {
-        float64x2_t vk = vdupq_n_f64(k);
-        float64x2_t vfsq = vdupq_n_f64(0.0);
+        float64x2_t const vk = vdupq_n_f64(k);
+        double f_sq = 0.0;
         int j = 0;
         for (; j + 1 < n; j += 2) {
-            float64x2_t fi = vld1q_f64(f_out + j);
-            float64x2_t bi = vld1q_f64(bp + j);
-            float64x2_t fn = vfmaq_f64(fi, vk, bi);
-            float64x2_t bn = vfmaq_f64(bi, vk, fi);
+            float64x2_t const fi = vld1q_f64(f_out + j);
+            float64x2_t const bi = vld1q_f64(bp + j);
+            float64x2_t const fn = vaddq_f64(fi, vmulq_f64(vk, bi));
+            float64x2_t const bn = vaddq_f64(bi, vmulq_f64(vk, fi));
             vst1q_f64(f_out + j, fn);
             vst1q_f64(b_out + j, bn);
-            vfsq = vfmaq_f64(vfsq, fn, fn);
+            float64x2_t const sq = vmulq_f64(fn, fn);
+            f_sq += vgetq_lane_f64(sq, 0);
+            f_sq += vgetq_lane_f64(sq, 1);
         }
-        double f_sq = vaddvq_f64(vfsq);
         for (; j < n; ++j) {
             double const fi = f_out[j], bi = bp[j];
             double const fn = fi + k * bi;
@@ -446,8 +393,8 @@ namespace takx::simd {
     inline void autocorr_range_d_simd(const double *__restrict data, int len, double *__restrict r, int lag_lo,
                                       int lag_hi) {
 #if TAK_X86_SIMD
-        if (cpu_supports_avx2_fma()) {
-            autocorr_range_d_avx2_fma(data, len, r, lag_lo, lag_hi);
+        if (cpu_supports_avx2()) {
+            autocorr_range_d_avx2(data, len, r, lag_lo, lag_hi);
             return;
         }
 #elif TAK_ARM_NEON
@@ -477,8 +424,8 @@ namespace takx::simd {
     inline void burg_dot_d_simd(const double *__restrict fp, const double *__restrict bp, const double *__restrict wp,
                                 int n, double &num_out, double &den_out) {
 #if TAK_X86_SIMD
-        if (cpu_supports_avx2_fma()) {
-            burg_dot_d_avx2_fma(fp, bp, wp, n, num_out, den_out);
+        if (cpu_supports_avx2()) {
+            burg_dot_d_avx2(fp, bp, wp, n, num_out, den_out);
             return;
         }
 #elif TAK_ARM_NEON
@@ -546,8 +493,8 @@ namespace takx::simd {
     inline double burg_update_d_simd(double *__restrict f_out, const double *__restrict bp, double *__restrict b_out,
                                      int n, double k) {
 #if TAK_X86_SIMD
-        if (cpu_supports_avx2_fma()) {
-            return burg_update_d_avx2_fma(f_out, bp, b_out, n, k);
+        if (cpu_supports_avx2()) {
+            return burg_update_d_avx2(f_out, bp, b_out, n, k);
         }
 #elif TAK_ARM_NEON
         if (!simd_disabled()) {

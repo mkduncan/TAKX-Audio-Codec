@@ -679,8 +679,8 @@ namespace takx::detail {
                 for (auto &cs : ch_specs) {
                     eval_channel_variant(*cs.sig, cs.is_diff, no_clamp, cs.sf_lens, true, &cs.sc_cost);
                 }
-                std::sort(ch_specs.begin(), ch_specs.end(),
-                          [](const ChCandSpec &a, const ChCandSpec &b) { return a.sc_cost < b.sc_cost; });
+                std::stable_sort(ch_specs.begin(), ch_specs.end(),
+                                 [](const ChCandSpec &a, const ChCandSpec &b) { return a.sc_cost < b.sc_cost; });
                 int const n_deep =
                     (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
                 for (int k = 0; k < n_deep; ++k) {

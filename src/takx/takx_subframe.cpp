@@ -109,17 +109,17 @@ namespace takx::detail {
                                 pruned.push_back(o);
                             } else {
                                 double const e_o = std::max(1e-6, E_b0[static_cast<size_t>(o)]);
-                                double const mdl =
-                                    static_cast<double>(len) * 0.5 * std::log2(e_o) + 5.0 * static_cast<double>(o);
+                                double const mdl = static_cast<double>(len) * 0.5 * takx::det::det_log2(e_o) +
+                                                   5.0 * static_cast<double>(o);
                                 hi_ords.push_back({mdl, o});
                             }
                         }
-                        std::sort(hi_ords.begin(), hi_ords.end());
+                        std::stable_sort(hi_ords.begin(), hi_ords.end());
                         int const keep_hi = (preset == 2) ? 3 : 5;
                         for (int k = 0; k < std::min<int>(keep_hi, static_cast<int>(hi_ords.size())); ++k) {
                             pruned.push_back(hi_ords[static_cast<size_t>(k)].second);
                         }
-                        std::sort(pruned.begin(), pruned.end());
+                        std::stable_sort(pruned.begin(), pruned.end());
                         orders = std::move(pruned);
                     }
                     int const eff_top = *std::max_element(orders.begin(), orders.end());
@@ -284,7 +284,7 @@ namespace takx::detail {
         }
 
         if (n_primary < families.size() && !ord_scores.empty()) {
-            std::sort(ord_scores.begin(), ord_scores.end());
+            std::stable_sort(ord_scores.begin(), ord_scores.end());
             int const keep_sec = (preset >= 4 && cfg.max_compression) ? 8 : ((preset >= 3) ? 5 : 4);
             int const n_take = std::min<int>(keep_sec, static_cast<int>(ord_scores.size()));
             for (int k = 0; k < n_take; ++k) {
@@ -741,7 +741,7 @@ namespace takx::detail {
                 E *= (1.0 - k * k);
             }
             double const var = std::max(0.25, E / static_cast<double>(len));
-            double const bps = std::max(0.5, 0.5 * std::log2(var) + 2.05);
+            double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
             return static_cast<double>(len) * bps;
         };
 
@@ -861,7 +861,7 @@ namespace takx::detail {
             double sum_abs = 0.0;
             for (int i = s0; i < s1; ++i) sum_abs += std::abs(f[static_cast<size_t>(i)]);
             double const ma = sum_abs / static_cast<double>(s1 - s0);
-            double const bps = (ma < 0.25) ? (ma * 4.4 + 0.12) : (std::log2(ma + 0.32) + 2.40);
+            double const bps = (ma < 0.25) ? (ma * 4.4 + 0.12) : (takx::det::det_log2(ma + 0.32) + 2.40);
             bits += static_cast<double>(s1 - s0) * bps;
         }
         return bits;
