@@ -7,6 +7,24 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-10
+
+> **Cross-Platform Byte-Identical TAK-X Encoder Release:** TAK-X output bytes differ from `2.2.x` for some high presets (`-p2`+ and hybrid `-lossy3`) after eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable `std::sort` permutations on the encoder path. The TAK-X bitstream format (`TKX2`/`TKXC`) and all decoders (plus the TAK 2.3.3 compatibility encoder under `src/tak_compat/`) are unchanged, and every supported CI platform/compiler target now produces byte-identical files with zero `platform_overrides`.
+
+### Changed
+- **Deterministic cross-platform TAK-X encoder math (`include/takx/det_math.hpp`, `src/takx/`, `include/takx/takx_rans_*.hpp`):** Replaced all `libm` transcendental calls (`cos`, `sin`, `atan`, `log`, `log2`, `log10`, `exp`, `exp2`, `pow`) and `std::complex` on the TAK-X encoder path with deterministic IEEE-754 double + integer bit-manipulation math (`takx::det::*`); verified zero `libm` transcendentals exist on any decoder path.
+- **Bit-identical SIMD double kernels & FP contraction control (`include/takx/simd_primitives.hpp`, `CMakeLists.txt`):** Removed FMA contraction from TAK-X AVX2/NEON double autocorrelation and Burg kernels (`autocorr_range_d_*`, `burg_dot_d_*`, `burg_update_d_*`) and matched scalar summation order (`hsum_pd_256_ordered`); enforced `-ffp-contract=off` (Clang/GCC) and `/fp:precise` (MSVC) with a new unit test (`det_math_accuracy_and_simd_double_bit_identity`) asserting `0`-ULP equality (`std::bit_cast<uint64_t>`) between SIMD and scalar double kernels.
+- **Deterministic tie-breaking (`src/takx/`):** Replaced all unstable `std::sort` and `std::partial_sort` calls across `takx_lpc.cpp`, `takx_nlms.cpp`, `takx_decorrelate.cpp`, `takx_predictor.cpp`, and `takx_subframe.cpp` with `std::stable_sort` and explicit total-order index tie-breakers (eliminating MSVC `msvcprt`, GCC/Clang `libstdc++`, and macOS `libc++` permutation divergence on equal-magnitude PARCOR tail taps and candidate scores).
+- **Zero-override stream-hash manifest (`tests/conformance/stream_hashes.json`, `tests/test_stream_hashes.py`):** Upgraded to schema v3 (39 pinned SHA-256 hashes incl. `-pMax` and hybrid `-lossy3`, 94 executed checks incl. `default SIMD == scalar` and thread determinism) regenerated once on Linux with zero per-OS `platform_overrides` and failing immediately if any override appears; all 7 CI targets (`Linux x64 GCC/Clang`, `Linux ARM64`, `Linux x86 -m32`, `macOS ARM64`, `Windows x64/x86 MSVC`) match bit-for-bit.
+- **Before/after compression comparison (`v2.2.2` vs `2.3.0`, `SIMD == scalar` 0 mismatches):**
+  - 18-file synthetic regression set (`3,730,860` B PCM): `-p0` `500,959 -> 500,959` B (`+0` B), `-p1` `267,576 -> 267,576` B (`+0` B), `-p2` `262,629 -> 262,629` B (`+0` B), `-p3` `216,020 -> 216,012` B (`-8` B, `-0.0037%`), `-p4` `225,892 -> 225,891` B (`-1` B, `-0.0004%`), `-p4m` `178,785 -> 179,624` B (`+839` B, `+0.4693%`).
+  - 21 decoded non-hybrid conformance streams: `-p2` `176,945 -> 176,945` B (`+0` B), `-p4m` `173,615 -> 173,607` B (`-8` B, `-0.0046%`).
+  - Single file above `0.1%` threshold: `44100_2ch_24b_long.wav -p4m` (`30,148 -> 30,987` B, `+839` B / `+2.78%` of compressed stream, `+0.063 pp` of its `1,323,000` B PCM, `2.28% -> 2.34%`). On this 5.0 s 24-bit 1 kHz sine wave, deterministic ascending-index tie-breaking in `polish_parcor_codes` (`src/takx/takx_lpc.cpp`) selects a different equal-magnitude tail-tap polish order than MSVC's unstable `std::sort`, changing Frame 2 tail PARCOR codes by 2 LSBs and shifting its post-NLMS sparse residual from `45,225` to `44,350` exact-zero samples out of `49,152`.
+
+### Fixed & Verification Hygiene
+- **CI math, sort & license hygiene (`tools/check_docs.py`):** Added automated checks failing on any new `libm` transcendental (`check_takx_no_libm_transcendentals`), unstable sort (`check_takx_no_unstable_sort`), `platform_overrides` (`check_stream_hashes_no_overrides`), or fuzz-harness SPDX mismatch (`check_fuzz_harness_licenses`).
+- **Ledger, docs & workflows (`docs/CONFORMANCE.md`, `README.md`, `.github/workflows/`):** Closed `D20` and `A3-03` as `verified` citing `v2.2.2` release run `48201715919`; aligned `README.md` with the verified CI record (removed `"reproducible benchmarks"`, noted `fuzz.yml` schedule + run, split `tests/fuzz/fuzz_tak_decode.cpp` under LGPL-2.1-or-later and MIT harnesses under MIT, preserved `takc 2.1.0`/`2.2.1` laptop benchmark tables); set artifact retention caps (`<= 14` days) and automatic exact CI run URL citations in `.github/workflows/release.yml`.
+
 ## [2.2.2] - 2026-12-08
 
 > **CI Verification & Multi-Platform Release Note:** GitHub Actions CI resumed on standard free GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2022`). Version `2.2.2` fixes every cross-platform issue uncovered by the first independent CI baseline on `v2.2.1` (`e8c787a`), adds the recorded Linux Itanium-ABI ASan Rule 15 revert check for `N1`, verifies all 7 platform/compiler targets, ASan+UBSan, CodeQL, Reference Compatibility (Linux + Wine), libFuzzer, `llvm-cov`, and Linux/macOS/Windows consumer jobs in CI, and ships prebuilt archives for all 6 platforms (Linux x64/ARM64/x86, macOS ARM64, Windows x64/x86) plus `SHA256SUMS.txt` and build-provenance attestations via `.github/workflows/release.yml`.
@@ -185,7 +203,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.2...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.2...v2.3.0
 [2.2.2]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.1.1...v2.2.0
