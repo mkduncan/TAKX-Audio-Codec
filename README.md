@@ -357,15 +357,15 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured in GitHub Actions CI ([Build & Test run `48492281050`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48492281050), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, commit `8b82674`, `2026-12-10`) across all 13 coverage CTest suites (excluding `tests/` and `examples/`, 58 files containing executable lines/functions — `version.hpp` has 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI on the `v2.3.0` release commit ([Build & Test run `48497431567`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48497431567), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, commit `b324b05`, `2026-12-10`) across all 13 coverage CTest suites (excluding `tests/` and `examples/`, 58 files containing executable lines/functions — `version.hpp` has 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `takx_core` (MIT) | `23` | `95.89%` (`13,314/13,885`) | `95.73%` (`381/398`) | `93.00%` (`8,028/8,632`) | `87.17%` (`5,483/6,290`) |
-| `tak_compat` (LGPL-2.1+) | `23` | `89.85%` (`7,734/8,608`) | `93.51%` (`245/262`) | `87.87%` (`4,866/5,538`) | `79.68%` (`3,369/4,228`) |
+| `takx_core` (MIT) | `23` | `95.84%` (`13,308/13,885`) | `95.73%` (`381/398`) | `93.03%` (`8,030/8,632`) | `87.25%` (`5,488/6,290`) |
+| `tak_compat` (LGPL-2.1+) | `23` | `89.85%` (`7,734/8,608`) | `93.51%` (`245/262`) | `87.87%` (`4,866/5,538`) | `79.75%` (`3,372/4,228`) |
 | `tak_io` (MIT) | `7` | `80.62%` (`3,182/3,947`) | `97.32%` (`109/112`) | `79.81%` (`2,909/3,645`) | `65.61%` (`1,950/2,972`) |
-| `cli` (LGPL-2.1+) | `5` | `70.18%` (`2,088/2,975`) | `89.66%` (`52/58`) | `75.51%` (`1,801/2,385`) | `61.38%` (`1,176/1,916`) |
-| **Total (`include/` + `src/`)** | **`58`** | **`89.47%`** (`26,318/29,415`) | **`94.82%`** (`787/830`) | **`87.15%`** (`17,604/20,200`) | **`77.75%`** (`11,978/15,406`) |
+| `cli` (LGPL-2.1+) | `5` | `70.18%` (`2,088/2,975`) | `89.66%` (`52/58`) | `75.51%` (`1,801/2,385`) | `61.48%` (`1,178/1,916`) |
+| **Total (`include/` + `src/`)** | **`58`** | **`89.45%`** (`26,312/29,415`) | **`94.82%`** (`787/830`) | **`87.16%`** (`17,606/20,200`) | **`77.81%`** (`11,988/15,406`) |
 
 - **CI log visibility & coverage:** `Linux x64 (GCC)` runs `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks; `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.
