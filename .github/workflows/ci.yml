@@ -134,6 +134,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
+          retention-days: 14
           path: |
             build/bin/takc
             build/bin/takc.exe
@@ -321,7 +322,7 @@ jobs:
           cmake --build build_ninja --parallel
           ./build_ninja/bin/takc -version
 
-          clang++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -Iinclude \
+          clang++ -std=c++20 -O2 -ffp-contract=off -pthread -Wall -Wextra -Werror -Iinclude \
             src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp \
             -o /tmp/takc_clang
           /tmp/takc_clang -version
@@ -330,7 +331,7 @@ jobs:
           /tmp/takc_clang -d -overwrite /tmp/smoke_c.takx /tmp/smoke_c.wav
           cmp tests/fixtures/wavs/my_s16_44_st.wav /tmp/smoke_c.wav
 
-          g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -Iinclude \
+          g++ -std=c++20 -O2 -ffp-contract=off -pthread -Wall -Wextra -Werror -Iinclude \
             src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp \
             -o /tmp/takc_gcc
           /tmp/takc_gcc -version
@@ -392,6 +393,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: llvm-cov-report
+          retention-days: 14
           path: |
             build_cov/coverage_report.txt
             build_cov/coverage_summary.json
