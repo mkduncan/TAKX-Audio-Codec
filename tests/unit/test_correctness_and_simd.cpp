@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -833,6 +834,13 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
             w[static_cast<size_t>(i)] = 0.25 + static_cast<double>(i % 11) * 0.075;
         }
 
+        auto eq_double_vec = [&](const std::vector<double> &a_vec, const std::vector<double> &b_vec) {
+            CHECK_EQ(a_vec.size(), b_vec.size());
+            for (size_t i = 0; i < a_vec.size(); ++i) {
+                CHECK_EQ(std::bit_cast<uint64_t>(a_vec[i]), std::bit_cast<uint64_t>(b_vec[i]));
+            }
+        };
+
         // autocorr_range_d_simd
         if (n >= 17) {
             std::vector<double> r_simd(17u, 0.0);
@@ -845,7 +853,7 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
                 ScopedSimdToggle const t(true);
                 takx::simd::autocorr_range_d_simd(f.data(), n, r_scal.data(), 0, 16);
             }
-            CHECK_EQ(std::memcmp(r_simd.data(), r_scal.data(), r_simd.size() * sizeof(double)), 0);
+            eq_double_vec(r_simd, r_scal);
         }
 
         // burg_dot_d_simd (unweighted and weighted)
@@ -858,8 +866,8 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
             ScopedSimdToggle const t(true);
             takx::simd::burg_dot_d_simd(f.data(), b.data(), nullptr, n, num_scal, den_scal);
         }
-        CHECK_EQ(std::memcmp(&num_simd, &num_scal, sizeof(double)), 0);
-        CHECK_EQ(std::memcmp(&den_simd, &den_scal, sizeof(double)), 0);
+        CHECK_EQ(std::bit_cast<uint64_t>(num_simd), std::bit_cast<uint64_t>(num_scal));
+        CHECK_EQ(std::bit_cast<uint64_t>(den_simd), std::bit_cast<uint64_t>(den_scal));
 
         {
             ScopedSimdToggle const t(false);
@@ -869,8 +877,8 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
             ScopedSimdToggle const t(true);
             takx::simd::burg_dot_d_simd(f.data(), b.data(), w.data(), n, num_scal, den_scal);
         }
-        CHECK_EQ(std::memcmp(&num_simd, &num_scal, sizeof(double)), 0);
-        CHECK_EQ(std::memcmp(&den_simd, &den_scal, sizeof(double)), 0);
+        CHECK_EQ(std::bit_cast<uint64_t>(num_simd), std::bit_cast<uint64_t>(num_scal));
+        CHECK_EQ(std::bit_cast<uint64_t>(den_simd), std::bit_cast<uint64_t>(den_scal));
 
         // burg_update_d_simd
         std::vector<double> f_simd = f;
@@ -887,10 +895,10 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
             ScopedSimdToggle const t(true);
             sq_scal = takx::simd::burg_update_d_simd(f_scal.data(), b.data(), b_scal.data(), n, -0.3125);
         }
-        CHECK_EQ(std::memcmp(&sq_simd, &sq_scal, sizeof(double)), 0);
+        CHECK_EQ(std::bit_cast<uint64_t>(sq_simd), std::bit_cast<uint64_t>(sq_scal));
         if (n > 0) {
-            CHECK_EQ(std::memcmp(f_simd.data(), f_scal.data(), static_cast<size_t>(n) * sizeof(double)), 0);
-            CHECK_EQ(std::memcmp(b_simd.data(), b_scal.data(), static_cast<size_t>(n) * sizeof(double)), 0);
+            eq_double_vec(f_simd, f_scal);
+            eq_double_vec(b_simd, b_scal);
         }
     }
 }
