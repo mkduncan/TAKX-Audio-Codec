@@ -1124,14 +1124,14 @@ namespace takx::detail {
         if (len < 8 || max_order <= 0) return;
 
         std::vector<double> w(static_cast<size_t>(len));
-        constexpr double kPi = 3.14159265358979323846;
+        constexpr double kPi = takx::det::kPi;
         if (win_mode == 0) {
             for (int i = 0; i < len; ++i) w[static_cast<size_t>(i)] = static_cast<double>(x[i]);
         } else if (win_mode == 2) {
             double const inv_n = 2.0 * kPi / static_cast<double>(len - 1);
             for (int i = 0; i < len; ++i) {
                 w[static_cast<size_t>(i)] =
-                    static_cast<double>(x[i]) * (0.5 - 0.5 * std::cos(inv_n * static_cast<double>(i)));
+                    static_cast<double>(x[i]) * (0.5 - 0.5 * takx::det::det_cos(inv_n * static_cast<double>(i)));
             }
         } else {
             int const edge = std::max(2, len / 10);
@@ -1139,9 +1139,9 @@ namespace takx::detail {
             for (int i = 0; i < len; ++i) {
                 double tap = 1.0;
                 if (i < edge)
-                    tap = 0.5 * (1.0 - std::cos(inv_e * static_cast<double>(i)));
+                    tap = 0.5 * (1.0 - takx::det::det_cos(inv_e * static_cast<double>(i)));
                 else if (i >= len - edge)
-                    tap = 0.5 * (1.0 - std::cos(inv_e * static_cast<double>(len - 1 - i)));
+                    tap = 0.5 * (1.0 - takx::det::det_cos(inv_e * static_cast<double>(len - 1 - i)));
                 w[static_cast<size_t>(i)] = static_cast<double>(x[i]) * tap;
             }
         }
@@ -1413,7 +1413,9 @@ namespace takx::detail {
                     int32_t const mag = std::abs(q[static_cast<size_t>(m)]);
                     if (mag > 0) tail.push_back({mag, m});
                 }
-                std::sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+                std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
+                    return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
+                });
                 int const take = std::min<int>(std::min(24, max_polish_taps), static_cast<int>(tail.size()));
                 for (int k = 0; k < take; ++k) tap_order.push_back(tail[static_cast<size_t>(k)].second);
             }

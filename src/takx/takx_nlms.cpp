@@ -158,8 +158,9 @@ namespace takx::detail {
         }
         if (lag_scores.empty()) return false;
         size_t const keep_n = std::min<size_t>(24u, lag_scores.size());
-        std::partial_sort(lag_scores.begin(), lag_scores.begin() + static_cast<std::ptrdiff_t>(keep_n),
-                          lag_scores.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        std::stable_sort(lag_scores.begin(), lag_scores.end(), [](const auto &a, const auto &b) {
+            return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
+        });
         lag_scores.resize(keep_n);
 
         std::vector<double> cur_res = y;

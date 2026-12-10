@@ -323,8 +323,8 @@ namespace takx::detail {
                     }
                 }
 
-                std::sort(cands.begin(), cands.end(),
-                          [](const StereoCand &a, const StereoCand &b) { return a.est_cost < b.est_cost; });
+                std::stable_sort(cands.begin(), cands.end(),
+                                 [](const StereoCand &a, const StereoCand &b) { return a.est_cost < b.est_cost; });
 
                 // Guarantee stereo mode-family diversity: never let multi-tap FIR estimates
                 // crowd out the best simple 0-FIR mode (e.g. Mode 3 M-S) or 1-tap Givens/delay mode.
@@ -374,8 +374,9 @@ namespace takx::detail {
                                                     n_samples, cfg, sc.decorr_macs, sc.used_fir, dummy_st,
                                                     &sc.screen_bytes);
                 }
-                std::sort(top_cands.begin(), top_cands.end(),
-                          [](const StereoCand &a, const StereoCand &b) { return a.screen_bytes < b.screen_bytes; });
+                std::stable_sort(top_cands.begin(), top_cands.end(), [](const StereoCand &a, const StereoCand &b) {
+                    return a.screen_bytes < b.screen_bytes;
+                });
             }
 
             int const n_finalists = (preset <= 1) ? 1 : ((preset == 2) ? (cfg.extra_search ? 2 : 1) : 2);
@@ -483,8 +484,8 @@ namespace takx::detail {
                     }
                 }
 
-                std::sort(candidates.begin(), candidates.end(),
-                          [](const CandEdge &a, const CandEdge &b) { return a.gain > b.gain; });
+                std::stable_sort(candidates.begin(), candidates.end(),
+                                 [](const CandEdge &a, const CandEdge &b) { return a.gain > b.gain; });
 
                 std::vector<int> parent_of(static_cast<size_t>(channels), -1);
                 std::vector<DecorrEdge> chosen_edges;
@@ -515,9 +516,9 @@ namespace takx::detail {
                         }
                         depth[static_cast<size_t>(ch)] = d;
                     }
-                    std::sort(chosen_edges.begin(), chosen_edges.end(), [&](const DecorrEdge &a, const DecorrEdge &b) {
-                        return depth[a.child] < depth[b.child];
-                    });
+                    std::stable_sort(
+                        chosen_edges.begin(), chosen_edges.end(),
+                        [&](const DecorrEdge &a, const DecorrEdge &b) { return depth[a.child] < depth[b.child]; });
                     for (auto it = chosen_edges.rbegin(); it != chosen_edges.rend(); ++it) {
                         apply_edge_sub(out_c.work[it->parent], out_c.work[it->child], *it);
                         if (it->n_taps > 0) {
@@ -548,8 +549,8 @@ namespace takx::detail {
                                                 n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, dummy_st,
                                                 &nc.screen_bytes);
             }
-            std::sort(nd_cands.begin(), nd_cands.end(),
-                      [](const NdCand &a, const NdCand &b) { return a.screen_bytes < b.screen_bytes; });
+            std::stable_sort(nd_cands.begin(), nd_cands.end(),
+                             [](const NdCand &a, const NdCand &b) { return a.screen_bytes < b.screen_bytes; });
         }
 
         int const nd_eval =

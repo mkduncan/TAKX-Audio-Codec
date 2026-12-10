@@ -182,6 +182,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.asset }}
+          retention-days: 7
           path: |
             dist/${{ matrix.asset }}.tar.gz
             dist/${{ matrix.asset }}.zip
@@ -194,6 +195,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
     steps:
@@ -222,19 +224,36 @@ jobs:
 
       - name: Extract Release Notes from CHANGELOG.md
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'PY'
-          import os, pathlib, re
+          import json, os, pathlib, re, subprocess
           tag = os.environ["RELEASE_TAG"]
           run_url = os.environ["RELEASE_RUN_URL"]
+          repo = os.environ["GH_REPO"]
+          sha = os.environ["TARGET_SHA"]
           ver = tag[1:] if tag.startswith("v") else tag
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.MULTILINE | re.DOTALL)
           if m and m.group(1).strip():
               body = m.group(1).strip()
-              body += "\n\n---\n\n**CI Release Build Run**: " + run_url
+              ci_lines = []
+              out = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100"],
+                  text=True,
+              )
+              wf_runs = json.loads(out).get("workflow_runs", [])
+              for wf in ("Build & Test", "TAK 2.3.3 Reference Compatibility", "CodeQL"):
+                  matching = [r for r in wf_runs if r.get("name") == wf and r.get("status") == "completed" and r.get("conclusion") == "success"]
+                  matching.sort(key=lambda r: (r.get("created_at", ""), int(r.get("id", 0))), reverse=True)
+                  if matching:
+                      ci_lines.append(f"- **{wf}**: {matching[0]['html_url']}")
+              body += "\n\n---\n\n**Verified CI Runs (`" + sha[:7] + "`):**\n" + "\n".join(ci_lines)
+              body += "\n- **Release**: " + run_url
               body += "\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions for the statically linked `takc` binary are published in this repository at tag `" + tag + "` (see `NOTICE` and `LICENSE-LGPL-2.1`).\n"
               pathlib.Path("dist/RELEASE_NOTES.md").write_text(body, encoding="utf-8")
               print(f"Extracted CHANGELOG.md section for {ver}")

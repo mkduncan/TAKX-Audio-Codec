@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mkduncan
 #include "tak_decoder/simd_dot.hpp"
 #include "tak_io/audio_transcoder.hpp"
+#include "takx/det_math.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
 #include "takx_predictor_internal.hpp"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -741,5 +743,162 @@ TEST_CASE("range_decode_integrity_and_fallback_and_write_errors") {
         sopts.has_end_sample = true;
         sopts.end_sample = 12000u;
         CHECK_THROWS_CONTAINS(TakxCodec::decode_stream(mi_seek, &bad_seek_out, sopts), "write error");
+    }
+}
+
+TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
+    using namespace takx::det;
+
+    // 1. Exact power-of-2 integer exponents and subnormal handling.
+    CHECK_EQ(floor_log2_pos(1.0), 0);
+    CHECK_EQ(ceil_log2_pos(1.0), 0);
+    CHECK_EQ(floor_log2_pos(8.0), 3);
+    CHECK_EQ(ceil_log2_pos(8.0), 3);
+    CHECK_EQ(floor_log2_pos(8.5), 3);
+    CHECK_EQ(ceil_log2_pos(8.5), 4);
+    CHECK_EQ(floor_log2_pos(0.25), -2);
+    CHECK_EQ(ceil_log2_pos(0.25), -2);
+    CHECK_EQ(floor_log2_pos(0x1.0p-1050), -1050);
+    CHECK_EQ(ceil_log2_pos(0x1.0p-1050), -1050);
+    CHECK_EQ(det_log2(4096.0), 12.0);
+    CHECK_EQ(det_log2(0.03125), -5.0);
+    CHECK_EQ(det_exp2(10.0), 1024.0);
+    CHECK_EQ(det_exp2(-12.0), 1.0 / 4096.0);
+
+    // 2. Transcendental accuracy (< 1e-12 vs C++ runtime libm) over realistic codec ranges.
+    const double pos_vals[] = {1.0e-9,     1.0e-4,      0.25, 0.5,       0.70710678, 1.0,
+                               1.41421356, 2.718281828, 10.0, 1234.5678, 1.0e12};
+    for (double x : pos_vals) {
+        CHECK(std::abs(det_log(x) - std::log(x)) < 1e-12 * std::max(1.0, std::abs(std::log(x))));
+        CHECK(std::abs(det_log2(x) - std::log2(x)) < 1e-12 * std::max(1.0, std::abs(std::log2(x))));
+        CHECK(std::abs(det_log10(x) - std::log10(x)) < 1e-12 * std::max(1.0, std::abs(std::log10(x))));
+    }
+    const double exp_vals[] = {-20.0, -5.5, -0.69314718, -0.01, 0.0, 0.01, 0.69314718, 3.3, 15.0, 100.0};
+    for (double x : exp_vals) {
+        CHECK(std::abs(det_exp(x) - std::exp(x)) <= 1e-12 * std::exp(x));
+        CHECK(std::abs(det_exp2(x) - std::exp2(x)) <= 1e-12 * std::exp2(x));
+    }
+    for (double p = -8.0; p <= 8.0; p += 0.37) {
+        CHECK(std::abs(det_pow10(p) - std::pow(10.0, p)) <= 1e-12 * std::pow(10.0, p));
+    }
+    CHECK(std::abs(det_pow(3.3, -0.8) - std::pow(3.3, -0.8)) < 1e-12);
+    CHECK(std::abs(det_pow(0.02, -0.8) - std::pow(0.02, -0.8)) < 1e-12);
+
+    const double trig_vals[] = {-6.28, -3.14159, -1.7, -0.5, 0.0, 0.12345, 0.785398, 1.570796, 2.5, 4.9, 6.28318};
+    for (double x : trig_vals) {
+        CHECK(std::abs(det_sin(x) - std::sin(x)) < 1e-12);
+        CHECK(std::abs(det_cos(x) - std::cos(x)) < 1e-12);
+    }
+    const double atan_vals[] = {-100.0, -3.2, -1.0, -0.5, -0.1, 0.0, 0.1, 0.27, 0.5, 1.0, 3.2, 100.0};
+    for (double x : atan_vals) {
+        CHECK(std::abs(det_atan(x) - std::atan(x)) < 1e-12);
+    }
+
+    // 3. rANS startup cost_q6 tables match exact std::llround(64 * (scale_bits - log2(f) + extra)).
+    {
+        const auto &pbank = takx::rans::get_param_ggd_bank();
+        for (size_t sh = 0; sh < 4u; ++sh) {
+            for (size_t sc = 0; sc < 16u; ++sc) {
+                for (size_t s = 0; s < static_cast<size_t>(takx::rans::kParamSyms); ++s) {
+                    uint16_t const f = takx::rans::kParamGgdFreqs[sh][sc][s];
+                    double const bits = 12.0 - std::log2(static_cast<double>(f)) +
+                                        static_cast<double>(s < 44u ? takx::rans::kParamExtraBitsTable[s] : 20u);
+                    CHECK_EQ(pbank[sh][sc].cost_q6[s], static_cast<uint16_t>(std::llround(bits * 64.0)));
+                }
+            }
+        }
+        const auto &fbank = takx::rans::get_fast_ggd_bank();
+        for (size_t sh = 0; sh < 8u; ++sh) {
+            for (size_t sc = 0; sc < 24u; ++sc) {
+                for (size_t s = 0; s < static_cast<size_t>(takx::rans::kFastSyms); ++s) {
+                    uint16_t const f = takx::rans::kFastGgdFreqs[sh][sc][s];
+                    double const bits = 11.0 - std::log2(static_cast<double>(f)) +
+                                        static_cast<double>(s < 24u ? takx::rans::kFastExtraBitsTable[s] : 18u);
+                    CHECK_EQ(fbank[sh][sc].cost_q6[s], static_cast<uint16_t>(std::llround(bits * 64.0)));
+                }
+            }
+        }
+    }
+
+    // 4. Default SIMD vs scalar 0-ULP bit-for-bit equality for all double-precision encoder kernels.
+    const int lengths[] = {0, 1, 2, 3, 4, 5, 7, 15, 64, 137};
+    for (int n : lengths) {
+        std::vector<double> f(static_cast<size_t>(n));
+        std::vector<double> b(static_cast<size_t>(n));
+        std::vector<double> w(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            double const fi = static_cast<double>((i * 17) % 97) * 0.125 - 6.0;
+            double const bi = static_cast<double>((i * 31) % 89) * 0.125 - 5.5;
+            f[static_cast<size_t>(i)] = fi;
+            b[static_cast<size_t>(i)] = bi;
+            w[static_cast<size_t>(i)] = 0.25 + static_cast<double>(i % 11) * 0.075;
+        }
+
+        auto eq_double_vec = [&](const std::vector<double> &a_vec, const std::vector<double> &b_vec) {
+            CHECK_EQ(a_vec.size(), b_vec.size());
+            for (size_t i = 0; i < a_vec.size(); ++i) {
+                CHECK_EQ(std::bit_cast<uint64_t>(a_vec[i]), std::bit_cast<uint64_t>(b_vec[i]));
+            }
+        };
+
+        // autocorr_range_d_simd
+        if (n >= 17) {
+            std::vector<double> r_simd(17u, 0.0);
+            std::vector<double> r_scal(17u, 0.0);
+            {
+                ScopedSimdToggle const t(false);
+                takx::simd::autocorr_range_d_simd(f.data(), n, r_simd.data(), 0, 16);
+            }
+            {
+                ScopedSimdToggle const t(true);
+                takx::simd::autocorr_range_d_simd(f.data(), n, r_scal.data(), 0, 16);
+            }
+            eq_double_vec(r_simd, r_scal);
+        }
+
+        // burg_dot_d_simd (unweighted and weighted)
+        double num_simd = 0.0, den_simd = 0.0, num_scal = 0.0, den_scal = 0.0;
+        {
+            ScopedSimdToggle const t(false);
+            takx::simd::burg_dot_d_simd(f.data(), b.data(), nullptr, n, num_simd, den_simd);
+        }
+        {
+            ScopedSimdToggle const t(true);
+            takx::simd::burg_dot_d_simd(f.data(), b.data(), nullptr, n, num_scal, den_scal);
+        }
+        CHECK_EQ(std::bit_cast<uint64_t>(num_simd), std::bit_cast<uint64_t>(num_scal));
+        CHECK_EQ(std::bit_cast<uint64_t>(den_simd), std::bit_cast<uint64_t>(den_scal));
+
+        {
+            ScopedSimdToggle const t(false);
+            takx::simd::burg_dot_d_simd(f.data(), b.data(), w.data(), n, num_simd, den_simd);
+        }
+        {
+            ScopedSimdToggle const t(true);
+            takx::simd::burg_dot_d_simd(f.data(), b.data(), w.data(), n, num_scal, den_scal);
+        }
+        CHECK_EQ(std::bit_cast<uint64_t>(num_simd), std::bit_cast<uint64_t>(num_scal));
+        CHECK_EQ(std::bit_cast<uint64_t>(den_simd), std::bit_cast<uint64_t>(den_scal));
+
+        // burg_update_d_simd
+        std::vector<double> f_simd = f;
+        std::vector<double> b_simd = b;
+        std::vector<double> f_scal = f;
+        std::vector<double> b_scal = b;
+        double sq_simd = 0.0;
+        double sq_scal = 0.0;
+        {
+            ScopedSimdToggle const t(false);
+            sq_simd = takx::simd::burg_update_d_simd(f_simd.data(), b.data(), b_simd.data(), n, -0.3125);
+        }
+        {
+            ScopedSimdToggle const t(true);
+            sq_scal = takx::simd::burg_update_d_simd(f_scal.data(), b.data(), b_scal.data(), n, -0.3125);
+        }
+        CHECK_EQ(std::bit_cast<uint64_t>(sq_simd), std::bit_cast<uint64_t>(sq_scal));
+        if (n > 0) {
+            eq_double_vec(f_simd, f_scal);
+            eq_double_vec(b_simd, b_scal);
+        }
     }
 }

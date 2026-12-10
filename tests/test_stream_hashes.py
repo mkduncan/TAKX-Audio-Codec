@@ -190,7 +190,14 @@ def main() -> int:
             if not args.manifest.is_file():
                 print(f"FAIL: missing manifest {args.manifest}", file=sys.stderr)
                 return 1
-            manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+            manifest_raw = args.manifest.read_text(encoding="utf-8")
+            if "platform_overrides" in manifest_raw:
+                print(f"FAIL: {args.manifest} must not contain 'platform_overrides'", file=sys.stderr)
+                return 1
+            manifest = json.loads(manifest_raw)
+            exp_corpus = manifest.get("corpus", {})
+            for c in corpus:
+                check(exp_corpus.get(c["name"]) == c["wav_sha256"], f"corpus/{c['name']}: WAV SHA-256 matches manifest")
 
         for item in corpus:
             name = item["name"]
@@ -218,35 +225,97 @@ def main() -> int:
                     exp = manifest["entries"].get(key)
                     if exp is None:
                         check(False, f"{key}: manifest entry present")
+                    elif "platform_overrides" in exp:
+                        check(False, f"{key}: forbidden platform_overrides present")
                     else:
-                        plat = platform.system()
-                        ov = exp.get("platform_overrides", {}).get(plat)
-                        exp_sha = ov["sha256"] if ov is not None else exp["sha256"]
-                        exp_bytes = ov["bytes"] if ov is not None else exp["bytes"]
+                        exp_sha = exp["sha256"]
+                        exp_bytes = exp["bytes"]
                         ok = exp_sha == h and exp_bytes == len(enc_bytes)
                         detail = (
                             f"got={h[:12]} exp={exp_sha[:12]}"
                             if ok
-                            else f"got={h} ({len(enc_bytes)} B) exp={exp_sha} ({exp_bytes} B) [platform={plat}]"
+                            else f"got={h} ({len(enc_bytes)} B) exp={exp_sha} ({exp_bytes} B) [platform={platform.system()}]"
                         )
                         check(ok, f"{key}: stream hash matches manifest", detail)
 
-                # Verify multi-thread determinism (-tn1 == -tn4) on -p2
-                if preset == "p2":
-                    out_mt = tmp / f"{name}_{preset}_mt.takx"
-                    rmt = run_cmd([str(takc), "-e", "-x", f"-{preset}", "-tn4", "-overwrite", "-q", str(wp), str(out_mt)], scalar_env)
-                    check(
-                        rmt.returncode == 0 and out_mt.read_bytes() == enc_bytes,
-                        f"{key}: thread determinism (-tn1 == -tn4)",
-                    )
-                    # Check default SIMD parity on -p0/-p1/-p2
+                # Verify multi-thread determinism (-tn1 == -tn4) on -p2, and default SIMD byte-identity on -p2 and -p4m
+                if preset in ("p2", "p4m"):
+                    if preset == "p2":
+                        out_mt = tmp / f"{name}_{preset}_mt.takx"
+                        rmt = run_cmd([str(takc), "-e", "-x", f"-{preset}", "-tn4", "-overwrite", "-q", str(wp), str(out_mt)], scalar_env)
+                        check(
+                            rmt.returncode == 0 and out_mt.read_bytes() == enc_bytes,
+                            f"{key}: thread determinism (-tn1 == -tn4)",
+                        )
                     out_simd = tmp / f"{name}_{preset}_simd.takx"
                     rs = run_cmd([str(takc), "-e", "-x", f"-{preset}", "-tn1", "-overwrite", "-q", str(wp), str(out_simd)], default_env)
                     dec_simd = tmp / f"{name}_{preset}_simd_dec.wav"
                     rds = run_cmd([str(takc), "-d", "-md5", "-overwrite", "-q", str(out_simd), str(dec_simd)], default_env)
                     check(
-                        rs.returncode == 0 and rds.returncode == 0 and dec_simd.read_bytes() == orig_wav,
-                        f"{key}: default SIMD roundtrip",
+                        rs.returncode == 0
+                        and rds.returncode == 0
+                        and out_simd.read_bytes() == enc_bytes
+                        and dec_simd.read_bytes() == orig_wav,
+                        f"{key}: default SIMD == scalar & roundtrip",
+                    )
+
+            # Exercise deterministic psychoacoustic hybrid path (.takx + .takxc) on int16_stereo
+            if name == "int16_stereo":
+                hyb_main = tmp / "int16_p2_lossy3.takx"
+                hyb_corr = tmp / "int16_p2_lossy3.takxc"
+                hyb_dec = tmp / "int16_p2_lossy3_dec.wav"
+                rh = run_cmd(
+                    [str(takc), "-e", "-x", "-p2", "-lossy3", "-c", "-tn1", "-overwrite", "-q", str(wp), str(hyb_main)],
+                    scalar_env,
+                )
+                if rh.returncode != 0 or not hyb_main.is_file() or not hyb_corr.is_file():
+                    check(False, "takx/int16_stereo/p2_lossy3: hybrid encode", rh.stderr.decode(errors="replace").strip())
+                else:
+                    mb = hyb_main.read_bytes()
+                    cb = hyb_corr.read_bytes()
+                    mh = sha256_bytes(mb)
+                    ch = sha256_bytes(cb)
+                    rhd = run_cmd([str(takc), "-d", "-md5", "-overwrite", "-q", str(hyb_main), str(hyb_dec)], scalar_env)
+                    check(
+                        rhd.returncode == 0 and hyb_dec.is_file() and hyb_dec.read_bytes() == orig_wav,
+                        "takx/int16_stereo/p2_lossy3: hybrid bit-exact roundtrip",
+                        f"main={len(mb)} B corr={len(cb)} B",
+                    )
+                    entries["takx/int16_stereo/p2_lossy3"] = {"bytes": len(mb), "sha256": mh, "wav_sha256": item["wav_sha256"]}
+                    entries["takx/int16_stereo/p2_lossy3_corr"] = {"bytes": len(cb), "sha256": ch, "wav_sha256": item["wav_sha256"]}
+                    if manifest is not None:
+                        for hkey, hval, hlen in (
+                            ("takx/int16_stereo/p2_lossy3", mh, len(mb)),
+                            ("takx/int16_stereo/p2_lossy3_corr", ch, len(cb)),
+                        ):
+                            exp = manifest["entries"].get(hkey)
+                            if exp is None:
+                                check(False, f"{hkey}: manifest entry present")
+                            elif "platform_overrides" in exp:
+                                check(False, f"{hkey}: forbidden platform_overrides present")
+                            else:
+                                ok = exp["sha256"] == hval and exp["bytes"] == hlen
+                                check(
+                                    ok,
+                                    f"{hkey}: stream hash matches manifest",
+                                    f"got={hval[:12]} exp={exp['sha256'][:12]}"
+                                    if ok
+                                    else f"got={hval} ({hlen} B) exp={exp['sha256']} ({exp['bytes']} B) [platform={platform.system()}]",
+                                )
+                    # Verify default SIMD == scalar on psychoacoustic hybrid path
+                    hs_main = tmp / "int16_p2_lossy3_simd.takx"
+                    hs_corr = tmp / "int16_p2_lossy3_simd.takxc"
+                    rhs = run_cmd(
+                        [str(takc), "-e", "-x", "-p2", "-lossy3", "-c", "-tn1", "-overwrite", "-q", str(wp), str(hs_main)],
+                        default_env,
+                    )
+                    check(
+                        rhs.returncode == 0
+                        and hs_main.is_file()
+                        and hs_corr.is_file()
+                        and hs_main.read_bytes() == mb
+                        and hs_corr.read_bytes() == cb,
+                        "takx/int16_stereo/p2_lossy3: default SIMD == scalar",
                     )
 
             # TAK 2.3.3 presets (integer formats only)
@@ -270,16 +339,16 @@ def main() -> int:
                         exp = manifest["entries"].get(key)
                         if exp is None:
                             check(False, f"{key}: manifest entry present")
+                        elif "platform_overrides" in exp:
+                            check(False, f"{key}: forbidden platform_overrides present")
                         else:
-                            plat = platform.system()
-                            ov = exp.get("platform_overrides", {}).get(plat)
-                            exp_sha = ov["sha256"] if ov is not None else exp["sha256"]
-                            exp_bytes = ov["bytes"] if ov is not None else exp["bytes"]
+                            exp_sha = exp["sha256"]
+                            exp_bytes = exp["bytes"]
                             ok = exp_sha == h and exp_bytes == len(enc_bytes)
                             detail = (
                                 f"got={h[:12]} exp={exp_sha[:12]}"
                                 if ok
-                                else f"got={h} ({len(enc_bytes)} B) exp={exp_sha} ({exp_bytes} B) [platform={plat}]"
+                                else f"got={h} ({len(enc_bytes)} B) exp={exp_sha} ({exp_bytes} B) [platform={platform.system()}]"
                             )
                             check(ok, f"{key}: stream hash matches manifest", detail)
 
@@ -287,13 +356,13 @@ def main() -> int:
             ver_r = run_cmd([str(takc), "-version"])
             ver_s = " | ".join(line.strip() for line in ver_r.stdout.decode(errors="replace").splitlines() if line.strip())
             doc = {
-                "schema_version": 1,
-                "mode": "TAKX_DISABLE_SIMD=1 -tn1",
-                "baseline_verified_against": "v2.1.1 (31a6b3b): 88/88 TAK-X (default AVX2 + scalar) and 30/30 TAK 2.3.3 streams byte-identical (docs/VERIFICATION.md Run 4)",
+                "schema_version": 3,
+                "mode": "TAKX_DISABLE_SIMD=1 -tn1 (verified byte-identical to default SIMD on -p2/-p4m/hybrid)",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 30/30 TAK 2.3.3 streams byte-identical (TAK-X deterministic IEEE-754 encoder introduced in 2.3.0)",
                 "determinism_note": (
                     "Built with -ffp-contract=off (Clang/GCC), /fp:precise (MSVC), and -msse2 -mfpmath=sse on 32-bit x86; "
-                    "encoded with TAKX_DISABLE_SIMD=1 and -tn1 so autocorrelation and Burg arithmetic do not vary across SIMD ISAs. "
-                    "Verified locally on Windows Clang 23.1.6 and MSVC x64/x86; cross-libm std::log2 tie-breaks on Linux/macOS require CI confirmation when Actions resumes."
+                    "zero libm transcendentals in TAK-X encoder (takx::det::* pure IEEE-754 math) and 0-ULP identical SIMD/scalar reduction trees "
+                    "produce single universal stream hashes with zero per-OS overrides across Linux, macOS, and Windows."
                 ),
                 "generated_on": f"{platform.system()} {platform.machine()} | {ver_s}",
                 "corpus": {c["name"]: c["wav_sha256"] for c in corpus},

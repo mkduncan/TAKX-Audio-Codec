@@ -3,11 +3,11 @@
 #ifndef TAKX_RANS_MODELS_HPP
 #define TAKX_RANS_MODELS_HPP
 
+#include "takx/det_math.hpp"
 #include "takx/takx_bitstream.hpp"
 #include "takx/takx_rans_tables.hpp"
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 
 namespace takx {
@@ -203,9 +203,9 @@ namespace takx {
                                 uint16_t const f = kParamGgdFreqs[sh][sc][s];
                                 pm.freqs[s] = f;
                                 pm.cdfs[s] = static_cast<uint16_t>(cum);
-                                double const bits = 12.0 - std::log2(static_cast<double>(f)) +
+                                double const bits = 12.0 - takx::det::det_log2(static_cast<double>(f)) +
                                                     static_cast<double>(s < 44u ? kParamExtraBitsTable[s] : 20u);
-                                pm.cost_q6[s] = static_cast<uint16_t>(std::llround(bits * 64.0));
+                                pm.cost_q6[s] = static_cast<uint16_t>(takx::det::round_bounded_i64(bits * 64.0));
                                 uint32_t const base_slot =
                                     static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 8);
                                 for (uint32_t j = 0; j < f; ++j) {
@@ -331,9 +331,9 @@ namespace takx {
                                 uint16_t const f = kFastGgdFreqs[sh][sc][s];
                                 fm.freqs[s] = f;
                                 fm.cdfs[s] = static_cast<uint16_t>(cum);
-                                double const bits = 11.0 - std::log2(static_cast<double>(f)) +
+                                double const bits = 11.0 - takx::det::det_log2(static_cast<double>(f)) +
                                                     static_cast<double>(s < 24u ? kFastExtraBitsTable[s] : 18u);
-                                fm.cost_q6[s] = static_cast<uint16_t>(std::llround(bits * 64.0));
+                                fm.cost_q6[s] = static_cast<uint16_t>(takx::det::round_bounded_i64(bits * 64.0));
                                 cum += f;
                             }
                         }
@@ -477,7 +477,9 @@ namespace takx {
                 if (mu >= 4.78) m = 16;
                 return m;
             }
-            return std::clamp(16 + static_cast<int>(std::llround(8.0 * std::log2(mu / 5.00))), 16, 255);
+            int const delta = static_cast<int>(
+                takx::det::round_bounded_i64(8.0 * takx::det::det_log2(std::clamp(mu / 5.00, 1.0, 1.0e18))));
+            return std::clamp(16 + delta, 16, 255);
         }
 
         // Fast 8-shape ranking via a single (lut_idx, sym) histogram pass (~10 us for 16k samples).

@@ -12,18 +12,18 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (Final Re-Audit on `2.2.2` Commit `4db570e` / CI Runs 14–15)
+## Summary Totals (2.2.2 Verified — 0 Open, 0 Implemented)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
 | Part A §1 (Memory Safety & Hangs) | 11 | 10 | 0 | 1 | 0 | 0 |
 | Part A §2 (Decode Correctness & SIMD Parity) | 9 | 9 | 0 | 0 | 0 | 0 |
-| Part A §3 (Build Warnings, Gating & CI) | 8 | 6 | 1 | 1 | 0 | 0 |
+| Part A §3 (Build Warnings, Gating & CI) | 8 | 7 | 0 | 1 | 0 | 0 |
 | Appendix 1 (Spec §§1–3: Container & Integer Frames) | 39 | 22 | 0 | 17 | 0 | 0 |
 | Appendix 2 (Spec §§4–8 & Part B Ref Decoder) | 33 | 23 | 0 | 10 | 0 | 0 |
 | Appendix 3 (Product Claims, CLI, I/O, Compat, Licensing & Release) | 50 | 40 | 0 | 10 | 0 | 0 |
-| **Programme Subtotal** | **150** | **110** | **1** | **39** | **0** | **0** |
-| Review Defects (`D1`–`D22`) | 22 | 21 | 1 | 0 | 0 | 0 |
+| **Programme Subtotal** | **150** | **111** | **0** | **39** | **0** | **0** |
+| Review Defects (`D1`–`D22`) | 22 | 22 | 0 | 0 | 0 | 0 |
 | Spec/Code Mismatches (`S1`–`S12`) | 12 | 9 | 0 | 3 | 0 | 0 |
 | Round-2 New Defects (`N1`–`N9`) | 9 | 8 | 0 | 1 | 0 | 0 |
 
@@ -54,7 +54,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | D17 | Fixture edge cases (`odd.tak`, `head.tak`, `tail2.tak`) | `verified` | `df9320f` | regenerate_ref_fixtures.py --verify-only (11/11), test_tak_compat_extended.py (D17 check); Runs 7a & 7b | Restored odd 1-byte WAV footer (odd.tak) and 20-sample partial final frames (head.tak, tail2.tak) from MIT WAVs via pinned Takc.exe |
 | D18 | `takdecomp_matrix.sh` `$REF` + E6 explicit `[SKIP]` | `verified` | `4d1a96f, 8af10a0` | takdecomp_matrix.sh (69/69), test_tak_compat_extended.py (97/97); Runs 7a & 7b | $REF variable fixed; E6 emits explicit [SKIP] when Takc.exe absent and cross-checks all 17 presets when present |
 | D19 | Windows UTF-8 across toolchains & console CP restore | `verified` | `df9320f` | test_tak_compat_extended.py (café_αβγ_テスト on Clang 23 & MSVC), binary activeCodePage manifest check; Runs 7a & 8 | Wide-argv GetCommandLineW + ConsoleCpGuard CP restore + UTF-8 manifest on MSVC & Clang-MSVC (MinGW .rc configured, untested locally) |
-| D20 | `release.yml` tag-push-only & latest workflow run check | `implemented` | `4d1a96f` | .github/workflows/release.yml | Pre-flight checks latest workflow run on SHA; publishes only on tag push (awaiting v2.2.2 tag push) |
+| D20 | `release.yml` tag-push-only & latest workflow run check | `verified` | `4d1a96f` | .github/workflows/release.yml; Release run 48201715919 (v2.2.2, 8/8 PASS) | Pre-flight checks latest workflow runs on SHA; publishes only on tag push (verified end-to-end on v2.2.2 tag push 74cd7aa) |
 | D21 | `-md5` help, dead `check_md5` param, `.tak` vs `.takx` rule | `verified` | `4d1a96f, b1c2ff6, df9320f` | takc.cpp (--help), takc_takx.cpp, test_tak_compat_extended.py (97/97), takdecomp_matrix.sh (69/69); Runs 7a & 7b | Delegated Option (a): .tak -t matches Takc.exe; .takx always verifies MD5; dead check_md5 parameter removed |
 | D22 | `.clang-tidy` enable widening checks & clean all TUs | `verified` | `7311ced, 0cb571d` | .clang-tidy, clang-tidy --warnings-as-errors='*' (49/49 TUs clean); Run 10 | Re-enabled both bugprone widening checks and resolved all 239 findings |
 
@@ -130,7 +130,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 |---|---|---|---|---|---|
 | A3-01 | Fix GCC `-Warray-bounds` (`seek_index.hpp`) + `TAKX_WERROR` option | `verified` | `53d708d, 4b13ec7, c2dda42, 5aa5ab1` | Run 15 (CI 48176528519: 0 warnings under -Werror / /WX across Linux x64 GCC/Clang, Linux ARM64 GCC, Linux x86 -m32 GCC, macOS ARM64 AppleClang, Windows x64/x86 MSVC) | seek_index.hpp fixed & TAKX_WERROR=ON verified across all 7 CI targets |
 | A3-02 | Top-level `permissions: contents: read`, `concurrency`, `timeout-minutes` | `verified` | `4b13ec7, df9320f, f24628d` | Run 15 (CI runs 48176528519, 48176532734, 48176538044, 48176542728) | Least-privilege permissions, github.run_id non-PR concurrency, and timeouts verified live across all workflows |
-| A3-03 | `release.yml` pre-flight check, least-privilege publish, attestations, `workflow_dispatch` | `implemented` | `4b13ec7, 4d1a96f` | .github/workflows/release.yml | Pre-flight checks latest workflow runs on SHA; least-privilege publish; SLSA attestations; tag-push-only (awaiting v2.2.2 tag push) |
+| A3-03 | `release.yml` pre-flight check, least-privilege publish, attestations, `workflow_dispatch` | `verified` | `4b13ec7, 4d1a96f` | .github/workflows/release.yml; Release run 48201715919 (v2.2.2, 8/8 PASS: 6 archives, SHA256SUMS.txt, SLSA attestations) | Pre-flight checks latest workflow runs on SHA; least-privilege publish; SLSA attestations; tag-push-only (verified end-to-end on v2.2.2 tag push 74cd7aa) |
 | A3-04 | Pin Chocolatey `ffmpeg` version (`ci.yml`) & `subprocess` timeout (`test_sanitizers.py`) | `verified` | `4b13ec7` | Run 15 (CI 48176528519: Windows Chocolatey ffmpeg 9.0.2 & Linux ASan test_sanitizers timeout_sec=15 PASS) | Both pinned Chocolatey ffmpeg 9.0.2 and sanitizer subprocess timeout verified live in CI |
 | A3-05 | Shard `test_encoder_matrix.py` across 3 jobs in `matrix_compat.yml` | `verified` | `4b13ec7` | Run 15 (CI 48176532734: 3/3 Encoder Matrix shards 810/810 PASS under Linux + Wine) | 3-shard encoder matrix verified live in CI |
 | A3-06 | Expand `.clang-tidy` (`src/io` + narrowing/widening checks) | `verified` | `4b13ec7, 7311ced, 0cb571d` | clang-tidy --warnings-as-errors='*' (49/49 TUs clean with both widening checks enabled); Run 10 | Same as D22 |

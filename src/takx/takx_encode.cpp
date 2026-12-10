@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
+#include "takx/det_math.hpp"
 #include "takx/md5.hpp"
 #include "takx/psycho.hpp"
 #include "takx/worker_pool.hpp"
@@ -535,7 +536,7 @@ namespace takx {
                 out_res.avg_shift_bits = ps.sum_shift_bits / static_cast<double>(ps.channel_frames);
             }
             if (ps.sum_error_sq > 0.0 && ps.sum_signal_sq > 0.0) {
-                out_res.snr_db = 10.0 * std::log10(ps.sum_signal_sq / ps.sum_error_sq);
+                out_res.snr_db = 10.0 * takx::det::det_log10(ps.sum_signal_sq / ps.sum_error_sq);
             } else {
                 out_res.snr_db = 144.0;
             }
