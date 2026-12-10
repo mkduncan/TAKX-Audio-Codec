@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.2.2](https://img.shields.io/badge/Version-2.2.2-informational.svg)](include/takx/version.hpp)
+[![Version: 2.3.0](https://img.shields.io/badge/Version-2.3.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -40,7 +40,7 @@ Tables 2 and 3 below are backed by JSON generated directly by [tools/benchmark.p
 - **Host**: `11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz` laptop (4 cores / 8 logical CPUs, AVX2/FMA, Windows AMD64)
 - **Tools & dates**: Table 1 measured `2026-12-06` with `takc 2.1.0` (Clang 23 Release, C++20); Tables 2–3 measured `2026-12-07` with `takc 2.2.1` (Clang 23.1.6 Release, C++20); Reference `Takc.exe 2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
 - **Timing & threading method (Table 1 — provisional laptop measurements)**: All encode/decode timings in Table 1 were measured on the `i5-1135G7` laptop on `2026-12-06` and are **provisional** (subject to thermal throttling and background laptop load; byte counts are deterministic). Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
-- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1`). Direct baseline comparison between a clean `v2.1.1` (`31a6b3b`) build and `2.2.1` recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) (Run 4) confirms byte-identical encoder output across `88/88` TAK-X streams (all 7 presets + hybrid, AVX2 and `TAKX_DISABLE_SIMD=1`) and `30/30` TAK 2.3.3 streams on the reproducible corpus; Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`.
+- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1` or `2.3.0`). Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`. In `2.3.0`, eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable sort tie-breaks made TAK-X encoding byte-identical across all 7 CI targets (`syn18` totals: `p0=500,959`, `p1=267,576`, `p2=262,629`, `p3=216,012`, `p4=225,891`, `p4m=179,624` B vs `2.2.2` `p4m=178,785` B; `+839` B on `24b_long` Frame 2, `+0.063 pp` of its PCM), while the bitstream format, decoders, and TAK 2.3.3 encoder are unchanged; Tables 1–3 retain those `takc 2.1.0`/`2.2.1` laptop measurements.
 
 ### 1. Studio Music Corpus (8 Tracks, `22,842,000` B PCM) & 180 s WAV Decode (`31,752,000` B PCM)
 
@@ -333,7 +333,7 @@ ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --out
 python tests/test_sanitizers.py build_san/bin/takc
 ```
 
-### Verification Suite Inventory (Measured Check Counts on `2.2.2`)
+### Verification Suite Inventory (Measured Check Counts on `2.3.0`)
 
 Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` line reporting its executed check count. All counts below are recorded from GitHub Actions CI runs in [`docs/VERIFICATION.md`](docs/VERIFICATION.md):
 
@@ -357,15 +357,15 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured in GitHub Actions CI (`ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, commit `3ce637e`, `2026-12-08`) across all 13 coverage CTest suites (excluding `tests/` and `examples/`, 57 files containing executable lines/functions — `version.hpp` has 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md) (Run 15), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI ([Build & Test run `48492281050`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48492281050), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, commit `8b82674`, `2026-12-10`) across all 13 coverage CTest suites (excluding `tests/` and `examples/`, 58 files containing executable lines/functions — `version.hpp` has 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `takx_core` (MIT) | `22` | `96.22%` (`13,139/13,655`) | `95.92%` (`353/368`) | `93.40%` (`7,911/8,470`) | `87.72%` (`5,423/6,182`) |
-| `tak_compat` (LGPL-2.1+) | `23` | `89.85%` (`7,734/8,608`) | `93.51%` (`245/262`) | `87.87%` (`4,866/5,538`) | `80.25%` (`3,393/4,228`) |
+| `takx_core` (MIT) | `23` | `95.89%` (`13,314/13,885`) | `95.73%` (`381/398`) | `93.00%` (`8,028/8,632`) | `87.17%` (`5,483/6,290`) |
+| `tak_compat` (LGPL-2.1+) | `23` | `89.85%` (`7,734/8,608`) | `93.51%` (`245/262`) | `87.87%` (`4,866/5,538`) | `79.68%` (`3,369/4,228`) |
 | `tak_io` (MIT) | `7` | `80.62%` (`3,182/3,947`) | `97.32%` (`109/112`) | `79.81%` (`2,909/3,645`) | `65.61%` (`1,950/2,972`) |
-| `cli` (LGPL-2.1+) | `5` | `70.18%` (`2,088/2,975`) | `89.66%` (`52/58`) | `75.51%` (`1,801/2,385`) | `61.27%` (`1,174/1,916`) |
-| **Total (`include/` + `src/`)** | **`57`** | **`89.58%`** (`26,143/29,185`) | **`94.88%`** (`759/800`) | **`87.27%`** (`17,487/20,038`) | **`78.05%`** (`11,940/15,298`) |
+| `cli` (LGPL-2.1+) | `5` | `70.18%` (`2,088/2,975`) | `89.66%` (`52/58`) | `75.51%` (`1,801/2,385`) | `61.38%` (`1,176/1,916`) |
+| **Total (`include/` + `src/`)** | **`58`** | **`89.47%`** (`26,318/29,415`) | **`94.82%`** (`787/830`) | **`87.15%`** (`17,604/20,200`) | **`77.75%`** (`11,978/15,406`) |
 
 - **CI log visibility & coverage:** `Linux x64 (GCC)` runs `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks; `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.
@@ -430,7 +430,7 @@ Measured in GitHub Actions CI (`ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofil
 - **Format ecosystem:** `.takx` (`TKX2`) is a custom format supported only by this codebase (plus its independent Python reference decoder `tests/reference_decoder.py`); no third-party audio player or upstream FFmpeg demuxer/decoder reads `.takx`.
 - **Optional runtime FFmpeg dependency:** Built-in Tier-1 codecs (`--backend=native`) need no external tools, but Tier-2 formats (`WavPack`, `ALAC`, `TTA`, `APE`, `MP3`, `Opus`, `Vorbis`, `AAC`, `AC-3`, `E-AC-3`, `MP2`, `WMA`) require `ffmpeg` and `ffprobe` on `PATH` at runtime.
 - **TAK 2.3.3 compatibility scope:** Interoperability with Reference `Takc.exe` is verified across standard 8/16/24-bit, 1, 2, and 6 channels, 44.1–192 kHz matrices, decorrelation fixtures, `-st` (`TKST`) / `-lossy3` / `-p5` extensions, and integrity checks, but because TAK 2.3.3 has no public specification, exhaustive conformance with every undocumented edge case of the proprietary binary is not claimed.
-- **Fuzzing scope:** Four libFuzzer targets (`tests/fuzz/`) with 29 committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds (plus CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode` and `-fsanitize=fuzzer-no-link` library instrumentation) replay deterministically via CTest and are scheduled weekly in CI (`.github/workflows/fuzz.yml`), supplemented by `tests/test_sanitizers.py` under ASan+UBSan; continuous 24/7 OSS-Fuzz integration is not configured.
+- **Fuzzing scope:** Four libFuzzer targets (`tests/fuzz/`) with 29 committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds (plus CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode` and `-fsanitize=fuzzer-no-link` library instrumentation) replay deterministically via CTest and are scheduled weekly in CI (`.github/workflows/fuzz.yml`; manual dispatch [48494496891](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48494496891) on `8b82674` executed `1,316,051` runs across 121 s/target with `0` crashes), supplemented by `tests/test_sanitizers.py` under ASan+UBSan; continuous 24/7 OSS-Fuzz integration is not configured.
 
 ---
 
