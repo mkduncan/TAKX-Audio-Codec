@@ -1,6 +1,6 @@
-# TAKX Audio Codec — 2.2.x Conformance & Hardening Ledger
+# TAKX Audio Codec — 2.2.x–2.3.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`) as well as the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.2.2 Verified — 0 Open, 0 Implemented)
+## Summary Totals (2.3.0 Verified — 0 Open, 0 Implemented)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -26,6 +26,18 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | Review Defects (`D1`–`D22`) | 22 | 22 | 0 | 0 | 0 | 0 |
 | Spec/Code Mismatches (`S1`–`S12`) | 12 | 9 | 0 | 3 | 0 | 0 |
 | Round-2 New Defects (`N1`–`N9`) | 9 | 8 | 0 | 1 | 0 | 0 |
+| 2.3.0 Determinism & Release Audit (`V230-01`–`V230-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
+
+---
+
+## 2.3.0 Cross-Platform Determinism & Release Audit (`V230-01`–`V230-04`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V230-01 | Deterministic replacements for transcendental maths (`include/takx/det_math.hpp`) | `verified` | `92b11c9, 4e48b8d, b324b05` | `det_math_accuracy_and_simd_double_bit_identity` (`tests/unit/test_correctness_and_simd.cpp`), `stream_hash_manifest` (94/94 on all 7 targets); Build & Test `48497431567` (16/16), Release `48501684403` (8/8) | Replaced all `libm` transcendentals and `std::complex` on the TAK-X encoder path with deterministic IEEE-754 + integer `takx::det::*`, removed SIMD double FMA contractions (`0`-ULP vs scalar), and replaced unstable sorts with `std::stable_sort` |
+| V230-02 | Override-free stream-hash manifest and override-rejection test | `verified` | `92b11c9, b324b05` | `tests/test_stream_hashes.py` (`stream_hash_manifest`, 39 hashes / 94 checks, fails if `platform_overrides` appears), `tools/check_docs.py` (`check_stream_hashes_no_overrides`); Build & Test `48497431567` (16/16), Release `48501684403` (8/8) | Schema v3 `tests/conformance/stream_hashes.json` pins 39 universal SHA-256 hashes (incl. `-pMax` and hybrid `-lossy3`, SIMD == scalar and thread determinism) with zero `platform_overrides` across all 7 CI targets |
+| V230-03 | CI check rejecting new transcendental calls in TAK-X encoder sources | `verified` | `92b11c9, b324b05` | `tools/check_docs.py` (`check_takx_no_libm_transcendentals`, `check_takx_no_unstable_sort`) in `Code Quality` job; Build & Test `48497431567` (16/16), Release `48501684403` (8/8) | Automated CI check scans `include/takx/` and `src/takx/` and fails if any `libm` transcendental or unstable `std::sort`/`partial_sort`/`nth_element` call is introduced |
+| V230-04 | Release-asset digest audit (`v2.3.0`) | `verified` | `b324b05, db1a052` | `docs/VERIFICATION.md` (`v2.3.0` CI Verification Ledger), GitHub release asset digests vs `SHA256SUMS.txt` & SLSA build-provenance attestations; Build & Test `48497431567` (16/16), Release `48501684403` (8/8) | All 6 published `v2.3.0` archives (`linux-x64`, `linux-arm64`, `linux-x86`, `macos-arm64`, `windows-x64`, `windows-x86`) verified matching `SHA256SUMS.txt` digests and SLSA attestations |
 
 ---
 
