@@ -1078,315 +1078,386 @@ namespace takx::detail {
             std::vector<int64_t> cand_buf(static_cast<size_t>(n_samples));
             std::vector<int64_t> best_stage_buf(static_cast<size_t>(n_samples));
 
-            auto run_stage_search = [&](const std::vector<HuberNlmsStage> &cands) -> bool {
-                double best_est = rans::estimate_residual_bits(final_out.data(), n_samples);
-                bool found = false;
-                HuberNlmsStage best_st{};
-
-                std::vector<HuberNlmsStage> elig;
-                elig.reserve(cands.size());
-                for (const auto &st : cands) {
-                    int const T = kHuberTaps[st.tap_code & 7u];
-                    if (kHuberIsCross[st.tap_code & 7u] && par_ptr == nullptr) continue;
-                    if (cfg.max_decode_taps > 0 &&
-                        static_cast<int>(base_macs + added_macs_out) + T > cfg.max_decode_taps) {
-                        continue;
-                    }
-                    elig.push_back(st);
-                }
-                if (elig.empty()) return false;
-
-                struct RegKey {
-                    int T;
-                    bool is_cross;
-                    int8_t shift_s;
-                    bool operator==(const RegKey &) const = default;
-                };
-                struct RegEntry {
-                    RegKey key;
-                    std::vector<int16_t> reg;
-                    uint64_t init_E = 0ULL;
-                };
-                std::vector<RegEntry> reg_cache;
-                auto get_reg = [&](const HuberNlmsStage &st) -> const RegEntry & {
-                    int const T = kHuberTaps[st.tap_code & 7u];
-                    bool const is_cross = kHuberIsCross[st.tap_code & 7u];
-                    RegKey const key{T, is_cross, st.shift_s};
-                    for (const auto &re : reg_cache) {
-                        if (re.key == key) return re;
-                    }
-                    reg_cache.emplace_back();
-                    auto &entry = reg_cache.back();
-                    entry.key = key;
-                    const int64_t *src = is_cross ? par_ptr : final_out.data();
-                    prepare_huber_nlms_reg(src, n_samples, T, is_cross, static_cast<int>(st.shift_s), entry.reg,
-                                           entry.init_E);
-                    return entry;
-                };
-
-                if (elig.size() >= 3u && n_samples >= 512) {
-                    // Exact causal prefix racing: race on [0, p1), skip initial cold-start warmup for scoring,
-                    // keep upper half of candidates, and continue survivors without restarting.
-                    int const p1 = std::max(64, (n_samples / 8) & ~7);
-                    size_t const m = elig.size();
-                    std::vector<HuberNlmsState> states(m);
-                    std::vector<std::vector<int64_t>> outs(m);
-                    std::vector<size_t> active(m);
-                    for (size_t i = 0; i < m; ++i) active[i] = i;
-
-                    auto rank_active = [&](int end_pos) {
-                        int const warm = std::min(end_pos / 4, 128);
-                        int const eval_len = end_pos - warm;
-                        std::vector<std::pair<double, size_t>> scores;
-                        scores.reserve(active.size());
-                        for (size_t idx : active) {
-                            int const T = kHuberTaps[elig[idx].tap_code & 7u];
-                            double const frac = static_cast<double>(eval_len) / static_cast<double>(n_samples);
-                            double const pen_p =
-                                24.0 * frac + lam * static_cast<double>(T) * (static_cast<double>(eval_len) / 1024.0);
-                            double const psc = rans::estimate_residual_bits(outs[idx].data() + warm, eval_len) + pen_p;
-                            scores.push_back({psc, idx});
-                        }
-                        std::stable_sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) {
-                            return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
-                        });
-                        return scores;
-                    };
-
-                    for (size_t idx : active) {
-                        const auto &st = elig[idx];
-                        int const T = kHuberTaps[st.tap_code & 7u];
-                        const auto &re = get_reg(st);
-                        outs[idx].resize(static_cast<size_t>(p1));
-                        states[idx].E = re.init_E;
-                        count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(p1));
-                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), 0, p1, n_samples,
-                                                    st, states[idx]);
-                    }
-                    {
-                        auto scores = rank_active(p1);
-                        size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
-                        active.resize(n_keep);
-                        for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
-                    }
-                    for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
-
-                    uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(p1);
-                    for (size_t idx : active) {
-                        const auto &st = elig[idx];
-                        int const T = kHuberTaps[st.tap_code & 7u];
-                        const auto &re = get_reg(st);
-                        add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
-                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), p1, n_samples,
-                                                    n_samples, st, states[idx]);
-                        double const pen_bits =
-                            24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
-                        double const eb = rans::estimate_residual_bits(outs[idx].data(), n_samples) + pen_bits;
-                        if (eb + 4.0 < best_est) {
-                            best_est = eb;
-                            best_st = st;
-                            best_stage_buf = std::move(outs[idx]);
-                            found = true;
-                        }
-                    }
-                } else {
-                    for (const auto &st : elig) {
-                        int const T = kHuberTaps[st.tap_code & 7u];
-                        const auto &re = get_reg(st);
-                        HuberNlmsState state{};
-                        state.E = re.init_E;
-                        count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(n_samples));
-                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), cand_buf.data(), 0, n_samples,
-                                                    n_samples, st, state);
-                        double const pen_bits =
-                            24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
-                        double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
-                        if (eb + 4.0 < best_est) {
-                            best_est = eb;
-                            best_st = st;
-                            best_stage_buf = cand_buf;
-                            found = true;
-                        }
+            auto cascade_cost_bytes = [&](const std::vector<HuberNlmsStage> &sts, size_t ggd_b) -> size_t {
+                size_t c = ggd_b + sts.size() * size_t{3};
+                if (lam > 0.0) {
+                    for (const auto &s : sts) {
+                        int const T = kHuberTaps[s.tap_code & 7u];
+                        c += static_cast<size_t>(
+                            std::llround(lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 8192.0)));
                     }
                 }
-                if (!found) return false;
-
-                // Monotonic exact-byte gate via quick_ggd_bytes (3-byte stage header + optional complexity penalty).
-                int const T = kHuberTaps[best_st.tap_code & 7u];
-                size_t const new_bytes = rans::quick_ggd_bytes(best_stage_buf.data(), n_samples);
-                size_t const pen_bytes =
-                    3u + static_cast<size_t>(
-                             std::llround(lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 8192.0)));
-                if (new_bytes + pen_bytes < final_ggd_bytes_out) {
-                    stages_out.push_back(best_st);
-                    final_out = best_stage_buf;
-                    added_macs_out += static_cast<double>(T) * ((best_st.batch_code == 0u) ? 0.55 : 0.35);
-                    final_ggd_bytes_out = new_bytes;
-                    return true;
-                }
-                return false;
+                return c;
             };
 
-            bool used_cross = false;
-            if (preset == 1) {
-                int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                std::vector<HuberNlmsStage> c1 = {
-                    {1u, 3u, 1u, false, sh, 4u, 3u},
-                    {2u, 3u, 1u, false, sh, 4u, 3u},
-                    {2u, 5u, 1u, false, sh, 4u, 3u},
-                };
-                (void)run_stage_search(c1);
-            } else if (preset == 2) {
-                // Stage 1: Zero-lag 16t B=1 (single YMM register) + fast B=8 (16t/32t/64t)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    std::vector<HuberNlmsStage> c1;
-                    for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}}) {
-                        c1.push_back({0u, mc, 0u, false, sh, 4u, 2u}); // 16t B=1.
-                        c1.push_back({0u, mc, 1u, false, sh, 4u, 2u});
-                        c1.push_back({1u, mc, 1u, false, sh, 4u, 3u});
-                        c1.push_back({2u, mc, 1u, false, sh, 4u, 3u});
-                    }
-                    (void)run_stage_search(c1);
-                }
-                // Stage 2: Stacked B=8 longer tracker (64t/128t)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    std::vector<HuberNlmsStage> c2;
-                    for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
-                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                            c2.push_back({tc, mc, 1u, false, sh, 4u, 3u});
+            auto run_cascade = [&](bool long_to_short, std::vector<HuberNlmsStage> &st_out,
+                                   std::vector<int64_t> &buf_out, double &macs_out, size_t &ggd_out) {
+                st_out.clear();
+                buf_out = base_res;
+                macs_out = 0.0;
+                ggd_out = rans::quick_ggd_bytes(buf_out.data(), n_samples);
+
+                auto run_stage_search = [&](const std::vector<HuberNlmsStage> &cands) -> bool {
+                    double best_est = rans::estimate_residual_bits(buf_out.data(), n_samples);
+                    bool found = false;
+                    HuberNlmsStage best_st{};
+
+                    std::vector<HuberNlmsStage> elig;
+                    elig.reserve(cands.size());
+                    for (const auto &st : cands) {
+                        int const T = kHuberTaps[st.tap_code & 7u];
+                        if (kHuberIsCross[st.tap_code & 7u] && par_ptr == nullptr) continue;
+                        if (cfg.max_decode_taps > 0 &&
+                            static_cast<int>(base_macs + macs_out) + T > cfg.max_decode_taps) {
+                            continue;
                         }
+                        elig.push_back(st);
                     }
-                    (void)run_stage_search(c2);
-                }
-                // Stage 3 (child channel only, no triangular feedback dependency): 32-tap cross-channel.
-                if (par_ptr != nullptr) {
-                    int8_t const sh_c = choose_huber_shift_s(final_out.data(), n_samples, par_ptr);
-                    std::vector<HuberNlmsStage> cc;
-                    for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                        cc.push_back({6u, mc, 1u, false, sh_c, 4u, 3u});
-                    }
-                    (void)run_stage_search(cc);
-                }
-            } else if (preset == 3) {
-                // Stage 1: Fast short tracker (16t B=4/8, 32t B=8)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    std::vector<HuberNlmsStage> c1;
-                    for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
-                        c1.push_back({0u, mc, 0u, false, sh, 4u, 4u});
-                        c1.push_back({0u, mc, 1u, false, sh, 4u, 4u});
-                        c1.push_back({1u, mc, 1u, false, sh, 4u, 4u});
-                    }
-                    (void)run_stage_search(c1);
-                }
-                // Stage 2: Mid/long tracker (64t/128t B=8) + optional cross-channel (32c/64c B=8)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    int8_t const sh_c =
-                        (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
-                    std::vector<HuberNlmsStage> c2;
-                    for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
-                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                            c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                    if (elig.empty()) return false;
+
+                    struct RegKey {
+                        int T;
+                        bool is_cross;
+                        int8_t shift_s;
+                        bool operator==(const RegKey &) const = default;
+                    };
+                    struct RegEntry {
+                        RegKey key;
+                        std::vector<int16_t> reg;
+                        uint64_t init_E = 0ULL;
+                    };
+                    std::vector<RegEntry> reg_cache;
+                    auto get_reg = [&](const HuberNlmsStage &st) -> const RegEntry & {
+                        int const T = kHuberTaps[st.tap_code & 7u];
+                        bool const is_cross = kHuberIsCross[st.tap_code & 7u];
+                        RegKey const key{T, is_cross, st.shift_s};
+                        for (const auto &re : reg_cache) {
+                            if (re.key == key) return re;
                         }
-                    }
-                    if (par_ptr != nullptr) {
-                        for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
-                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                                c2.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
+                        reg_cache.emplace_back();
+                        auto &entry = reg_cache.back();
+                        entry.key = key;
+                        const int64_t *src = is_cross ? par_ptr : buf_out.data();
+                        prepare_huber_nlms_reg(src, n_samples, T, is_cross, static_cast<int>(st.shift_s), entry.reg,
+                                               entry.init_E);
+                        return entry;
+                    };
+
+                    if (elig.size() >= 3u && n_samples >= 512) {
+                        // Exact causal prefix racing: race on [0, p1), skip initial cold-start warmup for scoring,
+                        // keep upper half of candidates, and continue survivors without restarting.
+                        int const p1 = std::max(64, (n_samples / 8) & ~7);
+                        size_t const m = elig.size();
+                        std::vector<HuberNlmsState> states(m);
+                        std::vector<std::vector<int64_t>> outs(m);
+                        std::vector<size_t> active(m);
+                        for (size_t i = 0; i < m; ++i) active[i] = i;
+
+                        auto rank_active = [&](int end_pos) {
+                            int const warm = std::min(end_pos / 4, 128);
+                            int const eval_len = end_pos - warm;
+                            std::vector<std::pair<double, size_t>> scores;
+                            scores.reserve(active.size());
+                            for (size_t idx : active) {
+                                int const T = kHuberTaps[elig[idx].tap_code & 7u];
+                                double const frac = static_cast<double>(eval_len) / static_cast<double>(n_samples);
+                                double const pen_p = 24.0 * frac + lam * static_cast<double>(T) *
+                                                                       (static_cast<double>(eval_len) / 1024.0);
+                                double const psc =
+                                    rans::estimate_residual_bits(outs[idx].data() + warm, eval_len) + pen_p;
+                                scores.push_back({psc, idx});
                             }
+                            std::stable_sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) {
+                                return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
+                            });
+                            return scores;
+                        };
+
+                        for (size_t idx : active) {
+                            const auto &st = elig[idx];
+                            int const T = kHuberTaps[st.tap_code & 7u];
+                            const auto &re = get_reg(st);
+                            outs[idx].resize(static_cast<size_t>(p1));
+                            states[idx].E = re.init_E;
+                            count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(p1));
+                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), 0, p1,
+                                                        n_samples, st, states[idx]);
                         }
-                    }
-                    if (run_stage_search(c2) && kHuberIsCross[stages_out.back().tap_code & 7u]) {
-                        used_cross = true;
-                    }
-                }
-                // Stage 3: Long harmonic tracker (256t B=8) or cross-channel if not yet used
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    int8_t const sh_c =
-                        (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
-                    std::vector<HuberNlmsStage> c3;
-                    for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
-                        c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
-                        c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
-                    }
-                    if (par_ptr != nullptr && !used_cross) {
-                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                            c3.push_back({7u, mc, 1u, false, sh_c, 4u, 4u});
+                        {
+                            auto scores = rank_active(p1);
+                            size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                            active.resize(n_keep);
+                            for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
                         }
-                    }
-                    (void)run_stage_search(c3);
-                }
-            } else {
-                // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning.
-                // Stage 1: Fast short transient tracker (16t/32t B=4/8)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    std::vector<HuberNlmsStage> c1;
-                    for (uint8_t tc : {uint8_t{0u}, uint8_t{1u}}) {
-                        for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
-                            c1.push_back({tc, mc, 0u, false, sh, 4u, 4u});
-                            c1.push_back({tc, mc, 1u, false, sh, 4u, 4u});
-                            if (cfg.max_compression) {
-                                c1.push_back({tc, mc, 0u, false, sh, 2u, 3u});
-                            }
-                        }
-                    }
-                    (void)run_stage_search(c1);
-                }
-                // Stage 2: Mid-band formant tracker (64t/128t B=8, plus B=4 on -p4m)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    std::vector<HuberNlmsStage> c2;
-                    for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
-                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{5u}}) {
-                            c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
-                            if (cfg.max_compression && tc == 2u) {
-                                c2.push_back({tc, mc, 0u, false, sh, 3u, 4u});
-                            }
-                        }
-                    }
-                    (void)run_stage_search(c2);
-                }
-                // Stage 3: Long harmonic/reverb tracker (256t/512t B=8, optional leakage)
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    std::vector<HuberNlmsStage> c3;
-                    for (uint8_t tc : {uint8_t{4u}, uint8_t{5u}}) {
-                        for (uint8_t mc : {uint8_t{1u}, uint8_t{2u}, uint8_t{3u}}) {
-                            c3.push_back({tc, mc, 1u, false, sh, 4u, 5u});
-                            c3.push_back({tc, mc, 1u, true, sh, 4u, 5u});
-                        }
-                    }
-                    (void)run_stage_search(c3);
-                }
-                // Stage 4: Cross-channel (32c/64c) on child, or fine residual polish (16t/64t) on root.
-                {
-                    int8_t const sh = choose_huber_shift_s(final_out.data(), n_samples, nullptr);
-                    int8_t const sh_c =
-                        (par_ptr != nullptr) ? choose_huber_shift_s(final_out.data(), n_samples, par_ptr) : sh;
-                    std::vector<HuberNlmsStage> c4;
-                    if (par_ptr != nullptr) {
-                        for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
-                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{6u}}) {
-                                c4.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
-                                if (cfg.max_compression) {
-                                    c4.push_back({tc, mc, 0u, false, sh_c, 4u, 4u});
-                                }
+                        for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
+
+                        uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(p1);
+                        for (size_t idx : active) {
+                            const auto &st = elig[idx];
+                            int const T = kHuberTaps[st.tap_code & 7u];
+                            const auto &re = get_reg(st);
+                            add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
+                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), p1, n_samples,
+                                                        n_samples, st, states[idx]);
+                            double const pen_bits =
+                                24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
+                            double const eb = rans::estimate_residual_bits(outs[idx].data(), n_samples) + pen_bits;
+                            if (eb + 4.0 < best_est) {
+                                best_est = eb;
+                                best_st = st;
+                                best_stage_buf = std::move(outs[idx]);
+                                found = true;
                             }
                         }
                     } else {
-                        for (uint8_t tc : {uint8_t{0u}, uint8_t{2u}}) {
-                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                                c4.push_back({tc, mc, 0u, false, sh, 0u, 4u});
-                                c4.push_back({tc, mc, 1u, true, sh, 3u, 5u});
+                        for (const auto &st : elig) {
+                            int const T = kHuberTaps[st.tap_code & 7u];
+                            const auto &re = get_reg(st);
+                            HuberNlmsState state{};
+                            state.E = re.init_E;
+                            count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(n_samples));
+                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), cand_buf.data(), 0, n_samples,
+                                                        n_samples, st, state);
+                            double const pen_bits =
+                                24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
+                            double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
+                            if (eb + 4.0 < best_est) {
+                                best_est = eb;
+                                best_st = st;
+                                best_stage_buf = cand_buf;
+                                found = true;
                             }
                         }
                     }
-                    (void)run_stage_search(c4);
+                    if (!found) return false;
+
+                    // Monotonic exact-byte gate via quick_ggd_bytes (3-byte stage header + optional complexity
+                    // penalty).
+                    int const T = kHuberTaps[best_st.tap_code & 7u];
+                    size_t const new_bytes = rans::quick_ggd_bytes(best_stage_buf.data(), n_samples);
+                    size_t const pen_bytes =
+                        3u + static_cast<size_t>(std::llround(lam * static_cast<double>(T) *
+                                                              (static_cast<double>(n_samples) / 8192.0)));
+                    if (new_bytes + pen_bytes < ggd_out) {
+                        st_out.push_back(best_st);
+                        buf_out = best_stage_buf;
+                        macs_out += static_cast<double>(T) * ((best_st.batch_code == 0u) ? 0.55 : 0.35);
+                        ggd_out = new_bytes;
+                        return true;
+                    }
+                    return false;
+                };
+
+                bool used_cross = false;
+                if (preset == 1) {
+                    int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                    std::vector<HuberNlmsStage> c1 = {
+                        {1u, 3u, 1u, false, sh, 4u, 3u},
+                        {2u, 3u, 1u, false, sh, 4u, 3u},
+                        {2u, 5u, 1u, false, sh, 4u, 3u},
+                    };
+                    (void)run_stage_search(c1);
+                } else if (preset == 2) {
+                    // Stage 1: Zero-lag 16t B=1 (single YMM register) + fast B=8 (16t/32t/64t)
+                    {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        std::vector<HuberNlmsStage> c1;
+                        for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}}) {
+                            c1.push_back({0u, mc, 0u, false, sh, 4u, 2u}); // 16t B=1.
+                            c1.push_back({0u, mc, 1u, false, sh, 4u, 2u});
+                            c1.push_back({1u, mc, 1u, false, sh, 4u, 3u});
+                            c1.push_back({2u, mc, 1u, false, sh, 4u, 3u});
+                        }
+                        (void)run_stage_search(c1);
+                    }
+                    // Stage 2: Stacked B=8 longer tracker (64t/128t)
+                    {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        std::vector<HuberNlmsStage> c2;
+                        for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                c2.push_back({tc, mc, 1u, false, sh, 4u, 3u});
+                            }
+                        }
+                        (void)run_stage_search(c2);
+                    }
+                    // Stage 3 (child channel only, no triangular feedback dependency): 32-tap cross-channel.
+                    if (par_ptr != nullptr) {
+                        int8_t const sh_c = choose_huber_shift_s(buf_out.data(), n_samples, par_ptr);
+                        std::vector<HuberNlmsStage> cc;
+                        for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                            cc.push_back({6u, mc, 1u, false, sh_c, 4u, 3u});
+                        }
+                        (void)run_stage_search(cc);
+                    }
+                } else if (preset == 3) {
+                    auto run_p3_short = [&](bool with_fallback_cross) {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        int8_t const sh_c =
+                            (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
+                        std::vector<HuberNlmsStage> cs;
+                        for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
+                            cs.push_back({0u, mc, 0u, false, sh, 4u, 4u});
+                            cs.push_back({0u, mc, 1u, false, sh, 4u, 4u});
+                            cs.push_back({1u, mc, 1u, false, sh, 4u, 4u});
+                        }
+                        if (with_fallback_cross && par_ptr != nullptr && !used_cross) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                cs.push_back({7u, mc, 1u, false, sh_c, 4u, 4u});
+                            }
+                        }
+                        (void)run_stage_search(cs);
+                    };
+                    auto run_p3_mid = [&]() {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        int8_t const sh_c =
+                            (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
+                        std::vector<HuberNlmsStage> c2;
+                        for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                            }
+                        }
+                        if (par_ptr != nullptr) {
+                            for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
+                                for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                    c2.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
+                                }
+                            }
+                        }
+                        if (run_stage_search(c2) && kHuberIsCross[st_out.back().tap_code & 7u]) {
+                            used_cross = true;
+                        }
+                    };
+                    if (long_to_short) {
+                        // Stage 1: Long harmonic tracker (256t/512t B=8)
+                        {
+                            int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                            std::vector<HuberNlmsStage> c1;
+                            for (uint8_t tc : {uint8_t{4u}, uint8_t{5u}}) {
+                                for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
+                                    c1.push_back({tc, mc, 1u, false, sh, 4u, 5u});
+                                    c1.push_back({tc, mc, 1u, true, sh, 4u, 5u});
+                                }
+                            }
+                            (void)run_stage_search(c1);
+                        }
+                        // Stage 2: Mid/long tracker (64t/128t) + optional cross-channel (32c/64c)
+                        run_p3_mid();
+                        // Stage 3: Fast short tracker (16t/32t) or cross-channel 64c if not yet used
+                        run_p3_short(true);
+                    } else {
+                        // Stage 1: Fast short tracker (16t B=4/8, 32t B=8)
+                        run_p3_short(false);
+                        // Stage 2: Mid/long tracker (64t/128t B=8) + optional cross-channel (32c/64c B=8)
+                        run_p3_mid();
+                        // Stage 3: Long harmonic tracker (256t B=8) or cross-channel if not yet used
+                        {
+                            int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                            int8_t const sh_c =
+                                (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
+                            std::vector<HuberNlmsStage> c3;
+                            for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
+                                c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
+                                c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
+                            }
+                            if (par_ptr != nullptr && !used_cross) {
+                                for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                    c3.push_back({7u, mc, 1u, false, sh_c, 4u, 4u});
+                                }
+                            }
+                            (void)run_stage_search(c3);
+                        }
+                    }
+                } else {
+                    // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning.
+                    auto run_p4_short = [&]() {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        std::vector<HuberNlmsStage> c1;
+                        for (uint8_t tc : {uint8_t{0u}, uint8_t{1u}}) {
+                            for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
+                                c1.push_back({tc, mc, 0u, false, sh, 4u, 4u});
+                                c1.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                                if (cfg.max_compression) {
+                                    c1.push_back({tc, mc, 0u, false, sh, 2u, 3u});
+                                }
+                            }
+                        }
+                        (void)run_stage_search(c1);
+                    };
+                    auto run_p4_mid = [&]() {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        std::vector<HuberNlmsStage> c2;
+                        for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{5u}}) {
+                                c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
+                                if (cfg.max_compression && tc == 2u) {
+                                    c2.push_back({tc, mc, 0u, false, sh, 3u, 4u});
+                                }
+                            }
+                        }
+                        (void)run_stage_search(c2);
+                    };
+                    auto run_p4_long = [&]() {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        std::vector<HuberNlmsStage> c3;
+                        for (uint8_t tc : {uint8_t{4u}, uint8_t{5u}}) {
+                            for (uint8_t mc : {uint8_t{1u}, uint8_t{2u}, uint8_t{3u}}) {
+                                c3.push_back({tc, mc, 1u, false, sh, 4u, 5u});
+                                c3.push_back({tc, mc, 1u, true, sh, 4u, 5u});
+                            }
+                        }
+                        (void)run_stage_search(c3);
+                    };
+                    if (long_to_short) {
+                        run_p4_long();
+                        run_p4_mid();
+                        run_p4_short();
+                    } else {
+                        run_p4_short();
+                        run_p4_mid();
+                        run_p4_long();
+                    }
+                    // Stage 4: Cross-channel (32c/64c) on child, or fine residual polish (16t/64t) on root.
+                    {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        int8_t const sh_c =
+                            (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
+                        std::vector<HuberNlmsStage> c4;
+                        if (par_ptr != nullptr) {
+                            for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
+                                for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{6u}}) {
+                                    c4.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
+                                    if (cfg.max_compression) {
+                                        c4.push_back({tc, mc, 0u, false, sh_c, 4u, 4u});
+                                    }
+                                }
+                            }
+                        } else {
+                            for (uint8_t tc : {uint8_t{0u}, uint8_t{2u}}) {
+                                for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                    c4.push_back({tc, mc, 0u, false, sh, 0u, 4u});
+                                    c4.push_back({tc, mc, 1u, true, sh, 3u, 5u});
+                                }
+                            }
+                        }
+                        (void)run_stage_search(c4);
+                    }
+                }
+            };
+
+            run_cascade(false, stages_out, final_out, added_macs_out, final_ggd_bytes_out);
+            if (preset >= 3) {
+                std::vector<HuberNlmsStage> lts_stages;
+                std::vector<int64_t> lts_out;
+                double lts_macs = 0.0;
+                size_t lts_ggd = 0;
+                run_cascade(true, lts_stages, lts_out, lts_macs, lts_ggd);
+                if (cascade_cost_bytes(lts_stages, lts_ggd) < cascade_cost_bytes(stages_out, final_ggd_bytes_out)) {
+                    stages_out = std::move(lts_stages);
+                    final_out = std::move(lts_out);
+                    added_macs_out = lts_macs;
+                    final_ggd_bytes_out = lts_ggd;
                 }
             }
         };
