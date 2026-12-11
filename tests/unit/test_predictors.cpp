@@ -256,6 +256,26 @@ TEST_CASE("nlms_legacy_and_v21_huber_nlms_exact_invertibility") {
             }
         }
     }
+
+    // Long-to-short 3-stage Huber-NLMS cascade (512t -> 128t -> 16t) exact invertibility.
+    {
+        std::array<HuberNlmsStage, 3> const lts_stages{{
+            {5u, 2u, 1u, false, 1, 4u, 5u},
+            {3u, 3u, 1u, false, 1, 4u, 4u},
+            {0u, 4u, 0u, false, 1, 4u, 3u},
+        }};
+        std::vector<int64_t> cur = sig;
+        std::vector<int64_t> nxt(kLen, 0);
+        for (const auto &st : lts_stages) {
+            run_huber_nlms(true, cur.data(), nxt.data(), kLen, st, nullptr);
+            cur.swap(nxt);
+        }
+        for (auto it = lts_stages.rbegin(); it != lts_stages.rend(); ++it) {
+            run_huber_nlms(false, cur.data(), nxt.data(), kLen, *it, nullptr);
+            cur.swap(nxt);
+        }
+        CHECK(cur == sig);
+    }
 }
 
 TEST_CASE("decorrelation_edge_fir_sub_add_invertibility") {
