@@ -5,6 +5,7 @@
 #include "takx/det_math.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
+#include "takx_codec_internal.hpp"
 #include "takx_predictor_internal.hpp"
 #include "test_harness.hpp"
 
@@ -149,52 +150,62 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
         }
     }
 
-    // 2. Cascaded Huber-NLMS across tap codes 0..7, batch 0..1, leak/huber, and positive/negative shifts.
+    // 2. Cascaded Huber-NLMS across tap codes 0..7, batch 0..1, leak/huber, tail lengths, and extreme inputs.
     {
-        constexpr int kLen = 192;
-        std::vector<int64_t> sig(kLen, 0), par(kLen, 0);
-        uint32_t rng = 0x12345678u;
-        for (int i = 0; i < kLen; ++i) {
-            rng = rng * 1664525u + 1013904223u;
-            sig[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
-            rng = rng * 1664525u + 1013904223u;
-            par[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
-        }
-        for (uint8_t tc = 0; tc < 8u; ++tc) {
-            for (uint8_t bc = 0; bc <= 1u; ++bc) {
-                for (int8_t sh : {int8_t{-2}, int8_t{0}, int8_t{4}, int8_t{16}}) {
-                    HuberNlmsStage st{};
-                    st.tap_code = tc;
-                    st.mu_code = 5u;
-                    st.batch_code = bc;
-                    st.leak = ((tc & 1u) != 0u);
-                    st.shift_s = sh;
-                    st.huber_code = (bc == 0u) ? 0u : 4u;
-                    st.init_reg_code = 3u;
-                    const int64_t *pp = kHuberIsCross[tc] ? par.data() : nullptr;
+        for (int const kLen : {192, 197}) {
+            std::vector<int64_t> sig(static_cast<size_t>(kLen), 0), par(static_cast<size_t>(kLen), 0);
+            uint32_t rng = 0x12345678u + static_cast<uint32_t>(kLen);
+            for (int i = 0; i < kLen; ++i) {
+                rng = rng * 1664525u + 1013904223u;
+                sig[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+                rng = rng * 1664525u + 1013904223u;
+                par[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+            }
+            if (kLen == 197) {
+                for (int i = 0; i < 32; ++i) {
+                    sig[static_cast<size_t>(i)] = ((i & 1) == 0) ? 16383LL : -16383LL;
+                    par[static_cast<size_t>(i)] = ((i & 2) == 0) ? 16383LL : -16383LL;
+                }
+            }
+            for (uint8_t tc = 0; tc < 8u; ++tc) {
+                for (uint8_t bc = 0; bc <= 1u; ++bc) {
+                    for (int8_t sh : {int8_t{-5}, int8_t{-2}, int8_t{0}, int8_t{4}, int8_t{15}, int8_t{16}}) {
+                        for (bool leak : {false, true}) {
+                            HuberNlmsStage st{};
+                            st.tap_code = tc;
+                            st.mu_code = 5u;
+                            st.batch_code = bc;
+                            st.leak = leak;
+                            st.shift_s = sh;
+                            st.huber_code = (bc == 0u) ? 0u : 4u;
+                            st.init_reg_code = 3u;
+                            const int64_t *pp = kHuberIsCross[tc] ? par.data() : nullptr;
 
-                    std::vector<int64_t> es(kLen), ec(kLen), ds(kLen), dc(kLen);
-                    {
-                        ScopedSimdToggle const on(false);
-                        run_huber_nlms(true, sig.data(), es.data(), kLen, st, pp);
-                        run_huber_nlms(false, es.data(), ds.data(), kLen, st, pp);
+                            std::vector<int64_t> es(static_cast<size_t>(kLen)), ec(static_cast<size_t>(kLen)),
+                                ds(static_cast<size_t>(kLen)), dc(static_cast<size_t>(kLen));
+                            {
+                                ScopedSimdToggle const on(false);
+                                run_huber_nlms(true, sig.data(), es.data(), kLen, st, pp);
+                                run_huber_nlms(false, es.data(), ds.data(), kLen, st, pp);
+                            }
+                            {
+                                ScopedSimdToggle const off(true);
+                                run_huber_nlms(true, sig.data(), ec.data(), kLen, st, pp);
+                                run_huber_nlms(false, ec.data(), dc.data(), kLen, st, pp);
+                            }
+                            CHECK(es == ec);
+                            CHECK(ds == dc);
+                            CHECK(ds == sig);
+                        }
                     }
-                    {
-                        ScopedSimdToggle const off(true);
-                        run_huber_nlms(true, sig.data(), ec.data(), kLen, st, pp);
-                        run_huber_nlms(false, ec.data(), dc.data(), kLen, st, pp);
-                    }
-                    CHECK(es == ec);
-                    CHECK(ds == dc);
-                    CHECK(ds == sig);
                 }
             }
         }
     }
 
-    // 3. Edge FIR across every valid tap count with 16-bit, 32-bit, and >32-bit parents.
+    // 3. Edge FIR (add & sub) across every valid tap count with 16-bit, 32-bit, >32-bit, and extreme 31-tap parents.
     {
-        constexpr int kLen = 128;
+        constexpr int kLen = 131;
         const std::array<int64_t, 3> scales = {16000LL, 1000000000LL, (1LL << 34)};
         for (int64_t sc : scales) {
             std::vector<int64_t> par(kLen, 0), child0(kLen, 0);
@@ -215,77 +226,126 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                 for (int t = 0; t < static_cast<int>(nt); ++t) {
                     e.taps[static_cast<size_t>(t)] = static_cast<int16_t>(((t & 1) ? -1 : 1) * (1500 + t * 400));
                 }
-                std::vector<int64_t> c_simd = child0;
-                std::vector<int64_t> c_scalar = child0;
                 {
-                    ScopedSimdToggle const on(false);
-                    apply_edge_fir_range<true>(par.data(), c_simd.data(), kLen, 0, kLen, e);
+                    std::vector<int64_t> c_simd = child0;
+                    std::vector<int64_t> c_scalar = child0;
+                    {
+                        ScopedSimdToggle const on(false);
+                        apply_edge_fir_range<true>(par.data(), c_simd.data(), kLen, 0, kLen, e);
+                    }
+                    {
+                        ScopedSimdToggle const off(true);
+                        apply_edge_fir_range<true>(par.data(), c_scalar.data(), kLen, 0, kLen, e);
+                    }
+                    CHECK(c_simd == c_scalar);
                 }
                 {
-                    ScopedSimdToggle const off(true);
-                    apply_edge_fir_range<true>(par.data(), c_scalar.data(), kLen, 0, kLen, e);
+                    std::vector<int64_t> c_simd = child0;
+                    std::vector<int64_t> c_scalar = child0;
+                    {
+                        ScopedSimdToggle const on(false);
+                        apply_edge_fir_range<false>(par.data(), c_simd.data(), kLen, 0, kLen, e);
+                    }
+                    {
+                        ScopedSimdToggle const off(true);
+                        apply_edge_fir_range<false>(par.data(), c_scalar.data(), kLen, 0, kLen, e);
+                    }
+                    CHECK(c_simd == c_scalar);
                 }
-                CHECK(c_simd == c_scalar);
             }
+        }
+        // Extreme 31-tap +-32767 * -32768 parent check (no int32 overflow in i16 SIMD accumulators).
+        {
+            std::vector<int64_t> par(kLen, -32768LL), child0(kLen, 100LL);
+            DecorrEdge e{};
+            e.parent = 0;
+            e.child = 1;
+            e.delay = 0;
+            e.n_taps = 31;
+            e.taps.fill(32767);
+            std::vector<int64_t> c_simd = child0, c_scalar = child0;
+            {
+                ScopedSimdToggle const on(false);
+                apply_edge_fir_range<true>(par.data(), c_simd.data(), kLen, 0, kLen, e);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                apply_edge_fir_range<true>(par.data(), c_scalar.data(), kLen, 0, kLen, e);
+            }
+            CHECK(c_simd == c_scalar);
         }
     }
 
-    // 4. Dense LPC inverse (i16 path, overflow-tap fixup, and i32 path) vs scalar.
+    // 4. Dense LPC forward & inverse (i16, wide64 chunk, overflow-tap fixup, and i32 paths) vs scalar.
     {
-        constexpr int kLen = 160;
-        for (int P : {8, 24, 48}) {
-            for (int mode = 0; mode < 3; ++mode) {
-                DecodedSubframeParams dsp{};
-                dsp.lpc.order = P;
-                dsp.lpc.qbits = 15;
-                std::vector<int32_t> c_lag(static_cast<size_t>(P), 0);
-                for (int j = 0; j < P; ++j) {
-                    if (mode == 2 && j < 20) {
-                        // App1-E5: >16 taps strictly above int16 range (+-32767) to stress i32 & ovf paths.
-                        c_lag[static_cast<size_t>(j)] = (j & 1) ? -45000 : 45000;
-                    } else if (mode == 1 && j == 0) {
-                        c_lag[static_cast<size_t>(j)] = 40000; // triggers ovf fixup on fits_i16
-                    } else {
-                        c_lag[static_cast<size_t>(j)] = ((j & 1) ? -1 : 1) * (2048 / (j + 1));
+        constexpr int kLen = 283;
+        for (int P : {5, 8, 16, 24, 48, 192}) {
+            for (int mode = 0; mode < 4; ++mode) {
+                for (int dshift : {0, 2}) {
+                    DecodedSubframeParams dsp{};
+                    dsp.lpc.order = P;
+                    dsp.lpc.qbits = 15;
+                    std::vector<int32_t> c_lag(static_cast<size_t>(P), 0);
+                    for (int j = 0; j < P; ++j) {
+                        if (mode == 2 && j < 20) {
+                            // App1-E5: >16 taps strictly above int16 range (+-32767) to stress i32 & ovf paths.
+                            c_lag[static_cast<size_t>(j)] = (j & 1) ? -45000 : 45000;
+                        } else if (mode == 1 && j == 0) {
+                            c_lag[static_cast<size_t>(j)] = 40000; // triggers ovf fixup on fits_i16
+                        } else if (mode == 3) {
+                            c_lag[static_cast<size_t>(j)] =
+                                ((j & 1) ? -1 : 1) * 12000; // wide64 chunk (sum_abs > 65500)
+                        } else {
+                            c_lag[static_cast<size_t>(j)] = ((j & 1) ? -1 : 1) * (2048 / (j + 1));
+                        }
                     }
-                }
-                expand_direct_lpc_q15(c_lag, dsp.lpc);
-                dsp.dshift = 0;
+                    expand_direct_lpc_q15(c_lag, dsp.lpc);
+                    dsp.dshift = dshift;
 
-                std::vector<int64_t> orig(kLen, 0);
-                int64_t const amp = (mode == 2) ? 50000000LL : 10000LL;
-                for (int i = 0; i < kLen; ++i) {
-                    orig[static_cast<size_t>(i)] =
-                        static_cast<int64_t>(std::llround(static_cast<double>(amp) * std::sin(0.11 * i)));
-                }
-                // App1-E5: exercise exact int16 and int32 boundary history samples.
-                if (mode == 0) {
-                    orig[0] = -32768LL;
-                    orig[1] = 32767LL;
-                } else if (mode == 2) {
-                    orig[0] = -2147483648LL;
-                    orig[1] = 2147483647LL;
-                }
-                RangeClamp clamp{};
-                clamp.active = (mode == 1);
-                clamp.lo = -32768LL;
-                clamp.hi = 32767LL;
+                    std::vector<int64_t> orig(kLen, 0);
+                    int64_t const amp = (mode == 2) ? 50000000LL : ((mode == 3) ? 1000LL : 10000LL);
+                    for (int i = 0; i < kLen; ++i) {
+                        orig[static_cast<size_t>(i)] =
+                            static_cast<int64_t>(std::llround(static_cast<double>(amp) * std::sin(0.11 * i)));
+                    }
+                    // App1-E5: exercise exact int16 and int32 boundary history samples.
+                    if (mode == 0 && dshift == 0) {
+                        orig[0] = -32768LL;
+                        orig[1] = 32767LL;
+                    } else if (mode == 2 && dshift == 0) {
+                        orig[0] = -2147483648LL;
+                        orig[1] = 2147483647LL;
+                    }
+                    RangeClamp clamp{};
+                    clamp.active = (mode == 1);
+                    clamp.lo = -32768LL;
+                    clamp.hi = 32767LL;
 
-                std::vector<int64_t> res(kLen, 0);
-                CHECK(apply_expanded_lpc_fwd_at(orig.data(), 0, kLen, dsp.lpc, 0, clamp, res.data()));
+                    std::vector<int64_t> res_simd(kLen, 0), res_scalar(kLen, 0);
+                    {
+                        ScopedSimdToggle const on(false);
+                        CHECK(apply_expanded_lpc_fwd_at(orig.data(), 0, kLen, dsp.lpc, dshift, clamp, res_simd.data()));
+                    }
+                    {
+                        ScopedSimdToggle const off(true);
+                        CHECK(
+                            apply_expanded_lpc_fwd_at(orig.data(), 0, kLen, dsp.lpc, dshift, clamp, res_scalar.data()));
+                    }
+                    CHECK(res_simd == res_scalar);
 
-                std::vector<int64_t> rec_simd = res;
-                std::vector<int64_t> rec_scalar = res;
-                {
-                    ScopedSimdToggle const on(false);
-                    invert_subframe_predictor(rec_simd.data(), 0, kLen, dsp, clamp);
+                    std::vector<int64_t> rec_simd = res_simd;
+                    std::vector<int64_t> rec_scalar = res_scalar;
+                    {
+                        ScopedSimdToggle const on(false);
+                        invert_subframe_predictor(rec_simd.data(), 0, kLen, dsp, clamp);
+                    }
+                    {
+                        ScopedSimdToggle const off(true);
+                        invert_subframe_predictor(rec_scalar.data(), 0, kLen, dsp, clamp);
+                    }
+                    CHECK(rec_simd == rec_scalar);
+                    CHECK(rec_simd == orig);
                 }
-                {
-                    ScopedSimdToggle const off(true);
-                    invert_subframe_predictor(rec_scalar.data(), 0, kLen, dsp, clamp);
-                }
-                CHECK(rec_simd == rec_scalar);
-                CHECK(rec_simd == orig);
             }
         }
     }
@@ -323,6 +383,137 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                                                       10, 0, kLen);
             }
             CHECK(buf_simd == buf_scalar);
+        }
+    }
+
+    // 6. TAK-X & TAK 2.3.3 PCM packing SIMD vs scalar parity (incl. unaligned tails and OOB throw parity).
+    {
+        for (int const count : {37, 131}) {
+            constexpr int kStart = 5;
+            int const total = kStart + count;
+            uint32_t rng = 0x9E3779B9u + static_cast<uint32_t>(count);
+            auto next_u32 = [&]() noexcept -> uint32_t {
+                rng = rng * 1664525u + 1013904223u;
+                return rng;
+            };
+
+            // Int16 mono & stereo (exact boundary values + random)
+            std::vector<std::vector<int64_t>> p16_mono(1, std::vector<int64_t>(static_cast<size_t>(total), 0));
+            std::vector<std::vector<int64_t>> p16_st(2, std::vector<int64_t>(static_cast<size_t>(total), 0));
+            for (int i = 0; i < total; ++i) {
+                p16_mono[0][static_cast<size_t>(i)] = static_cast<int16_t>(next_u32() >> 16);
+                p16_st[0][static_cast<size_t>(i)] = static_cast<int16_t>(next_u32() >> 16);
+                p16_st[1][static_cast<size_t>(i)] = static_cast<int16_t>(next_u32() >> 16);
+            }
+            p16_mono[0][static_cast<size_t>(kStart)] = -32768LL;
+            p16_mono[0][static_cast<size_t>(kStart + 1)] = 32767LL;
+            p16_st[0][static_cast<size_t>(kStart)] = -32768LL;
+            p16_st[1][static_cast<size_t>(kStart + 1)] = 32767LL;
+
+            std::vector<uint8_t> out_simd, out_scalar;
+            {
+                ScopedSimdToggle const on(false);
+                takx::codec_detail::pack_pcm_int(p16_mono, takx::SampleFormat::Int16, 1, kStart, count, out_simd);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                takx::codec_detail::pack_pcm_int(p16_mono, takx::SampleFormat::Int16, 1, kStart, count, out_scalar);
+            }
+            CHECK(out_simd == out_scalar);
+            {
+                ScopedSimdToggle const on(false);
+                takx::codec_detail::pack_pcm_int(p16_st, takx::SampleFormat::Int16, 2, kStart, count, out_simd);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                takx::codec_detail::pack_pcm_int(p16_st, takx::SampleFormat::Int16, 2, kStart, count, out_scalar);
+            }
+            CHECK(out_simd == out_scalar);
+
+            // Int24 stereo
+            std::vector<std::vector<int64_t>> p24_st(2, std::vector<int64_t>(static_cast<size_t>(total), 0));
+            for (int i = 0; i < total; ++i) {
+                p24_st[0][static_cast<size_t>(i)] = (static_cast<int32_t>(next_u32()) >> 8);
+                p24_st[1][static_cast<size_t>(i)] = (static_cast<int32_t>(next_u32()) >> 8);
+            }
+            p24_st[0][static_cast<size_t>(kStart)] = -8388608LL;
+            p24_st[1][static_cast<size_t>(kStart + 1)] = 8388607LL;
+            {
+                ScopedSimdToggle const on(false);
+                takx::codec_detail::pack_pcm_int(p24_st, takx::SampleFormat::Int24, 2, kStart, count, out_simd);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                takx::codec_detail::pack_pcm_int(p24_st, takx::SampleFormat::Int24, 2, kStart, count, out_scalar);
+            }
+            CHECK(out_simd == out_scalar);
+
+            // Int32 stereo
+            std::vector<std::vector<int64_t>> p32_st(2, std::vector<int64_t>(static_cast<size_t>(total), 0));
+            for (int i = 0; i < total; ++i) {
+                p32_st[0][static_cast<size_t>(i)] = static_cast<int32_t>(next_u32());
+                p32_st[1][static_cast<size_t>(i)] = static_cast<int32_t>(next_u32());
+            }
+            p32_st[0][static_cast<size_t>(kStart)] = std::numeric_limits<int32_t>::min();
+            p32_st[1][static_cast<size_t>(kStart + 1)] = std::numeric_limits<int32_t>::max();
+            {
+                ScopedSimdToggle const on(false);
+                takx::codec_detail::pack_pcm_int(p32_st, takx::SampleFormat::Int32, 2, kStart, count, out_simd);
+            }
+            {
+                ScopedSimdToggle const off(true);
+                takx::codec_detail::pack_pcm_int(p32_st, takx::SampleFormat::Int32, 2, kStart, count, out_scalar);
+            }
+            CHECK(out_simd == out_scalar);
+
+            // TAK 2.3.3 pack_mono_i16_fast / pack_stereo_i16_fast
+            std::vector<int32_t> t_c0(static_cast<size_t>(count)), t_c1(static_cast<size_t>(count));
+            for (int i = 0; i < count; ++i) {
+                t_c0[static_cast<size_t>(i)] = static_cast<int16_t>(next_u32() >> 16);
+                t_c1[static_cast<size_t>(i)] = static_cast<int16_t>(next_u32() >> 16);
+            }
+            std::vector<uint8_t> tm_simd(static_cast<size_t>(count) * 2u), tm_scalar(static_cast<size_t>(count) * 2u);
+            std::vector<uint8_t> ts_simd(static_cast<size_t>(count) * 4u), ts_scalar(static_cast<size_t>(count) * 4u);
+            {
+                ScopedSimdToggle const on(false);
+                takdecomp::simd::pack_mono_i16_fast(t_c0.data(), count, tm_simd.data());
+                takdecomp::simd::pack_stereo_i16_fast(t_c0.data(), t_c1.data(), count, ts_simd.data());
+            }
+            {
+                ScopedSimdToggle const off(true);
+                takdecomp::simd::pack_mono_i16_fast(t_c0.data(), count, tm_scalar.data());
+                takdecomp::simd::pack_stereo_i16_fast(t_c0.data(), t_c1.data(), count, ts_scalar.data());
+            }
+            CHECK(tm_simd == tm_scalar);
+            CHECK(ts_simd == ts_scalar);
+        }
+
+        // OOB throw parity for SIMD packing paths
+        {
+            std::vector<std::vector<int64_t>> bad16_m(1, std::vector<int64_t>(16, 0));
+            bad16_m[0][3] = 32768LL;
+            std::vector<std::vector<int64_t>> bad16_s(2, std::vector<int64_t>(16, 0));
+            bad16_s[1][4] = -32769LL;
+            std::vector<std::vector<int64_t>> bad24_s(2, std::vector<int64_t>(16, 0));
+            bad24_s[0][2] = 8388608LL;
+            std::vector<std::vector<int64_t>> bad32_s(2, std::vector<int64_t>(16, 0));
+            bad32_s[1][1] = static_cast<int64_t>(std::numeric_limits<int32_t>::max()) + 1LL;
+            std::vector<uint8_t> tmp;
+            for (bool dis : {false, true}) {
+                ScopedSimdToggle const tog(dis);
+                CHECK_THROWS_CONTAINS(
+                    takx::codec_detail::pack_pcm_int(bad16_m, takx::SampleFormat::Int16, 1, 0, 16, tmp),
+                    "out of range");
+                CHECK_THROWS_CONTAINS(
+                    takx::codec_detail::pack_pcm_int(bad16_s, takx::SampleFormat::Int16, 2, 0, 16, tmp),
+                    "out of range");
+                CHECK_THROWS_CONTAINS(
+                    takx::codec_detail::pack_pcm_int(bad24_s, takx::SampleFormat::Int24, 2, 0, 16, tmp),
+                    "out of range");
+                CHECK_THROWS_CONTAINS(
+                    takx::codec_detail::pack_pcm_int(bad32_s, takx::SampleFormat::Int32, 2, 0, 16, tmp),
+                    "out of range");
+            }
         }
     }
 }
