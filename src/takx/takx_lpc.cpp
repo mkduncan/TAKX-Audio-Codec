@@ -1563,11 +1563,12 @@ namespace takx::detail {
     // =====================================================================
     // Closed-Loop Quantized Burg + IRLS + Windowed Levinson Estimators
     // =====================================================================
-    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
-                                  std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
-                                  std::vector<double> *guide_err_out) {
-        q_out.assign(static_cast<size_t>(max_order), 0);
-        E_by_order.assign(static_cast<size_t>(max_order) + size_t{1}, 1e30);
+    void compute_closed_loop_burg_multi(const int64_t *x, int len, int max_order, uint8_t drive_grid,
+                                        std::span<const uint8_t> out_grids, const double *weights,
+                                        std::vector<std::vector<int32_t>> &qs_out, std::vector<double> &E_by_order,
+                                        std::vector<double> *guide_err_out) {
+        qs_out.assign(out_grids.size(), std::vector<int32_t>(static_cast<size_t>(std::max(0, max_order)), 0));
+        E_by_order.assign(static_cast<size_t>(std::max(0, max_order)) + size_t{1}, 1e30);
         if (len < 4 || max_order <= 0) return;
 
         std::vector<double> f(static_cast<size_t>(len));
@@ -1592,17 +1593,20 @@ namespace takx::detail {
             takx::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m,
                                         weights != nullptr ? (weights + start) : nullptr, n, num, den);
             if (den <= 1e-18 || !std::isfinite(den)) break;
-            double k = std::clamp(-2.0 * num / den, -0.99985, 0.99985);
+            double const k = std::clamp(-2.0 * num / den, -0.99985, 0.99985);
             if (!std::isfinite(k)) break;
 
-            int32_t const qc = quant_parcor_code(m, k, grid_mode);
-            q_out[static_cast<size_t>(m)] = qc;
+            for (size_t gi = 0; gi < out_grids.size(); ++gi) {
+                qs_out[gi][static_cast<size_t>(m)] = quant_parcor_code(m, k, out_grids[gi]);
+            }
+            int32_t const qc_drv = quant_parcor_code(m, k, drive_grid);
             double const k_q =
-                std::clamp(static_cast<double>(dequant_parcor_q15(m, qc, grid_mode)) / 32768.0, -0.9995, 0.9995);
+                std::clamp(static_cast<double>(dequant_parcor_q15(m, qc_drv, drive_grid)) / 32768.0, -0.9995, 0.9995);
 
             double const f_sq =
                 takx::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k_q);
             b_cur.swap(b_next);
+            count_lpc_search_macs(4ULL * static_cast<uint64_t>(n));
             if (guide_err_out != nullptr && m == snap_m) {
                 *guide_err_out = f;
             }
@@ -1612,12 +1616,249 @@ namespace takx::detail {
         }
     }
 
+    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
+                                  std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
+                                  std::vector<double> *guide_err_out) {
+        std::vector<std::vector<int32_t>> qs;
+        std::array<uint8_t, 1> const g{grid_mode};
+        compute_closed_loop_burg_multi(x, len, max_order, grid_mode, g, weights, qs, E_by_order, guide_err_out);
+        q_out = std::move(qs[0]);
+    }
+
+    namespace {
+        struct FftTwiddleTable {
+            std::vector<double> cos_m;
+            std::vector<double> sin_m;
+        };
+
+        FftTwiddleTable build_fft_twiddles(int M) {
+            int const N = M / 2;
+            FftTwiddleTable t;
+            t.cos_m.resize(static_cast<size_t>(N));
+            t.sin_m.resize(static_cast<size_t>(N));
+            double const two_pi_over_m = (2.0 * takx::det::kPi) / static_cast<double>(M);
+            for (int k = 0; k < N; ++k) {
+                double const ang = two_pi_over_m * static_cast<double>(k);
+                t.cos_m[static_cast<size_t>(k)] = takx::det::det_cos(ang);
+                t.sin_m[static_cast<size_t>(k)] = takx::det::det_sin(ang);
+            }
+            return t;
+        }
+
+        const FftTwiddleTable &get_fft_twiddles(int log2_m) {
+            switch (log2_m) {
+            case 4: {
+                static const FftTwiddleTable t = build_fft_twiddles(16);
+                return t;
+            }
+            case 5: {
+                static const FftTwiddleTable t = build_fft_twiddles(32);
+                return t;
+            }
+            case 6: {
+                static const FftTwiddleTable t = build_fft_twiddles(64);
+                return t;
+            }
+            case 7: {
+                static const FftTwiddleTable t = build_fft_twiddles(128);
+                return t;
+            }
+            case 8: {
+                static const FftTwiddleTable t = build_fft_twiddles(256);
+                return t;
+            }
+            case 9: {
+                static const FftTwiddleTable t = build_fft_twiddles(512);
+                return t;
+            }
+            case 10: {
+                static const FftTwiddleTable t = build_fft_twiddles(1024);
+                return t;
+            }
+            case 11: {
+                static const FftTwiddleTable t = build_fft_twiddles(2048);
+                return t;
+            }
+            case 12: {
+                static const FftTwiddleTable t = build_fft_twiddles(4096);
+                return t;
+            }
+            case 13: {
+                static const FftTwiddleTable t = build_fft_twiddles(8192);
+                return t;
+            }
+            case 14: {
+                static const FftTwiddleTable t = build_fft_twiddles(16384);
+                return t;
+            }
+            case 15: {
+                static const FftTwiddleTable t = build_fft_twiddles(32768);
+                return t;
+            }
+            case 16: {
+                static const FftTwiddleTable t = build_fft_twiddles(65536);
+                return t;
+            }
+            case 17: {
+                static const FftTwiddleTable t = build_fft_twiddles(131072);
+                return t;
+            }
+            default: {
+                static const FftTwiddleTable t = build_fft_twiddles(262144);
+                return t;
+            }
+            }
+        }
+
+        void radix2_complex_fft_inplace(std::vector<double> &re, std::vector<double> &im, int N, bool inverse,
+                                        const FftTwiddleTable &tw, int M) {
+            int j = 0;
+            for (int i = 1; i < N; ++i) {
+                int bit = N >> 1;
+                while ((j & bit) != 0) {
+                    j ^= bit;
+                    bit >>= 1;
+                }
+                j ^= bit;
+                if (i < j) {
+                    std::swap(re[static_cast<size_t>(i)], re[static_cast<size_t>(j)]);
+                    std::swap(im[static_cast<size_t>(i)], im[static_cast<size_t>(j)]);
+                }
+            }
+            // Note: twiddle for stage half-size `h` in N-point DFT uses step `N / (2*h) = M / (4*h)` in M-table?
+            // N = M / 2, so exp(sgn * i * 2*pi*k / (2*h)) = exp(sgn * i * 2*pi*(k * (M / (2*h))) / M).
+            for (int len = 2; len <= N; len <<= 1) {
+                int const half = len >> 1;
+                int const tw_step = M / len;
+                for (int i = 0; i < N; i += len) {
+                    for (int k = 0; k < half; ++k) {
+                        size_t const tw_idx = static_cast<size_t>(k) * static_cast<size_t>(tw_step);
+                        double const wr = tw.cos_m[tw_idx];
+                        double const wi = inverse ? tw.sin_m[tw_idx] : -tw.sin_m[tw_idx];
+                        size_t const idx1 = static_cast<size_t>(i) + static_cast<size_t>(k);
+                        size_t const idx2 = idx1 + static_cast<size_t>(half);
+                        double const ur = re[idx1];
+                        double const ui = im[idx1];
+                        double const vr = re[idx2] * wr - im[idx2] * wi;
+                        double const vi = re[idx2] * wi + im[idx2] * wr;
+                        re[idx1] = ur + vr;
+                        im[idx1] = ui + vi;
+                        re[idx2] = ur - vr;
+                        im[idx2] = ui - vi;
+                    }
+                }
+            }
+        }
+    } // namespace
+
+    void compute_autocorr_fft(const double *x, int len, int max_lag, double *r_out) {
+        if (max_lag < 0) return;
+        std::fill_n(r_out, static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+        if (x == nullptr || len <= 0) return;
+
+        int const eff_lag = std::min(max_lag, len - 1);
+        double max_abs = 0.0;
+        for (int i = 0; i < len; ++i) {
+            double const ax = std::abs(x[i]);
+            if (ax > max_abs) max_abs = ax;
+        }
+        if (max_abs <= 1e-18 || !std::isfinite(max_abs)) return;
+
+        int M = 16;
+        int log2_m = 4;
+        while (M < len + eff_lag) {
+            M <<= 1;
+            ++log2_m;
+        }
+        uint64_t const eff_u = static_cast<uint64_t>(eff_lag);
+        uint64_t const direct_macs = (eff_u + 1ULL) * static_cast<uint64_t>(len) - eff_u * (eff_u + 1ULL) / 2ULL;
+        uint64_t const fft_macs = 2ULL * static_cast<uint64_t>(M) * static_cast<uint64_t>(log2_m);
+
+        if (direct_macs <= fft_macs || log2_m > 18) {
+            takx::simd::autocorr_range_d_simd(x, len, r_out, 0, eff_lag);
+            count_lpc_search_macs(direct_macs);
+            return;
+        }
+
+        int const N = M >> 1;
+        const FftTwiddleTable &tw = get_fft_twiddles(log2_m);
+        double const inv_scale = 1.0 / max_abs;
+
+        std::vector<double> re(static_cast<size_t>(N), 0.0);
+        std::vector<double> im(static_cast<size_t>(N), 0.0);
+        int const pairs = len >> 1;
+        for (int k = 0; k < pairs; ++k) {
+            std::ptrdiff_t const k2 = static_cast<std::ptrdiff_t>(k) * 2;
+            re[static_cast<size_t>(k)] = x[k2] * inv_scale;
+            im[static_cast<size_t>(k)] = x[k2 + 1] * inv_scale;
+        }
+        if ((len & 1) != 0) {
+            re[static_cast<size_t>(pairs)] = x[len - 1] * inv_scale;
+        }
+
+        radix2_complex_fft_inplace(re, im, N, false, tw, M);
+
+        std::vector<double> P(static_cast<size_t>(N) + size_t{1}, 0.0);
+        double const x0 = re[0] + im[0];
+        double const xn = re[0] - im[0];
+        P[0] = x0 * x0;
+        P[static_cast<size_t>(N)] = xn * xn;
+        for (int k = 1; k <= (N >> 1); ++k) {
+            int const nk = N - k;
+            double const ar = re[static_cast<size_t>(k)];
+            double const ai = im[static_cast<size_t>(k)];
+            double const br = re[static_cast<size_t>(nk)];
+            double const bi = im[static_cast<size_t>(nk)];
+            double const fer = 0.5 * (ar + br);
+            double const fei = 0.5 * (ai - bi);
+            double const for_ = 0.5 * (ai + bi);
+            double const foi = 0.5 * (br - ar);
+            double const wr = tw.cos_m[static_cast<size_t>(k)];
+            double const wi = -tw.sin_m[static_cast<size_t>(k)];
+            double const tr = wr * for_ - wi * foi;
+            double const ti = wr * foi + wi * for_;
+            double const xkr = fer + tr;
+            double const xki = fei + ti;
+            double const xnkr = fer - tr;
+            double const xnki = fei - ti;
+            P[static_cast<size_t>(k)] = xkr * xkr + xki * xki;
+            P[static_cast<size_t>(nk)] = xnkr * xnkr + xnki * xnki;
+        }
+
+        re[0] = 0.5 * (P[0] + P[static_cast<size_t>(N)]);
+        im[0] = 0.5 * (P[0] - P[static_cast<size_t>(N)]);
+        for (int k = 1; k < N; ++k) {
+            size_t const ku = static_cast<size_t>(k);
+            size_t const nku = static_cast<size_t>(N) - ku;
+            double const ak = 0.5 * (P[ku] + P[nku]);
+            double const dk = 0.5 * (P[ku] - P[nku]);
+            double const c = tw.cos_m[ku];
+            double const s = tw.sin_m[ku];
+            re[ku] = ak - dk * s;
+            im[ku] = dk * c;
+        }
+
+        radix2_complex_fft_inplace(re, im, N, true, tw, M);
+
+        double const out_scale = (max_abs * max_abs) / static_cast<double>(N);
+        for (int lag = 0; lag <= eff_lag; ++lag) {
+            double const v = ((lag & 1) == 0) ? re[static_cast<size_t>(lag >> 1)] : im[static_cast<size_t>(lag >> 1)];
+            r_out[lag] = v * out_scale;
+        }
+        r_out[0] = std::max(0.0, r_out[0]);
+        count_lpc_search_macs(fft_macs);
+    }
+
     // Autocorrelation + Levinson-Durbin producing PARCOR reflection coefficients.
     // win_mode: 0 = Unwindowed Yule-Walker, 1 = Tukey(0.2), 2 = Hann.
-    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
-                                 std::vector<int32_t> &q_out) {
-        q_out.assign(static_cast<size_t>(max_order), 0);
-        if (len < 8 || max_order <= 0) return;
+    void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
+                                       std::span<const uint8_t> grids, std::vector<std::vector<int32_t>> &qs_out,
+                                       std::vector<double> *E_by_order_out) {
+        qs_out.assign(grids.size(), std::vector<int32_t>(static_cast<size_t>(std::max(0, max_order)), 0));
+        if (E_by_order_out != nullptr) {
+            E_by_order_out->assign(static_cast<size_t>(std::max(0, max_order)) + size_t{1}, 1e30);
+        }
+        if (grids.empty() || len < 8 || max_order <= 0) return;
 
         std::vector<double> w(static_cast<size_t>(len));
         constexpr double kPi = takx::det::kPi;
@@ -1642,13 +1883,16 @@ namespace takx::detail {
             }
         }
 
-        std::vector<double> r(static_cast<size_t>(max_order + 1), 0.0);
-        takx::simd::autocorr_range_d_simd(w.data(), len, r.data(), 0, max_order);
+        std::vector<double> r(static_cast<size_t>(max_order) + size_t{1}, 0.0);
+        compute_autocorr_fft(w.data(), len, std::min(max_order, len - 1), r.data());
         if (r[0] <= 1e-12) return;
+        if (E_by_order_out != nullptr) {
+            (*E_by_order_out)[0] = r[0] / static_cast<double>(len);
+        }
         r[0] *= 1.000001;
 
-        std::vector<double> a(static_cast<size_t>(max_order + 1), 0.0);
-        std::vector<double> a_prev(static_cast<size_t>(max_order + 1), 0.0);
+        std::vector<double> a(static_cast<size_t>(max_order) + size_t{1}, 0.0);
+        std::vector<double> a_prev(static_cast<size_t>(max_order) + size_t{1}, 0.0);
         double E = r[0];
         for (int m = 1; m <= max_order; ++m) {
             double acc = r[static_cast<size_t>(m)];
@@ -1656,15 +1900,28 @@ namespace takx::detail {
             if (E <= 1e-18) break;
             double const k = -acc / E;
             if (!std::isfinite(k) || std::abs(k) >= 0.99985) break;
-            q_out[static_cast<size_t>(m - 1)] = quant_parcor_code(m - 1, k, grid_mode);
+            for (size_t gi = 0; gi < grids.size(); ++gi) {
+                qs_out[gi][static_cast<size_t>(m - 1)] = quant_parcor_code(m - 1, k, grids[gi]);
+            }
             a[static_cast<size_t>(m)] = k;
             for (int j = 1; j < m; ++j) {
                 a[static_cast<size_t>(j)] = a_prev[static_cast<size_t>(j)] + k * a_prev[static_cast<size_t>(m - j)];
             }
             a_prev = a;
             E *= (1.0 - k * k);
+            if (E_by_order_out != nullptr) {
+                (*E_by_order_out)[static_cast<size_t>(m)] = std::max(1e-12, E / static_cast<double>(len));
+            }
             if (E <= 1e-12) break;
         }
+    }
+
+    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
+                                 std::vector<int32_t> &q_out) {
+        std::vector<std::vector<int32_t>> qs;
+        std::array<uint8_t, 1> const g{grid_mode};
+        compute_windowed_parcor_multi(x, len, max_order, win_mode, g, qs);
+        q_out = std::move(qs[0]);
     }
 
     // Small dense symmetric linear solver.
@@ -1815,6 +2072,7 @@ namespace takx::detail {
                   (static_cast<size_t>(r) + size_t{1})] = val;
             }
         }
+        count_lpc_search_macs(2ULL * static_cast<uint64_t>(P) * static_cast<uint64_t>(n_rows));
         double trace = 0.0;
         for (int r = 0; r < P; ++r)
             trace += R[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)];
@@ -1872,6 +2130,9 @@ namespace takx::detail {
                 for (int r = 0; r < P; ++r)
                     Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += rw_ridge;
                 std::vector<double> sol_rev;
+                count_lpc_search_macs(
+                    static_cast<uint64_t>(cnt_e) *
+                    (static_cast<uint64_t>(P) + static_cast<uint64_t>(P) * (static_cast<uint64_t>(P) + 3ULL) / 2ULL));
                 if (!cholesky_solve_spd(Gw, rw, P, sol_rev)) break;
                 a_rev = std::move(sol_rev);
             }
@@ -1898,11 +2159,65 @@ namespace takx::detail {
         ExpandedLpc exp_lpc;
         double const dsh_hdr_bits = (dshift > 0) ? 8.0 : 0.0;
 
+        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, max_polish_taps < 20);
+        std::vector<int64_t> probe_best;
+        std::vector<int64_t> probe_tmp;
+        double best_probe_bits = 0.0;
+        double best_hdr_pen = 0.0;
+
+        auto probe_cost_bits = [&](const int64_t *r) -> double {
+            return use_ggd_cost ? (static_cast<double>(rans::quick_ggd_bytes(r, probe.total_samples)) * 8.0)
+                                : rans::estimate_residual_bits(r, probe.total_samples);
+        };
+        auto refresh_probe_best = [&]() {
+            extract_probe_from_full(best_e1.data(), probe, probe_best.data());
+            best_probe_bits = probe_cost_bits(probe_best.data());
+            int p_act = static_cast<int>(q.size());
+            while (p_act > 0 && q[static_cast<size_t>(p_act) - size_t{1}] == 0) --p_act;
+            best_hdr_pen = static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) + dsh_hdr_bits +
+                           tap_weight * static_cast<double>(p_act);
+        };
+        if (probe.n_blocks > 0) {
+            probe_best.resize(static_cast<size_t>(probe.total_samples));
+            probe_tmp.resize(static_cast<size_t>(probe.total_samples));
+            refresh_probe_best();
+        }
+
+        auto eval_cur_q = [&](double improve_margin, double probe_gate) -> bool {
+            double const cand_hdr = static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) + dsh_hdr_bits +
+                                    tap_weight * static_cast<double>(exp_lpc.order);
+            if (probe.n_blocks > 0) {
+                count_parcor_polish_cand(static_cast<uint64_t>(probe.total_samples) *
+                                         static_cast<uint64_t>(exp_lpc.order));
+                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dshift, clamp, probe_tmp.data())) {
+                    return false;
+                }
+                double const delta_probe =
+                    (probe_cost_bits(probe_tmp.data()) - best_probe_bits) * probe.scale + (cand_hdr - best_hdr_pen);
+                if (delta_probe > probe_gate) return false;
+                add_parcor_polish_macs(static_cast<uint64_t>(sf_len) * static_cast<uint64_t>(exp_lpc.order));
+            } else {
+                count_parcor_polish_cand(static_cast<uint64_t>(sf_len) * static_cast<uint64_t>(exp_lpc.order));
+            }
+            if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
+                return false;
+            }
+            double const cand_rd = res_cost_bits(tmp_e1.data()) + cand_hdr;
+            if (cand_rd + improve_margin < best_rd) {
+                best_rd = cand_rd;
+                best_e1 = tmp_e1;
+                if (probe.n_blocks > 0) refresh_probe_best();
+                return true;
+            }
+            return false;
+        };
+
+        double const p_gate =
+            (max_polish_taps >= 20) ? std::max(8.0, 2.5 * probe.scale) : std::max(6.0, 1.5 * probe.scale);
+
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
-            std::vector<int> tap_order;
-            tap_order.reserve(static_cast<size_t>(P));
-            for (int m = 0; m < k_lim; ++m) tap_order.push_back(m);
+            std::vector<int> tail_taps;
             if (k_lim < P) {
                 std::vector<std::pair<int32_t, int>> tail;
                 for (int m = k_lim; m < P; ++m) {
@@ -1912,35 +2227,42 @@ namespace takx::detail {
                 std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
-                int const take = std::min<int>(std::min(24, max_polish_taps), static_cast<int>(tail.size()));
-                for (int k = 0; k < take; ++k) tap_order.push_back(tail[static_cast<size_t>(k)].second);
+                int const tail_take = std::min<int>((max_polish_taps >= 20) ? 8 : 4, static_cast<int>(tail.size()));
+                tail_taps.reserve(static_cast<size_t>(tail_take));
+                for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }
+
+            auto try_tap_deltas = [&](int m) -> bool {
+                int32_t const orig = q[static_cast<size_t>(m)];
+                int32_t const lim = parcor_code_limit(m, grid_mode);
+                for (int32_t delta : {-1, 1}) {
+                    int32_t const nv = orig + delta;
+                    if (nv < -lim || nv > lim) continue;
+                    q[static_cast<size_t>(m)] = nv;
+                    if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits)) {
+                        q[static_cast<size_t>(m)] = orig;
+                        continue;
+                    }
+                    if (eval_cur_q(0.5, p_gate)) return true;
+                    q[static_cast<size_t>(m)] = orig;
+                }
+                return false;
+            };
 
             for (int pass = 0; pass < passes; ++pass) {
                 bool improved = false;
-                for (int m : tap_order) {
-                    int32_t const orig = q[static_cast<size_t>(m)];
-                    int32_t const lim = parcor_code_limit(m, grid_mode);
-                    for (int32_t delta : {-1, 1}) {
-                        int32_t const nv = orig + delta;
-                        if (nv < -lim || nv > lim) continue;
-                        q[static_cast<size_t>(m)] = nv;
-                        if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
-                            !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
-                            q[static_cast<size_t>(m)] = orig;
-                            continue;
-                        }
-                        double const cand_rd = res_cost_bits(tmp_e1.data()) +
-                                               static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) +
-                                               dsh_hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
-                        if (cand_rd + 0.5 < best_rd) {
-                            best_rd = cand_rd;
-                            best_e1 = tmp_e1;
-                            improved = true;
-                            break;
-                        }
-                        q[static_cast<size_t>(m)] = orig;
+                int no_imp_streak = 0;
+                for (int m = 0; m < k_lim; ++m) {
+                    if (try_tap_deltas(m)) {
+                        improved = true;
+                        no_imp_streak = 0;
+                    } else {
+                        ++no_imp_streak;
+                        if (m >= 4 && no_imp_streak >= ((max_polish_taps >= 20) ? 6 : 4)) break;
                     }
+                }
+                for (int m : tail_taps) {
+                    if (try_tap_deltas(m)) improved = true;
                 }
                 if (!improved) break;
             }
@@ -1956,7 +2278,9 @@ namespace takx::detail {
             }
             if (max_bw == 0) continue;
             int const target_bw = (max_bw <= 2) ? 0 : (max_bw - 1);
-            bool touched = false;
+            int32_t clamped_vals[4]{};
+            int touched_cnt = 0;
+            bool big_delta = false;
             for (int j = 0; j < cnt; ++j) {
                 int32_t clamped = 0;
                 if (target_bw >= 2) {
@@ -1964,24 +2288,18 @@ namespace takx::detail {
                     int32_t const hi = (1 << (target_bw - 1)) - 1;
                     clamped = std::clamp(saved[j], lo, hi);
                 }
+                clamped_vals[j] = clamped;
                 if (clamped != saved[j]) {
-                    q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped;
-                    touched = true;
+                    if (std::abs(saved[j] - clamped) > 4) {
+                        big_delta = true;
+                        break;
+                    }
+                    ++touched_cnt;
                 }
             }
-            if (!touched) continue;
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
-                !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
-                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
-                continue;
-            }
-            double const cand_rd = res_cost_bits(tmp_e1.data()) +
-                                   static_cast<double>(estimate_parcor_pack_bits(q, grid_mode)) + dsh_hdr_bits +
-                                   tap_weight * static_cast<double>(exp_lpc.order);
-            if (cand_rd < best_rd) {
-                best_rd = cand_rd;
-                best_e1 = tmp_e1;
-            } else {
+            if (big_delta || touched_cnt == 0) continue;
+            for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, p_gate)) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }

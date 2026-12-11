@@ -59,33 +59,33 @@
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p1": {
-      "bytes": 15655,
-      "sha256": "48d0cd6949f07fcdb79cad0e9dadde9a44c739ebc6a9458c285677bf29a48622",
+      "bytes": 16010,
+      "sha256": "d3d465b2996f33e170c382df14c35f5fc198c17fbde95fb49786241b00335efa",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p2": {
-      "bytes": 14757,
-      "sha256": "e69f4bf06f219e4ca95d672257d0987ed6c61e16899ec13c33ba4dec1d8f99ad",
+      "bytes": 15146,
+      "sha256": "c1a2efa66c8588a1763c4a7440acc851aafcc97dbd7a20e0104733e4f67c66e2",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p3": {
-      "bytes": 14671,
-      "sha256": "be9294e408c894a20d53f7534272fd89196e6748405203fcef4780cb16e9972b",
+      "bytes": 15160,
+      "sha256": "dd2aed9197b21eba43e862efbda8f82a284ecabdc5e26e7d29ef5e4e4a7ebae7",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p4": {
-      "bytes": 13614,
-      "sha256": "5674e7bf22ad7f45dba083791b62310eb4a4f20ed87cfdfa3ecb3c25e0dbabe8",
+      "bytes": 13991,
+      "sha256": "673f9449873e3c6cf94fbb7e6ed0d782a4db2c5f2edbe7b68c9df8372cad1167",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/p4m": {
-      "bytes": 13633,
-      "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
+      "bytes": 14041,
+      "sha256": "c62ae17fca1cbc94304ac5bac8f925804cc1b3ba66aab1e13181a41269094c39",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/float32_stereo/pMax": {
-      "bytes": 13633,
-      "sha256": "31b1b0b28035d79dcd93b038cfaf1f8ce338a71bc522cc61ba0307a7d83b7723",
+      "bytes": 14041,
+      "sha256": "c62ae17fca1cbc94304ac5bac8f925804cc1b3ba66aab1e13181a41269094c39",
       "wav_sha256": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248"
     },
     "takx/int16_stereo/p0": {
@@ -94,18 +94,18 @@
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p1": {
-      "bytes": 9400,
-      "sha256": "815b3e1c3d3c07424f1655728f364130142410ec73cb8184c82d626c06d92ce2",
+      "bytes": 9402,
+      "sha256": "e1c53a4afba01196fd18a19540370c84954d8bbeab5f55c4a8ea54deb824013f",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p2": {
-      "bytes": 9074,
-      "sha256": "a31194acac56709aecd2f106f46af43072cb25033f7d511da34245be87e3376c",
+      "bytes": 9133,
+      "sha256": "9dc88bb6fda74b6b6fe50ee601580bb822d403528015591755356b74a8ed54dc",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p2_lossy3": {
-      "bytes": 3995,
-      "sha256": "9b88a613a1e059bbc4e7786efc116a832af6cf35734df0e6963eb3bde69f172e",
+      "bytes": 4048,
+      "sha256": "184ce1491850a9a5f77fc4b4290818fce443a01dfea28bd30603f2595ce3bf55",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p2_lossy3_corr": {
@@ -114,23 +114,23 @@
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p3": {
-      "bytes": 9040,
-      "sha256": "6c148891adf8eb3c4982cc0c95a886b57db9d4e01cd7bb5b443de7dee583db72",
+      "bytes": 9074,
+      "sha256": "391fa1f989d1a579a0b99dcca20c17a64d7c103e11862babc1527d46063235f0",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p4": {
-      "bytes": 9061,
-      "sha256": "bfaee79799aa262b92c74e62cb0665aa1004d036959721c5ab629e57bf6526e4",
+      "bytes": 9076,
+      "sha256": "5ca6de6f69882118ce413ff4b4fe19fc447ec9fa668af56682dd870474810e4a",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/p4m": {
-      "bytes": 9040,
-      "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
+      "bytes": 9074,
+      "sha256": "a48a16010b03f87b0e9a698d5747f23f1acbd91338427b335b2e40e3bfcccedf",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int16_stereo/pMax": {
-      "bytes": 9040,
-      "sha256": "05dfd0e61a70e35958a8712cf88e342d76fb959be62f65425ad36ebc0064dec6",
+      "bytes": 9074,
+      "sha256": "a48a16010b03f87b0e9a698d5747f23f1acbd91338427b335b2e40e3bfcccedf",
       "wav_sha256": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc"
     },
     "takx/int24_stereo/p0": {
@@ -139,33 +139,33 @@
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p1": {
-      "bytes": 13592,
-      "sha256": "ede83df5a1b0d1c40d53949bbf1ef10baa7b64b3e749cbb133bb8299e41d0a3c",
+      "bytes": 13593,
+      "sha256": "817ac85321b6c5b1588c299a3ec802aa1318685f8d8b48c7da8f0babd5d585e1",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p2": {
-      "bytes": 13347,
-      "sha256": "9074314263e04cad9057f90859cf3fcfaefc7bbe958ab2fbd6587fd105ffc19a",
+      "bytes": 13378,
+      "sha256": "07e56965bac45cef157611af05b27a97ee3c0d1ff217f6928ea8dcbd01e9c5f6",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p3": {
       "bytes": 13308,
-      "sha256": "e844c3247a27894ac9985ab55ff3273ac5ff21543df73917bed73d151e92438f",
+      "sha256": "7296bcc0aec1eb935e409ccd5550969e3612c44bd1f7d50c418411ee294ce353",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p4": {
-      "bytes": 13365,
-      "sha256": "cc3a16eb01c3c76fbcc6459588a3bc6f043b4667f158ad9ee40bb33ba2e89fd0",
+      "bytes": 13359,
+      "sha256": "e3c36cf903cbcb28a910f28b4215c5dc284e6fb6bb3984a5094cd0605619e71d",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/p4m": {
-      "bytes": 13300,
-      "sha256": "420e08fe1733c2b55c29e898704ac079651d21380f3c541efe8648527e6838e2",
+      "bytes": 13322,
+      "sha256": "d716f9dad9e5a371d2a74a0856d554f73e8b0ac3d602e6a1653b637b843b7642",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int24_stereo/pMax": {
-      "bytes": 13300,
-      "sha256": "420e08fe1733c2b55c29e898704ac079651d21380f3c541efe8648527e6838e2",
+      "bytes": 13322,
+      "sha256": "d716f9dad9e5a371d2a74a0856d554f73e8b0ac3d602e6a1653b637b843b7642",
       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
     },
     "takx/int8_mono/p0": {
@@ -179,32 +179,32 @@
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     },
     "takx/int8_mono/p2": {
-      "bytes": 2479,
-      "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b",
+      "bytes": 2478,
+      "sha256": "f9e3afefbe5a05a93697f092be007462e6c029df281c6a3a6ce0283f2a08e307",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     },
     "takx/int8_mono/p3": {
-      "bytes": 2479,
-      "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b",
+      "bytes": 2478,
+      "sha256": "f9e3afefbe5a05a93697f092be007462e6c029df281c6a3a6ce0283f2a08e307",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     },
     "takx/int8_mono/p4": {
-      "bytes": 2479,
-      "sha256": "6c67f5bbd8908f07017a6b973a80581f181c7a9e5d1c4a66dbe2023fcc4aea6b",
+      "bytes": 2480,
+      "sha256": "84e82088ad706ff9ed677d7c034b0c717f438d1a2a209604169c70a1b928bf5e",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     },
     "takx/int8_mono/p4m": {
-      "bytes": 2474,
-      "sha256": "13d154ea62f33136e460716c34056526aa0350a22f9949f2324a0b97116567d9",
+      "bytes": 2480,
+      "sha256": "84e82088ad706ff9ed677d7c034b0c717f438d1a2a209604169c70a1b928bf5e",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     },
     "takx/int8_mono/pMax": {
-      "bytes": 2474,
-      "sha256": "13d154ea62f33136e460716c34056526aa0350a22f9949f2324a0b97116567d9",
+      "bytes": 2480,
+      "sha256": "84e82088ad706ff9ed677d7c034b0c717f438d1a2a209604169c70a1b928bf5e",
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     }
   },
-  "generated_on": "Linux x86_64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.2.2) | TAKX Audio Codec 2.2.2, 64 bit",
+  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.4.0) | TAKX Audio Codec 2.4.0, 64 bit",
   "mode": "TAKX_DISABLE_SIMD=1 -tn1 (verified byte-identical to default SIMD on -p2/-p4m/hybrid)",
   "schema_version": 3
 }

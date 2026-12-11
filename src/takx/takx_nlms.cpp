@@ -4,74 +4,46 @@
 
 namespace takx::detail {
 
-    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2) {
+    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,
+                       std::vector<double> *autocorr_out) {
+        (void)preset;
         out_p = {};
         int const len = static_cast<int>(e1.size());
         int const max_lag = std::min(kMaxPitchLag, len - 32);
         if (max_lag < kMinPitchLag) return false;
 
-        std::vector<float> yf(static_cast<size_t>(len));
+        std::vector<double> yd(static_cast<size_t>(len));
         std::vector<double> pref_e(static_cast<size_t>(len + 1), 0.0);
         for (int i = 0; i < len; ++i) {
-            float const v = static_cast<float>(e1[static_cast<size_t>(i)]);
-            yf[static_cast<size_t>(i)] = v;
-            pref_e[static_cast<size_t>(i) + size_t{1}] =
-                pref_e[static_cast<size_t>(i)] + static_cast<double>(v) * static_cast<double>(v);
+            double const v = static_cast<double>(e1[static_cast<size_t>(i)]);
+            yd[static_cast<size_t>(i)] = v;
+            pref_e[static_cast<size_t>(i) + size_t{1}] = pref_e[static_cast<size_t>(i)] + v * v;
         }
         if (pref_e[static_cast<size_t>(len)] <= 1e-6) return false;
 
-        int const lag_step = (preset >= 3) ? 2 : 4;
-        int const sample_step = 4;
-        std::array<std::pair<double, int>, 5> top_lags{{{-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}}};
+        std::vector<double> R(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+        compute_autocorr_fft(yd.data(), len, max_lag, R.data());
+        if (autocorr_out != nullptr) *autocorr_out = R;
 
-        const float *yp = yf.data();
-        for (int lag = kMinPitchLag; lag <= max_lag; lag += lag_step) {
-            float num_f = 0.0f;
-            for (int i = lag + 1; i < len; i += sample_step) {
-                num_f += yp[i] * yp[i - lag];
-            }
+        int best_lag = kMinPitchLag;
+        double best_score = 0.0;
+        for (int lag = kMinPitchLag; lag <= max_lag; ++lag) {
+            double const num = R[static_cast<size_t>(lag)] - yd[static_cast<size_t>(lag)] * yd[0];
             double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
             double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
             double const denom = std::sqrt(std::max(0.0, ea * eb));
             if (denom <= 1e-9) continue;
-            double const score = (static_cast<double>(std::abs(num_f)) * static_cast<double>(sample_step)) / denom;
-            if (score > top_lags[4].first) {
-                top_lags[4] = {score, lag};
-                for (int k = 4;
-                     k > 0 && top_lags[static_cast<size_t>(k)].first > top_lags[static_cast<size_t>(k - 1)].first;
-                     --k) {
-                    std::swap(top_lags[static_cast<size_t>(k)], top_lags[static_cast<size_t>(k - 1)]);
-                }
-            }
-        }
-
-        if (top_lags[0].first < 0.08) return false;
-
-        int best_lag = top_lags[0].second;
-        double best_score = 0.0;
-        for (const auto &cand : top_lags) {
-            if (cand.second < kMinPitchLag) continue;
-            int const lo = std::max(kMinPitchLag, cand.second - lag_step);
-            int const hi = std::min(max_lag, cand.second + lag_step);
-            for (int lag = lo; lag <= hi; ++lag) {
-                double num = 0.0;
-                const float *a = yp + lag + 1;
-                const float *b = yp + 1;
-                int const cnt = len - lag - 1;
-                for (int i = 0; i < cnt; ++i) num += static_cast<double>(a[i] * b[i]);
-                double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
-                double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
-                double const denom = std::sqrt(std::max(0.0, ea * eb));
-                if (denom <= 1e-9) continue;
-                double const sc = std::abs(num) / denom;
-                if (sc > best_score) {
-                    best_score = sc;
-                    best_lag = lag;
-                }
+            double const sc = std::abs(num) / denom;
+            if (sc > best_score) {
+                best_score = sc;
+                best_lag = lag;
             }
         }
 
         if (best_score < 0.12) return false;
+        count_lpc_search_macs(9ULL * ((len > best_lag + 1)
+                                          ? (static_cast<uint64_t>(len) - static_cast<uint64_t>(best_lag) - 1ULL)
+                                          : 0ULL));
 
         std::vector<double> G(9, 0.0);
         std::vector<double> rhs(3, 0.0);
@@ -106,6 +78,9 @@ namespace takx::detail {
         if (!any_nonzero) return false;
 
         e2.resize(static_cast<size_t>(len));
+        count_lpc_search_macs(3ULL * ((len > best_lag + 1)
+                                          ? (static_cast<uint64_t>(len) - static_cast<uint64_t>(best_lag) - 1ULL)
+                                          : 0ULL));
         for (int i = 0; i <= best_lag; ++i) e2[static_cast<size_t>(i)] = e1[static_cast<size_t>(i)];
         int64_t const p0 = qt[0], p1 = qt[1], p2 = qt[2];
         for (int i = best_lag + 1; i < len; ++i) {
@@ -125,7 +100,7 @@ namespace takx::detail {
     }
 
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
-                        SparseParams &out_s, std::vector<int64_t> &e3) {
+                        SparseParams &out_s, std::vector<int64_t> &e3, const std::vector<double> *precomp_autocorr) {
         out_s = {};
         int const len = static_cast<int>(e2.size());
         int const start_lag = std::max(8, min_lag);
@@ -133,28 +108,32 @@ namespace takx::detail {
         if (max_k <= 0 || max_lag <= start_lag + 4 || len < 256) return false;
 
         std::vector<double> y(static_cast<size_t>(len));
-        std::vector<float> yf(static_cast<size_t>(len));
         std::vector<double> pref_e(static_cast<size_t>(len + 1), 0.0);
         for (int i = 0; i < len; ++i) {
             double const v = static_cast<double>(e2[static_cast<size_t>(i)]);
             y[static_cast<size_t>(i)] = v;
-            yf[static_cast<size_t>(i)] = static_cast<float>(v);
             pref_e[static_cast<size_t>(i) + size_t{1}] = pref_e[static_cast<size_t>(i)] + v * v;
         }
         double const E0 = pref_e[static_cast<size_t>(len)];
         if (E0 <= 1e-6) return false;
 
-        int const pre_step = (len > 2048) ? 4 : 2;
+        std::vector<double> R_local;
+        const std::vector<double> *R_ptr = precomp_autocorr;
+        if (R_ptr == nullptr || static_cast<int>(R_ptr->size()) <= max_lag) {
+            R_local.assign(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+            compute_autocorr_fft(y.data(), len, max_lag, R_local.data());
+            R_ptr = &R_local;
+        }
+
         std::vector<std::pair<double, int>> lag_scores;
         lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
-        const float *yp = yf.data();
+        uint64_t sp_macs = 0;
         for (int d = start_lag; d <= max_lag; ++d) {
             if (ltp.active && std::abs(d - static_cast<int>(ltp.lag)) <= 2) continue;
-            float num = 0.0f;
-            for (int i = d; i < len; i += pre_step) num += yp[i] * yp[i - d];
+            double const num = (*R_ptr)[static_cast<size_t>(d)];
             double const ed = pref_e[static_cast<size_t>(len - d)];
             if (ed <= 1e-9) continue;
-            lag_scores.push_back({(static_cast<double>(num) * static_cast<double>(num)) / ed, d});
+            lag_scores.push_back({(num * num) / ed, d});
         }
         if (lag_scores.empty()) return false;
         size_t const keep_n = std::min<size_t>(24u, lag_scores.size());
@@ -182,6 +161,11 @@ namespace takx::detail {
                     }
                 }
                 if (dup) continue;
+                if (d < len) {
+                    sp_macs += (static_cast<uint64_t>(len) - static_cast<uint64_t>(d) +
+                                static_cast<uint64_t>(scan_step) - 1ULL) /
+                               static_cast<uint64_t>(scan_step);
+                }
                 double num = 0.0;
                 for (int i = d; i < len; i += scan_step)
                     num += cur_res[static_cast<size_t>(i)] * y[static_cast<size_t>(i - d)];
@@ -242,7 +226,11 @@ namespace takx::detail {
                 next_E += err * err;
             }
             cur_E = next_E;
+            sp_macs += ((len > i0) ? (static_cast<uint64_t>(len) - static_cast<uint64_t>(i0)) : 0ULL) *
+                           static_cast<uint64_t>(K) * (static_cast<uint64_t>(K) + 3ULL) / 2ULL +
+                       static_cast<uint64_t>(len) * static_cast<uint64_t>(K);
         }
+        count_lpc_search_macs(sp_macs);
 
         if (chosen_lags.empty()) return false;
         for (size_t k = 0; k < chosen_lags.size(); ++k) {
@@ -257,6 +245,7 @@ namespace takx::detail {
 
         int const K = static_cast<int>(out_s.lags.size());
         e3.resize(static_cast<size_t>(len));
+        count_lpc_search_macs(static_cast<uint64_t>(len) * static_cast<uint64_t>(K));
         for (int i = 0; i < len; ++i) {
             int64_t sum = 512LL;
             for (int k = 0; k < K; ++k) {
@@ -1784,6 +1773,484 @@ namespace takx::detail {
         }
 #endif
         run_huber_nlms_scalar(is_encode, in_sig, out_sig, len, st, parent_e);
+    }
+
+    void prepare_huber_nlms_reg(const int64_t *src_sig, int len, int T, bool is_cross, int shift_s,
+                                std::vector<int16_t> &reg_out, uint64_t &init_E_out) {
+        size_t const need = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
+        reg_out.assign(need, 0);
+        int const offset = is_cross ? (T / 2) : T;
+        for (int idx = 0; idx < len; ++idx) {
+            reg_out[static_cast<size_t>(offset) + static_cast<size_t>(idx)] = scale_reg16_bi(src_sig[idx], shift_s);
+        }
+        uint64_t init_E = 0ULL;
+        if (is_cross) {
+            for (int j = 0; j < T; ++j) {
+                int64_t const xv = reg_out[static_cast<size_t>(j)];
+                init_E += static_cast<uint64_t>(xv * xv);
+            }
+        }
+        init_E_out = init_E;
+    }
+
+    namespace {
+        void run_huber_nlms_encode_range_scalar(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig,
+                                                int start_i, int end_i, int total_len, const HuberNlmsStage &st,
+                                                HuberNlmsState &state) {
+            int const T = kHuberTaps[st.tap_code & 7u];
+            int const B = huber_stage_block_size(st);
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+
+            int16_t *w = state.w;
+            uint64_t E = state.E;
+            uint64_t err_ema = state.err_ema;
+
+            int i = start_i;
+            for (; i < end_i; i += B) {
+                int const cnt = std::min(B, end_i - i);
+                if (cnt < B && end_i == total_len) break;
+
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_mul =
+                    mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int64_t const thresh =
+                    (huber_q2 > 0)
+                        ? std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
+                        : 65535LL;
+
+                int32_t g_blk[8]{};
+                bool any_nz = false;
+                uint64_t abs_sum = 0ULL;
+
+                for (int k = 0; k < cnt; ++k) {
+                    const int16_t *rk = reg + (i + k);
+                    int64_t dot = 0;
+                    for (int j = 0; j < T; ++j) {
+                        dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                    }
+                    int64_t const pred = scale_pred_q15_bi(dot, shift_s);
+                    int64_t const r_val = in_sig[i + k] - pred;
+                    out_sig[i + k] = r_val;
+
+                    int64_t const r_s = scale_err_bi(r_val, shift_s);
+                    abs_sum += static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                    int64_t const r_clip = (huber_q2 > 0) ? std::clamp(r_s, -thresh, thresh) : r_s;
+                    int16_t const gk =
+                        (r_clip == 0)
+                            ? int16_t{0}
+                            : static_cast<int16_t>(std::clamp<int64_t>((r_clip * inv_mul) >> bw, -4096LL, 4096LL));
+                    g_blk[k] = static_cast<int32_t>(gk);
+                    if (gk != 0) any_nz = true;
+
+                    int64_t const x_out = reg[i + k];
+                    int64_t const x_in = reg[i + T + k];
+                    E = E + static_cast<uint64_t>(x_in * x_in) - static_cast<uint64_t>(x_out * x_out);
+                }
+
+                if (huber_q2 > 0 && cnt == B) {
+                    if (B == 8)
+                        err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
+                    else if (B == 4)
+                        err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
+                    else
+                        err_ema = ((err_ema * 31ULL) + (abs_sum << 4) + 16ULL) >> 5;
+                }
+
+                if (st.leak || any_nz) {
+                    for (int j = 0; j < T; ++j) {
+                        int32_t wj = static_cast<int32_t>(w[j]);
+                        if (st.leak) wj -= (wj >> 10);
+                        int32_t dw_sum = 0;
+                        for (int k = 0; k < cnt; ++k) {
+                            if (g_blk[k] != 0) {
+                                dw_sum += (static_cast<int32_t>(reg[i + k + j]) * g_blk[k] + 16384) >> 15;
+                            }
+                        }
+                        w[j] = static_cast<int16_t>(std::clamp<int32_t>(wj + dw_sum, -16384, 16384));
+                    }
+                }
+            }
+
+            if (i < end_i) {
+                int const cnt = end_i - i;
+                for (int k = 0; k < cnt; ++k) {
+                    const int16_t *rk = reg + (i + k);
+                    int64_t dot = 0;
+                    for (int j = 0; j < T; ++j) dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                    int64_t const pred = scale_pred_q15_bi(dot, shift_s);
+                    out_sig[i + k] = in_sig[i + k] - pred;
+                }
+                i = end_i;
+            }
+
+            state.E = E;
+            state.err_ema = err_ema;
+            state.pos = end_i;
+        }
+
+#if TAK_X86_SIMD
+        template <bool FastShift>
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void run_huber_nlms_encode_range_avx2_16_b1(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig,
+                                                    int start_i, int end_i, const HuberNlmsStage &st,
+                                                    HuberNlmsState &state) {
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+            bool const leak = st.leak;
+            int const fast_rsh = FastShift ? (15 - shift_s) : 15;
+            int64_t const fast_rbias = 1LL << (fast_rsh - 1);
+
+            __m256i vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(state.w));
+            __m256i const vmin_w = _mm256_set1_epi16(-16384);
+            __m256i const vmax_w = _mm256_set1_epi16(16384);
+            uint64_t E = state.E;
+            uint64_t err_ema = state.err_ema;
+
+            for (int i = start_i; i < end_i; ++i) {
+                __m256i const vx = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(reg + i));
+                int64_t const dot = hsum_madd_i64_avx2(_mm256_madd_epi16(vw, vx));
+                int64_t const pred = FastShift ? ((dot + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(dot, shift_s);
+                int64_t const r_val = in_sig[i] - pred;
+                out_sig[i] = r_val;
+
+                int64_t const r_s =
+                    FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL) : scale_err_bi(r_val, shift_s);
+                int64_t r_clip = r_s;
+                if (huber_q2 > 0) {
+                    int64_t const thresh =
+                        std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6));
+                    r_clip = std::clamp(r_s, -thresh, thresh);
+                    uint64_t const abs_rs = static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                    err_ema = ((err_ema * 31ULL) + (abs_rs << 4) + 16ULL) >> 5;
+                }
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_q15 =
+                    static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int16_t const gk =
+                    static_cast<int16_t>(std::clamp<int64_t>((r_clip * (mu_q10 * inv_q15)) >> bw, -4096LL, 4096LL));
+
+                int64_t const x_out = reg[i];
+                int64_t const x_in = reg[i + 16];
+                E = E + static_cast<uint64_t>(x_in * x_in) - static_cast<uint64_t>(x_out * x_out);
+
+                if (leak) {
+                    vw = _mm256_sub_epi16(vw, _mm256_srai_epi16(vw, 10));
+                }
+                if (gk != 0) {
+                    __m256i const dw = _mm256_mulhrs_epi16(vx, _mm256_set1_epi16(gk));
+                    vw = _mm256_min_epi16(_mm256_max_epi16(_mm256_adds_epi16(vw, dw), vmin_w), vmax_w);
+                }
+            }
+
+            _mm256_store_si256(reinterpret_cast<__m256i *>(state.w), vw);
+            state.E = E;
+            state.err_ema = err_ema;
+            state.pos = end_i;
+        }
+
+        template <int T, int B, bool FastShift>
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void run_huber_nlms_encode_range_avx2_core(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig,
+                                                   int start_i, int end_i, int total_len, const HuberNlmsStage &st,
+                                                   HuberNlmsState &state) {
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+            bool const leak = st.leak;
+            int const fast_rsh = FastShift ? (15 - shift_s) : 15;
+            int64_t const fast_rbias = 1LL << (fast_rsh - 1);
+
+            int16_t *w = state.w;
+            uint64_t E = state.E;
+            uint64_t err_ema = state.err_ema;
+            __m256i const vmin_w = _mm256_set1_epi16(-16384);
+            __m256i const vmax_w = _mm256_set1_epi16(16384);
+
+            int i = start_i;
+            for (; i + B <= end_i; i += B) {
+                int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+                int64_t p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+                const int16_t *__restrict r0 = reg + i;
+
+                for (int c = 0; c < T; c += 64) {
+                    constexpr int chunk = (T < 64) ? T : 64;
+                    if constexpr (B == 8) {
+                        __m256i a0 = _mm256_setzero_si256();
+                        __m256i a1 = _mm256_setzero_si256();
+                        __m256i a2 = _mm256_setzero_si256();
+                        __m256i a3 = _mm256_setzero_si256();
+                        __m256i a4 = _mm256_setzero_si256();
+                        __m256i a5 = _mm256_setzero_si256();
+                        __m256i a6 = _mm256_setzero_si256();
+                        __m256i a7 = _mm256_setzero_si256();
+                        for (int j = c; j < c + chunk; j += 16) {
+                            __m256i const vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
+                            a0 = _mm256_add_epi32(
+                                a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)),
+                                                      vw));
+                            a1 = _mm256_add_epi32(
+                                a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)),
+                                                      vw));
+                            a2 = _mm256_add_epi32(
+                                a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)),
+                                                      vw));
+                            a3 = _mm256_add_epi32(
+                                a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)),
+                                                      vw));
+                            a4 = _mm256_add_epi32(
+                                a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)),
+                                                      vw));
+                            a5 = _mm256_add_epi32(
+                                a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)),
+                                                      vw));
+                            a6 = _mm256_add_epi32(
+                                a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)),
+                                                      vw));
+                            a7 = _mm256_add_epi32(
+                                a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)),
+                                                      vw));
+                        }
+                        hsum4_madd_i64_regs_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                        hsum4_madd_i64_regs_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                    } else {
+                        __m256i a0 = _mm256_setzero_si256();
+                        __m256i a1 = _mm256_setzero_si256();
+                        __m256i a2 = _mm256_setzero_si256();
+                        __m256i a3 = _mm256_setzero_si256();
+                        for (int j = c; j < c + chunk; j += 16) {
+                            __m256i const vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
+                            a0 = _mm256_add_epi32(
+                                a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)),
+                                                      vw));
+                            a1 = _mm256_add_epi32(
+                                a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)),
+                                                      vw));
+                            a2 = _mm256_add_epi32(
+                                a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)),
+                                                      vw));
+                            a3 = _mm256_add_epi32(
+                                a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)),
+                                                      vw));
+                        }
+                        hsum4_madd_i64_regs_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                    }
+                }
+
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_mul =
+                    mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int64_t const thresh =
+                    (huber_q2 > 0)
+                        ? std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
+                        : 65535LL;
+
+                int16_t g_blk[B]{};
+                int any_nz = 0;
+                uint64_t abs_sum = 0ULL;
+
+                auto step_k = [&](int k, int64_t pk) noexcept {
+                    int64_t const pred = FastShift ? ((pk + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(pk, shift_s);
+                    int64_t const r_val = in_sig[i + k] - pred;
+                    out_sig[i + k] = r_val;
+                    int64_t const r_s = FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL)
+                                                  : scale_err_bi(r_val, shift_s);
+                    abs_sum += static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                    int64_t const r_clip = std::clamp(r_s, -thresh, thresh);
+                    int16_t const gk =
+                        static_cast<int16_t>(std::clamp<int64_t>((r_clip * inv_mul) >> bw, -4096LL, 4096LL));
+                    g_blk[k] = gk;
+                    any_nz |= gk;
+                };
+
+                if constexpr (B == 8) {
+                    step_k(0, p0);
+                    step_k(1, p1);
+                    step_k(2, p2);
+                    step_k(3, p3);
+                    step_k(4, p4);
+                    step_k(5, p5);
+                    step_k(6, p6);
+                    step_k(7, p7);
+                    __m128i const v_in = _mm_loadu_si128(reinterpret_cast<const __m128i *>(reg + i + T));
+                    __m128i const v_out = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0));
+                    __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
+                    __m128i const ed2 = _mm_add_epi32(ed, _mm_shuffle_epi32(ed, 0xEE));
+                    __m128i const ed1 = _mm_add_epi32(ed2, _mm_shuffle_epi32(ed2, 0x55));
+                    E = static_cast<uint64_t>(static_cast<int64_t>(E) + static_cast<int64_t>(_mm_cvtsi128_si32(ed1)));
+                    if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
+                } else {
+                    step_k(0, p0);
+                    step_k(1, p1);
+                    step_k(2, p2);
+                    step_k(3, p3);
+                    for (int k = 0; k < 4; ++k) {
+                        int64_t const xi = reg[i + T + k], xo = r0[k];
+                        E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+                    }
+                    if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
+                }
+
+                if (leak || any_nz != 0) {
+                    if constexpr (B == 8) {
+                        __m256i const vg0 = _mm256_set1_epi16(g_blk[0]);
+                        __m256i const vg1 = _mm256_set1_epi16(g_blk[1]);
+                        __m256i const vg2 = _mm256_set1_epi16(g_blk[2]);
+                        __m256i const vg3 = _mm256_set1_epi16(g_blk[3]);
+                        __m256i const vg4 = _mm256_set1_epi16(g_blk[4]);
+                        __m256i const vg5 = _mm256_set1_epi16(g_blk[5]);
+                        __m256i const vg6 = _mm256_set1_epi16(g_blk[6]);
+                        __m256i const vg7 = _mm256_set1_epi16(g_blk[7]);
+                        for (int j = 0; j < T; j += 16) {
+                            __m256i vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
+                            if (leak) vw = _mm256_sub_epi16(vw, _mm256_srai_epi16(vw, 10));
+                            __m256i const d01 = _mm256_add_epi16(
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)),
+                                                    vg0),
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)),
+                                                    vg1));
+                            __m256i const d23 = _mm256_add_epi16(
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)),
+                                                    vg2),
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)),
+                                                    vg3));
+                            __m256i const d45 = _mm256_add_epi16(
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 4)),
+                                                    vg4),
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 5)),
+                                                    vg5));
+                            __m256i const d67 = _mm256_add_epi16(
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 6)),
+                                                    vg6),
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 7)),
+                                                    vg7));
+                            __m256i const dw = _mm256_add_epi16(_mm256_add_epi16(d01, d23), _mm256_add_epi16(d45, d67));
+                            vw = _mm256_min_epi16(_mm256_max_epi16(_mm256_adds_epi16(vw, dw), vmin_w), vmax_w);
+                            _mm256_store_si256(reinterpret_cast<__m256i *>(w + j), vw);
+                        }
+                    } else {
+                        __m256i const vg0 = _mm256_set1_epi16(g_blk[0]);
+                        __m256i const vg1 = _mm256_set1_epi16(g_blk[1]);
+                        __m256i const vg2 = _mm256_set1_epi16(g_blk[2]);
+                        __m256i const vg3 = _mm256_set1_epi16(g_blk[3]);
+                        for (int j = 0; j < T; j += 16) {
+                            __m256i vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
+                            if (leak) vw = _mm256_sub_epi16(vw, _mm256_srai_epi16(vw, 10));
+                            __m256i const d01 = _mm256_add_epi16(
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 0)),
+                                                    vg0),
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 1)),
+                                                    vg1));
+                            __m256i const d23 = _mm256_add_epi16(
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2)),
+                                                    vg2),
+                                _mm256_mulhrs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 3)),
+                                                    vg3));
+                            __m256i const dw = _mm256_add_epi16(d01, d23);
+                            vw = _mm256_min_epi16(_mm256_max_epi16(_mm256_adds_epi16(vw, dw), vmin_w), vmax_w);
+                            _mm256_store_si256(reinterpret_cast<__m256i *>(w + j), vw);
+                        }
+                    }
+                }
+            }
+
+            if (i < end_i && end_i == total_len) {
+                int const cnt = end_i - i;
+                for (int k = 0; k < cnt; ++k) {
+                    const int16_t *rk = reg + (i + k);
+                    int64_t dot = 0;
+                    for (int j = 0; j < T; ++j) dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                    int64_t const pred = scale_pred_q15_bi(dot, shift_s);
+                    out_sig[i + k] = in_sig[i + k] - pred;
+                }
+            }
+
+            state.E = E;
+            state.err_ema = err_ema;
+            state.pos = end_i;
+        }
+
+        template <int B, bool FastShift>
+        void dispatch_huber_encode_taps_avx2(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
+                                             int end_i, int total_len, const HuberNlmsStage &st,
+                                             HuberNlmsState &state) {
+            switch (st.tap_code & 7u) {
+            case 0u:
+                run_huber_nlms_encode_range_avx2_core<16, B, FastShift>(in_sig, reg, out_sig, start_i, end_i, total_len,
+                                                                        st, state);
+                break;
+            case 1u:
+            case 6u:
+                run_huber_nlms_encode_range_avx2_core<32, B, FastShift>(in_sig, reg, out_sig, start_i, end_i, total_len,
+                                                                        st, state);
+                break;
+            case 2u:
+            case 7u:
+                run_huber_nlms_encode_range_avx2_core<64, B, FastShift>(in_sig, reg, out_sig, start_i, end_i, total_len,
+                                                                        st, state);
+                break;
+            case 3u:
+                run_huber_nlms_encode_range_avx2_core<128, B, FastShift>(in_sig, reg, out_sig, start_i, end_i,
+                                                                         total_len, st, state);
+                break;
+            case 4u:
+                run_huber_nlms_encode_range_avx2_core<256, B, FastShift>(in_sig, reg, out_sig, start_i, end_i,
+                                                                         total_len, st, state);
+                break;
+            default:
+                run_huber_nlms_encode_range_avx2_core<512, B, FastShift>(in_sig, reg, out_sig, start_i, end_i,
+                                                                         total_len, st, state);
+                break;
+            }
+        }
+#endif
+    } // namespace
+
+    void run_huber_nlms_encode_range(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
+                                     int end_i, int total_len, const HuberNlmsStage &st, HuberNlmsState &state) {
+        if (start_i >= end_i) return;
+#if TAK_X86_SIMD
+        if (takx::simd::cpu_supports_avx2()) {
+            int const B = huber_stage_block_size(st);
+            bool const fast_shift = (st.shift_s >= 0 && st.shift_s < 15);
+            if (B == 1) {
+                if (fast_shift)
+                    run_huber_nlms_encode_range_avx2_16_b1<true>(in_sig, reg, out_sig, start_i, end_i, st, state);
+                else
+                    run_huber_nlms_encode_range_avx2_16_b1<false>(in_sig, reg, out_sig, start_i, end_i, st, state);
+                return;
+            }
+            if (B == 4) {
+                if (fast_shift)
+                    dispatch_huber_encode_taps_avx2<4, true>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                             state);
+                else
+                    dispatch_huber_encode_taps_avx2<4, false>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                              state);
+            } else {
+                if (fast_shift)
+                    dispatch_huber_encode_taps_avx2<8, true>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                             state);
+                else
+                    dispatch_huber_encode_taps_avx2<8, false>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                              state);
+            }
+            return;
+        }
+#endif
+        run_huber_nlms_encode_range_scalar(in_sig, reg, out_sig, start_i, end_i, total_len, st, state);
     }
 
 } // namespace takx::detail
