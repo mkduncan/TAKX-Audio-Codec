@@ -7,6 +7,23 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-11
+
+> **AArch64 NEON TAK-X Decode Release:** Encoded `.takx`/`.tak` streams and decoded PCM outputs are **unchanged and bit-identical** to `2.3.0` (`stream_hashes.json` unchanged, `94/94` checks passing on all 7 CI targets with `0` platform overrides; `611/611` conformance checks passing with NEON and `TAKX_DISABLE_SIMD=1`). Format (`TKX2`/`TKXC`) is unchanged.
+
+### Added
+- **Bit-identical AArch64 NEON decode and PCM packing kernels:**
+  - TAK-X LPC synthesis (`lpc_inv_i16_neon`, `lpc_inv_i32_neon` in `src/takx/takx_lpc.cpp`, dispatched from `src/takx/takx_subframe.cpp`) and forward LPC residual (`lpc_fwd_i16_neon`).
+  - TAK-X decorrelation FIR (`apply_edge_fir_body_neon` in `src/takx/takx_decorrelate.cpp`, encode and decode).
+  - TAK-X legacy 64-tap NLMS decode (`run_nlms_decode_neon`) and Cascaded Block-Tiled Q15 Huber-NLMS (`run_huber_nlms_neon_16_b1`, `run_huber_nlms_neon_core` in `src/takx/takx_nlms.cpp`, `B in {1, 4, 8}`, temporal `16..512` and cross-channel `32/64` taps, encode and decode).
+  - Little-endian PCM packing on ARM64: TAK-X `Int16` mono/stereo, `Int24` stereo, `Int32` stereo (`src/takx/takx_codec.cpp`), plus TAK 2.3.3 `pack_mono_i16_neon` / `pack_stereo_i16_neon` (`include/tak_decoder/simd_dot.hpp`).
+- **ARM64 parity tests & CI benchmark tooling:** Added differential NEON-vs-scalar parity tests in `tests/unit/test_correctness_and_simd.cpp` (conformance streams + random inputs), `TAKX_DISABLE_SIMD=1` scalar parity checks (`test_conformance.py` `611/611` and `test_takx.py` `78/78`) on both `ubuntu-24.04-arm` and `macos-15` in `.github/workflows/ci.yml`, and `tools/bench_arm64_decode.py`.
+
+### Performance (Hosted-Runner ARM64 Decode Measurement)
+- **GitHub-hosted ARM64 runner decode speedup (`ubuntu-24.04-arm`, GCC, `tools/bench_arm64_decode.py`, single-threaded `-tn1`, median of 5 interleaved scalar vs NEON runs on the same file and preset, bit-exact decoded SHA-256; Build & Test run `48737845953`, job `149822540379` on `77818d3`):**
+  - `30.0 s` 16-bit 44.1 kHz stereo TAK-X `-p2`: scalar **`342.15 ms` (`87.68x` RT)** → NEON **`113.40 ms` (`264.56x` RT)** (**`3.02x` faster**; runs `[341.61, 342.18, 342.15, 341.98, 342.48]` ms vs `[113.0, 113.4, 113.74, 113.24, 115.13]` ms).
+  - `15.0 s` 24-bit 44.1 kHz stereo TAK-X `-p2`: scalar **`183.33 ms` (`81.82x` RT)** → NEON **`69.35 ms` (`216.29x` RT)** (**`2.64x` faster**; runs `[183.0, 183.5, 183.45, 183.33, 183.12]` ms vs `[68.83, 69.69, 69.07, 69.51, 69.35]` ms).
+
 ## [2.3.0] - 2026-12-10
 
 > **Cross-Platform Byte-Identical TAK-X Encoder Release:** TAK-X output bytes differ from `2.2.x` for some high presets (`-p2`+ and hybrid `-lossy3`) after eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable `std::sort` permutations on the encoder path. The TAK-X bitstream format (`TKX2`/`TKXC`) and all decoders (plus the TAK 2.3.3 compatibility encoder under `src/tak_compat/`) are unchanged, and every supported CI platform/compiler target now produces byte-identical files with zero `platform_overrides`.
@@ -203,7 +220,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.2...v2.3.0
 [2.2.2]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.0...v2.2.1
