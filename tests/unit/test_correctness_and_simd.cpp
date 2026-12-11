@@ -1250,7 +1250,8 @@ TEST_CASE("rans_cost_table_single_winner_roundtrip") {
             int64_t const b = static_cast<int64_t>((rng >> 18) & 0xFFu);
             res_lap[static_cast<size_t>(i)] = ((rng & 2u) != 0u) ? (b / 2) : -(b / 2);
             res_sparse[static_cast<size_t>(i)] = ((i % 7) == 0) ? ((rng & 4u) ? 512LL : -512LL) : 0LL;
-            res_small[static_cast<size_t>(i)] = ((rng & 8u) != 0u) ? ((rng >> 28) & 3) : -((rng >> 28) & 3);
+            int64_t const c = static_cast<int64_t>((rng >> 28) & 3u);
+            res_small[static_cast<size_t>(i)] = ((rng & 8u) != 0u) ? c : -c;
         }
 
         for (int preset : {0, 1, 2, 3, 4}) {
