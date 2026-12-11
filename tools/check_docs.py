@@ -607,6 +607,11 @@ def main() -> int:
     check_promotional_phrases(errors)
     run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
     run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)
+    run_subcheck(
+        [sys.executable, "tools/bench_public.py", "--validate-manifest"],
+        "bench_public --validate-manifest",
+        errors,
+    )
 
     if errors:
         print(f"FAIL [check_docs]: {len(errors)} issue(s) found:")
