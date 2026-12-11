@@ -41,9 +41,11 @@ jobs:
 
       - name: Install Clang, LLVM, and CMake
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake clang ninja-build llvm
+          if [ "${{ matrix.target }}" = "fuzz_takx_decode" ]; then
+            bash tools/ci_apt_install.sh cmake clang ninja-build llvm
+          else
+            bash tools/ci_apt_install.sh cmake clang ninja-build
+          fi
 
       - name: Build libFuzzer target
         env:

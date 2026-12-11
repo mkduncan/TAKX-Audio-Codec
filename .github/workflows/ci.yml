@@ -29,6 +29,7 @@ jobs:
             os: ubuntu-24.04
             cc: gcc
             cxx: g++
+            apt_packages: cmake g++ ffmpeg
             takc_bin: build/bin/takc
             run_tests: true
             run_scalar_check: true
@@ -39,6 +40,7 @@ jobs:
             os: ubuntu-24.04
             cc: clang
             cxx: clang++
+            apt_packages: cmake clang ffmpeg
             takc_bin: build/bin/takc
             run_tests: true
             asset: takx-linux-x64-clang
@@ -47,6 +49,7 @@ jobs:
             os: ubuntu-24.04-arm
             cc: gcc
             cxx: g++
+            apt_packages: cmake g++ ffmpeg
             takc_bin: build/bin/takc
             run_tests: true
             run_scalar_check: true
@@ -58,7 +61,7 @@ jobs:
             cc: gcc
             cxx: g++
             cmake_args: -DCMAKE_CXX_FLAGS=-m32
-            install_extra: g++-multilib
+            apt_packages: cmake g++ g++-multilib ffmpeg
             takc_bin: build/bin/takc
             run_tests: true
             asset: takx-linux-x86
@@ -90,10 +93,7 @@ jobs:
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build ffmpeg ${{ matrix.install_extra }}
+        run: bash tools/ci_apt_install.sh ${{ matrix.apt_packages }}
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
@@ -156,10 +156,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake clang
+        run: bash tools/ci_apt_install.sh cmake clang
 
       - name: Build with ASan + UBSan
         run: |
@@ -197,10 +194,7 @@ jobs:
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+        run: bash tools/ci_apt_install.sh cmake g++
 
       - name: Build and install TAKX libraries (POSIX)
         if: runner.os != 'Windows'
@@ -277,10 +271,7 @@ jobs:
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+        run: bash tools/ci_apt_install.sh cmake g++
 
       - name: Build and run FetchContent consumer (POSIX)
         if: runner.os != 'Windows'
@@ -304,10 +295,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install tools
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ clang clang-tidy-18 python3-venv
+        run: bash tools/ci_apt_install.sh cmake ninja-build g++ clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
         run: python3 tools/check_docs.py
@@ -359,10 +347,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang llvm ffmpeg
+        run: bash tools/ci_apt_install.sh cmake ninja-build clang llvm ffmpeg
 
       - name: Configure and build with source-based coverage
         env:
