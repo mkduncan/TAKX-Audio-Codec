@@ -112,6 +112,38 @@ namespace takx {
         std::map<std::string, std::string> tags;
     };
 
+    struct EncoderWorkCounter {
+        uint64_t lpc_search_macs = 0;          // Burg/YW/Cov-IRLS/DP-split/LTP/Sparse + forward LPC search MACs
+        uint64_t parcor_polish_macs = 0;       // Coordinate-descent PARCOR polish & 4-tap group-width squeeze MACs
+        uint64_t nlms_macs = 0;                // Cascaded Huber-NLMS search MACs (2 * T * samples processed)
+        uint64_t decorr_macs = 0;              // Stereo/forest cross-channel FIR fitting & prewhitening MACs
+        uint64_t lpc_candidates = 0;           // Forward LPC candidate evaluations in fit_subframe_model
+        uint64_t parcor_polish_candidates = 0; // Forward LPC evaluations in polish_parcor_codes
+        uint64_t nlms_candidates = 0;          // Huber-NLMS candidate runs (full or prefix)
+        uint64_t rans_candidates = 0;          // Full residual-coder trial encodes (FastRans16 / Rans1Ctx / Rice)
+        uint64_t rans_eval_samples = 0;        // Total residual samples encoded across residual trial encodes
+
+        [[nodiscard]] constexpr uint64_t total_macs() const noexcept {
+            return lpc_search_macs + parcor_polish_macs + nlms_macs + decorr_macs;
+        }
+        [[nodiscard]] constexpr uint64_t total_candidates() const noexcept {
+            return lpc_candidates + parcor_polish_candidates + nlms_candidates + rans_candidates;
+        }
+        constexpr EncoderWorkCounter &operator+=(const EncoderWorkCounter &o) noexcept {
+            lpc_search_macs += o.lpc_search_macs;
+            parcor_polish_macs += o.parcor_polish_macs;
+            nlms_macs += o.nlms_macs;
+            decorr_macs += o.decorr_macs;
+            lpc_candidates += o.lpc_candidates;
+            parcor_polish_candidates += o.parcor_polish_candidates;
+            nlms_candidates += o.nlms_candidates;
+            rans_candidates += o.rans_candidates;
+            rans_eval_samples += o.rans_eval_samples;
+            return *this;
+        }
+        [[nodiscard]] constexpr bool operator==(const EncoderWorkCounter &) const noexcept = default;
+    };
+
     struct TakxEncodeResult {
         std::array<uint8_t, 16> md5{};
         std::array<uint8_t, 16> orig_md5{};
@@ -130,6 +162,7 @@ namespace takx {
         uint64_t sparse_subframes = 0;
         uint64_t nlms_channels = 0;
         uint64_t delay_fir_frames = 0;
+        EncoderWorkCounter enc_work{};
     };
 
     struct TakxDecodeOptions {
@@ -161,6 +194,7 @@ namespace takx {
         uint32_t sparse_subframes = 0;
         uint32_t nlms_channels = 0;
         bool used_delay_fir = false;
+        EncoderWorkCounter enc_work{};
     };
 
     // Internal frame-level codec primitives (implemented in takx_predictor.cpp).

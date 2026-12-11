@@ -273,6 +273,7 @@ namespace takx {
         uint64_t sparse_sf_total = 0;
         uint64_t nlms_ch_total = 0;
         uint64_t delay_fir_total = 0;
+        EncoderWorkCounter enc_work_total{};
 
         auto drain_one = [&]() {
             EncodedFrameJobResult res = in_flight.front().get();
@@ -297,6 +298,7 @@ namespace takx {
             sparse_sf_total += res.stats.sparse_subframes;
             nlms_ch_total += res.stats.nlms_channels;
             if (res.stats.used_delay_fir) delay_fir_total++;
+            enc_work_total += res.stats.enc_work;
         };
 
         std::vector<uint8_t> pending_pcm;
@@ -552,6 +554,7 @@ namespace takx {
         out_res.sparse_subframes = sparse_sf_total;
         out_res.nlms_channels = nlms_ch_total;
         out_res.delay_fir_frames = delay_fir_total;
+        out_res.enc_work = enc_work_total;
         return out_res;
     }
 

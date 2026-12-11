@@ -594,7 +594,12 @@ namespace takx {
         // Exact-byte residual encoder competing AllZero, Constant, GolombRice, Rans1Ctx,
         // and Mode 5 FastRans16 (8 GGD shapes x 1/8-octave scales, 16-bit renorm).
         inline std::vector<uint8_t> encode_residuals(const int64_t *res, int len, int preset = 2,
-                                                     const int64_t *parent_res = nullptr) {
+                                                     const int64_t *parent_res = nullptr,
+                                                     uint64_t *trials_out = nullptr, uint64_t *samples_out = nullptr) {
+            auto record_trial = [&]() noexcept {
+                if (trials_out != nullptr) *trials_out += 1ULL;
+                if (samples_out != nullptr) *samples_out += static_cast<uint64_t>(len);
+            };
             if (len <= 0) {
                 return {static_cast<uint8_t>(ResidualMode::AllZero)};
             }
@@ -620,7 +625,9 @@ namespace takx {
 
             std::vector<uint8_t> best;
             if (len < 64) {
+                record_trial();
                 best = encode_rans_1ctx(res, len);
+                record_trial();
                 std::vector<uint8_t> rice = encode_rice(res, len);
                 if (!rice.empty() && rice.size() < best.size()) best = std::move(rice);
                 return best;
@@ -631,20 +638,25 @@ namespace takx {
 
             if (preset == 0) {
                 // Fast preset 0: single-pass FastRans16 shape=5 (beta=1.80), seg=128 (seg_idx=3).
+                record_trial();
                 best = encode_fast_rans16(res, len, 3, 5, 0u, abs_r.data(), nullptr);
                 if (len < 256) {
+                    record_trial();
                     auto r1 = encode_rans_1ctx(res, len);
                     if (r1.size() < best.size()) best = std::move(r1);
                 }
             } else if (preset == 1) {
                 int sh0 = 4, sh1 = 3;
                 rank_fast_ggd_shapes(abs_r.data(), len, sh0, sh1);
+                record_trial();
                 best = encode_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nullptr);
                 if (parent_res != nullptr) {
+                    record_trial();
                     auto pp = encode_fast_rans16(res, len, 2, sh0, 2u, abs_r.data(), parent_res);
                     if (pp.size() < best.size()) best = std::move(pp);
                 }
                 if (len < 512) {
+                    record_trial();
                     auto r1 = encode_rans_1ctx(res, len);
                     if (r1.size() < best.size()) best = std::move(r1);
                 }
@@ -653,8 +665,10 @@ namespace takx {
                 rank_fast_ggd_shapes(abs_r.data(), len, sh0, sh1);
                 int best_sh = sh0;
                 int best_sidx = 2; // seg=64
+                record_trial();
                 best = encode_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nullptr);
                 if (sh1 != sh0) {
+                    record_trial();
                     auto c1 = encode_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nullptr);
                     if (c1.size() < best.size()) {
                         best = std::move(c1);
@@ -664,6 +678,7 @@ namespace takx {
                 // Sweep segment lengths: {16, 32, 128} at -p2+
                 auto try_seg = [&](int sidx) {
                     if (len < kFastSegLengths[static_cast<size_t>(sidx)] * 2) return;
+                    record_trial();
                     auto cand = encode_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nullptr);
                     if (cand.size() < best.size()) {
                         best = std::move(cand);
@@ -675,33 +690,40 @@ namespace takx {
                 if (len >= 1024) try_seg(0); // 16
 
                 // Causal volatility modulation (mod=1)
+                record_trial();
                 auto m1 = encode_fast_rans16(res, len, best_sidx, best_sh, 1u, abs_r.data(), nullptr);
                 if (m1.size() < best.size()) best = std::move(m1);
                 if (preset >= 3 && best_sidx != 2) {
+                    record_trial();
                     auto m1_64 = encode_fast_rans16(res, len, 2, best_sh, 1u, abs_r.data(), nullptr);
                     if (m1_64.size() < best.size()) best = std::move(m1_64);
                 }
 
                 // Cross-channel parent envelope modulation (mod=2)
                 if (parent_res != nullptr) {
+                    record_trial();
                     auto mp = encode_fast_rans16(res, len, best_sidx, best_sh, 2u, abs_r.data(), parent_res);
                     if (mp.size() < best.size()) best = std::move(mp);
                     if (best_sidx != 2) {
+                        record_trial();
                         auto mp64 = encode_fast_rans16(res, len, 2, best_sh, 2u, abs_r.data(), parent_res);
                         if (mp64.size() < best.size()) best = std::move(mp64);
                     }
                     if (preset >= 3 && best_sidx != 1) {
+                        record_trial();
                         auto mp32 = encode_fast_rans16(res, len, 1, best_sh, 2u, abs_r.data(), parent_res);
                         if (mp32.size() < best.size()) best = std::move(mp32);
                     }
                 }
 
                 // Also compete empirical Rans1Ctx (can win on discrete/sparse/float exception layers)
+                record_trial();
                 auto r1 = encode_rans_1ctx(res, len);
                 if (r1.size() < best.size()) best = std::move(r1);
             }
 
             if (len <= 256) {
+                record_trial();
                 std::vector<uint8_t> rice = encode_rice(res, len);
                 if (!rice.empty() && rice.size() < best.size()) best = std::move(rice);
             }

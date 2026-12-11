@@ -473,6 +473,7 @@ namespace takx::detail {
                 out.cw[static_cast<size_t>(i)] = static_cast<double>(child[static_cast<size_t>(i)]);
             }
         }
+        count_decorr_macs(2ULL * static_cast<uint64_t>(std::max(0, n - hp)) * static_cast<uint64_t>(hp));
     }
 
     // Fits an optimal IRLS pre-whitened Q13 cross-channel FIR predicting `child` from `parent`.
@@ -496,10 +497,14 @@ namespace takx::detail {
         int best_d = 0;
         double best_score = 0.0;
 
+        uint64_t delay_macs = 0;
         for (int d = -max_delay; d <= max_delay; ++d) {
             double num = 0.0, ep = 0.0, ec = 0.0;
             int const lo = std::max(hp, d + hp);
             int const hi = std::min(n, n + d);
+            if (hi > lo) {
+                delay_macs += 3ULL * static_cast<uint64_t>((hi - lo + step - 1) / step);
+            }
             for (int i = lo; i < hi; i += step) {
                 double const p = pw[static_cast<size_t>(i - d)];
                 double const c = cw[static_cast<size_t>(i)];
@@ -515,6 +520,7 @@ namespace takx::detail {
                 best_d = d;
             }
         }
+        count_decorr_macs(delay_macs);
         if (best_score < 0.05) return false;
 
         int const half_w = n_taps / 2;
@@ -525,6 +531,9 @@ namespace takx::detail {
         std::vector<double> G(static_cast<size_t>(n_taps * n_taps), 0.0);
         std::vector<double> rhs(static_cast<size_t>(n_taps), 0.0);
         int const mat_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
+        uint64_t const n_mat = static_cast<uint64_t>((hi - lo + mat_step - 1) / mat_step);
+        uint64_t const nt_u = static_cast<uint64_t>(n_taps);
+        count_decorr_macs(n_mat * (nt_u * (nt_u + 3ULL) / 2ULL));
         double const sign_mul = add_sign ? -1.0 : 1.0;
 
         for (int i = lo; i < hi; i += mat_step) {
@@ -591,6 +600,7 @@ namespace takx::detail {
                 Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)] += rw_ridge;
             std::vector<double> sol_w;
             if (cholesky_solve_spd(Gw, rw, n_taps, sol_w)) sol = std::move(sol_w);
+            count_decorr_macs(n_mat * (nt_u + nt_u * (nt_u + 3ULL) / 2ULL));
         }
 
         edge_out.delay = static_cast<int8_t>(best_d);
@@ -605,6 +615,7 @@ namespace takx::detail {
         if (!any_nz) return false;
 
         residual_out = child;
+        count_decorr_macs(static_cast<uint64_t>(n) * nt_u);
         if (add_sign) {
             apply_edge_add(parent, residual_out, edge_out);
         } else {
@@ -969,6 +980,7 @@ namespace takx::detail {
                         static_cast<int>(base_macs + added_macs_out) + T > cfg.max_decode_taps) {
                         continue;
                     }
+                    count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(n_samples));
                     run_huber_nlms(true, final_out.data(), cand_buf.data(), n_samples, st, par_ptr);
                     double const pen_bits =
                         24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
@@ -1283,8 +1295,10 @@ namespace takx::detail {
             const int64_t *par_final = (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
                                            ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
                                            : nullptr;
+            EncoderWorkCounter *ew = active_enc_work_slot();
             std::vector<uint8_t> res_bytes =
-                rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final);
+                rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
+                                       ew ? &ew->rans_candidates : nullptr, ew ? &ew->rans_eval_samples : nullptr);
             rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));
             out.insert(out.end(), res_bytes.begin(), res_bytes.end());
 
