@@ -31,11 +31,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Determine whether comparison tools are needed
+        id: scope
+        run: |
+          CODECS="${{ inputs.codecs || 'all' }}"
+          if [[ "$CODECS" == "takx" ]] || [[ "$CODECS" =~ ^takx_[a-z0-9]+(,takx_[a-z0-9]+)*$ ]]; then
+            echo "need_tools=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "need_tools=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install build, FFmpeg, and Wine dependencies
         run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine32
+          set -euo pipefail
+          if [ "${{ steps.scope.outputs.need_tools }}" = "true" ]; then
+            sudo dpkg --add-architecture i386
+            sudo apt-get update
+            sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine64 wine32
+          else
+            sudo apt-get update
+            sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg
+          fi
 
       - name: Validate public corpus manifest
         run: python3 tools/bench_public.py --validate-manifest
@@ -46,12 +62,14 @@ jobs:
           cmake --build build --parallel --target takc
 
       - name: Cache comparison tool archives and binaries (keyed on pinned SHA-256s)
+        if: steps.scope.outputs.need_tools == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_tools
           key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
 
       - name: Fetch, SHA-256 verify, and prepare comparison codecs
+        if: steps.scope.outputs.need_tools == 'true'
         run: |
           set -euo pipefail
           mkdir -p bench_tools/archives bench_tools/bin bench_tools/tak233 bench_tools/halac
@@ -126,8 +144,34 @@ jobs:
           rm -rf /tmp/bench_src
 
       - name: Initialize Wine prefix
+        if: steps.scope.outputs.need_tools == 'true'
         run: WINEDEBUG=-all WINEPREFIX="$HOME/.wine" wineboot --init
         timeout-minutes: 2
+
+      - name: Smoke test Wine comparison codecs
+        if: steps.scope.outputs.need_tools == 'true'
+        env:
+          WINEDEBUG: "-all"
+        run: |
+          set -euo pipefail
+          TMPD=$(mktemp -d)
+          python3 - "$TMPD" <<'PY'
+          import pathlib, subprocess, sys
+          tmpd = pathlib.Path(sys.argv[1]).resolve()
+          wpath = lambda p: "Z:" + str(pathlib.Path(p).resolve()).replace("/", "\\")
+          src = pathlib.Path("tests/fixtures/wavs/my_s16_44_st.wav").resolve()
+          tak = tmpd / "smoke.tak"
+          tak_w = tmpd / "smoke_tak.wav"
+          subprocess.run(["wine", "./bench_tools/tak233/Takc.exe", "-e", "-p0", "-overwrite", "-silent", wpath(src), wpath(tak)], check=True)
+          subprocess.run(["wine", "./bench_tools/tak233/Takc.exe", "-d", "-overwrite", "-silent", wpath(tak), wpath(tak_w)], check=True)
+          hal = tmpd / "smoke.halac"
+          hal_w = tmpd / "smoke_hal.wav"
+          subprocess.run(["wine", "./bench_tools/halac/halac_sse2.exe", "encode", "-0", "-f", "-q", "-t", "1", "-o", wpath(hal), wpath(src)], check=True)
+          subprocess.run(["wine", "./bench_tools/halac/halac_sse2.exe", "decode", "-f", "-q", "-t", "1", "-o", wpath(hal_w), wpath(hal)], check=True)
+          for f in (tak, tak_w, hal, hal_w):
+              assert f.stat().st_size > 0, f"missing or empty: {f}"
+          PY
+          rm -rf "$TMPD"
 
       - name: Cache public corpus source FLACs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -140,18 +184,27 @@ jobs:
           WINEDEBUG: "-all"
         run: |
           CODECS="${{ inputs.codecs || 'all' }}"
-          python3 tools/bench_public.py \
-            --manifest tools/public_corpus.json \
-            --cache-dir bench_corpus_cache \
-            --codecs "${CODECS}" \
-            --takc ./build/bin/takc \
-            --ref-takc ./bench_tools/tak233/Takc.exe \
-            --flac ./bench_tools/bin/flac \
-            --wavpack ./bench_tools/bin/wavpack \
-            --wvunpack ./bench_tools/bin/wvunpack \
-            --mac ./bench_tools/bin/mac \
-            --halac ./bench_tools/halac/halac_sse2.exe \
-            --json benchmark_public.json
+          if [ "${{ steps.scope.outputs.need_tools }}" = "true" ]; then
+            python3 tools/bench_public.py \
+              --manifest tools/public_corpus.json \
+              --cache-dir bench_corpus_cache \
+              --codecs "${CODECS}" \
+              --takc ./build/bin/takc \
+              --ref-takc ./bench_tools/tak233/Takc.exe \
+              --flac ./bench_tools/bin/flac \
+              --wavpack ./bench_tools/bin/wavpack \
+              --wvunpack ./bench_tools/bin/wvunpack \
+              --mac ./bench_tools/bin/mac \
+              --halac ./bench_tools/halac/halac_sse2.exe \
+              --json benchmark_public.json
+          else
+            python3 tools/bench_public.py \
+              --manifest tools/public_corpus.json \
+              --cache-dir bench_corpus_cache \
+              --codecs "${CODECS}" \
+              --takc ./build/bin/takc \
+              --json benchmark_public.json
+          fi
 
       - name: Summarize benchmark JSON and SHA-256
         run: |
