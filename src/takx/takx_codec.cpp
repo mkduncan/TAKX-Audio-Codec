@@ -3,6 +3,7 @@
 #include "takx/byte_reader.hpp"
 #include "takx/md5.hpp"
 #include "takx/psycho.hpp"
+#include "takx/simd_primitives.hpp"
 #include "takx/takx_rans.hpp"
 #include "takx_codec_internal.hpp"
 
@@ -652,6 +653,40 @@ namespace takx {
                     const int64_t *__restrict c1 = planar[1].data() + start;
                     uint64_t oob = 0ULL;
                     int i = 0;
+#if TAK_ARM_NEON && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+                    if (!takx::simd::simd_disabled()) {
+                        uint64x2_t voob = vdupq_n_u64(0ULL);
+                        uint64x2_t const voff = vdupq_n_u64(32768ULL);
+                        for (; i + 7 < count; i += 8) {
+                            int64x2_t const a01 = vld1q_s64(c0 + i + 0);
+                            int64x2_t const a23 = vld1q_s64(c0 + i + 2);
+                            int64x2_t const a45 = vld1q_s64(c0 + i + 4);
+                            int64x2_t const a67 = vld1q_s64(c0 + i + 6);
+                            int64x2_t const b01 = vld1q_s64(c1 + i + 0);
+                            int64x2_t const b23 = vld1q_s64(c1 + i + 2);
+                            int64x2_t const b45 = vld1q_s64(c1 + i + 4);
+                            int64x2_t const b67 = vld1q_s64(c1 + i + 6);
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a23), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a45), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a67), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b23), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b45), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b67), voff));
+                            int32x4_t const a32_lo = vcombine_s32(vmovn_s64(a01), vmovn_s64(a23));
+                            int32x4_t const a32_hi = vcombine_s32(vmovn_s64(a45), vmovn_s64(a67));
+                            int32x4_t const b32_lo = vcombine_s32(vmovn_s64(b01), vmovn_s64(b23));
+                            int32x4_t const b32_hi = vcombine_s32(vmovn_s64(b45), vmovn_s64(b67));
+                            int16x8_t const a16 = vcombine_s16(vmovn_s32(a32_lo), vmovn_s32(a32_hi));
+                            int16x8_t const b16 = vcombine_s16(vmovn_s32(b32_lo), vmovn_s32(b32_hi));
+                            vst1q_u8(p + 0, vreinterpretq_u8_s16(vzip1q_s16(a16, b16)));
+                            vst1q_u8(p + 16, vreinterpretq_u8_s16(vzip2q_s16(a16, b16)));
+                            p += 32;
+                        }
+                        oob |= vgetq_lane_u64(voob, 0) | vgetq_lane_u64(voob, 1);
+                    }
+#endif
                     for (; i + 3 < count; i += 4) {
                         int64_t const a0 = c0[i + 0], b0 = c1[i + 0];
                         int64_t const a1 = c0[i + 1], b1 = c1[i + 1];
@@ -679,7 +714,30 @@ namespace takx {
                 } else if (channels == 1) {
                     const int64_t *__restrict c0 = planar[0].data() + start;
                     uint64_t oob = 0ULL;
-                    for (int i = 0; i < count; ++i) {
+                    int i = 0;
+#if TAK_ARM_NEON && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+                    if (!takx::simd::simd_disabled()) {
+                        uint64x2_t voob = vdupq_n_u64(0ULL);
+                        uint64x2_t const voff = vdupq_n_u64(32768ULL);
+                        for (; i + 7 < count; i += 8) {
+                            int64x2_t const a01 = vld1q_s64(c0 + i + 0);
+                            int64x2_t const a23 = vld1q_s64(c0 + i + 2);
+                            int64x2_t const a45 = vld1q_s64(c0 + i + 4);
+                            int64x2_t const a67 = vld1q_s64(c0 + i + 6);
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a23), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a45), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a67), voff));
+                            int32x4_t const a32_lo = vcombine_s32(vmovn_s64(a01), vmovn_s64(a23));
+                            int32x4_t const a32_hi = vcombine_s32(vmovn_s64(a45), vmovn_s64(a67));
+                            int16x8_t const a16 = vcombine_s16(vmovn_s32(a32_lo), vmovn_s32(a32_hi));
+                            vst1q_u8(p, vreinterpretq_u8_s16(a16));
+                            p += 16;
+                        }
+                        oob |= vgetq_lane_u64(voob, 0) | vgetq_lane_u64(voob, 1);
+                    }
+#endif
+                    for (; i < count; ++i) {
                         int64_t const a = c0[i];
                         oob |= static_cast<uint64_t>(a + 32768LL);
                         write_u16(p, static_cast<uint16_t>(a));
@@ -704,7 +762,37 @@ namespace takx {
                     const int64_t *__restrict c0 = planar[0].data() + start;
                     const int64_t *__restrict c1 = planar[1].data() + start;
                     uint64_t oob = 0ULL;
-                    for (int i = 0; i < count; ++i) {
+                    int i = 0;
+#if TAK_ARM_NEON && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+                    if (!takx::simd::simd_disabled()) {
+                        uint64x2_t voob = vdupq_n_u64(0ULL);
+                        uint64x2_t const voff = vdupq_n_u64(8388608ULL);
+                        static constexpr uint8_t kIdxLo[16] = {0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20};
+                        static constexpr uint8_t kIdxHi[8] = {5, 6, 8, 9, 10, 12, 13, 14};
+                        uint8x16_t const idx_lo = vld1q_u8(kIdxLo);
+                        uint8x8_t const idx_hi = vld1_u8(kIdxHi);
+                        for (; i + 3 < count; i += 4) {
+                            int64x2_t const a01 = vld1q_s64(c0 + i + 0);
+                            int64x2_t const a23 = vld1q_s64(c0 + i + 2);
+                            int64x2_t const b01 = vld1q_s64(c1 + i + 0);
+                            int64x2_t const b23 = vld1q_s64(c1 + i + 2);
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a23), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b23), voff));
+                            int32x4_t const a32 = vcombine_s32(vmovn_s64(a01), vmovn_s64(a23));
+                            int32x4_t const b32 = vcombine_s32(vmovn_s64(b01), vmovn_s64(b23));
+                            uint8x16x2_t pair;
+                            pair.val[0] = vreinterpretq_u8_s32(vzip1q_s32(a32, b32));
+                            pair.val[1] = vreinterpretq_u8_s32(vzip2q_s32(a32, b32));
+                            vst1q_u8(p, vqtbl2q_u8(pair, idx_lo));
+                            vst1_u8(p + 16, vqtbl1_u8(pair.val[1], idx_hi));
+                            p += 24;
+                        }
+                        oob |= vgetq_lane_u64(voob, 0) | vgetq_lane_u64(voob, 1);
+                    }
+#endif
+                    for (; i < count; ++i) {
                         int64_t const a = c0[i], b = c1[i];
                         oob |= static_cast<uint64_t>(a + 8388608LL) | static_cast<uint64_t>(b + 8388608LL);
                         uint32_t const ua = static_cast<uint32_t>(a);
@@ -735,15 +823,54 @@ namespace takx {
                     }
                 }
             } else if (fmt == SampleFormat::Int32) {
-                for (int i = start; i < start + count; ++i) {
-                    for (int ch = 0; ch < channels; ++ch) {
-                        int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
-                        if (v < static_cast<int64_t>(std::numeric_limits<int32_t>::min()) ||
-                            v > static_cast<int64_t>(std::numeric_limits<int32_t>::max())) {
-                            throw std::runtime_error("TAK-X: decoded 32-bit sample out of range");
+                if (channels == 2) {
+                    const int64_t *__restrict c0 = planar[0].data() + start;
+                    const int64_t *__restrict c1 = planar[1].data() + start;
+                    uint64_t oob = 0ULL;
+                    int i = 0;
+#if TAK_ARM_NEON && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+                    if (!takx::simd::simd_disabled()) {
+                        uint64x2_t voob = vdupq_n_u64(0ULL);
+                        uint64x2_t const voff = vdupq_n_u64(0x80000000ULL);
+                        for (; i + 3 < count; i += 4) {
+                            int64x2_t const a01 = vld1q_s64(c0 + i + 0);
+                            int64x2_t const a23 = vld1q_s64(c0 + i + 2);
+                            int64x2_t const b01 = vld1q_s64(c1 + i + 0);
+                            int64x2_t const b23 = vld1q_s64(c1 + i + 2);
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(a23), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b01), voff));
+                            voob = vorrq_u64(voob, vaddq_u64(vreinterpretq_u64_s64(b23), voff));
+                            int32x4_t const a32 = vcombine_s32(vmovn_s64(a01), vmovn_s64(a23));
+                            int32x4_t const b32 = vcombine_s32(vmovn_s64(b01), vmovn_s64(b23));
+                            vst1q_u8(p + 0, vreinterpretq_u8_s32(vzip1q_s32(a32, b32)));
+                            vst1q_u8(p + 16, vreinterpretq_u8_s32(vzip2q_s32(a32, b32)));
+                            p += 32;
                         }
-                        write_u32(p, static_cast<uint32_t>(static_cast<int32_t>(v)));
-                        p += 4;
+                        oob |= vgetq_lane_u64(voob, 0) | vgetq_lane_u64(voob, 1);
+                    }
+#endif
+                    for (; i < count; ++i) {
+                        int64_t const a = c0[i], b = c1[i];
+                        oob |= (static_cast<uint64_t>(a) + 0x80000000ULL) | (static_cast<uint64_t>(b) + 0x80000000ULL);
+                        write_u32(p + 0, static_cast<uint32_t>(static_cast<int32_t>(a)));
+                        write_u32(p + 4, static_cast<uint32_t>(static_cast<int32_t>(b)));
+                        p += 8;
+                    }
+                    if ((oob & ~0xFFFFFFFFULL) != 0ULL) {
+                        throw std::runtime_error("TAK-X: decoded 32-bit sample out of range");
+                    }
+                } else {
+                    for (int i = start; i < start + count; ++i) {
+                        for (int ch = 0; ch < channels; ++ch) {
+                            int64_t const v = planar[static_cast<size_t>(ch)][static_cast<size_t>(i)];
+                            if (v < static_cast<int64_t>(std::numeric_limits<int32_t>::min()) ||
+                                v > static_cast<int64_t>(std::numeric_limits<int32_t>::max())) {
+                                throw std::runtime_error("TAK-X: decoded 32-bit sample out of range");
+                            }
+                            write_u32(p, static_cast<uint32_t>(static_cast<int32_t>(v)));
+                            p += 4;
+                        }
                     }
                 }
             }

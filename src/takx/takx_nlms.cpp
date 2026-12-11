@@ -370,6 +370,112 @@ namespace takx::detail {
                 hist[static_cast<size_t>(temp_taps) + static_cast<size_t>(i)] = clamp_reg16(e_val, nlms_shift);
             }
         }
+#elif TAK_ARM_NEON
+        void run_nlms_decode_neon(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
+                                  const int64_t *parent_e) {
+            alignas(16) int16_t x_reg[kNlmsTaps]{};
+            int16x8_t w0 = vdupq_n_s16(0);
+            int16x8_t w1 = vdupq_n_s16(0);
+            int16x8_t w2 = vdupq_n_s16(0);
+            int16x8_t w3 = vdupq_n_s16(0);
+            int16x8_t w4 = vdupq_n_s16(0);
+            int16x8_t w5 = vdupq_n_s16(0);
+            int16x8_t w6 = vdupq_n_s16(0);
+            int16x8_t w7 = vdupq_n_s16(0);
+            int16x8_t const vmin_w = vdupq_n_s16(-1900);
+            int16x8_t const vmax_w = vdupq_n_s16(1900);
+            int64_t const mu = nlms_mu_num(mode);
+            bool const use_cross = (mode == 3u && parent_e != nullptr);
+            int const temp_taps = use_cross ? 48 : 64;
+
+            std::vector<int16_t> par16;
+            if (use_cross) {
+                par16.resize(static_cast<size_t>(len));
+                for (int i = 0; i < len; ++i) par16[static_cast<size_t>(i)] = clamp_reg16(parent_e[i], nlms_shift);
+            }
+
+            std::vector<int16_t> hist(static_cast<size_t>(temp_taps + len), 0);
+
+            for (int i = 0; i < len; ++i) {
+                std::memcpy(x_reg, hist.data() + i, static_cast<size_t>(temp_taps) * sizeof(int16_t));
+                if (use_cross) {
+                    for (int k = 0; k < 16; ++k) {
+                        int const pidx = std::clamp(i - 8 + k, 0, len - 1);
+                        x_reg[48 + k] = par16[static_cast<size_t>(pidx)];
+                    }
+                }
+
+                int16x8_t const x0 = vld1q_s16(x_reg + 0);
+                int16x8_t const x1 = vld1q_s16(x_reg + 8);
+                int16x8_t const x2 = vld1q_s16(x_reg + 16);
+                int16x8_t const x3 = vld1q_s16(x_reg + 24);
+                int16x8_t const x4 = vld1q_s16(x_reg + 32);
+                int16x8_t const x5 = vld1q_s16(x_reg + 40);
+                int16x8_t const x6 = vld1q_s16(x_reg + 48);
+                int16x8_t const x7 = vld1q_s16(x_reg + 56);
+
+                int32x4_t p0 = vmlal_high_s16(vmull_s16(vget_low_s16(w0), vget_low_s16(x0)), w0, x0);
+                p0 = vmlal_high_s16(vmlal_s16(p0, vget_low_s16(w1), vget_low_s16(x1)), w1, x1);
+                p0 = vmlal_high_s16(vmlal_s16(p0, vget_low_s16(w2), vget_low_s16(x2)), w2, x2);
+                p0 = vmlal_high_s16(vmlal_s16(p0, vget_low_s16(w3), vget_low_s16(x3)), w3, x3);
+
+                int32x4_t p1 = vmlal_high_s16(vmull_s16(vget_low_s16(w4), vget_low_s16(x4)), w4, x4);
+                p1 = vmlal_high_s16(vmlal_s16(p1, vget_low_s16(w5), vget_low_s16(x5)), w5, x5);
+                p1 = vmlal_high_s16(vmlal_s16(p1, vget_low_s16(w6), vget_low_s16(x6)), w6, x6);
+                p1 = vmlal_high_s16(vmlal_s16(p1, vget_low_s16(w7), vget_low_s16(x7)), w7, x7);
+
+                int32_t const sum32 = 2048 + vaddvq_s32(vaddq_s32(p0, p1));
+                int64_t const pred =
+                    static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(sum32 >> 12)) << nlms_shift);
+
+                int64_t const r_val = in_sig[i];
+                int64_t const e_val = r_val + pred;
+                if (exceeds_safety_limit(e_val, kSampleSafetyLimit))
+                    throw std::runtime_error("TAK-X NLMS IIR overflow");
+                out_sig[i] = e_val;
+
+                if (r_val != 0) {
+                    int32x4_t const s01 =
+                        vmlal_high_s16(vmlal_s16(vmlal_high_s16(vmull_s16(vget_low_s16(x0), vget_low_s16(x0)), x0, x0),
+                                                 vget_low_s16(x1), vget_low_s16(x1)),
+                                       x1, x1);
+                    int32x4_t const s23 =
+                        vmlal_high_s16(vmlal_s16(vmlal_high_s16(vmull_s16(vget_low_s16(x2), vget_low_s16(x2)), x2, x2),
+                                                 vget_low_s16(x3), vget_low_s16(x3)),
+                                       x3, x3);
+                    int32x4_t const s45 =
+                        vmlal_high_s16(vmlal_s16(vmlal_high_s16(vmull_s16(vget_low_s16(x4), vget_low_s16(x4)), x4, x4),
+                                                 vget_low_s16(x5), vget_low_s16(x5)),
+                                       x5, x5);
+                    int32x4_t const s67 =
+                        vmlal_high_s16(vmlal_s16(vmlal_high_s16(vmull_s16(vget_low_s16(x6), vget_low_s16(x6)), x6, x6),
+                                                 vget_low_s16(x7), vget_low_s16(x7)),
+                                       x7, x7);
+                    int64x2_t e64 = vpaddlq_s32(s01);
+                    e64 = vpadalq_s32(e64, s23);
+                    e64 = vpadalq_s32(e64, s45);
+                    e64 = vpadalq_s32(e64, s67);
+                    uint64_t const E = static_cast<uint64_t>(vaddvq_s64(e64));
+                    uint64_t const denom = (E >> 8) + 256ULL;
+                    int64_t const r_sh = std::clamp<int64_t>(r_val >> nlms_shift, -(1LL << 30), (1LL << 30));
+                    int64_t const raw_g = (r_sh * mu) / static_cast<int64_t>(denom);
+                    int16_t const g = static_cast<int16_t>(std::clamp<int64_t>(raw_g, -16384LL, 16384LL));
+                    if (g != 0) {
+                        int16x8_t const vg = vdupq_n_s16(g);
+                        w0 = vminq_s16(vmaxq_s16(vqaddq_s16(w0, vqrdmulhq_s16(x0, vg)), vmin_w), vmax_w);
+                        w1 = vminq_s16(vmaxq_s16(vqaddq_s16(w1, vqrdmulhq_s16(x1, vg)), vmin_w), vmax_w);
+                        w2 = vminq_s16(vmaxq_s16(vqaddq_s16(w2, vqrdmulhq_s16(x2, vg)), vmin_w), vmax_w);
+                        w3 = vminq_s16(vmaxq_s16(vqaddq_s16(w3, vqrdmulhq_s16(x3, vg)), vmin_w), vmax_w);
+                        w4 = vminq_s16(vmaxq_s16(vqaddq_s16(w4, vqrdmulhq_s16(x4, vg)), vmin_w), vmax_w);
+                        w5 = vminq_s16(vmaxq_s16(vqaddq_s16(w5, vqrdmulhq_s16(x5, vg)), vmin_w), vmax_w);
+                        w6 = vminq_s16(vmaxq_s16(vqaddq_s16(w6, vqrdmulhq_s16(x6, vg)), vmin_w), vmax_w);
+                        w7 = vminq_s16(vmaxq_s16(vqaddq_s16(w7, vqrdmulhq_s16(x7, vg)), vmin_w), vmax_w);
+                    }
+                }
+
+                hist[static_cast<size_t>(temp_taps) + static_cast<size_t>(i)] = clamp_reg16(e_val, nlms_shift);
+            }
+        }
 #endif
 
         void run_nlms_decode_scalar(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
@@ -443,6 +549,11 @@ namespace takx::detail {
 #if TAK_X86_SIMD
         if (takx::simd::cpu_supports_avx2()) {
             run_nlms_decode_avx2(in_sig, out_sig, len, mode, nlms_shift, parent_e);
+            return;
+        }
+#elif TAK_ARM_NEON
+        if (!takx::simd::simd_disabled()) {
+            run_nlms_decode_neon(in_sig, out_sig, len, mode, nlms_shift, parent_e);
             return;
         }
 #endif
@@ -1045,6 +1156,479 @@ namespace takx::detail {
                 }
             }
         }
+#elif TAK_ARM_NEON
+        template <bool IsEncode, bool FastShift>
+        void run_huber_nlms_neon_16_b1(const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st) {
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+            bool const leak = st.leak;
+            int const fast_rsh = FastShift ? (15 - shift_s) : 15;
+            int64_t const fast_rbias = 1LL << (fast_rsh - 1);
+
+            thread_local std::vector<int16_t> tl_reg;
+            size_t const need = static_cast<size_t>(len) + size_t{32};
+            if (tl_reg.size() < need) tl_reg.resize(need, 0);
+            int16_t *__restrict reg = tl_reg.data();
+            std::memset(reg, 0, 16u * sizeof(int16_t));
+
+            int16x8_t vw0 = vdupq_n_s16(0);
+            int16x8_t vw1 = vdupq_n_s16(0);
+            int16x8_t const vmin_w = vdupq_n_s16(-16384);
+            int16x8_t const vmax_w = vdupq_n_s16(16384);
+            uint64_t E = 0ULL;
+            uint64_t err_ema = 256ULL;
+
+            for (int i = 0; i < len; ++i) {
+                int16x8_t const vx0 = vld1q_s16(reg + i);
+                int16x8_t const vx1 = vld1q_s16(reg + i + 8);
+                int32x4_t acc = vmlal_high_s16(vmull_s16(vget_low_s16(vw0), vget_low_s16(vx0)), vw0, vx0);
+                acc = vmlal_high_s16(vmlal_s16(acc, vget_low_s16(vw1), vget_low_s16(vx1)), vw1, vx1);
+                int64_t const dot = vaddvq_s64(vpaddlq_s32(acc));
+                int64_t const pred = FastShift ? ((dot + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(dot, shift_s);
+                int64_t e_val = 0, r_val = 0;
+                if constexpr (IsEncode) {
+                    e_val = in_sig[i];
+                    r_val = e_val - pred;
+                    out_sig[i] = r_val;
+                } else {
+                    r_val = in_sig[i];
+                    e_val = r_val + pred;
+                    if (exceeds_safety_limit(e_val, kSampleSafetyLimit)) [[unlikely]] {
+                        throw std::runtime_error("TAK-X Huber-NLMS IIR overflow");
+                    }
+                    out_sig[i] = e_val;
+                }
+
+                int64_t const r_s =
+                    FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL) : scale_err_bi(r_val, shift_s);
+                int64_t r_clip = r_s;
+                if (huber_q2 > 0) {
+                    int64_t const thresh =
+                        std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6));
+                    r_clip = std::clamp(r_s, -thresh, thresh);
+                    uint64_t const abs_rs = static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                    err_ema = ((err_ema * 31ULL) + (abs_rs << 4) + 16ULL) >> 5;
+                }
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_q15 =
+                    static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int16_t const gk =
+                    static_cast<int16_t>(std::clamp<int64_t>((r_clip * (mu_q10 * inv_q15)) >> bw, -4096LL, 4096LL));
+
+                int64_t const x_out = reg[i];
+                int16_t const xin16 =
+                    FastShift ? static_cast<int16_t>(std::clamp<int64_t>(e_val >> shift_s, -16383LL, 16383LL))
+                              : scale_reg16_bi(e_val, shift_s);
+                reg[i + 16] = xin16;
+                int64_t const x_in = xin16;
+                E = E + static_cast<uint64_t>(x_in * x_in) - static_cast<uint64_t>(x_out * x_out);
+
+                if (leak) {
+                    vw0 = vsubq_s16(vw0, vshrq_n_s16(vw0, 10));
+                    vw1 = vsubq_s16(vw1, vshrq_n_s16(vw1, 10));
+                }
+                if (gk != 0) {
+                    int16x8_t const vg = vdupq_n_s16(gk);
+                    vw0 = vminq_s16(vmaxq_s16(vqaddq_s16(vw0, vqrdmulhq_s16(vx0, vg)), vmin_w), vmax_w);
+                    vw1 = vminq_s16(vmaxq_s16(vqaddq_s16(vw1, vqrdmulhq_s16(vx1, vg)), vmin_w), vmax_w);
+                }
+            }
+        }
+
+        template <bool IsEncode, int T, int B, bool IsCross, bool FastShift>
+        void run_huber_nlms_neon_core(const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
+                                      const int64_t *parent_e) {
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+            bool const leak = st.leak;
+            int const fast_rsh = FastShift ? (15 - shift_s) : 15;
+            int64_t const fast_rbias = 1LL << (fast_rsh - 1);
+
+            alignas(16) int16_t w[T]{};
+            thread_local std::vector<int16_t> tl_reg;
+            size_t const need = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
+            if (tl_reg.size() < need) tl_reg.resize(need, 0);
+            int16_t *__restrict reg = tl_reg.data();
+
+            uint64_t E = 0ULL;
+            if constexpr (IsCross) {
+                if (parent_e == nullptr) throw std::runtime_error("TAK-X cross-channel Huber-NLMS missing parent");
+                constexpr int half = T / 2;
+                std::memset(reg, 0, static_cast<size_t>(half) * sizeof(int16_t));
+                for (int idx = 0; idx < len; ++idx) {
+                    reg[half + idx] =
+                        FastShift
+                            ? static_cast<int16_t>(std::clamp<int64_t>(parent_e[idx] >> shift_s, -16383LL, 16383LL))
+                            : scale_reg16_bi(parent_e[idx], shift_s);
+                }
+                std::memset(reg + half + len, 0,
+                            static_cast<size_t>(need - static_cast<size_t>(half + len)) * sizeof(int16_t));
+                for (int j = 0; j < T; ++j) {
+                    int64_t const xv = reg[j];
+                    E += static_cast<uint64_t>(xv * xv);
+                }
+            } else {
+                std::memset(reg, 0, static_cast<size_t>(T) * sizeof(int16_t));
+            }
+
+            uint64_t err_ema = 256ULL;
+            int16x8_t const vmin_w = vdupq_n_s16(-16384);
+            int16x8_t const vmax_w = vdupq_n_s16(16384);
+            int16x8_t const v_zero16 = vdupq_n_s16(0);
+
+            int i = 0;
+            for (; i + B <= len; i += B) {
+                if constexpr (!IsCross) {
+                    vst1q_s16(reg + i + T, v_zero16);
+                }
+                int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+                int64_t p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+                const int16_t *__restrict r0 = reg + i;
+
+                // 32-tap chunked widening keeps int32x4_t lanes <= 2.147e9 < INT32_MAX.
+                if constexpr (B == 8) {
+                    int64x2_t s0 = vdupq_n_s64(0), s1 = vdupq_n_s64(0), s2 = vdupq_n_s64(0), s3 = vdupq_n_s64(0);
+                    int64x2_t s4 = vdupq_n_s64(0), s5 = vdupq_n_s64(0), s6 = vdupq_n_s64(0), s7 = vdupq_n_s64(0);
+                    for (int c = 0; c < T; c += 32) {
+                        constexpr int chunk = (T < 32) ? T : 32;
+                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                        int32x4_t a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0), a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
+                        for (int j = c; j < c + chunk; j += 8) {
+                            int16x8_t const vw = vld1q_s16(w + j);
+                            int16x4_t const vw_lo = vget_low_s16(vw);
+                            int16x8_t const vx0 = vld1q_s16(r0 + j);
+                            int16x8_t const vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                            int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                            int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                            int16x8_t const vx4 = vextq_s16(vx0, vx8, 4);
+                            int16x8_t const vx5 = vextq_s16(vx0, vx8, 5);
+                            int16x8_t const vx6 = vextq_s16(vx0, vx8, 6);
+                            int16x8_t const vx7 = vextq_s16(vx0, vx8, 7);
+                            a0 = vmlal_high_s16(vmlal_s16(a0, vw_lo, vget_low_s16(vx0)), vw, vx0);
+                            a1 = vmlal_high_s16(vmlal_s16(a1, vw_lo, vget_low_s16(vx1)), vw, vx1);
+                            a2 = vmlal_high_s16(vmlal_s16(a2, vw_lo, vget_low_s16(vx2)), vw, vx2);
+                            a3 = vmlal_high_s16(vmlal_s16(a3, vw_lo, vget_low_s16(vx3)), vw, vx3);
+                            a4 = vmlal_high_s16(vmlal_s16(a4, vw_lo, vget_low_s16(vx4)), vw, vx4);
+                            a5 = vmlal_high_s16(vmlal_s16(a5, vw_lo, vget_low_s16(vx5)), vw, vx5);
+                            a6 = vmlal_high_s16(vmlal_s16(a6, vw_lo, vget_low_s16(vx6)), vw, vx6);
+                            a7 = vmlal_high_s16(vmlal_s16(a7, vw_lo, vget_low_s16(vx7)), vw, vx7);
+                        }
+                        s0 = vpadalq_s32(s0, a0);
+                        s1 = vpadalq_s32(s1, a1);
+                        s2 = vpadalq_s32(s2, a2);
+                        s3 = vpadalq_s32(s3, a3);
+                        s4 = vpadalq_s32(s4, a4);
+                        s5 = vpadalq_s32(s5, a5);
+                        s6 = vpadalq_s32(s6, a6);
+                        s7 = vpadalq_s32(s7, a7);
+                    }
+                    p0 = vaddvq_s64(s0);
+                    p1 = vaddvq_s64(s1);
+                    p2 = vaddvq_s64(s2);
+                    p3 = vaddvq_s64(s3);
+                    p4 = vaddvq_s64(s4);
+                    p5 = vaddvq_s64(s5);
+                    p6 = vaddvq_s64(s6);
+                    p7 = vaddvq_s64(s7);
+                } else {
+                    int64x2_t s0 = vdupq_n_s64(0), s1 = vdupq_n_s64(0), s2 = vdupq_n_s64(0), s3 = vdupq_n_s64(0);
+                    for (int c = 0; c < T; c += 32) {
+                        constexpr int chunk = (T < 32) ? T : 32;
+                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                        for (int j = c; j < c + chunk; j += 8) {
+                            int16x8_t const vw = vld1q_s16(w + j);
+                            int16x4_t const vw_lo = vget_low_s16(vw);
+                            int16x8_t const vx0 = vld1q_s16(r0 + j);
+                            int16x8_t const vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                            int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                            int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                            a0 = vmlal_high_s16(vmlal_s16(a0, vw_lo, vget_low_s16(vx0)), vw, vx0);
+                            a1 = vmlal_high_s16(vmlal_s16(a1, vw_lo, vget_low_s16(vx1)), vw, vx1);
+                            a2 = vmlal_high_s16(vmlal_s16(a2, vw_lo, vget_low_s16(vx2)), vw, vx2);
+                            a3 = vmlal_high_s16(vmlal_s16(a3, vw_lo, vget_low_s16(vx3)), vw, vx3);
+                        }
+                        s0 = vpadalq_s32(s0, a0);
+                        s1 = vpadalq_s32(s1, a1);
+                        s2 = vpadalq_s32(s2, a2);
+                        s3 = vpadalq_s32(s3, a3);
+                    }
+                    p0 = vaddvq_s64(s0);
+                    p1 = vaddvq_s64(s1);
+                    p2 = vaddvq_s64(s2);
+                    p3 = vaddvq_s64(s3);
+                }
+
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_mul =
+                    mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int64_t const thresh =
+                    (huber_q2 > 0)
+                        ? std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
+                        : 65535LL;
+
+                alignas(16) int16_t xin[8]{};
+                int16_t g_blk[B]{};
+                int any_nz = 0;
+                uint64_t abs_sum = 0ULL;
+                uint64_t ovf_acc = 0ULL;
+
+                auto step_k = [&](int k, int64_t pk) noexcept -> int64_t {
+                    int64_t const pred = FastShift ? ((pk + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(pk, shift_s);
+                    int64_t e_val = 0, r_val = 0;
+                    if constexpr (IsEncode) {
+                        e_val = in_sig[i + k];
+                        r_val = e_val - pred;
+                        out_sig[i + k] = r_val;
+                    } else {
+                        r_val = in_sig[i + k];
+                        e_val = r_val + pred;
+                        ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(e_val, kSampleSafetyLimit));
+                        out_sig[i + k] = e_val;
+                    }
+                    int64_t const r_s = FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL)
+                                                  : scale_err_bi(r_val, shift_s);
+                    abs_sum += static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                    int64_t const r_clip = std::clamp(r_s, -thresh, thresh);
+                    int16_t const gk =
+                        static_cast<int16_t>(std::clamp<int64_t>((r_clip * inv_mul) >> bw, -4096LL, 4096LL));
+                    g_blk[k] = gk;
+                    any_nz |= gk;
+                    if constexpr (!IsCross) {
+                        int16_t const xv =
+                            FastShift ? static_cast<int16_t>(std::clamp<int64_t>(e_val >> shift_s, -16383LL, 16383LL))
+                                      : scale_reg16_bi(e_val, shift_s);
+                        xin[k] = xv;
+                        return xv;
+                    } else {
+                        return 0;
+                    }
+                };
+
+                if constexpr (B == 8) {
+                    if constexpr (!IsCross) {
+                        int64_t const f1 = w[T - 1], f2 = w[T - 2], f3 = w[T - 3], f4 = w[T - 4];
+                        int64_t const f5 = w[T - 5], f6 = w[T - 6], f7 = w[T - 7];
+                        int64_t nr;
+                        nr = step_k(0, p0);
+                        p1 += nr * f1;
+                        p2 += nr * f2;
+                        p3 += nr * f3;
+                        p4 += nr * f4;
+                        p5 += nr * f5;
+                        p6 += nr * f6;
+                        p7 += nr * f7;
+                        nr = step_k(1, p1);
+                        p2 += nr * f1;
+                        p3 += nr * f2;
+                        p4 += nr * f3;
+                        p5 += nr * f4;
+                        p6 += nr * f5;
+                        p7 += nr * f6;
+                        nr = step_k(2, p2);
+                        p3 += nr * f1;
+                        p4 += nr * f2;
+                        p5 += nr * f3;
+                        p6 += nr * f4;
+                        p7 += nr * f5;
+                        nr = step_k(3, p3);
+                        p4 += nr * f1;
+                        p5 += nr * f2;
+                        p6 += nr * f3;
+                        p7 += nr * f4;
+                        nr = step_k(4, p4);
+                        p5 += nr * f1;
+                        p6 += nr * f2;
+                        p7 += nr * f3;
+                        nr = step_k(5, p5);
+                        p6 += nr * f1;
+                        p7 += nr * f2;
+                        nr = step_k(6, p6);
+                        p7 += nr * f1;
+                        (void)step_k(7, p7);
+                        int16x8_t const v_in = vld1q_s16(xin);
+                        vst1q_s16(reg + i + T, v_in);
+                        int16x8_t const v_out = vld1q_s16(r0);
+                        int32x4_t const sq_in =
+                            vmlal_high_s16(vmull_s16(vget_low_s16(v_in), vget_low_s16(v_in)), v_in, v_in);
+                        int32x4_t const sq_out =
+                            vmlal_high_s16(vmull_s16(vget_low_s16(v_out), vget_low_s16(v_out)), v_out, v_out);
+                        int64_t const ed = vaddvq_s64(vsubq_s64(vpaddlq_s32(sq_in), vpaddlq_s32(sq_out)));
+                        E = static_cast<uint64_t>(static_cast<int64_t>(E) + ed);
+                    } else {
+                        (void)step_k(0, p0);
+                        (void)step_k(1, p1);
+                        (void)step_k(2, p2);
+                        (void)step_k(3, p3);
+                        (void)step_k(4, p4);
+                        (void)step_k(5, p5);
+                        (void)step_k(6, p6);
+                        (void)step_k(7, p7);
+                        int16x8_t const v_in = vld1q_s16(reg + i + T);
+                        int16x8_t const v_out = vld1q_s16(r0);
+                        int32x4_t const sq_in =
+                            vmlal_high_s16(vmull_s16(vget_low_s16(v_in), vget_low_s16(v_in)), v_in, v_in);
+                        int32x4_t const sq_out =
+                            vmlal_high_s16(vmull_s16(vget_low_s16(v_out), vget_low_s16(v_out)), v_out, v_out);
+                        int64_t const ed = vaddvq_s64(vsubq_s64(vpaddlq_s32(sq_in), vpaddlq_s32(sq_out)));
+                        E = static_cast<uint64_t>(static_cast<int64_t>(E) + ed);
+                    }
+                    if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
+                } else {
+                    if constexpr (!IsCross) {
+                        int64_t const f1 = w[T - 1], f2 = w[T - 2], f3 = w[T - 3];
+                        int64_t nr;
+                        nr = step_k(0, p0);
+                        p1 += nr * f1;
+                        p2 += nr * f2;
+                        p3 += nr * f3;
+                        nr = step_k(1, p1);
+                        p2 += nr * f1;
+                        p3 += nr * f2;
+                        nr = step_k(2, p2);
+                        p3 += nr * f1;
+                        (void)step_k(3, p3);
+                        for (int k = 0; k < 4; ++k) {
+                            reg[i + T + k] = xin[k];
+                            int64_t const xi = xin[k], xo = r0[k];
+                            E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+                        }
+                    } else {
+                        (void)step_k(0, p0);
+                        (void)step_k(1, p1);
+                        (void)step_k(2, p2);
+                        (void)step_k(3, p3);
+                        for (int k = 0; k < 4; ++k) {
+                            int64_t const xi = reg[i + T + k], xo = r0[k];
+                            E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+                        }
+                    }
+                    if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
+                }
+                if constexpr (!IsEncode) {
+                    if (ovf_acc != 0ULL) [[unlikely]] {
+                        throw std::runtime_error("TAK-X Huber-NLMS IIR overflow");
+                    }
+                }
+
+                if (leak || any_nz != 0) {
+                    if constexpr (B == 8) {
+                        int16x8_t const vg0 = vdupq_n_s16(g_blk[0]);
+                        int16x8_t const vg1 = vdupq_n_s16(g_blk[1]);
+                        int16x8_t const vg2 = vdupq_n_s16(g_blk[2]);
+                        int16x8_t const vg3 = vdupq_n_s16(g_blk[3]);
+                        int16x8_t const vg4 = vdupq_n_s16(g_blk[4]);
+                        int16x8_t const vg5 = vdupq_n_s16(g_blk[5]);
+                        int16x8_t const vg6 = vdupq_n_s16(g_blk[6]);
+                        int16x8_t const vg7 = vdupq_n_s16(g_blk[7]);
+                        for (int j = 0; j < T; j += 8) {
+                            int16x8_t vw = vld1q_s16(w + j);
+                            if (leak) vw = vsubq_s16(vw, vshrq_n_s16(vw, 10));
+                            int16x8_t const vx0 = vld1q_s16(r0 + j);
+                            int16x8_t const vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                            int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                            int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                            int16x8_t const vx4 = vextq_s16(vx0, vx8, 4);
+                            int16x8_t const vx5 = vextq_s16(vx0, vx8, 5);
+                            int16x8_t const vx6 = vextq_s16(vx0, vx8, 6);
+                            int16x8_t const vx7 = vextq_s16(vx0, vx8, 7);
+                            int16x8_t const d01 = vaddq_s16(vqrdmulhq_s16(vx0, vg0), vqrdmulhq_s16(vx1, vg1));
+                            int16x8_t const d23 = vaddq_s16(vqrdmulhq_s16(vx2, vg2), vqrdmulhq_s16(vx3, vg3));
+                            int16x8_t const d45 = vaddq_s16(vqrdmulhq_s16(vx4, vg4), vqrdmulhq_s16(vx5, vg5));
+                            int16x8_t const d67 = vaddq_s16(vqrdmulhq_s16(vx6, vg6), vqrdmulhq_s16(vx7, vg7));
+                            int16x8_t const dw = vaddq_s16(vaddq_s16(d01, d23), vaddq_s16(d45, d67));
+                            vw = vminq_s16(vmaxq_s16(vqaddq_s16(vw, dw), vmin_w), vmax_w);
+                            vst1q_s16(w + j, vw);
+                        }
+                    } else {
+                        int16x8_t const vg0 = vdupq_n_s16(g_blk[0]);
+                        int16x8_t const vg1 = vdupq_n_s16(g_blk[1]);
+                        int16x8_t const vg2 = vdupq_n_s16(g_blk[2]);
+                        int16x8_t const vg3 = vdupq_n_s16(g_blk[3]);
+                        for (int j = 0; j < T; j += 8) {
+                            int16x8_t vw = vld1q_s16(w + j);
+                            if (leak) vw = vsubq_s16(vw, vshrq_n_s16(vw, 10));
+                            int16x8_t const vx0 = vld1q_s16(r0 + j);
+                            int16x8_t const vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                            int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                            int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                            int16x8_t const d01 = vaddq_s16(vqrdmulhq_s16(vx0, vg0), vqrdmulhq_s16(vx1, vg1));
+                            int16x8_t const d23 = vaddq_s16(vqrdmulhq_s16(vx2, vg2), vqrdmulhq_s16(vx3, vg3));
+                            int16x8_t const dw = vaddq_s16(d01, d23);
+                            vw = vminq_s16(vmaxq_s16(vqaddq_s16(vw, dw), vmin_w), vmax_w);
+                            vst1q_s16(w + j, vw);
+                        }
+                    }
+                }
+            }
+
+            if (i < len) {
+                int const cnt = len - i;
+                for (int k = 0; k < cnt; ++k) {
+                    const int16_t *rk = reg + (i + k);
+                    int64_t dot = 0;
+                    for (int j = 0; j < T; ++j) dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                    int64_t const pred = scale_pred_q15_bi(dot, shift_s);
+                    int64_t e_val = 0, r_val = 0;
+                    if constexpr (IsEncode) {
+                        e_val = in_sig[i + k];
+                        r_val = e_val - pred;
+                        out_sig[i + k] = r_val;
+                    } else {
+                        r_val = in_sig[i + k];
+                        e_val = r_val + pred;
+                        if (exceeds_safety_limit(e_val, kSampleSafetyLimit)) {
+                            throw std::runtime_error("TAK-X Huber-NLMS IIR overflow");
+                        }
+                        out_sig[i + k] = e_val;
+                    }
+                    if constexpr (!IsCross) {
+                        reg[i + T + k] = scale_reg16_bi(e_val, shift_s);
+                    }
+                }
+            }
+        }
+
+        template <bool IsEncode, int B, bool IsCross, bool FastShift>
+        void dispatch_huber_taps_neon(const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
+                                      const int64_t *parent_e) {
+            if constexpr (IsCross) {
+                if ((st.tap_code & 7u) == 6u)
+                    run_huber_nlms_neon_core<IsEncode, 32, B, true, FastShift>(in_sig, out_sig, len, st, parent_e);
+                else
+                    run_huber_nlms_neon_core<IsEncode, 64, B, true, FastShift>(in_sig, out_sig, len, st, parent_e);
+            } else {
+                switch (st.tap_code & 7u) {
+                case 0u:
+                    run_huber_nlms_neon_core<IsEncode, 16, B, false, FastShift>(in_sig, out_sig, len, st, parent_e);
+                    break;
+                case 1u:
+                    run_huber_nlms_neon_core<IsEncode, 32, B, false, FastShift>(in_sig, out_sig, len, st, parent_e);
+                    break;
+                case 2u:
+                    run_huber_nlms_neon_core<IsEncode, 64, B, false, FastShift>(in_sig, out_sig, len, st, parent_e);
+                    break;
+                case 3u:
+                    run_huber_nlms_neon_core<IsEncode, 128, B, false, FastShift>(in_sig, out_sig, len, st, parent_e);
+                    break;
+                case 4u:
+                    run_huber_nlms_neon_core<IsEncode, 256, B, false, FastShift>(in_sig, out_sig, len, st, parent_e);
+                    break;
+                default:
+                    run_huber_nlms_neon_core<IsEncode, 512, B, false, FastShift>(in_sig, out_sig, len, st, parent_e);
+                    break;
+                }
+            }
+        }
 #endif
     } // namespace
 
@@ -1119,6 +1703,80 @@ namespace takx::detail {
                             dispatch_huber_taps_avx2<false, 8, false, true>(in_sig, out_sig, len, st, parent_e);
                         else
                             dispatch_huber_taps_avx2<false, 8, false, false>(in_sig, out_sig, len, st, parent_e);
+                    }
+                }
+            }
+            return;
+        }
+#elif TAK_ARM_NEON
+        if (!takx::simd::simd_disabled()) {
+            int const B = huber_stage_block_size(st);
+            bool const is_cross = kHuberIsCross[st.tap_code & 7u];
+            bool const fast_shift = (st.shift_s >= 0 && st.shift_s < 15);
+            if (B == 1) {
+                if (is_encode) {
+                    if (fast_shift)
+                        run_huber_nlms_neon_16_b1<true, true>(in_sig, out_sig, len, st);
+                    else
+                        run_huber_nlms_neon_16_b1<true, false>(in_sig, out_sig, len, st);
+                } else {
+                    if (fast_shift)
+                        run_huber_nlms_neon_16_b1<false, true>(in_sig, out_sig, len, st);
+                    else
+                        run_huber_nlms_neon_16_b1<false, false>(in_sig, out_sig, len, st);
+                }
+                return;
+            }
+            if (is_encode) {
+                if (B == 4) {
+                    if (is_cross) {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<true, 4, true, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<true, 4, true, false>(in_sig, out_sig, len, st, parent_e);
+                    } else {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<true, 4, false, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<true, 4, false, false>(in_sig, out_sig, len, st, parent_e);
+                    }
+                } else {
+                    if (is_cross) {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<true, 8, true, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<true, 8, true, false>(in_sig, out_sig, len, st, parent_e);
+                    } else {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<true, 8, false, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<true, 8, false, false>(in_sig, out_sig, len, st, parent_e);
+                    }
+                }
+            } else {
+                if (B == 4) {
+                    if (is_cross) {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<false, 4, true, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<false, 4, true, false>(in_sig, out_sig, len, st, parent_e);
+                    } else {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<false, 4, false, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<false, 4, false, false>(in_sig, out_sig, len, st, parent_e);
+                    }
+                } else {
+                    if (is_cross) {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<false, 8, true, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<false, 8, true, false>(in_sig, out_sig, len, st, parent_e);
+                    } else {
+                        if (fast_shift)
+                            dispatch_huber_taps_neon<false, 8, false, true>(in_sig, out_sig, len, st, parent_e);
+                        else
+                            dispatch_huber_taps_neon<false, 8, false, false>(in_sig, out_sig, len, st, parent_e);
                     }
                 }
             }
