@@ -339,6 +339,12 @@ namespace {
         std::vector<uint64_t> abs_r(static_cast<size_t>(n));
         for (int i = 0; i < n; ++i) abs_r[static_cast<size_t>(i)] = abs_u64(oc.final_residuals[static_cast<size_t>(i)]);
 
+        int const init_cnt = std::min(n, 32);
+        double init_sum = 0.0;
+        for (int i = 0; i < init_cnt; ++i) init_sum += static_cast<double>(abs_r[static_cast<size_t>(i)]);
+        int const init_m = takx::rans::fast_mu_to_center_m(init_sum / static_cast<double>(init_cnt));
+        uint64_t const init_q8 = takx::rans::fast_mode_mu_q4(init_m) << 4;
+
         uint8_t par_gain = 64u;
         std::vector<uint64_t> par_env_q4;
         if (par_final != nullptr) {
@@ -385,11 +391,11 @@ namespace {
                     double fixed_bits = 0.0;
 
                     if (sequential) {
-                        uint64_t fast_q4 = 32ULL, slow_q4 = 32ULL;
+                        uint64_t fast_q8 = init_q8, slow_q8 = init_q8;
                         for (int i = 0; i < n; ++i) {
-                            uint64_t const self_q4 = (static_cast<uint64_t>(sc.wf) * fast_q4 +
-                                                      static_cast<uint64_t>(16 - sc.wf) * slow_q4 + 8ULL) >>
-                                                     4;
+                            uint64_t const self_q4 = (static_cast<uint64_t>(sc.wf) * fast_q8 +
+                                                      static_cast<uint64_t>(16 - sc.wf) * slow_q8 + 128ULL) >>
+                                                     8;
                             uint64_t const est_q4 =
                                 (wp > 0) ? ((static_cast<uint64_t>(16 - wp) * self_q4 +
                                              static_cast<uint64_t>(wp) * par_env_q4[static_cast<size_t>(i)] + 8ULL) >>
@@ -411,20 +417,20 @@ namespace {
                                 fixed_bits += static_cast<double>(6 + bw);
                             }
 
-                            uint64_t const aq4 = std::min<uint64_t>(a, 1ULL << 36) << 4;
-                            int64_t const df = static_cast<int64_t>(aq4) - static_cast<int64_t>(fast_q4);
-                            int64_t const ds = static_cast<int64_t>(aq4) - static_cast<int64_t>(slow_q4);
-                            fast_q4 = static_cast<uint64_t>(static_cast<int64_t>(fast_q4) + (df >> sc.sf));
-                            slow_q4 = static_cast<uint64_t>(static_cast<int64_t>(slow_q4) + (ds >> sc.ss));
+                            uint64_t const aq8 = std::min<uint64_t>(a, 1ULL << 32) << 8;
+                            int64_t const df = static_cast<int64_t>(aq8) - static_cast<int64_t>(fast_q8);
+                            int64_t const ds = static_cast<int64_t>(aq8) - static_cast<int64_t>(slow_q8);
+                            fast_q8 = static_cast<uint64_t>(static_cast<int64_t>(fast_q8) + (df >> sc.sf));
+                            slow_q8 = static_cast<uint64_t>(static_cast<int64_t>(slow_q8) + (ds >> sc.ss));
                         }
                     } else {
-                        std::array<uint64_t, 4> fast_q4{32ULL, 32ULL, 32ULL, 32ULL};
-                        std::array<uint64_t, 4> slow_q4{32ULL, 32ULL, 32ULL, 32ULL};
+                        std::array<uint64_t, 4> fast_q8{init_q8, init_q8, init_q8, init_q8};
+                        std::array<uint64_t, 4> slow_q8{init_q8, init_q8, init_q8, init_q8};
                         for (int i = 0; i < n; ++i) {
                             size_t const l = static_cast<size_t>(i & 3);
-                            uint64_t const self_q4 = (static_cast<uint64_t>(sc.wf) * fast_q4[l] +
-                                                      static_cast<uint64_t>(16 - sc.wf) * slow_q4[l] + 8ULL) >>
-                                                     4;
+                            uint64_t const self_q4 = (static_cast<uint64_t>(sc.wf) * fast_q8[l] +
+                                                      static_cast<uint64_t>(16 - sc.wf) * slow_q8[l] + 128ULL) >>
+                                                     8;
                             uint64_t const est_q4 =
                                 (wp > 0) ? ((static_cast<uint64_t>(16 - wp) * self_q4 +
                                              static_cast<uint64_t>(wp) * par_env_q4[static_cast<size_t>(i)] + 8ULL) >>
@@ -446,11 +452,11 @@ namespace {
                                 fixed_bits += static_cast<double>(6 + bw);
                             }
 
-                            uint64_t const aq4 = std::min<uint64_t>(a, 1ULL << 36) << 4;
-                            int64_t const df = static_cast<int64_t>(aq4) - static_cast<int64_t>(fast_q4[l]);
-                            int64_t const ds = static_cast<int64_t>(aq4) - static_cast<int64_t>(slow_q4[l]);
-                            fast_q4[l] = static_cast<uint64_t>(static_cast<int64_t>(fast_q4[l]) + (df >> sc.sf));
-                            slow_q4[l] = static_cast<uint64_t>(static_cast<int64_t>(slow_q4[l]) + (ds >> sc.ss));
+                            uint64_t const aq8 = std::min<uint64_t>(a, 1ULL << 32) << 8;
+                            int64_t const df = static_cast<int64_t>(aq8) - static_cast<int64_t>(fast_q8[l]);
+                            int64_t const ds = static_cast<int64_t>(aq8) - static_cast<int64_t>(slow_q8[l]);
+                            fast_q8[l] = static_cast<uint64_t>(static_cast<int64_t>(fast_q8[l]) + (df >> sc.sf));
+                            slow_q8[l] = static_cast<uint64_t>(static_cast<int64_t>(slow_q8[l]) + (ds >> sc.ss));
                         }
                     }
 
@@ -465,9 +471,9 @@ namespace {
                         }
                         if (sym_bits < best_sh_bits) best_sh_bits = sym_bits;
                     }
-                    // Header: 1B mode + 1B cfg + (wp>0 ? 1B gain : 0) + 3B rans_len + 16B 4 states + 4B padding =
-                    // 25/26B
-                    size_t const hdr_bytes = (wp > 0) ? 26u : 25u;
+                    // Header: 1B mode + 1B cfg + 1B init_m + (wp>0 ? 1B gain : 0) + 3B rans_len + 16B 4 states + 4B
+                    // padding = 26/27B
+                    size_t const hdr_bytes = (wp > 0) ? 27u : 26u;
                     size_t const total_bytes = hdr_bytes + static_cast<size_t>((fixed_bits + best_sh_bits + 7.0) / 8.0);
                     if (total_bytes < best_bytes) best_bytes = total_bytes;
                 }
@@ -777,13 +783,13 @@ namespace {
                                 }
                             }
                         } else {
+                            int32_t acc = 0;
                             for (int k = 0; k < cnt; ++k) {
                                 if (sgn_blk[k] != 0) {
-                                    int32_t const sreg =
-                                        static_cast<int32_t>(sgn_blk[k]) * static_cast<int32_t>(rb[i + k + j]);
-                                    dw += (sreg + (sreg >= 0 ? round_bias : -round_bias)) >> mu_sh;
+                                    acc += static_cast<int32_t>(sgn_blk[k]) * static_cast<int32_t>(rb[i + k + j]);
                                 }
                             }
+                            dw = (acc + (acc >= 0 ? round_bias : -round_bias)) >> mu_sh;
                         }
                         wv[static_cast<size_t>(j)] = static_cast<int16_t>(std::clamp<int32_t>(wj + dw, -16384, 16384));
                     }
