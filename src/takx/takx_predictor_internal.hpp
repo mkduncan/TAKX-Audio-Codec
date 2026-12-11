@@ -73,6 +73,10 @@ namespace takx::detail {
         }
     }
 
+    inline void add_nlms_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->nlms_macs += m;
+    }
+
     inline void count_nlms_cand(uint64_t macs) noexcept {
         if (auto *w = active_enc_work_slot()) {
             w->nlms_candidates += 1ULL;
@@ -716,6 +720,8 @@ namespace takx::detail {
                                   std::vector<double> *guide_err_out = nullptr);
     void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
                                  std::vector<int32_t> &q_out);
+    void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
+                                       std::span<const uint8_t> grids, std::vector<std::vector<int32_t>> &qs_out);
     bool solve_linear_system(std::vector<double> A, std::vector<double> b, int n, std::vector<double> &x);
     bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n, std::vector<double> &x);
     bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);
@@ -731,6 +737,17 @@ namespace takx::detail {
     // Legacy 64-tap NLMS decoder (decode-only in takx_core; encoder emits v2.1 Cascaded Huber-NLMS).
     void run_nlms_decode(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
                          const int64_t *parent_e = nullptr);
+    struct HuberNlmsState {
+        alignas(32) int16_t w[512]{};
+        uint64_t E = 0ULL;
+        uint64_t err_ema = 256ULL;
+        int pos = 0;
+    };
+
+    void prepare_huber_nlms_reg(const int64_t *src_sig, int len, int T, bool is_cross, int shift_s,
+                                std::vector<int16_t> &reg_out, uint64_t &init_E_out);
+    void run_huber_nlms_encode_range(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
+                                     int end_i, int total_len, const HuberNlmsStage &st, HuberNlmsState &state);
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
                         const int64_t *parent_e);
 

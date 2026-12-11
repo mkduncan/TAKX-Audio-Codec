@@ -978,3 +978,103 @@ TEST_CASE("encoder_work_counter_deterministic_across_threads_and_simd") {
     CHECK_EQ(b1, b2);
     CHECK_EQ(b1, b3);
 }
+
+TEST_CASE("huber_nlms_resumable_prefix_bit_identical") {
+    using namespace takx::detail;
+
+    for (int const kLen : {192, 197}) {
+        int const prefix_len = std::max(64, (kLen / 8) & ~7);
+        std::vector<int64_t> sig(static_cast<size_t>(kLen), 0), par(static_cast<size_t>(kLen), 0);
+        uint32_t rng = 0x51A7F00Du + static_cast<uint32_t>(kLen);
+        for (int i = 0; i < kLen; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            sig[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+            rng = rng * 1664525u + 1013904223u;
+            par[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+        }
+        for (uint8_t tc = 0; tc < 8u; ++tc) {
+            int const T = kHuberTaps[tc];
+            bool const is_cross = kHuberIsCross[tc];
+            for (uint8_t bc = 0; bc <= 1u; ++bc) {
+                for (bool leak : {false, true}) {
+                    for (int8_t sh : {int8_t{-2}, int8_t{0}, int8_t{4}, int8_t{16}}) {
+                        HuberNlmsStage st{};
+                        st.tap_code = tc;
+                        st.mu_code = 4u;
+                        st.batch_code = bc;
+                        st.leak = leak;
+                        st.shift_s = sh;
+                        st.huber_code = (bc == 0u) ? 0u : 4u;
+                        st.init_reg_code = 3u;
+                        const int64_t *pp = is_cross ? par.data() : nullptr;
+
+                        for (bool disable_simd : {false, true}) {
+                            struct ScopedTakxDisable {
+                                bool prev;
+                                explicit ScopedTakxDisable(bool d) noexcept : prev(takx::simd::simd_disabled()) {
+                                    takx::simd::set_simd_disabled(d);
+                                }
+                                ~ScopedTakxDisable() noexcept { takx::simd::set_simd_disabled(prev); }
+                            } guard(disable_simd);
+
+                            std::vector<int64_t> ref_out(static_cast<size_t>(kLen));
+                            run_huber_nlms(true, sig.data(), ref_out.data(), kLen, st, pp);
+
+                            std::vector<int16_t> reg;
+                            uint64_t init_E = 0ULL;
+                            prepare_huber_nlms_reg(is_cross ? pp : sig.data(), kLen, T, is_cross, static_cast<int>(sh),
+                                                   reg, init_E);
+
+                            std::vector<int64_t> split_out(static_cast<size_t>(kLen));
+                            HuberNlmsState state{};
+                            state.E = init_E;
+                            run_huber_nlms_encode_range(sig.data(), reg.data(), split_out.data(), 0, prefix_len, kLen,
+                                                        st, state);
+                            run_huber_nlms_encode_range(sig.data(), reg.data(), split_out.data(), prefix_len, kLen,
+                                                        kLen, st, state);
+
+                            CHECK(split_out == ref_out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("rans_cost_table_single_winner_roundtrip") {
+    using namespace takx::rans;
+
+    std::vector<int> const lengths{37, 128, 300, 1024, 2048};
+    for (int len : lengths) {
+        std::vector<int64_t> par(static_cast<size_t>(len), 0);
+        std::vector<int64_t> res_lap(static_cast<size_t>(len), 0);
+        std::vector<int64_t> res_sparse(static_cast<size_t>(len), 0);
+        std::vector<int64_t> res_small(static_cast<size_t>(len), 0);
+        uint32_t rng = 0xA11CE42u + static_cast<uint32_t>(len);
+        for (int i = 0; i < len; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            int64_t const a = static_cast<int64_t>((rng >> 20) & 0x3FFu);
+            par[static_cast<size_t>(i)] = ((rng & 1u) != 0u) ? a : -a;
+            int64_t const b = static_cast<int64_t>((rng >> 18) & 0xFFu);
+            res_lap[static_cast<size_t>(i)] = ((rng & 2u) != 0u) ? (b / 2) : -(b / 2);
+            res_sparse[static_cast<size_t>(i)] = ((i % 7) == 0) ? ((rng & 4u) ? 512LL : -512LL) : 0LL;
+            res_small[static_cast<size_t>(i)] = ((rng & 8u) != 0u) ? ((rng >> 28) & 3) : -((rng >> 28) & 3);
+        }
+
+        for (int preset : {0, 1, 2, 3, 4}) {
+            for (const auto *arr : {&res_lap, &res_sparse, &res_small}) {
+                const int64_t *pp = (preset >= 1) ? par.data() : nullptr;
+                uint64_t trials = 0ULL;
+                uint64_t samples = 0ULL;
+                std::vector<uint8_t> const enc = encode_residuals(arr->data(), len, preset, pp, &trials, &samples);
+                CHECK_EQ(trials, uint64_t{1});
+                CHECK_EQ(samples, static_cast<uint64_t>(len));
+
+                std::vector<int64_t> dec(static_cast<size_t>(len), 0);
+                decode_residuals(enc, dec.data(), len, pp);
+                CHECK(dec == *arr);
+            }
+        }
+    }
+}

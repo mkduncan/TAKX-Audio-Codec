@@ -1119,10 +1119,10 @@ namespace takx::detail {
 
     // Autocorrelation + Levinson-Durbin producing PARCOR reflection coefficients.
     // win_mode: 0 = Unwindowed Yule-Walker, 1 = Tukey(0.2), 2 = Hann.
-    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
-                                 std::vector<int32_t> &q_out) {
-        q_out.assign(static_cast<size_t>(max_order), 0);
-        if (len < 8 || max_order <= 0) return;
+    void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
+                                       std::span<const uint8_t> grids, std::vector<std::vector<int32_t>> &qs_out) {
+        qs_out.assign(grids.size(), std::vector<int32_t>(static_cast<size_t>(std::max(0, max_order)), 0));
+        if (grids.empty() || len < 8 || max_order <= 0) return;
 
         std::vector<double> w(static_cast<size_t>(len));
         constexpr double kPi = takx::det::kPi;
@@ -1147,16 +1147,16 @@ namespace takx::detail {
             }
         }
 
-        std::vector<double> r(static_cast<size_t>(max_order + 1), 0.0);
+        std::vector<double> r(static_cast<size_t>(max_order) + size_t{1}, 0.0);
         takx::simd::autocorr_range_d_simd(w.data(), len, r.data(), 0, max_order);
         int const ac_ord = std::min(max_order, len);
-        count_lpc_search_macs(static_cast<uint64_t>(ac_ord + 1) * static_cast<uint64_t>(len) -
-                              static_cast<uint64_t>(ac_ord) * static_cast<uint64_t>(ac_ord + 1) / 2ULL);
+        count_lpc_search_macs((static_cast<uint64_t>(ac_ord) + 1ULL) * static_cast<uint64_t>(len) -
+                              static_cast<uint64_t>(ac_ord) * (static_cast<uint64_t>(ac_ord) + 1ULL) / 2ULL);
         if (r[0] <= 1e-12) return;
         r[0] *= 1.000001;
 
-        std::vector<double> a(static_cast<size_t>(max_order + 1), 0.0);
-        std::vector<double> a_prev(static_cast<size_t>(max_order + 1), 0.0);
+        std::vector<double> a(static_cast<size_t>(max_order) + size_t{1}, 0.0);
+        std::vector<double> a_prev(static_cast<size_t>(max_order) + size_t{1}, 0.0);
         double E = r[0];
         for (int m = 1; m <= max_order; ++m) {
             double acc = r[static_cast<size_t>(m)];
@@ -1164,7 +1164,9 @@ namespace takx::detail {
             if (E <= 1e-18) break;
             double const k = -acc / E;
             if (!std::isfinite(k) || std::abs(k) >= 0.99985) break;
-            q_out[static_cast<size_t>(m - 1)] = quant_parcor_code(m - 1, k, grid_mode);
+            for (size_t gi = 0; gi < grids.size(); ++gi) {
+                qs_out[gi][static_cast<size_t>(m - 1)] = quant_parcor_code(m - 1, k, grids[gi]);
+            }
             a[static_cast<size_t>(m)] = k;
             for (int j = 1; j < m; ++j) {
                 a[static_cast<size_t>(j)] = a_prev[static_cast<size_t>(j)] + k * a_prev[static_cast<size_t>(m - j)];
@@ -1173,6 +1175,14 @@ namespace takx::detail {
             E *= (1.0 - k * k);
             if (E <= 1e-12) break;
         }
+    }
+
+    void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
+                                 std::vector<int32_t> &q_out) {
+        std::vector<std::vector<int32_t>> qs;
+        std::array<uint8_t, 1> const g{grid_mode};
+        compute_windowed_parcor_multi(x, len, max_order, win_mode, g, qs);
+        q_out = std::move(qs[0]);
     }
 
     // Small dense symmetric linear solver.
@@ -1383,7 +1393,7 @@ namespace takx::detail {
                 std::vector<double> sol_rev;
                 count_lpc_search_macs(
                     static_cast<uint64_t>(cnt_e) *
-                    (static_cast<uint64_t>(P) + static_cast<uint64_t>(P) * static_cast<uint64_t>(P + 3) / 2ULL));
+                    (static_cast<uint64_t>(P) + static_cast<uint64_t>(P) * (static_cast<uint64_t>(P) + 3ULL) / 2ULL));
                 if (!cholesky_solve_spd(Gw, rw, P, sol_rev)) break;
                 a_rev = std::move(sol_rev);
             }
@@ -1413,20 +1423,8 @@ namespace takx::detail {
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
             std::vector<int> tap_order;
-            tap_order.reserve(static_cast<size_t>(P));
+            tap_order.reserve(static_cast<size_t>(k_lim));
             for (int m = 0; m < k_lim; ++m) tap_order.push_back(m);
-            if (k_lim < P) {
-                std::vector<std::pair<int32_t, int>> tail;
-                for (int m = k_lim; m < P; ++m) {
-                    int32_t const mag = std::abs(q[static_cast<size_t>(m)]);
-                    if (mag > 0) tail.push_back({mag, m});
-                }
-                std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
-                    return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
-                });
-                int const take = std::min<int>(std::min(24, max_polish_taps), static_cast<int>(tail.size()));
-                for (int k = 0; k < take; ++k) tap_order.push_back(tail[static_cast<size_t>(k)].second);
-            }
 
             for (int pass = 0; pass < passes; ++pass) {
                 bool improved = false;
@@ -1465,23 +1463,18 @@ namespace takx::detail {
         for (int g = 4; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
             int max_bw = 0;
+            int nz_in_group = 0;
             int32_t saved[4]{};
             for (int j = 0; j < cnt; ++j) {
                 saved[j] = q[static_cast<size_t>(g) + static_cast<size_t>(j)];
+                if (saved[j] != 0) ++nz_in_group;
                 max_bw = std::max(max_bw, req_signed_bits(saved[j]));
             }
-            if (max_bw == 0) continue;
-            int const target_bw = (max_bw <= 2) ? 0 : (max_bw - 1);
+            if (max_bw != 2 || nz_in_group > 2) continue;
             bool touched = false;
             for (int j = 0; j < cnt; ++j) {
-                int32_t clamped = 0;
-                if (target_bw >= 2) {
-                    int32_t const lo = -(1 << (target_bw - 1));
-                    int32_t const hi = (1 << (target_bw - 1)) - 1;
-                    clamped = std::clamp(saved[j], lo, hi);
-                }
-                if (clamped != saved[j]) {
-                    q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped;
+                if (saved[j] != 0) {
+                    q[static_cast<size_t>(g) + static_cast<size_t>(j)] = 0;
                     touched = true;
                 }
             }

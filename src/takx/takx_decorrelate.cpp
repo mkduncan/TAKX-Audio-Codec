@@ -307,7 +307,8 @@ namespace takx::detail {
                 out.cw[static_cast<size_t>(i)] = static_cast<double>(child[static_cast<size_t>(i)]);
             }
         }
-        count_decorr_macs(2ULL * static_cast<uint64_t>(std::max(0, n - hp)) * static_cast<uint64_t>(hp));
+        count_decorr_macs(2ULL * ((n > hp) ? (static_cast<uint64_t>(n) - static_cast<uint64_t>(hp)) : 0ULL) *
+                          static_cast<uint64_t>(hp));
     }
 
     // Fits an optimal IRLS pre-whitened Q13 cross-channel FIR predicting `child` from `parent`.
@@ -337,7 +338,10 @@ namespace takx::detail {
             int const lo = std::max(hp, d + hp);
             int const hi = std::min(n, n + d);
             if (hi > lo) {
-                delay_macs += 3ULL * static_cast<uint64_t>((hi - lo + step - 1) / step);
+                delay_macs +=
+                    3ULL *
+                    ((static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(step) - 1ULL) /
+                     static_cast<uint64_t>(step));
             }
             for (int i = lo; i < hi; i += step) {
                 double const p = pw[static_cast<size_t>(i - d)];
@@ -365,7 +369,9 @@ namespace takx::detail {
         std::vector<double> G(static_cast<size_t>(n_taps * n_taps), 0.0);
         std::vector<double> rhs(static_cast<size_t>(n_taps), 0.0);
         int const mat_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
-        uint64_t const n_mat = static_cast<uint64_t>((hi - lo + mat_step - 1) / mat_step);
+        uint64_t const n_mat =
+            (static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(mat_step) - 1ULL) /
+            static_cast<uint64_t>(mat_step);
         uint64_t const nt_u = static_cast<uint64_t>(n_taps);
         count_decorr_macs(n_mat * (nt_u * (nt_u + 3ULL) / 2ULL));
         double const sign_mul = add_sign ? -1.0 : 1.0;
@@ -807,6 +813,8 @@ namespace takx::detail {
                 bool found = false;
                 HuberNlmsStage best_st{};
 
+                std::vector<HuberNlmsStage> elig;
+                elig.reserve(cands.size());
                 for (const auto &st : cands) {
                     int const T = kHuberTaps[st.tap_code & 7u];
                     if (kHuberIsCross[st.tap_code & 7u] && par_ptr == nullptr) continue;
@@ -814,16 +822,106 @@ namespace takx::detail {
                         static_cast<int>(base_macs + added_macs_out) + T > cfg.max_decode_taps) {
                         continue;
                     }
-                    count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(n_samples));
-                    run_huber_nlms(true, final_out.data(), cand_buf.data(), n_samples, st, par_ptr);
-                    double const pen_bits =
-                        24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
-                    double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
-                    if (eb + 4.0 < best_est) {
-                        best_est = eb;
-                        best_st = st;
-                        best_stage_buf = cand_buf;
-                        found = true;
+                    elig.push_back(st);
+                }
+                if (elig.empty()) return false;
+
+                struct RegKey {
+                    int T;
+                    bool is_cross;
+                    int8_t shift_s;
+                    bool operator==(const RegKey &) const = default;
+                };
+                struct RegEntry {
+                    RegKey key;
+                    std::vector<int16_t> reg;
+                    uint64_t init_E = 0ULL;
+                };
+                std::vector<RegEntry> reg_cache;
+                auto get_reg = [&](const HuberNlmsStage &st) -> const RegEntry & {
+                    int const T = kHuberTaps[st.tap_code & 7u];
+                    bool const is_cross = kHuberIsCross[st.tap_code & 7u];
+                    RegKey const key{T, is_cross, st.shift_s};
+                    for (const auto &re : reg_cache) {
+                        if (re.key == key) return re;
+                    }
+                    reg_cache.emplace_back();
+                    auto &entry = reg_cache.back();
+                    entry.key = key;
+                    const int64_t *src = is_cross ? par_ptr : final_out.data();
+                    prepare_huber_nlms_reg(src, n_samples, T, is_cross, static_cast<int>(st.shift_s), entry.reg,
+                                           entry.init_E);
+                    return entry;
+                };
+
+                if (elig.size() >= 4u && n_samples >= 512) {
+                    // Exact causal 1/8-prefix racing: run all candidates on prefix [0, prefix_len),
+                    // drop the worse half, and continue survivors seamlessly without restarting.
+                    int const prefix_len = std::max(64, (n_samples / 8) & ~7);
+                    size_t const m = elig.size();
+                    std::vector<HuberNlmsState> states(m);
+                    std::vector<std::vector<int64_t>> prefix_outs(
+                        m, std::vector<int64_t>(static_cast<size_t>(prefix_len)));
+                    std::vector<std::pair<double, size_t>> scores;
+                    scores.reserve(m);
+
+                    for (size_t idx = 0; idx < m; ++idx) {
+                        const auto &st = elig[idx];
+                        int const T = kHuberTaps[st.tap_code & 7u];
+                        const auto &re = get_reg(st);
+                        states[idx].E = re.init_E;
+                        count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(prefix_len));
+                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), prefix_outs[idx].data(), 0,
+                                                    prefix_len, n_samples, st, states[idx]);
+                        double const pen_p = 24.0 * (static_cast<double>(prefix_len) / static_cast<double>(n_samples)) +
+                                             lam * static_cast<double>(T) * (static_cast<double>(prefix_len) / 1024.0);
+                        double const psc = rans::estimate_residual_bits(prefix_outs[idx].data(), prefix_len) + pen_p;
+                        scores.push_back({psc, idx});
+                    }
+                    std::stable_sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) {
+                        return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
+                    });
+
+                    size_t const n_keep = (m + size_t{1}) / size_t{2};
+                    uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(prefix_len);
+                    for (size_t r = 0; r < n_keep; ++r) {
+                        size_t const idx = scores[r].second;
+                        const auto &st = elig[idx];
+                        int const T = kHuberTaps[st.tap_code & 7u];
+                        const auto &re = get_reg(st);
+                        std::memcpy(cand_buf.data(), prefix_outs[idx].data(),
+                                    static_cast<size_t>(prefix_len) * sizeof(int64_t));
+                        add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
+                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), cand_buf.data(), prefix_len,
+                                                    n_samples, n_samples, st, states[idx]);
+                        double const pen_bits =
+                            24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
+                        double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
+                        if (eb + 4.0 < best_est) {
+                            best_est = eb;
+                            best_st = st;
+                            best_stage_buf = cand_buf;
+                            found = true;
+                        }
+                    }
+                } else {
+                    for (const auto &st : elig) {
+                        int const T = kHuberTaps[st.tap_code & 7u];
+                        const auto &re = get_reg(st);
+                        HuberNlmsState state{};
+                        state.E = re.init_E;
+                        count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(n_samples));
+                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), cand_buf.data(), 0, n_samples,
+                                                    n_samples, st, state);
+                        double const pen_bits =
+                            24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
+                        double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
+                        if (eb + 4.0 < best_est) {
+                            best_est = eb;
+                            best_st = st;
+                            best_stage_buf = cand_buf;
+                            found = true;
+                        }
                     }
                 }
                 if (!found) return false;
