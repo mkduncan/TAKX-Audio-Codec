@@ -39,11 +39,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Clang and CMake
+      - name: Install Clang, LLVM, and CMake
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
-          sudo apt-get install -y cmake clang ninja-build
+          sudo apt-get install -y cmake clang ninja-build llvm
 
       - name: Build libFuzzer target
         env:
@@ -60,13 +60,67 @@ jobs:
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
           DUR: ${{ github.event.inputs.duration_seconds || '120' }}
         run: |
+          set -o pipefail
           mkdir -p fuzz_corpus fuzz_crashes
           for d in ${{ matrix.seeds }}; do
             cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
           done
           ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
             -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
-            -artifact_prefix=fuzz_crashes/
+            -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
+            2>&1 | tee fuzz_run.log
+
+      - name: Verify fuzz_takx_decode recovery branch coverage (llvm-cov)
+        if: matrix.target == 'fuzz_takx_decode'
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build_fuzz_cov -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DTAKX_WERROR=ON \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate -fcoverage-mapping"
+          cmake --build build_fuzz_cov --target takx_fuzz_replay_takx --parallel
+          LLVM_PROFILE_FILE="$PWD/build_fuzz_cov/fuzz.profraw" ./build_fuzz_cov/bin/takx_fuzz_replay_takx fuzz_corpus
+          llvm-profdata merge -sparse build_fuzz_cov/fuzz.profraw -o build_fuzz_cov/fuzz.profdata
+          llvm-cov show --use-color=false build_fuzz_cov/bin/takx_fuzz_replay_takx \
+            -instr-profile=build_fuzz_cov/fuzz.profdata src/takx/takx_decode.cpp > build_fuzz_cov/takx_decode_cov.txt
+          python3 - <<'PY'
+          import pathlib, sys
+          lines = pathlib.Path("build_fuzz_cov/takx_decode_cov.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+          landmarks = [
+              "res.damaged_frames++;",
+              "takx_in.seekg(static_cast<std::streamoff>(next_off), std::ios::beg);",
+              'emit_silence(f_start, f_n, "audio frame CRC-32 mismatch");',
+              'if (resync_via_seek_table(chunk_offset, "corrupt audio frame header/CRC")) continue;',
+          ]
+          counts = {m: [] for m in landmarks}
+          printing = False
+          for ln in lines:
+              if "emit_silence =" in ln or "resync_via_seek_table =" in ln:
+                  printing = True
+              if printing:
+                  print(ln)
+                  if ln.strip().endswith("};"):
+                      printing = False
+              parts = ln.split("|", 2)
+              if len(parts) == 3:
+                  cnt = parts[1].strip()
+                  src = parts[2]
+                  for m in landmarks:
+                      if m in src:
+                          counts[m].append((parts[0].strip(), cnt))
+          ok = True
+          for m in landmarks:
+              hits = counts[m]
+              pos_hits = [h for h in hits if h[1] and h[1] != "0"]
+              print(f"LANDMARK [{m}]: matches={hits}")
+              if not pos_hits:
+                  print(f"ERROR: landmark had zero coverage hits: {m}", file=sys.stderr)
+                  ok = False
+          if not ok:
+              sys.exit(1)
+          PY
 
       - name: Upload crash artifacts on failure
         if: failure()
