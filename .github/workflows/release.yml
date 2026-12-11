@@ -141,6 +141,7 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build ${{ matrix.install_extra }}
 

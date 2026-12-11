@@ -20,7 +20,7 @@ jobs:
   tak233-encoder-matrix:
     name: Encoder Matrix Shard ${{ matrix.shard }} (Linux + Wine)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +31,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo dpkg --add-architecture i386
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
 
@@ -84,6 +85,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo dpkg --add-architecture i386
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
 
