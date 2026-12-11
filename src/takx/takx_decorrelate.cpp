@@ -603,7 +603,7 @@ namespace takx::detail {
 
         // 1-step IRLS L1 refinement.
         {
-            int const irls_step = (n > 4096 && n_taps >= 15) ? 4 : ((n > 4096 && n_taps >= 9) ? 2 : 1);
+            int const irls_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
             std::vector<double> err(static_cast<size_t>(hi - lo), 0.0);
             double sum_abs = 0.0;
             int cnt_e = 0;
@@ -719,12 +719,28 @@ namespace takx::detail {
         return static_cast<uint8_t>(std::min<int>(31, std::countr_zero(mask)));
     }
 
+    namespace {
+        uint64_t hash_i64_vec(const std::vector<int64_t> &v) noexcept {
+            uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(v.size());
+            for (int64_t val : v) {
+                uint64_t x = static_cast<uint64_t>(val) + 0x9E3779B97F4A7C15ULL;
+                x = (x ^ (x >> 30u)) * 0xBF58476D1CE4E5B9ULL;
+                x = (x ^ (x >> 27u)) * 0x94D049BB133111EBULL;
+                h ^= x ^ (x >> 31u);
+                h = (h << 13u) | (h >> 51u);
+                h *= 0x9E3779B97F4A7C15ULL;
+            }
+            return h;
+        }
+    } // namespace
+
     // Encodes (or fast-screens when screen_bytes_out != nullptr) a candidate decorrelated frame topology.
     std::vector<uint8_t> encode_candidate_topology(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
                                                    const std::vector<DecorrEdge> &edges,
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
-                                                   FrameStats &stats_out, size_t *screen_bytes_out) {
+                                                   FrameStats &stats_out, size_t *screen_bytes_out,
+                                                   ChannelPlanCache *cache) {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
@@ -732,21 +748,6 @@ namespace takx::detail {
 
         std::vector<int> ch_order, parent_of;
         compute_channel_topology(channels, decorr_type, edges, ch_order, parent_of);
-
-        struct ChannelPlan {
-            bool all_zero = false;
-            uint8_t extra_wb = 0;
-            bool pre_diff = false;
-            RangeClamp range_clamp{};
-            std::vector<HuberNlmsStage> huber_stages;
-            std::vector<int> sf_lens;
-            std::vector<uint8_t> sf_headers;
-            std::vector<int64_t> lpc_residuals;
-            std::vector<int64_t> final_residuals;
-            double macs = 0.0;
-            uint32_t pitch_cnt = 0;
-            uint32_t sparse_cnt = 0;
-        };
 
         auto clamp_hdr_bytes = [](const RangeClamp &rc) noexcept -> size_t {
             if (!rc.active) return 0u;
@@ -763,8 +764,36 @@ namespace takx::detail {
         for (int ch : ch_order) {
             auto &pl = plans[static_cast<size_t>(ch)];
             auto &vec = work[static_cast<size_t>(ch)];
+            bool const fd_le1 = (frame_diff <= 1u);
+            uint64_t sig_hash = 0ULL;
+            if (cache != nullptr) {
+                sig_hash = hash_i64_vec(vec);
+                bool cache_hit = false;
+                for (const auto &e : cache->stage1) {
+                    if (e.fast_screen == fast_screen && e.frame_diff_le1 == fd_le1 && e.sig_hash == sig_hash &&
+                        e.raw_sig == vec) {
+                        pl = e.plan;
+                        has_short_plan[static_cast<size_t>(ch)] = e.has_short_plan;
+                        if (e.has_short_plan) {
+                            short_plans[static_cast<size_t>(ch)] = e.short_plan;
+                        }
+                        cache_hit = true;
+                        break;
+                    }
+                }
+                if (cache_hit) continue;
+            }
+            std::vector<int64_t> raw_sig_copy;
+            if (cache != nullptr) raw_sig_copy = vec;
+
             pl.extra_wb = count_trailing_zeros_channel(vec, pl.all_zero);
-            if (pl.all_zero) continue;
+            if (pl.all_zero) {
+                if (cache != nullptr) {
+                    cache->stage1.push_back(ChannelPlanCache::Stage1Entry{
+                        fast_screen, fd_le1, sig_hash, std::move(raw_sig_copy), pl, false, {}});
+                }
+                continue;
+            }
             if (pl.extra_wb > 0) {
                 for (int i = 0; i < n_samples; ++i) vec[static_cast<size_t>(i)] >>= pl.extra_wb;
             }
@@ -817,6 +846,19 @@ namespace takx::detail {
                 }
             }
 
+            struct SubframeFitEntry {
+                bool is_diff = false;
+                bool clamp_active = false;
+                int64_t clamp_lo = 0;
+                int64_t clamp_hi = 0;
+                int pos = 0;
+                int sf_len = 0;
+                bool screen_mode = false;
+                SubframeModel model;
+                std::vector<int64_t> sf_res;
+            };
+            std::vector<SubframeFitEntry> sf_cache;
+
             double best_ch_cost = std::numeric_limits<double>::infinity();
             auto eval_channel_variant = [&](const std::vector<int64_t> &sig, bool is_diff, const RangeClamp &rc,
                                             const std::vector<int> &sf_lens, bool screen_mode,
@@ -830,8 +872,25 @@ namespace takx::detail {
                 uint32_t sum_p = 0, sum_s = 0;
                 int pos = 0;
                 for (int sf_len : sf_lens) {
-                    SubframeModel m =
-                        fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode);
+                    SubframeModel m;
+                    bool hit = false;
+                    for (const auto &se : sf_cache) {
+                        if (se.is_diff == is_diff && se.clamp_active == rc.active && se.clamp_lo == rc.lo &&
+                            se.clamp_hi == rc.hi && se.pos == pos && se.sf_len == sf_len &&
+                            se.screen_mode == screen_mode) {
+                            m = se.model;
+                            std::memcpy(res_buf.data() + pos, se.sf_res.data(),
+                                        static_cast<size_t>(sf_len) * sizeof(int64_t));
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (!hit) {
+                        m = fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode);
+                        std::vector<int64_t> sf_r(res_buf.data() + pos, res_buf.data() + pos + sf_len);
+                        sf_cache.push_back(SubframeFitEntry{is_diff, rc.active, rc.lo, rc.hi, pos, sf_len, screen_mode,
+                                                            m, std::move(sf_r)});
+                    }
                     hdr_buf.insert(hdr_buf.end(), m.hdr_bytes.begin(), m.hdr_bytes.end());
                     sum_hdr_pen += static_cast<double>(m.hdr_bytes.size()) * 8.0 +
                                    std::max(0.0, cfg.decode_complexity_lambda) * static_cast<double>(m.total_taps) *
@@ -935,6 +994,12 @@ namespace takx::detail {
                 sp.pitch_cnt = sm.used_pitch ? 1u : 0u;
                 sp.sparse_cnt = sm.used_sparse ? 1u : 0u;
                 has_short_plan[static_cast<size_t>(ch)] = true;
+            }
+
+            if (cache != nullptr) {
+                cache->stage1.push_back(ChannelPlanCache::Stage1Entry{
+                    fast_screen, fd_le1, sig_hash, std::move(raw_sig_copy), pl, has_short_plan[static_cast<size_t>(ch)],
+                    has_short_plan[static_cast<size_t>(ch)] ? short_plans[static_cast<size_t>(ch)] : ChannelPlan{}});
             }
         }
 
@@ -1060,10 +1125,9 @@ namespace takx::detail {
                 };
 
                 if (elig.size() >= 3u && n_samples >= 512) {
-                    // Exact causal successive halving: race on [0, p1) -> optional [p1, p2) -> full frame
-                    // without restarting any survivor.
+                    // Exact causal prefix racing: race on [0, p1), skip initial cold-start warmup for scoring,
+                    // keep upper half of candidates, and continue survivors without restarting.
                     int const p1 = std::max(64, (n_samples / 8) & ~7);
-                    int const p2 = (n_samples / 4) & ~7;
                     size_t const m = elig.size();
                     std::vector<HuberNlmsState> states(m);
                     std::vector<std::vector<int64_t>> outs(m);
@@ -1071,14 +1135,16 @@ namespace takx::detail {
                     for (size_t i = 0; i < m; ++i) active[i] = i;
 
                     auto rank_active = [&](int end_pos) {
+                        int const warm = std::min(end_pos / 4, 128);
+                        int const eval_len = end_pos - warm;
                         std::vector<std::pair<double, size_t>> scores;
                         scores.reserve(active.size());
                         for (size_t idx : active) {
                             int const T = kHuberTaps[elig[idx].tap_code & 7u];
-                            double const frac = static_cast<double>(end_pos) / static_cast<double>(n_samples);
+                            double const frac = static_cast<double>(eval_len) / static_cast<double>(n_samples);
                             double const pen_p =
-                                24.0 * frac + lam * static_cast<double>(T) * (static_cast<double>(end_pos) / 1024.0);
-                            double const psc = rans::estimate_residual_bits(outs[idx].data(), end_pos) + pen_p;
+                                24.0 * frac + lam * static_cast<double>(T) * (static_cast<double>(eval_len) / 1024.0);
+                            double const psc = rans::estimate_residual_bits(outs[idx].data() + warm, eval_len) + pen_p;
                             scores.push_back({psc, idx});
                         }
                         std::stable_sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) {
@@ -1105,32 +1171,14 @@ namespace takx::detail {
                     }
                     for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
 
-                    int cur_pos = p1;
-                    if (active.size() >= 3u && p2 > cur_pos + 64) {
-                        uint64_t const step_len = static_cast<uint64_t>(p2 - cur_pos);
-                        for (size_t idx : active) {
-                            const auto &st = elig[idx];
-                            int const T = kHuberTaps[st.tap_code & 7u];
-                            const auto &re = get_reg(st);
-                            add_nlms_macs(2ULL * static_cast<uint64_t>(T) * step_len);
-                            run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), cur_pos, p2,
-                                                        n_samples, st, states[idx]);
-                        }
-                        auto scores = rank_active(p2);
-                        size_t const n_keep = std::max<size_t>(size_t{2}, (active.size() + size_t{1}) / size_t{2});
-                        active.resize(n_keep);
-                        for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
-                        cur_pos = p2;
-                    }
-
-                    uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(cur_pos);
+                    uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(p1);
                     for (size_t idx : active) {
                         const auto &st = elig[idx];
                         int const T = kHuberTaps[st.tap_code & 7u];
                         const auto &re = get_reg(st);
                         add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
-                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), cur_pos,
-                                                    n_samples, n_samples, st, states[idx]);
+                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), p1, n_samples,
+                                                    n_samples, st, states[idx]);
                         double const pen_bits =
                             24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
                         double const eb = rans::estimate_residual_bits(outs[idx].data(), n_samples) + pen_bits;
@@ -1343,6 +1391,28 @@ namespace takx::detail {
             }
         };
 
+        auto run_huber_cached = [&](const std::vector<int64_t> &base_res, const int64_t *par_ptr, double base_macs,
+                                    std::vector<HuberNlmsStage> &stages_out, std::vector<int64_t> &final_out,
+                                    double &added_macs_out, size_t &final_ggd_out) {
+            if (cache != nullptr && par_ptr == nullptr) {
+                uint64_t const rh = hash_i64_vec(base_res);
+                for (const auto &ne : cache->root_nlms) {
+                    if (ne.res_hash == rh && ne.base_macs == base_macs && ne.lpc_res == base_res) {
+                        stages_out = ne.stages;
+                        final_out = ne.final_res;
+                        added_macs_out = ne.added_macs;
+                        final_ggd_out = ne.final_ggd;
+                        return;
+                    }
+                }
+                fit_huber_cascade(base_res, nullptr, base_macs, stages_out, final_out, added_macs_out, final_ggd_out);
+                cache->root_nlms.push_back(ChannelPlanCache::RootNlmsEntry{rh, base_res, base_macs, stages_out,
+                                                                           final_out, added_macs_out, final_ggd_out});
+                return;
+            }
+            fit_huber_cascade(base_res, par_ptr, base_macs, stages_out, final_out, added_macs_out, final_ggd_out);
+        };
+
         uint32_t nlms_ch_cnt = 0;
         for (int ch : ch_order) {
             auto &pl = plans[static_cast<size_t>(ch)];
@@ -1355,8 +1425,8 @@ namespace takx::detail {
 
             double added_macs = 0.0;
             size_t primary_ggd = 0;
-            fit_huber_cascade(pl.lpc_residuals, par_ptr, pl.macs, pl.huber_stages, pl.final_residuals, added_macs,
-                              primary_ggd);
+            run_huber_cached(pl.lpc_residuals, par_ptr, pl.macs, pl.huber_stages, pl.final_residuals, added_macs,
+                             primary_ggd);
             pl.macs += added_macs;
 
             // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir).
@@ -1364,8 +1434,8 @@ namespace takx::detail {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
                 double sp_added = 0.0;
                 size_t sp_ggd = 0;
-                fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
-                                  sp_ggd);
+                run_huber_cached(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
+                                 sp_ggd);
                 sp.macs += sp_added;
 
                 size_t const pl_hdr = pl.sf_headers.size() +
@@ -1465,9 +1535,27 @@ namespace takx::detail {
                                            ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
                                            : nullptr;
             EncoderWorkCounter *ew = active_enc_work_slot();
-            std::vector<uint8_t> res_bytes =
-                rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
-                                       ew ? &ew->rans_candidates : nullptr, ew ? &ew->rans_eval_samples : nullptr);
+            std::vector<uint8_t> res_bytes;
+            bool rans_hit = false;
+            uint64_t fh = 0ULL;
+            if (cache != nullptr && par_final == nullptr) {
+                fh = hash_i64_vec(pl.final_residuals);
+                for (const auto &re : cache->root_rans) {
+                    if (re.final_hash == fh && re.final_res == pl.final_residuals) {
+                        res_bytes = re.encoded_bytes;
+                        rans_hit = true;
+                        break;
+                    }
+                }
+            }
+            if (!rans_hit) {
+                res_bytes =
+                    rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
+                                           ew ? &ew->rans_candidates : nullptr, ew ? &ew->rans_eval_samples : nullptr);
+                if (cache != nullptr && par_final == nullptr) {
+                    cache->root_rans.push_back(ChannelPlanCache::RootRansEntry{fh, pl.final_residuals, res_bytes});
+                }
+            }
             rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));
             out.insert(out.end(), res_bytes.begin(), res_bytes.end());
 

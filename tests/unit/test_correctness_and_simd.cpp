@@ -1269,3 +1269,113 @@ TEST_CASE("rans_cost_table_single_winner_roundtrip") {
         }
     }
 }
+
+TEST_CASE("fft_autocorr_matches_direct_all_sizes") {
+    std::vector<int> const lengths{17, 64, 255, 1024, 4096, 8192};
+    for (int len : lengths) {
+        std::vector<int> lags{0, 4, std::min(64, len - 1), std::min(512, len - 1), std::min(2048, len - 1)};
+        lags.erase(std::unique(lags.begin(), lags.end()), lags.end());
+
+        std::vector<double> tone(static_cast<size_t>(len), 0.0);
+        std::vector<double> impulse(static_cast<size_t>(len), 0.0);
+        std::vector<double> rng24(static_cast<size_t>(len), 0.0);
+        std::vector<double> zeros(static_cast<size_t>(len), 0.0);
+
+        uint32_t rng = 0x5EED1234u + static_cast<uint32_t>(len);
+        for (int i = 0; i < len; ++i) {
+            tone[static_cast<size_t>(i)] = 12000.0 * takx::det::det_sin(0.11 * static_cast<double>(i)) +
+                                           4500.0 * takx::det::det_cos(0.37 * static_cast<double>(i));
+            rng = rng * 1664525u + 1013904223u;
+            rng24[static_cast<size_t>(i)] = static_cast<double>(static_cast<int32_t>(rng) >> 8);
+        }
+        impulse[0] = 32767.0;
+        if (len > 19) impulse[19] = -16384.0;
+        if (len > 200) impulse[200] = 8192.0;
+
+        for (int max_lag : lags) {
+            for (const auto *sig : {&tone, &impulse, &rng24, &zeros}) {
+                std::vector<double> ref(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+                std::vector<double> got(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+                takx::simd::autocorr_range_d_simd(sig->data(), len, ref.data(), 0, max_lag);
+                takx::detail::compute_autocorr_fft(sig->data(), len, max_lag, got.data());
+
+                double const r0 = ref[0];
+                for (int k = 0; k <= max_lag; ++k) {
+                    if (r0 <= 0.0) {
+                        CHECK(got[static_cast<size_t>(k)] == 0.0);
+                    } else {
+                        double const diff = std::abs(got[static_cast<size_t>(k)] - ref[static_cast<size_t>(k)]);
+                        CHECK(diff / r0 < 1e-9);
+                        if (std::abs(ref[static_cast<size_t>(k)]) > 1e-6 * r0) {
+                            CHECK(diff / std::abs(ref[static_cast<size_t>(k)]) < 1e-9);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("channel_plan_cache_bit_identical_stereo") {
+    using namespace takx::detail;
+    int constexpr kN = 4096;
+    std::vector<int64_t> ch0(kN), ch1_a(kN), ch1_b(kN);
+    uint32_t rng = 0xCAFEBABEu;
+    for (int i = 0; i < kN; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        int64_t const s = static_cast<int64_t>(takx::det::round_bounded_i64(
+                              9000.0 * takx::det::det_sin(0.05 * static_cast<double>(i)))) +
+                          static_cast<int64_t>(static_cast<int32_t>(rng) >> 22);
+        ch0[static_cast<size_t>(i)] = s;
+        ch1_a[static_cast<size_t>(i)] = (i > 0) ? (s / 8 - ch0[static_cast<size_t>(i - 1)] / 16) : 0;
+        ch1_b[static_cast<size_t>(i)] = (s / 4) - 200;
+    }
+
+    DecorrEdge edge{};
+    edge.parent = 0;
+    edge.child = 1;
+    edge.delay = 0;
+    edge.n_taps = 1;
+    edge.taps[0] = 4096;
+
+    for (int preset : {2, 3, 4}) {
+        takx::TakxConfig cfg{};
+        cfg.preset = preset;
+        cfg.decode_complexity_lambda = (preset == 2) ? 0.30 : ((preset == 3) ? 0.12 : 0.04);
+        cfg.max_decode_taps = 256;
+
+        std::vector<std::vector<int64_t>> work_a{ch0, ch1_a};
+        std::vector<std::vector<int64_t>> work_b{ch0, ch1_b};
+
+        takx::FrameStats st_a0{}, st_b0{}, st_a1{}, st_b1{};
+        size_t scr_a0 = 0, scr_b0 = 0, scr_a1 = 0, scr_b1 = 0;
+
+        std::vector<uint8_t> const s_a0 =
+            encode_candidate_topology(0u, 0u, 1u, {}, work_a, kN, cfg, 0.0, false, st_a0, &scr_a0, nullptr);
+        std::vector<uint8_t> const s_b0 =
+            encode_candidate_topology(0u, 0u, 4u, {edge}, work_b, kN, cfg, 0.5, true, st_b0, &scr_b0, nullptr);
+        std::vector<uint8_t> const f_a0 =
+            encode_candidate_topology(0u, 0u, 1u, {}, work_a, kN, cfg, 0.0, false, st_a0, nullptr, nullptr);
+        std::vector<uint8_t> const f_b0 =
+            encode_candidate_topology(0u, 0u, 4u, {edge}, work_b, kN, cfg, 0.5, true, st_b0, nullptr, nullptr);
+
+        ChannelPlanCache cache;
+        std::vector<uint8_t> const s_a1 =
+            encode_candidate_topology(0u, 0u, 1u, {}, work_a, kN, cfg, 0.0, false, st_a1, &scr_a1, &cache);
+        std::vector<uint8_t> const s_b1 =
+            encode_candidate_topology(0u, 0u, 4u, {edge}, work_b, kN, cfg, 0.5, true, st_b1, &scr_b1, &cache);
+        std::vector<uint8_t> const f_a1 =
+            encode_candidate_topology(0u, 0u, 1u, {}, work_a, kN, cfg, 0.0, false, st_a1, nullptr, &cache);
+        std::vector<uint8_t> const f_b1 =
+            encode_candidate_topology(0u, 0u, 4u, {edge}, work_b, kN, cfg, 0.5, true, st_b1, nullptr, &cache);
+
+        (void)s_a0;
+        (void)s_b0;
+        (void)s_a1;
+        (void)s_b1;
+        CHECK_EQ(scr_a1, scr_a0);
+        CHECK_EQ(scr_b1, scr_b0);
+        CHECK(f_a1 == f_a0);
+        CHECK(f_b1 == f_b0);
+    }
+}

@@ -797,6 +797,7 @@ namespace takx::detail {
                                         std::span<const uint8_t> out_grids, const double *weights,
                                         std::vector<std::vector<int32_t>> &qs_out, std::vector<double> &E_by_order,
                                         std::vector<double> *guide_err_out = nullptr);
+    void compute_autocorr_fft(const double *x, int len, int max_lag, double *r_out);
     void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
                                  std::vector<int32_t> &q_out);
     void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
@@ -811,9 +812,11 @@ namespace takx::detail {
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);
 
     // --- takx_nlms.cpp ---
-    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2);
+    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,
+                       std::vector<double> *autocorr_out = nullptr);
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
-                        SparseParams &out_s, std::vector<int64_t> &e3);
+                        SparseParams &out_s, std::vector<int64_t> &e3,
+                        const std::vector<double> *precomp_autocorr = nullptr);
     // Legacy 64-tap NLMS decoder (decode-only in takx_core; encoder emits v2.1 Cascaded Huber-NLMS).
     void run_nlms_decode(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
                          const int64_t *parent_e = nullptr);
@@ -865,11 +868,57 @@ namespace takx::detail {
     void compute_channel_topology(int channels, uint8_t decorr_type, const std::vector<DecorrEdge> &edges,
                                   std::vector<int> &ch_order, std::vector<int> &parent_of);
     uint8_t count_trailing_zeros_channel(const std::vector<int64_t> &ch, bool &all_zero);
+
+    struct ChannelPlan {
+        bool all_zero = false;
+        uint8_t extra_wb = 0;
+        bool pre_diff = false;
+        RangeClamp range_clamp{};
+        std::vector<HuberNlmsStage> huber_stages;
+        std::vector<int> sf_lens;
+        std::vector<uint8_t> sf_headers;
+        std::vector<int64_t> lpc_residuals;
+        std::vector<int64_t> final_residuals;
+        double macs = 0.0;
+        uint32_t pitch_cnt = 0;
+        uint32_t sparse_cnt = 0;
+    };
+
+    struct ChannelPlanCache {
+        struct Stage1Entry {
+            bool fast_screen = false;
+            bool frame_diff_le1 = false;
+            uint64_t sig_hash = 0;
+            std::vector<int64_t> raw_sig;
+            ChannelPlan plan;
+            bool has_short_plan = false;
+            ChannelPlan short_plan;
+        };
+        struct RootNlmsEntry {
+            uint64_t res_hash = 0;
+            std::vector<int64_t> lpc_res;
+            double base_macs = 0.0;
+            std::vector<HuberNlmsStage> stages;
+            std::vector<int64_t> final_res;
+            double added_macs = 0.0;
+            size_t final_ggd = 0;
+        };
+        struct RootRansEntry {
+            uint64_t final_hash = 0;
+            std::vector<int64_t> final_res;
+            std::vector<uint8_t> encoded_bytes;
+        };
+        std::vector<Stage1Entry> stage1;
+        std::vector<RootNlmsEntry> root_nlms;
+        std::vector<RootRansEntry> root_rans;
+    };
+
     std::vector<uint8_t> encode_candidate_topology(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
                                                    const std::vector<DecorrEdge> &edges,
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
-                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr);
+                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr,
+                                                   ChannelPlanCache *cache = nullptr);
 
 } // namespace takx::detail
 

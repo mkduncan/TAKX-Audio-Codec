@@ -4,93 +4,46 @@
 
 namespace takx::detail {
 
-    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2) {
+    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,
+                       std::vector<double> *autocorr_out) {
+        (void)preset;
         out_p = {};
         int const len = static_cast<int>(e1.size());
         int const max_lag = std::min(kMaxPitchLag, len - 32);
         if (max_lag < kMinPitchLag) return false;
 
-        std::vector<float> yf(static_cast<size_t>(len));
+        std::vector<double> yd(static_cast<size_t>(len));
         std::vector<double> pref_e(static_cast<size_t>(len + 1), 0.0);
         for (int i = 0; i < len; ++i) {
-            float const v = static_cast<float>(e1[static_cast<size_t>(i)]);
-            yf[static_cast<size_t>(i)] = v;
-            pref_e[static_cast<size_t>(i) + size_t{1}] =
-                pref_e[static_cast<size_t>(i)] + static_cast<double>(v) * static_cast<double>(v);
+            double const v = static_cast<double>(e1[static_cast<size_t>(i)]);
+            yd[static_cast<size_t>(i)] = v;
+            pref_e[static_cast<size_t>(i) + size_t{1}] = pref_e[static_cast<size_t>(i)] + v * v;
         }
         if (pref_e[static_cast<size_t>(len)] <= 1e-6) return false;
 
-        int const lag_step = (preset >= 3) ? 2 : 4;
-        int const sample_step = 4;
-        std::array<std::pair<double, int>, 5> top_lags{{{-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}}};
+        std::vector<double> R(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+        compute_autocorr_fft(yd.data(), len, max_lag, R.data());
+        if (autocorr_out != nullptr) *autocorr_out = R;
 
-        const float *yp = yf.data();
-        uint64_t ltp_macs = 0;
-        for (int lag = kMinPitchLag; lag <= max_lag; lag += lag_step) {
-            float num_f = 0.0f;
-            if (lag + 1 < len) {
-                ltp_macs += (static_cast<uint64_t>(len) - static_cast<uint64_t>(lag) - 1ULL +
-                             static_cast<uint64_t>(sample_step) - 1ULL) /
-                            static_cast<uint64_t>(sample_step);
-            }
-            for (int i = lag + 1; i < len; i += sample_step) {
-                num_f += yp[i] * yp[i - lag];
-            }
+        int best_lag = kMinPitchLag;
+        double best_score = 0.0;
+        for (int lag = kMinPitchLag; lag <= max_lag; ++lag) {
+            double const num = R[static_cast<size_t>(lag)] - yd[static_cast<size_t>(lag)] * yd[0];
             double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
             double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
             double const denom = std::sqrt(std::max(0.0, ea * eb));
             if (denom <= 1e-9) continue;
-            double const score = (static_cast<double>(std::abs(num_f)) * static_cast<double>(sample_step)) / denom;
-            if (score > top_lags[4].first) {
-                top_lags[4] = {score, lag};
-                for (int k = 4;
-                     k > 0 && top_lags[static_cast<size_t>(k)].first > top_lags[static_cast<size_t>(k - 1)].first;
-                     --k) {
-                    std::swap(top_lags[static_cast<size_t>(k)], top_lags[static_cast<size_t>(k - 1)]);
-                }
+            double const sc = std::abs(num) / denom;
+            if (sc > best_score) {
+                best_score = sc;
+                best_lag = lag;
             }
         }
 
-        if (top_lags[0].first < 0.08) {
-            count_lpc_search_macs(ltp_macs);
-            return false;
-        }
-
-        int best_lag = top_lags[0].second;
-        double best_score = 0.0;
-        std::vector<int> tested_lags;
-        for (const auto &cand : top_lags) {
-            if (cand.second < kMinPitchLag) continue;
-            int const lo = std::max(kMinPitchLag, cand.second - lag_step);
-            int const hi = std::min(max_lag, cand.second + lag_step);
-            for (int lag = lo; lag <= hi; ++lag) {
-                if (std::find(tested_lags.begin(), tested_lags.end(), lag) != tested_lags.end()) continue;
-                tested_lags.push_back(lag);
-                double num = 0.0;
-                const float *a = yp + lag + 1;
-                const float *b = yp + 1;
-                int const cnt = len - lag - 1;
-                if (cnt > 0) ltp_macs += static_cast<uint64_t>(cnt);
-                for (int i = 0; i < cnt; ++i) num += static_cast<double>(a[i] * b[i]);
-                double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
-                double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
-                double const denom = std::sqrt(std::max(0.0, ea * eb));
-                if (denom <= 1e-9) continue;
-                double const sc = std::abs(num) / denom;
-                if (sc > best_score) {
-                    best_score = sc;
-                    best_lag = lag;
-                }
-            }
-        }
-
-        if (best_score < 0.12) {
-            count_lpc_search_macs(ltp_macs);
-            return false;
-        }
-        ltp_macs += 9ULL * ((len > best_lag + 1) ? (static_cast<uint64_t>(len) - static_cast<uint64_t>(best_lag) - 1ULL)
-                                                 : 0ULL);
-        count_lpc_search_macs(ltp_macs);
+        if (best_score < 0.12) return false;
+        count_lpc_search_macs(9ULL * ((len > best_lag + 1)
+                                          ? (static_cast<uint64_t>(len) - static_cast<uint64_t>(best_lag) - 1ULL)
+                                          : 0ULL));
 
         std::vector<double> G(9, 0.0);
         std::vector<double> rhs(3, 0.0);
@@ -147,7 +100,7 @@ namespace takx::detail {
     }
 
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
-                        SparseParams &out_s, std::vector<int64_t> &e3) {
+                        SparseParams &out_s, std::vector<int64_t> &e3, const std::vector<double> *precomp_autocorr) {
         out_s = {};
         int const len = static_cast<int>(e2.size());
         int const start_lag = std::max(8, min_lag);
@@ -155,34 +108,32 @@ namespace takx::detail {
         if (max_k <= 0 || max_lag <= start_lag + 4 || len < 256) return false;
 
         std::vector<double> y(static_cast<size_t>(len));
-        std::vector<float> yf(static_cast<size_t>(len));
         std::vector<double> pref_e(static_cast<size_t>(len + 1), 0.0);
         for (int i = 0; i < len; ++i) {
             double const v = static_cast<double>(e2[static_cast<size_t>(i)]);
             y[static_cast<size_t>(i)] = v;
-            yf[static_cast<size_t>(i)] = static_cast<float>(v);
             pref_e[static_cast<size_t>(i) + size_t{1}] = pref_e[static_cast<size_t>(i)] + v * v;
         }
         double const E0 = pref_e[static_cast<size_t>(len)];
         if (E0 <= 1e-6) return false;
 
-        int const pre_step = (len > 2048) ? 4 : 2;
+        std::vector<double> R_local;
+        const std::vector<double> *R_ptr = precomp_autocorr;
+        if (R_ptr == nullptr || static_cast<int>(R_ptr->size()) <= max_lag) {
+            R_local.assign(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+            compute_autocorr_fft(y.data(), len, max_lag, R_local.data());
+            R_ptr = &R_local;
+        }
+
         std::vector<std::pair<double, int>> lag_scores;
         lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
-        const float *yp = yf.data();
         uint64_t sp_macs = 0;
         for (int d = start_lag; d <= max_lag; ++d) {
             if (ltp.active && std::abs(d - static_cast<int>(ltp.lag)) <= 2) continue;
-            if (d < len) {
-                sp_macs +=
-                    (static_cast<uint64_t>(len) - static_cast<uint64_t>(d) + static_cast<uint64_t>(pre_step) - 1ULL) /
-                    static_cast<uint64_t>(pre_step);
-            }
-            float num = 0.0f;
-            for (int i = d; i < len; i += pre_step) num += yp[i] * yp[i - d];
+            double const num = (*R_ptr)[static_cast<size_t>(d)];
             double const ed = pref_e[static_cast<size_t>(len - d)];
             if (ed <= 1e-9) continue;
-            lag_scores.push_back({(static_cast<double>(num) * static_cast<double>(num)) / ed, d});
+            lag_scores.push_back({(num * num) / ed, d});
         }
         if (lag_scores.empty()) return false;
         size_t const keep_n = std::min<size_t>(24u, lag_scores.size());

@@ -1625,6 +1625,228 @@ namespace takx::detail {
         q_out = std::move(qs[0]);
     }
 
+    namespace {
+        struct FftTwiddleTable {
+            std::vector<double> cos_m;
+            std::vector<double> sin_m;
+        };
+
+        FftTwiddleTable build_fft_twiddles(int M) {
+            int const N = M / 2;
+            FftTwiddleTable t;
+            t.cos_m.resize(static_cast<size_t>(N));
+            t.sin_m.resize(static_cast<size_t>(N));
+            double const two_pi_over_m = (2.0 * takx::det::kPi) / static_cast<double>(M);
+            for (int k = 0; k < N; ++k) {
+                double const ang = two_pi_over_m * static_cast<double>(k);
+                t.cos_m[static_cast<size_t>(k)] = takx::det::det_cos(ang);
+                t.sin_m[static_cast<size_t>(k)] = takx::det::det_sin(ang);
+            }
+            return t;
+        }
+
+        const FftTwiddleTable &get_fft_twiddles(int log2_m) {
+            switch (log2_m) {
+            case 4: {
+                static const FftTwiddleTable t = build_fft_twiddles(16);
+                return t;
+            }
+            case 5: {
+                static const FftTwiddleTable t = build_fft_twiddles(32);
+                return t;
+            }
+            case 6: {
+                static const FftTwiddleTable t = build_fft_twiddles(64);
+                return t;
+            }
+            case 7: {
+                static const FftTwiddleTable t = build_fft_twiddles(128);
+                return t;
+            }
+            case 8: {
+                static const FftTwiddleTable t = build_fft_twiddles(256);
+                return t;
+            }
+            case 9: {
+                static const FftTwiddleTable t = build_fft_twiddles(512);
+                return t;
+            }
+            case 10: {
+                static const FftTwiddleTable t = build_fft_twiddles(1024);
+                return t;
+            }
+            case 11: {
+                static const FftTwiddleTable t = build_fft_twiddles(2048);
+                return t;
+            }
+            case 12: {
+                static const FftTwiddleTable t = build_fft_twiddles(4096);
+                return t;
+            }
+            case 13: {
+                static const FftTwiddleTable t = build_fft_twiddles(8192);
+                return t;
+            }
+            case 14: {
+                static const FftTwiddleTable t = build_fft_twiddles(16384);
+                return t;
+            }
+            case 15: {
+                static const FftTwiddleTable t = build_fft_twiddles(32768);
+                return t;
+            }
+            case 16: {
+                static const FftTwiddleTable t = build_fft_twiddles(65536);
+                return t;
+            }
+            case 17: {
+                static const FftTwiddleTable t = build_fft_twiddles(131072);
+                return t;
+            }
+            default: {
+                static const FftTwiddleTable t = build_fft_twiddles(262144);
+                return t;
+            }
+            }
+        }
+
+        void radix2_complex_fft_inplace(std::vector<double> &re, std::vector<double> &im, int N, bool inverse,
+                                        const FftTwiddleTable &tw, int M) {
+            int j = 0;
+            for (int i = 1; i < N; ++i) {
+                int bit = N >> 1;
+                while ((j & bit) != 0) {
+                    j ^= bit;
+                    bit >>= 1;
+                }
+                j ^= bit;
+                if (i < j) {
+                    std::swap(re[static_cast<size_t>(i)], re[static_cast<size_t>(j)]);
+                    std::swap(im[static_cast<size_t>(i)], im[static_cast<size_t>(j)]);
+                }
+            }
+            // Note: twiddle for stage half-size `h` in N-point DFT uses step `N / (2*h) = M / (4*h)` in M-table?
+            // N = M / 2, so exp(sgn * i * 2*pi*k / (2*h)) = exp(sgn * i * 2*pi*(k * (M / (2*h))) / M).
+            for (int len = 2; len <= N; len <<= 1) {
+                int const half = len >> 1;
+                int const tw_step = M / len;
+                for (int i = 0; i < N; i += len) {
+                    for (int k = 0; k < half; ++k) {
+                        int const tw_idx = k * tw_step;
+                        double const wr = tw.cos_m[static_cast<size_t>(tw_idx)];
+                        double const wi =
+                            inverse ? tw.sin_m[static_cast<size_t>(tw_idx)] : -tw.sin_m[static_cast<size_t>(tw_idx)];
+                        size_t const idx1 = static_cast<size_t>(i + k);
+                        size_t const idx2 = static_cast<size_t>(i + k + half);
+                        double const ur = re[idx1];
+                        double const ui = im[idx1];
+                        double const vr = re[idx2] * wr - im[idx2] * wi;
+                        double const vi = re[idx2] * wi + im[idx2] * wr;
+                        re[idx1] = ur + vr;
+                        im[idx1] = ui + vi;
+                        re[idx2] = ur - vr;
+                        im[idx2] = ui - vi;
+                    }
+                }
+            }
+        }
+    } // namespace
+
+    void compute_autocorr_fft(const double *x, int len, int max_lag, double *r_out) {
+        if (max_lag < 0) return;
+        std::fill_n(r_out, static_cast<size_t>(max_lag) + size_t{1}, 0.0);
+        if (x == nullptr || len <= 0) return;
+
+        int const eff_lag = std::min(max_lag, len - 1);
+        double max_abs = 0.0;
+        for (int i = 0; i < len; ++i) {
+            double const ax = std::abs(x[i]);
+            if (ax > max_abs) max_abs = ax;
+        }
+        if (max_abs <= 1e-18 || !std::isfinite(max_abs)) return;
+
+        int M = 16;
+        int log2_m = 4;
+        while (M < len + eff_lag) {
+            M <<= 1;
+            ++log2_m;
+        }
+        uint64_t const eff_u = static_cast<uint64_t>(eff_lag);
+        uint64_t const direct_macs = (eff_u + 1ULL) * static_cast<uint64_t>(len) - eff_u * (eff_u + 1ULL) / 2ULL;
+        uint64_t const fft_macs = 2ULL * static_cast<uint64_t>(M) * static_cast<uint64_t>(log2_m);
+
+        if (direct_macs <= fft_macs || log2_m > 18) {
+            takx::simd::autocorr_range_d_simd(x, len, r_out, 0, eff_lag);
+            count_lpc_search_macs(direct_macs);
+            return;
+        }
+
+        int const N = M >> 1;
+        const FftTwiddleTable &tw = get_fft_twiddles(log2_m);
+        double const inv_scale = 1.0 / max_abs;
+
+        std::vector<double> re(static_cast<size_t>(N), 0.0);
+        std::vector<double> im(static_cast<size_t>(N), 0.0);
+        int const pairs = len >> 1;
+        for (int k = 0; k < pairs; ++k) {
+            re[static_cast<size_t>(k)] = x[2 * k] * inv_scale;
+            im[static_cast<size_t>(k)] = x[2 * k + 1] * inv_scale;
+        }
+        if ((len & 1) != 0) {
+            re[static_cast<size_t>(pairs)] = x[len - 1] * inv_scale;
+        }
+
+        radix2_complex_fft_inplace(re, im, N, false, tw, M);
+
+        std::vector<double> P(static_cast<size_t>(N) + size_t{1}, 0.0);
+        double const x0 = re[0] + im[0];
+        double const xn = re[0] - im[0];
+        P[0] = x0 * x0;
+        P[static_cast<size_t>(N)] = xn * xn;
+        for (int k = 1; k <= (N >> 1); ++k) {
+            int const nk = N - k;
+            double const ar = re[static_cast<size_t>(k)];
+            double const ai = im[static_cast<size_t>(k)];
+            double const br = re[static_cast<size_t>(nk)];
+            double const bi = im[static_cast<size_t>(nk)];
+            double const fer = 0.5 * (ar + br);
+            double const fei = 0.5 * (ai - bi);
+            double const for_ = 0.5 * (ai + bi);
+            double const foi = 0.5 * (br - ar);
+            double const wr = tw.cos_m[static_cast<size_t>(k)];
+            double const wi = -tw.sin_m[static_cast<size_t>(k)];
+            double const tr = wr * for_ - wi * foi;
+            double const ti = wr * foi + wi * for_;
+            double const xkr = fer + tr;
+            double const xki = fei + ti;
+            double const xnkr = fer - tr;
+            double const xnki = fei - ti;
+            P[static_cast<size_t>(k)] = xkr * xkr + xki * xki;
+            P[static_cast<size_t>(nk)] = xnkr * xnkr + xnki * xnki;
+        }
+
+        re[0] = 0.5 * (P[0] + P[static_cast<size_t>(N)]);
+        im[0] = 0.5 * (P[0] - P[static_cast<size_t>(N)]);
+        for (int k = 1; k < N; ++k) {
+            double const ak = 0.5 * (P[static_cast<size_t>(k)] + P[static_cast<size_t>(N - k)]);
+            double const dk = 0.5 * (P[static_cast<size_t>(k)] - P[static_cast<size_t>(N - k)]);
+            double const c = tw.cos_m[static_cast<size_t>(k)];
+            double const s = tw.sin_m[static_cast<size_t>(k)];
+            re[static_cast<size_t>(k)] = ak - dk * s;
+            im[static_cast<size_t>(k)] = dk * c;
+        }
+
+        radix2_complex_fft_inplace(re, im, N, true, tw, M);
+
+        double const out_scale = (max_abs * max_abs) / static_cast<double>(N);
+        for (int lag = 0; lag <= eff_lag; ++lag) {
+            double const v = ((lag & 1) == 0) ? re[static_cast<size_t>(lag >> 1)] : im[static_cast<size_t>(lag >> 1)];
+            r_out[lag] = v * out_scale;
+        }
+        r_out[0] = std::max(0.0, r_out[0]);
+        count_lpc_search_macs(fft_macs);
+    }
+
     // Autocorrelation + Levinson-Durbin producing PARCOR reflection coefficients.
     // win_mode: 0 = Unwindowed Yule-Walker, 1 = Tukey(0.2), 2 = Hann.
     void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
@@ -1660,10 +1882,7 @@ namespace takx::detail {
         }
 
         std::vector<double> r(static_cast<size_t>(max_order) + size_t{1}, 0.0);
-        takx::simd::autocorr_range_d_simd(w.data(), len, r.data(), 0, max_order);
-        int const ac_ord = std::min(max_order, len);
-        count_lpc_search_macs((static_cast<uint64_t>(ac_ord) + 1ULL) * static_cast<uint64_t>(len) -
-                              static_cast<uint64_t>(ac_ord) * (static_cast<uint64_t>(ac_ord) + 1ULL) / 2ULL);
+        compute_autocorr_fft(w.data(), len, std::min(max_order, len - 1), r.data());
         if (r[0] <= 1e-12) return;
         if (E_by_order_out != nullptr) {
             (*E_by_order_out)[0] = r[0] / static_cast<double>(len);
@@ -1938,7 +2157,7 @@ namespace takx::detail {
         ExpandedLpc exp_lpc;
         double const dsh_hdr_bits = (dshift > 0) ? 8.0 : 0.0;
 
-        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, true);
+        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, false);
         std::vector<int64_t> probe_best;
         std::vector<int64_t> probe_tmp;
         double best_probe_bits = 0.0;
@@ -1992,7 +2211,7 @@ namespace takx::detail {
         };
 
         double const p_gate =
-            (max_polish_taps >= 20) ? std::max(8.0, 2.5 * probe.scale) : std::max(4.0, 1.0 * probe.scale);
+            (max_polish_taps >= 16) ? std::max(8.0, 2.5 * probe.scale) : std::max(4.0, 1.5 * probe.scale);
 
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
@@ -2006,7 +2225,7 @@ namespace takx::detail {
                 std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
-                int const tail_take = std::min<int>((max_polish_taps >= 12) ? 6 : 4, static_cast<int>(tail.size()));
+                int const tail_take = std::min<int>((max_polish_taps >= 16) ? 8 : 4, static_cast<int>(tail.size()));
                 tail_taps.reserve(static_cast<size_t>(tail_take));
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }
@@ -2037,7 +2256,7 @@ namespace takx::detail {
                         no_imp_streak = 0;
                     } else {
                         ++no_imp_streak;
-                        if (m >= 4 && no_imp_streak >= 4) break;
+                        if (m >= 4 && no_imp_streak >= 6) break;
                     }
                 }
                 for (int m : tail_taps) {
@@ -2069,7 +2288,7 @@ namespace takx::detail {
                 }
                 clamped_vals[j] = clamped;
                 if (clamped != saved[j]) {
-                    if (std::abs(saved[j] - clamped) > 2) {
+                    if (std::abs(saved[j] - clamped) > 4) {
                         big_delta = true;
                         break;
                     }
