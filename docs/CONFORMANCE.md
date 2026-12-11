@@ -1,6 +1,6 @@
 # TAKX Audio Codec — 2.2.x–2.5.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), and the 2.5.0 improvement programme (`V250-01`–`V250-04`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), and the 2.5.0 improvement programme (`V250-01`–`V250-05`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -28,11 +28,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | Round-2 New Defects (`N1`–`N9`) | 9 | 8 | 0 | 1 | 0 | 0 |
 | 2.3.0 Determinism & Release Audit (`V230-01`–`V230-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
-| 2.5.0 Improvement Programme (`V250-01`–`V250-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
+| 2.5.0 Improvement Programme (`V250-01`–`V250-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
 
 ---
 
-## 2.5.0 Improvement Programme (`V250-01`–`V250-04`)
+## 2.5.0 Improvement Programme (`V250-01`–`V250-05`)
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
@@ -40,6 +40,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | V250-02 | Cheaper deterministic encoder search (work counter, 1/8-prefix NLMS racing, cost-table single-winner rANS, exact FFT autocorr, pruned PARCOR polish, per-frame cache) | `verified` | `5a6b9a8, 2bc0aa6` | `bench.yml` (`48797213792`: `-p3` `3.179x` / `+0.0146%`, `-p4m` `3.674x` / `+0.0168%`), `cpp_unit_tests` (`50/50`), `stream_hash_manifest` (`94/94` on all 7 targets); Build & Test `48808196229` (16/16) | Deterministic across all 7 CI targets (`det_cos`/`det_sin`, `std::stable_sort`, `0` overrides) |
 | V250-03 | Bidirectional long-to-short + short-to-long NLMS cascade selection (`src/takx/takx_nlms.cpp`) | `verified` | `8851ba3, 2bc0aa6` | `bench.yml` (`48778914257`: `-p3` `-0.3320%`, `-p4m` `-0.1173%`; combined `48799664249`: `-p3` `-0.3178%`, `-p4m` `-0.0946%`), `stream_hash_manifest` (`94/94`); Build & Test `48808196229` (16/16) | Stream format (`TKX2` v2.1) & decoders unchanged |
 | V250-04 | Damaged-file recovery mode (`takc --recover`), `SeekTable` CRC-resync, exit code `2`, unit/integration tests, and fuzz target | `verified` | `bf652c7` | `cpp_unit_tests`, `test_takx.py` (`99/99` incl. byte-flip recovery), `fuzz_takx_decode`; Build & Test `48779275430` (16/16), CodeQL `48779275473` (1/1) | Skips CRC-failed frames, writes silence for lost samples, reports lost ranges, exits `2` on partial recovery |
+| V250-05 | Release-asset digest audit & tagged `bench.yml` parity (`v2.5.0`) | `verified` | `2b618dd` | `docs/VERIFICATION.md` (`v2.5.0` CI Verification Ledger), GitHub release asset digests vs `SHA256SUMS.txt` & SLSA attestations, `Public Corpus Benchmark` (`48835032351` & `48842162762`); Build & Test `48835022299` (16/16), Ref Compat `48835022293` (4/4), CodeQL `48835022301` (1/1), Release `48842162557` (8/8) | All 6 published `v2.5.0` archives verified matching `SHA256SUMS.txt` digests (`0` mismatches); `bench.yml` JSON SHA-256 `9a49327d...` verified byte-identical |
 
 ---
 
