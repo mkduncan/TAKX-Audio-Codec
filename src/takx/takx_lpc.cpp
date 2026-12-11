@@ -1732,12 +1732,11 @@ namespace takx::detail {
                 int const tw_step = M / len;
                 for (int i = 0; i < N; i += len) {
                     for (int k = 0; k < half; ++k) {
-                        int const tw_idx = k * tw_step;
-                        double const wr = tw.cos_m[static_cast<size_t>(tw_idx)];
-                        double const wi =
-                            inverse ? tw.sin_m[static_cast<size_t>(tw_idx)] : -tw.sin_m[static_cast<size_t>(tw_idx)];
-                        size_t const idx1 = static_cast<size_t>(i + k);
-                        size_t const idx2 = static_cast<size_t>(i + k + half);
+                        size_t const tw_idx = static_cast<size_t>(k) * static_cast<size_t>(tw_step);
+                        double const wr = tw.cos_m[tw_idx];
+                        double const wi = inverse ? tw.sin_m[tw_idx] : -tw.sin_m[tw_idx];
+                        size_t const idx1 = static_cast<size_t>(i) + static_cast<size_t>(k);
+                        size_t const idx2 = idx1 + static_cast<size_t>(half);
                         double const ur = re[idx1];
                         double const ui = im[idx1];
                         double const vr = re[idx2] * wr - im[idx2] * wi;
@@ -1789,8 +1788,9 @@ namespace takx::detail {
         std::vector<double> im(static_cast<size_t>(N), 0.0);
         int const pairs = len >> 1;
         for (int k = 0; k < pairs; ++k) {
-            re[static_cast<size_t>(k)] = x[2 * k] * inv_scale;
-            im[static_cast<size_t>(k)] = x[2 * k + 1] * inv_scale;
+            std::ptrdiff_t const k2 = static_cast<std::ptrdiff_t>(k) * 2;
+            re[static_cast<size_t>(k)] = x[k2] * inv_scale;
+            im[static_cast<size_t>(k)] = x[k2 + 1] * inv_scale;
         }
         if ((len & 1) != 0) {
             re[static_cast<size_t>(pairs)] = x[len - 1] * inv_scale;
@@ -1828,12 +1828,14 @@ namespace takx::detail {
         re[0] = 0.5 * (P[0] + P[static_cast<size_t>(N)]);
         im[0] = 0.5 * (P[0] - P[static_cast<size_t>(N)]);
         for (int k = 1; k < N; ++k) {
-            double const ak = 0.5 * (P[static_cast<size_t>(k)] + P[static_cast<size_t>(N - k)]);
-            double const dk = 0.5 * (P[static_cast<size_t>(k)] - P[static_cast<size_t>(N - k)]);
-            double const c = tw.cos_m[static_cast<size_t>(k)];
-            double const s = tw.sin_m[static_cast<size_t>(k)];
-            re[static_cast<size_t>(k)] = ak - dk * s;
-            im[static_cast<size_t>(k)] = dk * c;
+            size_t const ku = static_cast<size_t>(k);
+            size_t const nku = static_cast<size_t>(N) - ku;
+            double const ak = 0.5 * (P[ku] + P[nku]);
+            double const dk = 0.5 * (P[ku] - P[nku]);
+            double const c = tw.cos_m[ku];
+            double const s = tw.sin_m[ku];
+            re[ku] = ak - dk * s;
+            im[ku] = dk * c;
         }
 
         radix2_complex_fft_inplace(re, im, N, true, tw, M);

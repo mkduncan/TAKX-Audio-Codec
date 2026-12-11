@@ -969,7 +969,8 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
         CHECK(std::abs(det_exp(x) - std::exp(x)) <= 1e-12 * std::exp(x));
         CHECK(std::abs(det_exp2(x) - std::exp2(x)) <= 1e-12 * std::exp2(x));
     }
-    for (double p = -8.0; p <= 8.0; p += 0.37) {
+    for (int pi = 0; pi <= 43; ++pi) {
+        double const p = -8.0 + 0.37 * static_cast<double>(pi);
         CHECK(std::abs(det_pow10(p) - std::pow(10.0, p)) <= 1e-12 * std::pow(10.0, p));
     }
     CHECK(std::abs(det_pow(3.3, -0.8) - std::pow(3.3, -0.8)) < 1e-12);
