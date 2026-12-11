@@ -1992,6 +1992,7 @@ namespace takx::detail {
         };
 
         if (max_polish_taps > 0 && passes > 0) {
+            double const p_gate = std::max(16.0, 12.0 * probe.scale);
             int const k_lim = std::min(P, max_polish_taps);
             std::vector<int> tail_taps;
             if (k_lim < P) {
@@ -2019,12 +2020,13 @@ namespace takx::detail {
                         q[static_cast<size_t>(m)] = orig;
                         continue;
                     }
-                    if (eval_cur_q(0.5, 4.0)) return true;
+                    if (eval_cur_q(0.5, p_gate)) return true;
                     q[static_cast<size_t>(m)] = orig;
                 }
                 return false;
             };
 
+            int const max_streak = (max_polish_taps >= 20) ? 6 : 4;
             for (int pass = 0; pass < passes; ++pass) {
                 bool improved = false;
                 int no_imp_streak = 0;
@@ -2034,7 +2036,7 @@ namespace takx::detail {
                         no_imp_streak = 0;
                     } else {
                         ++no_imp_streak;
-                        if (m >= 4 && no_imp_streak >= 4) break;
+                        if (m >= 4 && no_imp_streak >= max_streak) break;
                     }
                 }
                 for (int m : tail_taps) {
@@ -2044,6 +2046,7 @@ namespace takx::detail {
             }
         }
 
+        double const sq_gate = std::max(16.0, 12.0 * probe.scale);
         for (int g = 4; g < P; g += 4) {
             int const cnt = std::min(4, P - g);
             int max_bw = 0;
@@ -2075,7 +2078,7 @@ namespace takx::detail {
             }
             if (big_delta || touched_cnt == 0) continue;
             for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, 4.0)) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, sq_gate)) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }

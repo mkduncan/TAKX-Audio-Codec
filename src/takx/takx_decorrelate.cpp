@@ -1388,22 +1388,19 @@ namespace takx::detail {
             // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir).
             if (!has_post_fir && has_short_plan[static_cast<size_t>(ch)]) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
-                size_t const sp_pre_ggd = rans::quick_ggd_bytes(sp.lpc_residuals.data(), n_samples);
-                if (sp_pre_ggd <= primary_ggd + (primary_ggd / 4u) + size_t{256}) {
-                    double sp_added = 0.0;
-                    size_t sp_ggd = 0;
-                    fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
-                                      sp_ggd);
-                    sp.macs += sp_added;
+                double sp_added = 0.0;
+                size_t sp_ggd = 0;
+                fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
+                                  sp_ggd);
+                sp.macs += sp_added;
 
-                    size_t const pl_hdr = pl.sf_headers.size() +
-                                          (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
-                                          pl.huber_stages.size() * 3u + clamp_hdr_bytes(pl.range_clamp);
-                    size_t const sp_hdr =
-                        sp.sf_headers.size() + sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
-                    if (sp_ggd + sp_hdr < primary_ggd + pl_hdr) {
-                        pl = std::move(sp);
-                    }
+                size_t const pl_hdr = pl.sf_headers.size() +
+                                      (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
+                                      pl.huber_stages.size() * 3u + clamp_hdr_bytes(pl.range_clamp);
+                size_t const sp_hdr =
+                    sp.sf_headers.size() + sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
+                if (sp_ggd + sp_hdr < primary_ggd + pl_hdr) {
+                    pl = std::move(sp);
                 }
             }
 
