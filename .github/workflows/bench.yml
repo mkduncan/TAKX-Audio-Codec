@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+name: Public Corpus Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      codecs:
+        description: "Codec subset: all, takx, or comma-separated keys"
+        required: false
+        default: "all"
+        type: string
+  schedule:
+    - cron: "0 4 * * 1"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  public-benchmark:
+    name: Public Corpus Benchmark (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build, FFmpeg, and Wine dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine32
+
+      - name: Validate public corpus manifest
+        run: python3 tools/bench_public.py --validate-manifest
+
+      - name: Build takc CLI
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel --target takc
+
+      - name: Cache comparison tool archives and binaries (keyed on pinned SHA-256s)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools
+          key: bench-tools-v1-f2c1c765-b5291bc4-0b00d993-d45079f8-40d26992-4a9c4a90
+
+      - name: Fetch, SHA-256 verify, and prepare comparison codecs
+        run: |
+          set -euo pipefail
+          mkdir -p bench_tools/archives bench_tools/bin bench_tools/ofr bench_tools/tak233 bench_tools/halac
+
+          fetch_verify() {
+            local url="$1"
+            local dst="$2"
+            local expected_sha="$3"
+            if [ -f "$dst" ] && ! echo "${expected_sha}  ${dst}" | sha256sum -c - >/dev/null 2>&1; then
+              rm -f "$dst"
+            fi
+            if [ ! -f "$dst" ]; then
+              curl -fL --retry 3 --retry-delay 2 "$url" -o "$dst"
+            fi
+            echo "${expected_sha}  ${dst}" | sha256sum -c -
+          }
+
+          FLAC_SHA="f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920"
+          WV_SHA="b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff"
+          MAC_SHA="0b00d993181bf75be0c279e9532c038680ad70b737f8ca19c5825762ef1b1705"
+          OFR_SHA="d45079f8121918acda221c062943facca9bddb8680e5055508add077d69751f4"
+          TAK_ZIP_SHA="40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a"
+          TAKC_EXE_SHA="a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195"
+          HALAC_SHA="4a9c4a90827657c0c8717674ea5b9925de820a30f3fb8e26c7e05c632bdfca3a"
+
+          fetch_verify "https://github.com/xiph/flac/releases/download/1.5.0/flac-1.5.0.tar.xz" bench_tools/archives/flac-1.5.0.tar.xz "$FLAC_SHA"
+          fetch_verify "https://github.com/dbry/WavPack/releases/download/5.9.0/wavpack-5.9.0.tar.xz" bench_tools/archives/wavpack-5.9.0.tar.xz "$WV_SHA"
+          fetch_verify "https://monkeysaudio.com/files/MAC_1351_SDK.zip" bench_tools/archives/MAC_1351_SDK.zip "$MAC_SHA"
+          fetch_verify "http://losslessaudio.org/Downloads/A1C0/5100/Linux/OptimFROG_Linux_x64_5100.zip" bench_tools/archives/OptimFROG_Linux_x64_5100.zip "$OFR_SHA"
+          fetch_verify "http://thbeck.de/Download/TAK_2.3.3.zip" bench_tools/archives/TAK_2.3.3.zip "$TAK_ZIP_SHA"
+          fetch_verify "https://github.com/Hakan-Abbas/HALAC-High-Availability-Lossless-Audio-Compression/releases/download/1.9.9/HALAC-1.9.9-win64.zip" bench_tools/archives/HALAC-1.9.9-win64.zip "$HALAC_SHA"
+
+          mkdir -p /tmp/bench_src
+
+          if [ ! -x bench_tools/bin/flac ]; then
+            tar -C /tmp/bench_src -xf bench_tools/archives/flac-1.5.0.tar.xz
+            cmake -S /tmp/bench_src/flac-1.5.0 -B /tmp/bench_src/flac-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=ON \
+              -DWITH_OGG=OFF -DBUILD_CXXLIBS=OFF \
+              -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF
+            cmake --build /tmp/bench_src/flac-build --parallel --target flacapp
+            cp /tmp/bench_src/flac-build/objs/flac bench_tools/bin/flac || cp "$(find /tmp/bench_src/flac-build -type f -name flac -executable | head -1)" bench_tools/bin/flac
+          fi
+
+          if [ ! -x bench_tools/bin/wavpack ] || [ ! -x bench_tools/bin/wvunpack ]; then
+            tar -C /tmp/bench_src -xf bench_tools/archives/wavpack-5.9.0.tar.xz
+            cmake -S /tmp/bench_src/wavpack-5.9.0 -B /tmp/bench_src/wv-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWAVPACK_BUILD_PROGRAMS=ON \
+              -DWAVPACK_BUILD_DOCS=OFF -DWAVPACK_BUILD_COOLEDIT_PLUGIN=OFF -DWAVPACK_BUILD_WINAMP_PLUGIN=OFF -DBUILD_TESTING=OFF
+            cmake --build /tmp/bench_src/wv-build --parallel --target wavpackapp wvunpack
+            cp "$(find /tmp/bench_src/wv-build -type f -name wavpack -executable | head -1)" bench_tools/bin/wavpack
+            cp "$(find /tmp/bench_src/wv-build -type f -name wvunpack -executable | head -1)" bench_tools/bin/wvunpack
+          fi
+
+          if [ ! -x bench_tools/bin/mac ]; then
+            mkdir -p /tmp/bench_src/mac-src
+            unzip -q -o bench_tools/archives/MAC_1351_SDK.zip -d /tmp/bench_src/mac-src
+            cmake -S /tmp/bench_src/mac-src -B /tmp/bench_src/mac-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED=OFF -DBUILD_UTIL=ON
+            cmake --build /tmp/bench_src/mac-build --parallel --target macutil
+            cp "$(find /tmp/bench_src/mac-build -type f -name mac -executable | head -1)" bench_tools/bin/mac
+          fi
+
+          if [ ! -x bench_tools/ofr/ofr ]; then
+            unzip -q -o bench_tools/archives/OptimFROG_Linux_x64_5100.zip -d /tmp/bench_src/ofr-dist
+            cp /tmp/bench_src/ofr-dist/OptimFROG_Linux_x64_5100/ofr bench_tools/ofr/ofr
+            cp /tmp/bench_src/ofr-dist/OptimFROG_Linux_x64_5100/SDK/Library/libOptimFROG.so* bench_tools/ofr/
+            chmod +x bench_tools/ofr/ofr
+          fi
+
+          if [ ! -f bench_tools/tak233/Takc.exe ]; then
+            unzip -q -o bench_tools/archives/TAK_2.3.3.zip -d /tmp/bench_src/tak-dist
+            cp "$(find /tmp/bench_src/tak-dist -iname "Takc.exe" | head -1)" bench_tools/tak233/Takc.exe
+          fi
+          echo "${TAKC_EXE_SHA}  bench_tools/tak233/Takc.exe" | sha256sum -c -
+
+          if [ ! -f bench_tools/halac/halac_sse2.exe ]; then
+            unzip -q -o bench_tools/archives/HALAC-1.9.9-win64.zip -d bench_tools/halac
+          fi
+
+          rm -rf /tmp/bench_src
+
+      - name: Initialize Wine prefix
+        run: WINEDEBUG=-all WINEPREFIX="$HOME/.wine" wineboot --init
+        timeout-minutes: 2
+
+      - name: Cache public corpus source FLACs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-${{ hashFiles('tools/public_corpus.json') }}
+
+      - name: Run public corpus benchmark
+        env:
+          WINEDEBUG: "-all"
+        run: |
+          CODECS="${{ inputs.codecs || 'all' }}"
+          python3 tools/bench_public.py \
+            --manifest tools/public_corpus.json \
+            --cache-dir bench_corpus_cache \
+            --codecs "${CODECS}" \
+            --takc ./build/bin/takc \
+            --ref-takc ./bench_tools/tak233/Takc.exe \
+            --flac ./bench_tools/bin/flac \
+            --wavpack ./bench_tools/bin/wavpack \
+            --wvunpack ./bench_tools/bin/wvunpack \
+            --mac ./bench_tools/bin/mac \
+            --ofr ./bench_tools/ofr/ofr \
+            --halac ./bench_tools/halac/halac_sse2.exe \
+            --json benchmark_public.json
+
+      - name: Summarize benchmark JSON and SHA-256
+        run: |
+          SHA=$(sha256sum benchmark_public.json | awk '{print $1}')
+          echo "benchmark_public.json sha256=$SHA"
+          {
+            echo "## Public Corpus Benchmark"
+            echo ""
+            echo "Deterministic \`benchmark_public.json\` SHA-256: \`${SHA}\`"
+            echo ""
+            python3 tools/bench_public.py --render-table benchmark_public.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark JSON artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-corpus-benchmark-json
+          retention-days: 14
+          path: benchmark_public.json
