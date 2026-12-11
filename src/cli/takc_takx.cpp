@@ -253,7 +253,7 @@ namespace takc_cli {
 
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
-                       const std::string &seek_spec) {
+                       const std::string &seek_spec, bool recover_damaged) {
         try {
             bool const from_stdin = (input_file == "-");
             bool const to_stdout = (!test_only && output_file == "-");
@@ -270,6 +270,7 @@ namespace takc_cli {
             opts.threads = threads;
             opts.ignore_correction = no_correction;
             opts.require_correction = require_correction;
+            opts.recover_damaged = recover_damaged;
             opts.correction_file = explicit_corr_file;
 
             if (!seek_spec.empty()) {
@@ -369,6 +370,27 @@ namespace takc_cli {
             }
             auto const t1 = std::chrono::steady_clock::now();
             double const sec = std::chrono::duration<double>(t1 - t0).count();
+
+            bool const partial_recovery =
+                recover_damaged && (res.damaged_frames > 0 || res.lost_samples > 0 || res.stream_damaged);
+            if (partial_recovery) {
+                double const lost_sec = res.info.sample_rate > 0 ? static_cast<double>(res.lost_samples) /
+                                                                       static_cast<double>(res.info.sample_rate)
+                                                                 : 0.0;
+                std::cerr << "TAK-X recovery: " << res.damaged_frames << "/" << res.decoded_frames
+                          << " damaged frame(s) replaced with silence (" << res.lost_samples << " samples, "
+                          << std::fixed << std::setprecision(3) << lost_sec << " s lost)\n";
+                size_t const shown = std::min<size_t>(res.lost_ranges.size(), size_t{32});
+                for (size_t idx = 0; idx < shown; ++idx) {
+                    const auto &lr = res.lost_ranges[idx];
+                    std::cerr << "  Lost samples [" << lr.start_sample << ".." << (lr.start_sample + lr.n_samples)
+                              << ") (" << lr.n_samples << " samples): " << lr.reason << "\n";
+                }
+                if (res.lost_ranges.size() > shown) {
+                    std::cerr << "  ... (" << (res.lost_ranges.size() - shown) << " more range(s) omitted)\n";
+                }
+                return 2;
+            }
 
             if (!quiet) {
                 std::cout << (test_only ? "TAK-X test OK: " : "TAK-X decoded: ") << res.decoded_samples << " samples ("

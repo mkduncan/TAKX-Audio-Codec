@@ -435,3 +435,188 @@ TEST_CASE("tak233_frame_encoder_roundtrip_and_validation") {
         }
     }
 }
+
+TEST_CASE("takx_recover_damaged_frames_and_seektable_resync") {
+    using namespace takx;
+
+    auto make_wav_pcm = [](uint32_t sr, uint16_t ch, uint16_t bps, bool is_float, const std::string &pcm) {
+        uint32_t const dlen = static_cast<uint32_t>(pcm.size());
+        uint32_t const ba = static_cast<uint32_t>(ch) * static_cast<uint32_t>(bps / 8u);
+        uint32_t const riff_sz = 36u + dlen;
+        std::string buf;
+        buf.reserve(44u + dlen);
+        auto put_u16 = [&](uint16_t v) {
+            buf.push_back(static_cast<char>(v & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 8) & 0xFFu));
+        };
+        auto put_u32 = [&](uint32_t v) {
+            buf.push_back(static_cast<char>(v & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 8) & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 16) & 0xFFu));
+            buf.push_back(static_cast<char>((v >> 24) & 0xFFu));
+        };
+        buf.append("RIFF", 4);
+        put_u32(riff_sz);
+        buf.append("WAVEfmt ", 8);
+        put_u32(16u);
+        put_u16(is_float ? 3u : 1u);
+        put_u16(ch);
+        put_u32(sr);
+        put_u32(sr * ba);
+        put_u16(static_cast<uint16_t>(ba));
+        put_u16(bps);
+        buf.append("data", 4);
+        put_u32(dlen);
+        buf.append(pcm);
+        return buf;
+    };
+
+    struct FormatSpec {
+        SampleFormat fmt;
+        uint32_t sr;
+        uint16_t ch;
+        uint16_t bps;
+        bool is_float;
+        uint32_t n_frames;
+        uint8_t silence_byte;
+    };
+    const std::vector<FormatSpec> specs = {
+        {SampleFormat::Int8, 22050u, 1u, 8u, false, 70000u, 0x80u},
+        {SampleFormat::Int16, 44100u, 2u, 16u, false, 90000u, 0x00u},
+        {SampleFormat::Int24, 22050u, 2u, 24u, false, 70000u, 0x00u},
+        {SampleFormat::Float32, 22050u, 1u, 32u, true, 70000u, 0x00u},
+    };
+
+    for (const auto &sp : specs) {
+        uint32_t const fb = static_cast<uint32_t>(sp.ch) * static_cast<uint32_t>(sp.bps / 8u);
+        std::string pcm(static_cast<size_t>(sp.n_frames) * fb, '\0');
+        for (uint32_t i = 0; i < sp.n_frames; ++i) {
+            double const t = static_cast<double>(i) / static_cast<double>(sp.sr);
+            double const s = 0.6 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * t);
+            for (uint16_t c = 0; c < sp.ch; ++c) {
+                double const v = (c == 0) ? s : (0.85 * s + 0.1 * std::cos(2.0 * 3.14159265358979323846 * 660.0 * t));
+                size_t const pos = (static_cast<size_t>(i) * sp.ch + c) * (sp.bps / 8u);
+                if (sp.fmt == SampleFormat::Int8) {
+                    int const q = static_cast<int>(std::lround(v * 90.0)) + 128;
+                    pcm[pos] = static_cast<char>(static_cast<uint8_t>(std::clamp(q, 1, 254)));
+                } else if (sp.fmt == SampleFormat::Int16) {
+                    int16_t const q = static_cast<int16_t>(std::lround(v * 20000.0));
+                    pcm[pos] = static_cast<char>(static_cast<uint16_t>(q) & 0xFFu);
+                    pcm[pos + 1] = static_cast<char>((static_cast<uint16_t>(q) >> 8) & 0xFFu);
+                } else if (sp.fmt == SampleFormat::Int24) {
+                    int32_t const q = static_cast<int32_t>(std::lround(v * 4000000.0));
+                    uint32_t const u = static_cast<uint32_t>(q);
+                    pcm[pos] = static_cast<char>(u & 0xFFu);
+                    pcm[pos + 1] = static_cast<char>((u >> 8) & 0xFFu);
+                    pcm[pos + 2] = static_cast<char>((u >> 16) & 0xFFu);
+                } else {
+                    float const fv = static_cast<float>(v);
+                    uint32_t bits = 0;
+                    std::memcpy(&bits, &fv, sizeof(bits));
+                    pcm[pos] = static_cast<char>(bits & 0xFFu);
+                    pcm[pos + 1] = static_cast<char>((bits >> 8) & 0xFFu);
+                    pcm[pos + 2] = static_cast<char>((bits >> 16) & 0xFFu);
+                    pcm[pos + 3] = static_cast<char>((bits >> 24) & 0xFFu);
+                }
+            }
+        }
+        std::string const wav = make_wav_pcm(sp.sr, sp.ch, sp.bps, sp.is_float, pcm);
+        TakxConfig cfg;
+        cfg.preset = 0;
+        cfg.threads = 1;
+        std::istringstream wav_in(wav);
+        std::ostringstream enc_out;
+        (void)TakxCodec::encode_stream(wav_in, enc_out, cfg, wav.size());
+        std::string const good = enc_out.str();
+
+        std::istringstream insp_in(good);
+        TakxStreamInfo const info = TakxCodec::inspect_stream(insp_in);
+        CHECK(info.seek_table.size() >= size_t{3});
+
+        const auto &f1 = info.seek_table[1];
+        // Flip a byte inside Frame 1 FrameBody (past 9-byte chunk header + 12-byte frame header).
+        std::string damaged = good;
+        size_t const flip_off = static_cast<size_t>(f1.file_offset) + 25u;
+        CHECK(flip_off < damaged.size());
+        damaged[flip_off] ^= static_cast<char>(0x5Au);
+
+        {
+            std::istringstream din(damaged);
+            std::ostringstream dout;
+            TakxDecodeOptions nopts;
+            nopts.verify_md5 = true;
+            CHECK_THROWS_CONTAINS((void)TakxCodec::decode_stream(din, &dout, nopts), "CRC-32 mismatch");
+        }
+
+        {
+            std::istringstream din(damaged);
+            std::ostringstream dout;
+            TakxDecodeOptions ropts;
+            ropts.recover_damaged = true;
+            ropts.verify_md5 = true;
+            TakxDecodeResult const rr = TakxCodec::decode_stream(din, &dout, ropts);
+            CHECK_EQ(rr.damaged_frames, uint64_t{1});
+            CHECK_EQ(rr.lost_samples, static_cast<uint64_t>(f1.n_samples));
+            CHECK_EQ(rr.decoded_samples, static_cast<uint64_t>(sp.n_frames));
+            CHECK_EQ(rr.decoded_frames, static_cast<uint64_t>(info.total_frames));
+            CHECK(rr.stream_damaged);
+            CHECK_EQ(rr.lost_ranges.size(), size_t{1});
+            CHECK_EQ(rr.lost_ranges[0].start_sample, f1.start_sample);
+            CHECK_EQ(rr.lost_ranges[0].n_samples, static_cast<uint64_t>(f1.n_samples));
+
+            std::string const rec_wav = dout.str();
+            CHECK(rec_wav.size() == 44u + pcm.size());
+            std::string const rec_pcm = rec_wav.substr(44u);
+            size_t const s0 = static_cast<size_t>(f1.start_sample) * fb;
+            size_t const s1 = static_cast<size_t>(f1.start_sample + f1.n_samples) * fb;
+            CHECK(rec_pcm.substr(0, s0) == pcm.substr(0, s0));
+            CHECK(rec_pcm.substr(s0, s1 - s0) == std::string(s1 - s0, static_cast<char>(sp.silence_byte)));
+            CHECK(rec_pcm.substr(s1) == pcm.substr(s1));
+        }
+
+        if (sp.fmt == SampleFormat::Int16) {
+            // Corrupt Frame 1 PayloadLength byte to exercise SeekTable resync.
+            std::string len_damaged = good;
+            size_t const len_off = static_cast<size_t>(f1.file_offset) + 2u;
+            len_damaged[len_off] ^= static_cast<char>(0xFFu);
+            std::istringstream din(len_damaged);
+            std::ostringstream dout;
+            TakxDecodeOptions ropts;
+            ropts.recover_damaged = true;
+            TakxDecodeResult const rr = TakxCodec::decode_stream(din, &dout, ropts);
+            CHECK_EQ(rr.damaged_frames, uint64_t{1});
+            CHECK_EQ(rr.lost_samples, static_cast<uint64_t>(f1.n_samples));
+            CHECK_EQ(rr.decoded_samples, static_cast<uint64_t>(sp.n_frames));
+            std::string const rec_pcm = dout.str().substr(44u);
+            size_t const s0 = static_cast<size_t>(f1.start_sample) * fb;
+            size_t const s1 = static_cast<size_t>(f1.start_sample + f1.n_samples) * fb;
+            CHECK(rec_pcm.substr(0, s0) == pcm.substr(0, s0));
+            CHECK(rec_pcm.substr(s0, s1 - s0) == std::string(s1 - s0, '\0'));
+            CHECK(rec_pcm.substr(s1) == pcm.substr(s1));
+
+            // Undamaged recovery returns 0 lost/damaged and exact PCM.
+            std::istringstream gin(good);
+            std::ostringstream gout;
+            TakxDecodeResult const gr = TakxCodec::decode_stream(gin, &gout, ropts);
+            CHECK_EQ(gr.damaged_frames, uint64_t{0});
+            CHECK_EQ(gr.lost_samples, uint64_t{0});
+            CHECK(!gr.stream_damaged);
+            CHECK(gr.md5_verified);
+            CHECK(gout.str().substr(44u) == pcm);
+
+            // Corrupt header still throws.
+            std::string bad_hdr = good;
+            bad_hdr[8] ^= static_cast<char>(0xFFu);
+            std::istringstream hin(bad_hdr);
+            std::ostringstream hout;
+            CHECK_THROWS_CONTAINS((void)TakxCodec::decode_stream(hin, &hout, ropts), "header");
+
+            // Combined --seek + --recover throws.
+            std::istringstream sin(good);
+            std::ostringstream sout;
+            TakxDecodeOptions sopts = ropts;
+            sopts.has_range = true;
+            CHECK_THROWS_CONTAINS((void)TakxCodec::decode_stream(sin, &sout, sopts), "--seek");
+        }
+    }
+}

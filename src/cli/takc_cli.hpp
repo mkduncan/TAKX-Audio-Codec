@@ -227,7 +227,7 @@ namespace takc_cli {
                        bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet);
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
-                       const std::string &seek_spec);
+                       const std::string &seek_spec, bool recover_damaged = false);
 
 } // namespace takc_cli
 

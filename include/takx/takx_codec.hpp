@@ -143,7 +143,14 @@ namespace takx {
         int threads = 0;                 // 0 = auto parallel frame decode, 1 = single-thread, >1 = explicit
         bool ignore_correction = false;  // -noc: ignore adjacent .takxc correction sidecar
         bool require_correction = false; // -c: require .takxc correction sidecar
+        bool recover_damaged = false;    // --recover: replace damaged/CRC-failed frames with silence
         std::string correction_file;     // explicit .takxc path from -c=<path>
+    };
+
+    struct LostRange {
+        uint64_t start_sample = 0;
+        uint64_t n_samples = 0;
+        std::string reason;
     };
 
     struct TakxDecodeResult {
@@ -153,6 +160,10 @@ namespace takx {
         bool md5_verified = false;
         bool used_correction = false;
         std::array<uint8_t, 16> computed_md5{};
+        uint64_t damaged_frames = 0;
+        uint64_t lost_samples = 0;
+        bool stream_damaged = false;
+        std::vector<LostRange> lost_ranges;
     };
 
     struct FrameStats {

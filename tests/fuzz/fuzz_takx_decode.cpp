@@ -8,6 +8,7 @@
 #include <cstring>
 #include <exception>
 #include <sstream>
+#include <streambuf>
 #include <string>
 
 #ifdef TAKX_LIBFUZZER
@@ -103,6 +104,39 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         } catch (const std::exception &e) {
             (void)e;
         }
+    }
+
+    // 4. Damaged-stream recovery decode (--recover) into a bounded discard sink
+    struct BoundedDiscardStreambuf final : public std::streambuf {
+        size_t max_bytes = 0;
+        size_t written = 0;
+        explicit BoundedDiscardStreambuf(size_t limit) noexcept : max_bytes(limit) {}
+        int_type overflow(int_type ch) override {
+            if (traits_type::eq_int_type(ch, traits_type::eof())) return traits_type::not_eof(ch);
+            if (written >= max_bytes) return traits_type::eof();
+            ++written;
+            return ch;
+        }
+        std::streamsize xsputn(const char *, std::streamsize n) override {
+            if (n <= 0) return 0;
+            size_t const rem = (written < max_bytes) ? (max_bytes - written) : 0u;
+            size_t const take = std::min<size_t>(static_cast<size_t>(n), rem);
+            written += take;
+            return static_cast<std::streamsize>(take);
+        }
+    };
+    try {
+        std::istringstream iss(blob);
+        BoundedDiscardStreambuf sink(size_t{4} << 20);
+        std::ostream null_out(&sink);
+        takx::TakxDecodeOptions opts;
+        opts.verify_only = false;
+        opts.verify_md5 = true;
+        opts.recover_damaged = true;
+        opts.threads = 1;
+        (void)takx::TakxCodec::decode_stream(iss, &null_out, opts);
+    } catch (const std::exception &e) {
+        (void)e;
     }
     return 0;
 }

@@ -118,6 +118,7 @@ static void print_help(const char *prog_name) {
         << "  -noc              Ignore adjacent .takc/.takxc correction file on decode/test/fi (standalone lossy)\n"
         << "  -st[=N]           Write CRC-24 SeekTable (0x02) + 2s periodic frame info (every N frames, def 4)\n"
         << "  --seek=S[:E]      Sample-accurate seek decode (samples, or seconds with 's' suffix, e.g. 1.5s:3s)\n"
+        << "  --recover         Recover damaged .takx files: skip CRC-failed frames, write silence, report losses\n"
         << "  -ex, --exhaustive-entropy  Use globally exhaustive entropy-mode DP search (1..max_lpc_mode)\n"
         << "  --max-entropy-mode=M       Limit maximum entropy mode index (1..50, default 50)\n"
         << "  -dcl=W, --decode-cost=W    Decoder-complexity penalty weight (bits per tap per 1024 samples)\n"
@@ -134,7 +135,7 @@ static void print_help(const char *prog_name) {
         << "  -version          Print the program version\n"
         << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
-        << "Exit codes: 0 on success, 1 on any error or declined overwrite.\n\n";
+        << "Exit codes: 0 on success, 1 on fatal error or declined overwrite, 2 on partial recovery (--recover).\n\n";
 }
 
 static int run_takc_main(int argc, char **argv) {
@@ -170,6 +171,7 @@ static int run_takc_main(int argc, char **argv) {
     bool takx_no_sparse = false;
     bool takx_no_nlms = false;
     bool takx_no_adaptive = false;
+    bool recover_damaged = false;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -269,6 +271,8 @@ static int run_takc_main(int argc, char **argv) {
             takx_no_nlms = true;
         } else if (arg == "--no-adaptive-frames") {
             takx_no_adaptive = true;
+        } else if (arg == "--recover") {
+            recover_damaged = true;
         } else if (arg == "-h" || arg == "--help") {
             print_help(argv[0]);
             return EXIT_SUCCESS;
@@ -444,6 +448,16 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
+    if (recover_damaged && !seek_spec.empty()) {
+        std::cerr << "Error: --recover cannot be combined with --seek.\n";
+        return 1;
+    }
+
+    if (recover_damaged && (force_encode || want_file_info)) {
+        std::cerr << "Error: --recover is only valid when decoding/testing a .takx stream.\n";
+        return 1;
+    }
+
     if (input_file.empty()) {
         std::cerr << "Error: No input file specified.\n";
         return 1;
@@ -563,6 +577,11 @@ static int run_takc_main(int argc, char **argv) {
                                     : (from_stdin ? stdin_is_takx
                                                   : (in_fmt == takio::AudioFormat::Takx || has_takx_ext(input_file) ||
                                                      takx::TakxCodec::is_takx_file(input_file))))));
+
+    if (recover_damaged && (is_cross_tak || is_encode)) {
+        std::cerr << "Error: --recover is only valid when decoding/testing a .takx stream.\n";
+        return 1;
+    }
 
     if (is_encode && !is_cross_tak && cfg.write_correction && cfg.lossy_quality < 0) {
         std::cerr << "Error: hybrid correction (-c) requires -lossy mode.\n";
@@ -796,34 +815,44 @@ static int run_takc_main(int argc, char **argv) {
             if (direct_wav_decode) {
                 if (use_takx) {
                     ret = do_takx_decode(input_file, output_file, test_only, quiet, no_correction, explicit_corr_file,
-                                         require_correction, cfg.threads, seek_spec);
+                                         require_correction, cfg.threads, seek_spec, recover_damaged);
                 } else {
+                    if (recover_damaged) {
+                        std::cerr << "Error: --recover is supported for TAK-X (.takx) streams only.\n";
+                        return 1;
+                    }
                     ret = do_decode(input_file, output_file, test_only, check_md5, quiet, no_correction,
                                     explicit_corr_file, require_correction, seek_spec, cfg.threads);
                 }
             } else {
+                if (!use_takx && recover_damaged) {
+                    std::cerr << "Error: --recover is supported for TAK-X (.takx) streams only.\n";
+                    return 1;
+                }
                 takio::TempWavGuard dec_wav;
                 dec_wav.path = takio::make_unique_temp_path("_dec.wav");
 
                 std::map<std::string, std::string> out_tags;
                 if (topts.copy_tags && !from_stdin) {
                     if (use_takx) {
-                        out_tags = takx::TakxCodec::inspect_file(input_file).tags;
+                        if (!recover_damaged) {
+                            out_tags = takx::TakxCodec::inspect_file(input_file).tags;
+                        }
                     } else {
                         out_tags = extract_tak_ape_tags(input_file);
                     }
                 }
                 for (const auto &[k, v] : cfg.ape_tags) out_tags[k] = v;
 
-                int const drc = use_takx
-                                    ? do_takx_decode(input_file, dec_wav.path, false, quiet, no_correction,
-                                                     explicit_corr_file, require_correction, cfg.threads, seek_spec)
-                                    : do_decode(input_file, dec_wav.path, false, check_md5, quiet, no_correction,
-                                                explicit_corr_file, require_correction, seek_spec, cfg.threads);
-                if (drc != 0) return drc;
+                int const drc =
+                    use_takx ? do_takx_decode(input_file, dec_wav.path, false, quiet, no_correction, explicit_corr_file,
+                                              require_correction, cfg.threads, seek_spec, recover_damaged)
+                             : do_decode(input_file, dec_wav.path, false, check_md5, quiet, no_correction,
+                                         explicit_corr_file, require_correction, seek_spec, cfg.threads);
+                if (drc != 0 && !(recover_damaged && drc == 2)) return drc;
 
                 takio::encode_wav_to_foreign(dec_wav.path, output_file, out_fmt, topts, out_tags);
-                ret = 0;
+                ret = drc;
             }
         }
     } catch (const std::exception &e) {
