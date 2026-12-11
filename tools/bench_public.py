@@ -384,9 +384,9 @@ def build_specs(args: argparse.Namespace) -> list[dict]:
                 "key": key,
                 "codec": label,
                 "tool_id": "wavpack",
-                "cli": f"wavpack {flag}",
+                "cli": f"wavpack {flag} --no-threads",
                 "ext": ".wv",
-                "enc": lambda i, o, fl=flag, b=wv_bin: ([b, fl, "-q", "-y", str(i), "-o", str(o)], None),
+                "enc": lambda i, o, fl=flag, b=wv_bin: ([b, fl, "--no-threads", "-q", "-y", str(i), "-o", str(o)], None),
                 "dec": lambda i, o, b=wvu_bin: ([b, "-q", "-y", str(i), "-o", str(o)], None),
             })
 
