@@ -29,11 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
+        run: bash tools/ci_apt_install.sh --i386 cmake g++ python3 ffmpeg wine wine32
 
       - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -83,11 +79,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ python3 ffmpeg wine wine32
+        run: bash tools/ci_apt_install.sh --i386 cmake g++ python3 ffmpeg wine wine32
 
       - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -140,10 +140,7 @@ jobs:
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build ${{ matrix.install_extra }}
+        run: bash tools/ci_apt_install.sh cmake g++ ${{ matrix.install_extra }}
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
