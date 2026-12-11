@@ -241,7 +241,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 
 ### CLI Options Reference
 
-**Exit codes & output safety:** `takc` exits `0` on success and `1` on any error (including invalid arguments, integrity failure, or a declined / non-interactive overwrite prompt). Every single-file output path writes to a unique sibling temporary file and renames atomically on success (leaving no partial output file and preserving pre-existing destinations on failure); hybrid pairs (`.tak`/`.takc` and `.takx`/`.takxc`) are renamed sequentially (main file, then correction sidecar).
+**Exit codes & output safety:** `takc` exits `0` on success, `1` on fatal error (including invalid arguments, integrity failure, or a declined / non-interactive overwrite prompt), and `2` on partial recovery (`--recover`, when one or more damaged frames are replaced with silence). Every single-file output path writes to a unique sibling temporary file and renames atomically on success (leaving no partial output file and preserving pre-existing destinations on failure); hybrid pairs (`.tak`/`.takc` and `.takx`/`.takxc`) are renamed sequentially (main file, then correction sidecar).
 
 | Flag | Description |
 | :--- | :--- |
@@ -262,6 +262,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 | `-c[=path]` / `-noc`, `--no-correction` | Hybrid correction sidecar (`.takc` / `.takxc`) emit/require, or ignore for standalone lossy |
 | `-st[=N]`, `--seek-table[=N]` | Write TAK 2.3.3 `TKST` seek table (`N` = frame interval `1..65535`, default `4`; no-op in TAK-X mode, which always writes a 64-bit SeekTable) |
 | `--seek=S[:E]` | Sample-accurate range decode (`samples` or seconds with `s` suffix, e.g. `1.5s:5.0s`) |
+| `--recover` | Recover damaged `.takx` files on `-d`/`-t`: skip CRC-failed or corrupt frames via `SeekTable` resync, write silence for lost samples, report lost ranges, and exit `2` (or `0` if undamaged) |
 | `--no-pitch`, `--no-sparse`, `--no-nlms`, `--no-adaptive-frames` | Disable individual TAK-X predictor/framing stages (TAK-X only) |
 | `-ex`, `--exhaustive-entropy` / `--max-entropy-mode=M` | Exhaustive TAK 2.3.3 entropy DP / entropy mode cap `1..50` (TAK 2.3.3 only; no-op in TAK-X mode) |
 | `-dcl=W`, `--decode-cost=W` / `--max-decode-taps=N` | Explicit decoder-complexity RD weight (`J = B + W * C_d`) / hard predictor order ceiling (`0` = preset default, or `4..256`) |
@@ -339,12 +340,12 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 
 | Suite | Executed Checks | Where It Runs | Coverage |
 | :--- | ---: | :--- | :--- |
-| `tests/unit/` (`cpp_unit_tests`) | `44` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, deterministic math & SIMD double bit-identity, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
+| `tests/unit/` (`cpp_unit_tests`) | `45` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, deterministic math & SIMD double bit-identity, `--recover` & `SeekTable` resync, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
 | `tests/test_conformance.py` | `611` | CTest (`ci.yml` AVX2 & `TAKX_DISABLE_SIMD=1` + sanitizers) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors + 111 invalid vectors (`R8.1`–`R8.96` & sub-conditions) + 16 pinned `v2.1.1` (`31a6b3b`) backwards-compat vectors (incl. `.takxc` & seek) |
 | `tests/reference_decoder.py` | `162` | CTest (`ci.yml`) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid, 111 invalid, and 16 pinned `v2.1.1` vectors |
 | `tests/test_stream_hashes.py` | `94` | CTest (`ci.yml` all 7 targets) | Deterministic encoder stream-hash manifest (39 pinned SHA-256 hashes incl. `-pMax` and hybrid `-lossy3`, both scalar `TAKX_DISABLE_SIMD=1` and default SIMD, with zero per-OS overrides across all 7 CI targets, plus thread determinism & round-trip) |
 | `tests/test_tak_compat_extended.py` | `80`–`97` (`SKIP=2`–`3`) | CTest (`ci.yml`) | TAK 2.3.3 `--seek` (`-st`, sync-search, hybrid), `-tn1/-tn4/-tn8`, all 17 presets, 8-bit 96 kHz hybrid, CLI edge cases, atomic outputs, fixture properties, UTF-8 filenames (`97` when `Takc.exe` present; `80` without `Takc.exe`) |
-| `tests/test_takx.py` | `78` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, hybrid `.takxc`, pipes, 11 fresh-encode `reference_decoder.py` cross-checks |
+| `tests/test_takx.py` | `99` | CTest (`ci.yml`) | TAK-X v2/v2.1 `Int8..32`, `Float32/64` (incl. NaN/Inf/`-0.0`), 16 ch, 384 kHz, RF64, `--seek`, `--recover` byte-flip recovery, hybrid `.takxc`, pipes, 11 fresh-encode `reference_decoder.py` cross-checks |
 | `tests/test_multiformat.py` | `61` (`42` native-only) | CTest (`ci.yml`) | Native FLAC/QOA/G.711/ADPCM/containers, `.tak` <-> `.takx` APEv2/TagMeta tags, pipes + FFmpeg bridge checks |
 | `tests/test_decorrelation_fixtures.py` | `4` | CTest (`ci.yml`) | Reference `Takc.exe` MD5 parity on stereo decorrelation modes 4–7 beyond `int16` |
 | `tests/test_loud_stereo.py` | `36` (`48` with `Takc.exe`) | CTest (`ci.yml`) + `matrix_compat.yml` | High-amplitude 16/24-bit stereo decorrelation regression across presets `-p0`/`-p2`/`-p4` |
