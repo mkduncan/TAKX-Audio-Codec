@@ -664,6 +664,26 @@ namespace takx::detail {
                         }
                     }
                 }
+#elif TAK_ARM_NEON
+                if (!takx::simd::simd_disabled()) {
+                    if (has_clamp) {
+                        if (p.lpc.fits_i16 &&
+                            lpc_inv_i16_neon<true>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                        if (lpc_inv_i32_neon<true>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                    } else {
+                        if (p.lpc.fits_i16 &&
+                            lpc_inv_i16_neon<false>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                        if (lpc_inv_i32_neon<false>(full_dst, start_gi, end_gi, p.lpc, qbits, dshift, clamp)) {
+                            return;
+                        }
+                    }
+                }
 #endif
                 const int32_t *cr = p.lpc.c_rev32.data();
                 for (int gi = start_gi; gi < end_gi; ++gi) {

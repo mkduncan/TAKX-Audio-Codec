@@ -766,6 +766,44 @@ namespace takdecomp::simd {
         }
         return sum;
     }
+
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    inline void pack_stereo_i16_neon(const int32_t *__restrict c0, const int32_t *__restrict c1, int n,
+                                     uint8_t *__restrict dst) {
+        int s = 0;
+        for (; s + 8 <= n; s += 8) {
+            int16x8_t const a16 = vcombine_s16(vmovn_s32(vld1q_s32(c0 + s)), vmovn_s32(vld1q_s32(c0 + s + 4)));
+            int16x8_t const b16 = vcombine_s16(vmovn_s32(vld1q_s32(c1 + s)), vmovn_s32(vld1q_s32(c1 + s + 4)));
+            vst1q_u8(dst + 0, vreinterpretq_u8_s16(vzip1q_s16(a16, b16)));
+            vst1q_u8(dst + 16, vreinterpretq_u8_s16(vzip2q_s16(a16, b16)));
+            dst += 32;
+        }
+        for (; s < n; ++s) {
+            uint32_t const v0 = static_cast<uint32_t>(c0[s]);
+            uint32_t const v1 = static_cast<uint32_t>(c1[s]);
+            dst[0] = static_cast<uint8_t>(v0 & 0xFFu);
+            dst[1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
+            dst[2] = static_cast<uint8_t>(v1 & 0xFFu);
+            dst[3] = static_cast<uint8_t>((v1 >> 8) & 0xFFu);
+            dst += 4;
+        }
+    }
+
+    inline void pack_mono_i16_neon(const int32_t *__restrict c0, int n, uint8_t *__restrict dst) {
+        int s = 0;
+        for (; s + 8 <= n; s += 8) {
+            int16x8_t const a16 = vcombine_s16(vmovn_s32(vld1q_s32(c0 + s)), vmovn_s32(vld1q_s32(c0 + s + 4)));
+            vst1q_u8(dst, vreinterpretq_u8_s16(a16));
+            dst += 16;
+        }
+        for (; s < n; ++s) {
+            uint32_t const v0 = static_cast<uint32_t>(c0[s]);
+            dst[0] = static_cast<uint8_t>(v0 & 0xFFu);
+            dst[1] = static_cast<uint8_t>((v0 >> 8) & 0xFFu);
+            dst += 2;
+        }
+    }
+#endif
 #endif // TAK_ARM_NEON
 
     inline uint32_t dot_i16_fast(const int16_t *a, const int16_t *b, int n) {
@@ -775,7 +813,10 @@ namespace takdecomp::simd {
         }
         return dot_i16_scalar(a, b, n);
 #elif TAK_ARM_NEON
-        return dot_i16_neon(a, b, n);
+        if (!simd_disabled()) {
+            return dot_i16_neon(a, b, n);
+        }
+        return dot_i16_scalar(a, b, n);
 #else
         return dot_i16_scalar(a, b, n);
 #endif
@@ -828,6 +869,11 @@ namespace takdecomp::simd {
             pack_stereo_i16_avx2(c0, c1, n, dst);
             return;
         }
+#elif TAK_ARM_NEON && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+        if (n >= 8 && !simd_disabled()) {
+            pack_stereo_i16_neon(c0, c1, n, dst);
+            return;
+        }
 #endif
         for (int s = 0; s < n; ++s) {
             uint32_t const v0 = static_cast<uint32_t>(c0[s]);
@@ -844,6 +890,11 @@ namespace takdecomp::simd {
 #if TAK_X86_SIMD
         if (n >= 16 && cpu_supports_avx2()) {
             pack_mono_i16_avx2(c0, n, dst);
+            return;
+        }
+#elif TAK_ARM_NEON && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+        if (n >= 8 && !simd_disabled()) {
+            pack_mono_i16_neon(c0, n, dst);
             return;
         }
 #endif
