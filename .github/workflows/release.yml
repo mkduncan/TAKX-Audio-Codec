@@ -247,7 +247,7 @@ jobs:
                   text=True,
               )
               wf_runs = json.loads(out).get("workflow_runs", [])
-              for wf in ("Build & Test", "TAK 2.3.3 Reference Compatibility", "CodeQL"):
+              for wf in ("Build & Test", "TAK 2.3.3 Reference Compatibility", "CodeQL", "Public Corpus Benchmark"):
                   matching = [r for r in wf_runs if r.get("name") == wf and r.get("status") == "completed" and r.get("conclusion") == "success"]
                   matching.sort(key=lambda r: (r.get("created_at", ""), int(r.get("id", 0))), reverse=True)
                   if matching:

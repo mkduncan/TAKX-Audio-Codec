@@ -4,11 +4,11 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.4.0](https://img.shields.io/badge/Version-2.4.0-informational.svg)](include/takx/version.hpp)
+[![Version: 2.5.0](https://img.shields.io/badge/Version-2.5.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
-**TAKX Audio Codec** (`takc`) is a zero-dependency C++20 lossless and hybrid audio codec suite implementing **TAK-X** (`.takx`/`.takxc`, [specification](docs/TAKX_FORMAT.md)) alongside an open-source TAK 2.3.3-compatible encoder/decoder and built-in multi-format transcoder. On an 8-track studio music corpus (`22,842,000` B PCM, measured with `takc 2.1.0`), TAK-X `-p4m` compresses to **59.42%** of PCM (`-1.14 pp` vs Reference TAK 2.3.3 `-p4m`, `-3.15 pp` vs `FLAC -8`), while parallel TAK 2.3.3 `-p2` decoding reaches **1,352x** real-time (provisional laptop timing: `takc 2.1.0`, 2026-12-06, 180 s track, `i5-1135G7`, AVX2).
+**TAKX Audio Codec** (`takc`) is a zero-dependency C++20 lossless and hybrid audio codec suite implementing **TAK-X** (`.takx`/`.takxc`, [specification](docs/TAKX_FORMAT.md)) alongside an open-source TAK 2.3.3-compatible encoder/decoder and built-in multi-format transcoder. On the CI-verified public reproducible corpus (`6 × 30 s` CC0/PDM tracks, `50,904,000` B PCM, `takc 2.5.0`), TAK-X `-p4m` compresses to **44.26%** of PCM (`-0.66 pp` vs Reference TAK 2.3.3 `-p4m`, `-1.76 pp` vs reference `FLAC 1.5.0 -8`, `-0.57 pp` vs Monkey's Audio `13.51` Insane); on an 8-track studio music corpus (`22,842,000` B PCM, measured with `takc 2.1.0`), TAK-X `-p4m` compresses to **59.42%** of PCM (`-1.14 pp` vs Reference TAK 2.3.3 `-p4m`, `-3.15 pp` vs `FLAC -8 (FFmpeg)`), while parallel TAK 2.3.3 `-p2` decoding reaches **1,352x** real-time (provisional laptop timing: `takc 2.1.0`, 2026-12-06, 180 s track, `i5-1135G7`, AVX2).
 
 ---
 
@@ -34,13 +34,62 @@
 
 ## Benchmarks
 
-Tables 2 and 3 below are backed by JSON generated directly by [tools/benchmark.py](tools/benchmark.py) (`--json`, verifying bit-exact PCM identity on every supported lossless output) under [docs/assets/](docs/assets/) (`benchmark_synthetic.json` and `benchmark_extended.json`); Table 1 is backed by [docs/assets/benchmark_studio.json](docs/assets/benchmark_studio.json) (measured with `takc 2.1.0` on the private 8-track studio corpus).
+### Public Reproducible Corpus (CI, 6 × 30 s CC0/PDM Tracks, `50,904,000` B PCM)
 
-**Measured environment (all three tables — provisional laptop timings):**
+The table below is measured reproducibly on GitHub Actions (`ubuntu-24.04`) by [`.github/workflows/bench.yml`](.github/workflows/bench.yml) and [`tools/bench_public.py`](tools/bench_public.py) using [`tools/public_corpus.json`](tools/public_corpus.json). Source FLAC files, extracted 30 s WAV excerpts, and comparison tools (`FLAC 1.5.0`, `WavPack 5.9.0`, `Monkey's Audio 13.51`, `TAK 2.3.3` via Wine, and `HALAC 1.9.9` via Wine) are pinned by SHA-256, and every decoded output is verified bit-exact against its source WAV. Compressed byte counts are deterministic (`bench.yml` runs [`48799664249`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48799664249) and [`48799690000`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48799690000) produced byte-identical [`docs/assets/benchmark_public.json`](docs/assets/benchmark_public.json), SHA-256 `9a49327d04d4807f73a129af68c2a655e61ada44de9e569bfe348b212c3fb554`), and [`tools/check_docs.py`](tools/check_docs.py) fails CI if this table drifts from that JSON. No absolute wall-clock timings from hosted CI runners are reported.
+
+<!-- PUBLIC_BENCH_TABLE_START -->
+| Codec | Corpus Size (Bytes) | Ratio (% PCM) | vs Ref TAK `-p4m` | vs FLAC `-8` |
+| :--- | ---: | ---: | ---: | ---: |
+| **TAK-X v2.1 `-p4m`** | **`22,532,516`** | **`44.26%`** | **`-0.66 pp`** | **`-1.76 pp`** |
+| TAK-X v2.1 `-p4` | `22,558,154` | `44.32%` | `-0.61 pp` | `-1.71 pp` |
+| TAK-X v2.1 `-p3` | `22,576,493` | `44.35%` | `-0.57 pp` | `-1.68 pp` |
+| TAKX (TAK 2.3.3 mode) `-p4m` | `22,662,721` | `44.52%` | `-0.40 pp` | `-1.51 pp` |
+| TAK-X v2.1 `-p2` | `22,744,180` | `44.68%` | `-0.24 pp` | `-1.35 pp` |
+| Monkey's Audio 13.51 Insane (`-c5000`) | `22,821,004` | `44.83%` | `-0.09 pp` | `-1.20 pp` |
+| Monkey's Audio 13.51 Extra High (`-c4000`) | `22,850,956` | `44.89%` | `-0.03 pp` | `-1.14 pp` |
+| Reference TAK 2.3.3 `-p4m` | `22,867,273` | `44.92%` | `0.00 pp` | `-1.10 pp` |
+| TAKX (TAK 2.3.3 mode) `-p2` | `22,974,403` | `45.13%` | `+0.21 pp` | `-0.89 pp` |
+| TAK-X v2.1 `-p1` | `22,983,885` | `45.15%` | `+0.23 pp` | `-0.88 pp` |
+| HALAC 1.9.9 `-6` | `23,092,859` | `45.37%` | `+0.44 pp` | `-0.66 pp` |
+| Reference TAK 2.3.3 `-p2` | `23,195,553` | `45.57%` | `+0.64 pp` | `-0.46 pp` |
+| WavPack 5.9.0 `-hhx4` | `23,377,048` | `45.92%` | `+1.00 pp` | `-0.10 pp` |
+| FLAC 1.5.0 `-8pe` | `23,409,981` | `45.99%` | `+1.07 pp` | `-0.04 pp` |
+| FLAC 1.5.0 `-8` | `23,429,677` | `46.03%` | `+1.10 pp` | `0.00 pp` |
+| WavPack 5.9.0 `-hh` | `24,568,414` | `48.26%` | `+3.34 pp` | `+2.24 pp` |
+| HALAC 1.9.9 `-0` (fast preset vs `-p0`) | `26,029,298` | `51.13%` | `+6.21 pp` | `+5.11 pp` |
+| TAK-X v2.1 `-p0` | `27,196,172` | `53.43%` | `+8.50 pp` | `+7.40 pp` |
+<!-- PUBLIC_BENCH_TABLE_END -->
+
+> **Comparison tool scope & excluded codecs:**
+> - **MPEG-4 ALS RM23:** Dropped — ISO/IEC 14496-5 reference software grants copyright only for hardware or software products claiming conformance to the MPEG-4 Audio standards (`"Copyright is not released for non MPEG-4 Audio conforming products"`).
+> - **OptimFROG 5.100:** Dropped — `losslessaudio.org/License.php` states `"Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page"`, and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (`CI run 48754039459`). Optional `--ofr` support remains in `tools/bench_public.py` for local manual downloads.
+
+<details>
+<summary><strong>Public Corpus Manifest (6 × 30.00 s CC0 / Public Domain Mark 1.0 excerpts = 180.00 s, 50,904,000 B PCM)</strong></summary>
+
+| ID | Work | Collection & Licence | Excerpt Window | Format | PCM Bytes |
+| :--- | :--- | :--- | :---: | :--- | ---: |
+| `01_chopin_cello_sonata_scherzo_16b_44k` | Chopin: Cello Sonata in G Minor, Op. 65 - II. Scherzo | Musopen Complete Chopin (`CC0-1.0`) | `30–60 s` | Int16, 2 ch, 44.1 kHz | `5,292,000` |
+| `02_chopin_etude_op10_12_16b_48k` | Chopin: Etude Op. 10, No. 12 'Revolutionary' | Musopen Complete Chopin (`CC0-1.0`) | `30–60 s` | Int16, 2 ch, 48.0 kHz | `5,760,000` |
+| `03_chopin_polonaise_op53_16b_44k` | Chopin: Polonaise in A-flat Major 'Heroique', Op. 53 | Musopen Complete Chopin (`CC0-1.0`) | `60–90 s` | Int16, 2 ch, 44.1 kHz | `5,292,000` |
+| `04_mozart_figaro_overture_24b_48k` | Mozart: The Marriage of Figaro Overture | Musopen Collection as FLAC (`PDM-1.0`) | `30–60 s` | Int24, 2 ch, 48.0 kHz | `8,640,000` |
+| `05_beethoven_quartet_op18_6_24b_48k` | Beethoven: String Quartet No. 6, Op. 18 No. 6 - I. Allegro con brio | Musopen Collection as FLAC (`PDM-1.0`) | `30–60 s` | Int24, 2 ch, 48.0 kHz | `8,640,000` |
+| `06_bach_open_goldberg_var4_24b_96k` | Bach: Open Goldberg Variations, BWV 988 - Variatio 4 (Kimiko Ishizaka) | Open Goldberg Variations (`CC0-1.0`) | `15–45 s` | Int24, 2 ch, 96.0 kHz | `17,280,000` |
+
+</details>
+
+---
+
+### Legacy Laptop Benchmark Tables (`takc 2.1.0` / `takc 2.2.1`, Provisional Laptop Measurements)
+
+Tables 2 and 3 below are backed by JSON generated directly by [tools/benchmark.py](tools/benchmark.py) (`--json`, verifying bit-exact PCM identity on every supported lossless output) under [docs/assets/](docs/assets/) (`benchmark_synthetic.json` and `benchmark_extended.json`); Table 1 is backed by [docs/assets/benchmark_studio.json](docs/assets/benchmark_studio.json) (measured with `takc 2.1.0` on one laptop on the private 8-track studio corpus; not re-measured).
+
+**Measured environment (Tables 1–3 — provisional laptop timings):**
 - **Host**: `11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz` laptop (4 cores / 8 logical CPUs, AVX2/FMA, Windows AMD64)
 - **Tools & dates**: Table 1 measured `2026-12-06` with `takc 2.1.0` (Clang 23 Release, C++20); Tables 2–3 measured `2026-12-07` with `takc 2.2.1` (Clang 23.1.6 Release, C++20); Reference `Takc.exe 2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
 - **Timing & threading method (Table 1 — provisional laptop measurements)**: All encode/decode timings in Table 1 were measured on the `i5-1135G7` laptop on `2026-12-06` and are **provisional** (subject to thermal throttling and background laptop load; byte counts are deterministic). Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
-- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1` or `2.3.0`). Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`. In `2.3.0`, eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable sort tie-breaks made TAK-X encoding byte-identical across all 7 CI targets (`syn18` totals: `p0=500,959`, `p1=267,576`, `p2=262,629`, `p3=216,012`, `p4=225,891`, `p4m=179,624` B vs `2.2.2` `p4m=178,785` B; `+839` B on `24b_long` Frame 2, `+0.063 pp` of its PCM), while the bitstream format, decoders, and TAK 2.3.3 encoder are unchanged; Tables 1–3 retain those `takc 2.1.0`/`2.2.1` laptop measurements. In `2.4.0`, adding bit-identical ARM64 NEON decode kernels leaves encoded streams and decoded PCM unchanged and does not alter Tables 1–3 (hosted-runner ARM64 decode ratios are reported in [CHANGELOG.md](CHANGELOG.md)).
+- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1`+ — use the Public Reproducible Corpus table above for current-release comparisons). Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`. In `2.3.0`, eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable sort tie-breaks made TAK-X encoding byte-identical across all 7 CI targets (`syn18` totals: `p0=500,959`, `p1=267,576`, `p2=262,629`, `p3=216,012`, `p4=225,891`, `p4m=179,624` B), while the format, decoders, and TAK 2.3.3 encoder stayed unchanged. In `2.4.0`, adding bit-identical ARM64 NEON decode kernels left encoded streams and decoded PCM unchanged. In `2.5.0`, deterministic encoder search pruning (1/8-prefix NLMS racing, cost-table single-winner rANS, pruned PARCOR polish, exact FFT autocorr, per-frame candidate caching) and bidirectional long-to-short + short-to-long NLMS cascade selection changed high-preset encoded streams (format `TKX2`/`TKXC` v2.1 unchanged; `stream_hashes.json` regenerated once; Tables 1–3 retain the earlier `takc 2.1.0`/`2.2.1` laptop measurements).
 
 ### 1. Studio Music Corpus (8 Tracks, `22,842,000` B PCM) & 180 s WAV Decode (`31,752,000` B PCM)
 
@@ -285,7 +334,7 @@ find_package(takx CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 
 # Or via FetchContent / add_subdirectory (same takx:: target names):
-# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.2.2)
+# FetchContent_Declare(takx_audio_codec GIT_REPOSITORY https://github.com/mkduncan/TAKX-Audio-Codec.git GIT_TAG v2.5.0)
 # FetchContent_MakeAvailable(takx_audio_codec)
 # target_link_libraries(your_app PRIVATE takx::takx_core takx::tak_io)
 # Optional TAK 2.3.3 compatibility targets: takx::takdec_core takx::takenc_core
@@ -334,13 +383,13 @@ ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --out
 python tests/test_sanitizers.py build_san/bin/takc
 ```
 
-### Verification Suite Inventory (Measured Check Counts on `2.3.0`)
+### Verification Suite Inventory (Measured Check Counts on `2.5.0`)
 
 Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` line reporting its executed check count. All counts below are recorded from GitHub Actions CI runs in [`docs/VERIFICATION.md`](docs/VERIFICATION.md):
 
 | Suite | Executed Checks | Where It Runs | Coverage |
 | :--- | ---: | :--- | :--- |
-| `tests/unit/` (`cpp_unit_tests`) | `45` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, deterministic math & SIMD double bit-identity, `--recover` & `SeekTable` resync, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
+| `tests/unit/` (`cpp_unit_tests`) | `50` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, predictors/NLMS/decorr, FFT autocorr & work counter, deterministic math & SIMD double bit-identity, `--recover` & `SeekTable` resync, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
 | `tests/test_conformance.py` | `611` | CTest (`ci.yml` AVX2 & `TAKX_DISABLE_SIMD=1` + sanitizers) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors + 111 invalid vectors (`R8.1`–`R8.96` & sub-conditions) + 16 pinned `v2.1.1` (`31a6b3b`) backwards-compat vectors (incl. `.takxc` & seek) |
 | `tests/reference_decoder.py` | `162` | CTest (`ci.yml`) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid, 111 invalid, and 16 pinned `v2.1.1` vectors |
 | `tests/test_stream_hashes.py` | `94` | CTest (`ci.yml` all 7 targets) | Deterministic encoder stream-hash manifest (39 pinned SHA-256 hashes incl. `-pMax` and hybrid `-lossy3`, both scalar `TAKX_DISABLE_SIMD=1` and default SIMD, with zero per-OS overrides across all 7 CI targets, plus thread determinism & round-trip) |
@@ -417,9 +466,11 @@ Measured in GitHub Actions CI on the `v2.3.0` release commit ([Build & Test run 
 │   └── ...                     # TAK-X, conformance, multi-format, sanitizer, & reference suites
 └── tools/
     ├── benchmark.py            # Reproducible compression & decode throughput benchmark script
+    ├── bench_public.py         # Public CC0/PDM CI benchmark runner & README table generator
+    ├── public_corpus.json      # Pinned CC0/PDM tracks, SHA-256s, and comparison tool manifests
     ├── bench_arm64_decode.py   # Hosted-runner ARM64 NEON-vs-scalar decode benchmark script
     ├── generate_chart.py       # Light/dark SVG & PNG benchmark chart generator
-    ├── check_docs.py           # Benchmark math, version, chart, fixture, & SPDX drift checker
+    ├── check_docs.py           # Benchmark math, public-table drift, version, chart, fixture, & SPDX checker
     └── trace_bits.py           # TAK bitstream bit-budget analyzer
 ```
 
@@ -430,7 +481,7 @@ Measured in GitHub Actions CI on the `v2.3.0` release commit ([Build & Test run 
 - **ARM64 SIMD coverage:** NEON accelerates TAK-X LPC synthesis (`i16`/`i32`) and `i16` forward residual, decorrelation FIR, legacy 64-tap NLMS decode and Cascaded Huber-NLMS (`B in {1, 4, 8}`, temporal `16..512` and cross-channel `32/64` taps), little-endian PCM packing (`Int16` mono/stereo, `Int24` stereo, `Int32` stereo), double autocorr/Burg, and TAK 2.3.3 `dot_i16` & `Int16` mono/stereo packing. The following paths remain scalar C++20 on ARM64:
   - *TAK-X:* rANS entropy encode/decode (scalar on all architectures), fractional-delay LTP and sparse LPC stages (scalar on all architectures), PCM packing for `Int8`, `Float32`, `Float64`, `Int24`/`Int32` mono, and `>2`-channel layouts, forward LPC when coefficients exceed `int16`, and Huber-NLMS configurations outside the NEON fast paths (`B = 1` with `T > 16` or cross-channel `B = 1`).
   - *TAK 2.3.3 compatibility core:* subframe LPC reconstruction (`reconstruct_subframe_i32`/`i64`), encoder residual calculation (`calc_residual`), stereo decorrelation modes 4–7 FIR, and entropy block cost estimation.
-- **High-preset encode speed:** Maximum-compression presets (`-p3` at `0.8x` RT and `-p4m` at `0.2x` RT on the studio corpus) prioritize compression ratio over encoding speed and are much slower than Reference `Takc.exe` (`60.9x` RT at `-p4m`) or `FLAC -8 (FFmpeg)` (`72.2x` RT). Use `-p0` (`115.9x` RT) or `-p1` (`9.5x` RT) for fast encoding.
+- **High-preset encode speed:** Maximum-compression presets (`-p3` at `0.8x` RT and `-p4m` at `0.2x` RT on the private `takc 2.1.0` studio corpus) prioritize compression ratio over encoding speed and remain slower than Reference `Takc.exe` (`60.9x` RT at `-p4m` on `takc 2.1.0`) or `FLAC -8 (FFmpeg)` (`72.2x` RT). In `2.5.0`, 1/8-prefix NLMS racing, cost-table single-winner rANS, pruned PARCOR polish, exact FFT autocorr, and candidate caching cut deterministic encoder work by `3.18x` (`-p3`) and `3.67x` (`-p4m`) alone (and `2.24x` / `3.10x` combined with the bidirectional long-to-short + short-to-long NLMS cascade) on the public corpus. Use `-p0` (`115.9x` RT on `takc 2.1.0`) or `-p1` (`9.5x` RT) when encode throughput matters most.
 - **Format ecosystem:** `.takx` (`TKX2`) is a custom format supported only by this codebase (plus its independent Python reference decoder `tests/reference_decoder.py`); no third-party audio player or upstream FFmpeg demuxer/decoder reads `.takx`.
 - **Optional runtime FFmpeg dependency:** Built-in Tier-1 codecs (`--backend=native`) need no external tools, but Tier-2 formats (`WavPack`, `ALAC`, `TTA`, `APE`, `MP3`, `Opus`, `Vorbis`, `AAC`, `AC-3`, `E-AC-3`, `MP2`, `WMA`) require `ffmpeg` and `ffprobe` on `PATH` at runtime.
 - **TAK 2.3.3 compatibility scope:** Interoperability with Reference `Takc.exe` is verified across standard 8/16/24-bit, 1, 2, and 6 channels, 44.1–192 kHz matrices, decorrelation fixtures, `-st` (`TKST`) / `-lossy3` / `-p5` extensions, and integrity checks, but because TAK 2.3.3 has no public specification, exhaustive conformance with every undocumented edge case of the proprietary binary is not claimed.

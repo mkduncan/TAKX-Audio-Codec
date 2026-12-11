@@ -274,6 +274,58 @@ def check_benchmarks(errors: list[str]) -> None:
     )
 
 
+def check_public_benchmark(errors: list[str]) -> None:
+    json_path = ROOT / "docs" / "assets" / "benchmark_public.json"
+    if not json_path.is_file():
+        errors.append("Missing docs/assets/benchmark_public.json")
+        return
+    try:
+        doc = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid JSON in docs/assets/benchmark_public.json: {exc}")
+        return
+
+    from bench_public import load_manifest, render_table_markdown
+
+    _, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus.json")
+    if doc.get("verified_bit_exact") is not True:
+        errors.append("docs/assets/benchmark_public.json missing verified_bit_exact=true")
+    if int(doc.get("pcm_bytes", -1)) != 50_904_000:
+        errors.append(f"docs/assets/benchmark_public.json pcm_bytes ({doc.get('pcm_bytes')}) != 50904000")
+    if doc.get("corpus_manifest_sha256") != manifest_sha:
+        errors.append(
+            "docs/assets/benchmark_public.json corpus_manifest_sha256 does not match tools/public_corpus.json"
+        )
+
+    expected_md = render_table_markdown(doc).replace("\r\n", "\n").strip()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    start_marker = "<!-- PUBLIC_BENCH_TABLE_START -->"
+    end_marker = "<!-- PUBLIC_BENCH_TABLE_END -->"
+    i0 = readme.find(start_marker)
+    i1 = readme.find(end_marker)
+    if i0 < 0 or i1 < 0 or i1 < i0:
+        errors.append(f"README.md missing {start_marker} / {end_marker} markers for public benchmark table")
+        return
+
+    actual_md = readme[i0 + len(start_marker) : i1].strip()
+    if actual_md != expected_md:
+        errors.append(
+            "README.md public corpus benchmark table differs from docs/assets/benchmark_public.json; "
+            "run `python tools/bench_public.py --update-readme docs/assets/benchmark_public.json README.md`"
+        )
+
+    pub_rows = parse_table_after(readme, "### Public Reproducible Corpus")
+    check_table_math(
+        "README Public Corpus",
+        pub_rows,
+        pcm_bytes=50_904_000,
+        decimals=2,
+        ref_name_match="Reference TAK 2.3.3 -p4m",
+        flac_name_match="FLAC 1.5.0 -8",
+        errors=errors,
+    )
+
+
 def check_spdx(errors: list[str]) -> None:
     scan_roots = ["include", "src", "tests", "tools", "examples", "cmake"]
     exts = {".hpp", ".cpp", ".py", ".sh", ".in"}
@@ -595,6 +647,7 @@ def main() -> int:
     errors: list[str] = []
     ver = check_versions(args.tag, errors)
     check_benchmarks(errors)
+    check_public_benchmark(errors)
     check_coverage(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
@@ -620,7 +673,7 @@ def main() -> int:
         return 1
 
     print(
-        f"PASS [check_docs]: version={ver}, benchmark math, coverage, charts, MIT fixtures, SPDX headers, "
+        f"PASS [check_docs]: version={ver}, benchmark math, public benchmark, coverage, charts, MIT fixtures, SPDX headers, "
         "deterministic TAK-X math hygiene, stream_hashes uniformity, fuzz licenses, and MIT library purity all verified."
     )
     return 0
