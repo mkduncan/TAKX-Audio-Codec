@@ -31,6 +31,7 @@ option(TAKX_BUILD_FUZZERS "Build libFuzzer fuzzing targets (requires Clang -fsan
 option(TAKX_REQUIRE_PYTHON "Fail configure if Python3 is missing when TAKX_BUILD_TESTS=ON" OFF)
 option(TAKX_BUILD_EXAMPLES "Build C++20 library consumer example" ${PROJECT_IS_TOP_LEVEL})
 option(TAKX_INSTALL "Generate install and CMake package export rules" ${PROJECT_IS_TOP_LEVEL})
+option(TAKX_BUILD_ORACLE_V22 "Build format 2.2 oracle probe tool" OFF)
 
 find_package(Threads REQUIRED)
 
@@ -159,6 +160,14 @@ if(TAKX_BUILD_EXAMPLES)
     add_executable(takx_library_example examples/library_example.cpp)
     takx_apply_target_options(takx_library_example)
     target_link_libraries(takx_library_example PRIVATE takx::takx_core takx::tak_io)
+endif()
+
+# --- Experimental Format 2.2 Oracle Probe Tool ---
+if(TAKX_BUILD_ORACLE_V22)
+    add_executable(takx_oracle_v22 tools/oracle_v22.cpp)
+    takx_apply_target_options(takx_oracle_v22)
+    target_include_directories(takx_oracle_v22 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/takx)
+    target_link_libraries(takx_oracle_v22 PRIVATE takx::takx_core)
 endif()
 
 # --- Install & Package Export Rules (split into MIT vs LGPL components) ---

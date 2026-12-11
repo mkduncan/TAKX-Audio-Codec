@@ -33,25 +33,37 @@ jobs:
 
       - name: Install build, FFmpeg, and Wine dependencies
         run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine32
+          if [ "${{ inputs.codecs || 'all' }}" = "oracle_v22" ]; then
+            sudo apt-get update
+            sudo apt-get install -y cmake ninja-build g++ python3 ffmpeg
+          else
+            sudo dpkg --add-architecture i386
+            sudo apt-get update
+            sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine32
+          fi
 
       - name: Validate public corpus manifest
         run: python3 tools/bench_public.py --validate-manifest
 
       - name: Build takc CLI
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
-          cmake --build build --parallel --target takc
+          if [ "${{ inputs.codecs || 'all' }}" = "oracle_v22" ]; then
+            cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_CLI=OFF -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF -DTAKX_BUILD_ORACLE_V22=ON
+            cmake --build build --parallel --target takx_oracle_v22
+          else
+            cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+            cmake --build build --parallel --target takc
+          fi
 
       - name: Cache comparison tool archives and binaries (keyed on pinned SHA-256s)
+        if: inputs.codecs != 'oracle_v22'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_tools
           key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
 
       - name: Fetch, SHA-256 verify, and prepare comparison codecs
+        if: inputs.codecs != 'oracle_v22'
         run: |
           set -euo pipefail
           mkdir -p bench_tools/archives bench_tools/bin bench_tools/tak233 bench_tools/halac
@@ -126,6 +138,7 @@ jobs:
           rm -rf /tmp/bench_src
 
       - name: Initialize Wine prefix
+        if: inputs.codecs != 'oracle_v22'
         run: WINEDEBUG=-all WINEPREFIX="$HOME/.wine" wineboot --init
         timeout-minutes: 2
 
@@ -136,6 +149,7 @@ jobs:
           key: public-corpus-${{ hashFiles('tools/public_corpus.json') }}
 
       - name: Run public corpus benchmark
+        if: inputs.codecs != 'oracle_v22'
         env:
           WINEDEBUG: "-all"
         run: |
@@ -153,21 +167,36 @@ jobs:
             --halac ./bench_tools/halac/halac_sse2.exe \
             --json benchmark_public.json
 
+      - name: Run Format 2.2 oracle probes
+        if: inputs.codecs == 'oracle_v22'
+        run: |
+          python3 tools/run_oracle_v22.py \
+            --manifest tools/public_corpus.json \
+            --cache-dir bench_corpus_cache \
+            --oracle ./build/bin/takx_oracle_v22 \
+            --presets p2,p3,p4m \
+            --threads 4 \
+            --json oracle_v22_report.json
+
       - name: Summarize benchmark JSON and SHA-256
         run: |
-          SHA=$(sha256sum benchmark_public.json | awk '{print $1}')
-          echo "benchmark_public.json sha256=$SHA"
-          {
-            echo "## Public Corpus Benchmark"
-            echo ""
-            echo "Deterministic \`benchmark_public.json\` SHA-256: \`${SHA}\`"
-            echo ""
-            python3 tools/bench_public.py --render-table benchmark_public.json
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ inputs.codecs || 'all' }}" = "oracle_v22" ]; then
+            python3 tools/run_oracle_v22.py --oracle ./build/bin/takx_oracle_v22 --json oracle_v22_report.json --render-markdown >> "$GITHUB_STEP_SUMMARY"
+          else
+            SHA=$(sha256sum benchmark_public.json | awk '{print $1}')
+            echo "benchmark_public.json sha256=$SHA"
+            {
+              echo "## Public Corpus Benchmark"
+              echo ""
+              echo "Deterministic \`benchmark_public.json\` SHA-256: \`${SHA}\`"
+              echo ""
+              python3 tools/bench_public.py --render-table benchmark_public.json
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload benchmark JSON artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: public-corpus-benchmark-json
+          name: ${{ inputs.codecs == 'oracle_v22' && 'oracle-v22-report-json' || 'public-corpus-benchmark-json' }}
           retention-days: 14
-          path: benchmark_public.json
+          path: ${{ inputs.codecs == 'oracle_v22' && 'oracle_v22_report.json' || 'benchmark_public.json' }}

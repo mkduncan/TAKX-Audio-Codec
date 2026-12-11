@@ -1786,4 +1786,130 @@ namespace takx::detail {
         run_huber_nlms_scalar(is_encode, in_sig, out_sig, len, st, parent_e);
     }
 
+    void run_huber_nlms_carry(const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
+                              const int64_t *parent_e, HuberNlmsCarryState &state, bool use_carry) {
+        int const T = kHuberTaps[st.tap_code & 7u];
+        bool const is_cross = kHuberIsCross[st.tap_code & 7u];
+        int const B = huber_stage_block_size(st);
+        int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+        int const shift_s = static_cast<int>(st.shift_s);
+        uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+        int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+
+        alignas(32) int16_t w[512]{};
+        std::vector<int16_t> reg_buf(static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16}, 0);
+        int16_t *reg = reg_buf.data();
+
+        bool const can_carry = use_carry && state.valid && state.w.size() == static_cast<size_t>(T);
+        uint64_t E = 0ULL;
+        uint64_t err_ema = 256ULL;
+
+        if (can_carry) {
+            std::memcpy(w, state.w.data(), static_cast<size_t>(T) * sizeof(int16_t));
+            err_ema = state.err_ema;
+        }
+
+        if (is_cross) {
+            if (parent_e == nullptr) throw std::runtime_error("TAK-X cross-channel Huber-NLMS missing parent");
+            int const half = T / 2;
+            if (can_carry && state.reg_tail.size() == static_cast<size_t>(half)) {
+                std::memcpy(reg, state.reg_tail.data(), static_cast<size_t>(half) * sizeof(int16_t));
+            }
+            for (int idx = 0; idx < len; ++idx) {
+                reg[half + idx] = scale_reg16_bi(parent_e[idx], shift_s);
+            }
+            for (int j = 0; j < T; ++j) {
+                int64_t const xv = reg[j];
+                E += static_cast<uint64_t>(xv * xv);
+            }
+        } else if (can_carry && state.reg_tail.size() == static_cast<size_t>(T)) {
+            std::memcpy(reg, state.reg_tail.data(), static_cast<size_t>(T) * sizeof(int16_t));
+            E = state.E;
+        }
+
+        for (int i = 0; i < len; i += B) {
+            int const cnt = std::min(B, len - i);
+            uint64_t const E_blk = (E >> 6) + reg_eps;
+            int const bw = static_cast<int>(std::bit_width(E_blk));
+            int64_t const inv_mul =
+                mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+            int64_t const thresh =
+                (huber_q2 > 0)
+                    ? std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
+                    : 65535LL;
+
+            int32_t g_blk[8]{};
+            bool any_nz = false;
+            uint64_t abs_sum = 0ULL;
+
+            for (int k = 0; k < cnt; ++k) {
+                const int16_t *rk = reg + (i + k);
+                int64_t dot = 0;
+                for (int j = 0; j < T; ++j) {
+                    dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                }
+                int64_t const pred = scale_pred_q15_bi(dot, shift_s);
+                int64_t const e_val = in_sig[i + k];
+                int64_t const r_val = e_val - pred;
+                out_sig[i + k] = r_val;
+
+                int64_t const r_s = scale_err_bi(r_val, shift_s);
+                abs_sum += static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                int64_t const r_clip = (huber_q2 > 0) ? std::clamp(r_s, -thresh, thresh) : r_s;
+                int16_t const gk =
+                    (r_clip == 0)
+                        ? int16_t{0}
+                        : static_cast<int16_t>(std::clamp<int64_t>((r_clip * inv_mul) >> bw, -4096LL, 4096LL));
+                g_blk[k] = static_cast<int32_t>(gk);
+                if (gk != 0) any_nz = true;
+
+                int64_t const x_out = reg[i + k];
+                int64_t x_in = 0;
+                if (!is_cross) {
+                    int16_t const xin16 = scale_reg16_bi(e_val, shift_s);
+                    reg[i + T + k] = xin16;
+                    x_in = xin16;
+                } else {
+                    x_in = reg[i + T + k];
+                }
+                E = E + static_cast<uint64_t>(x_in * x_in) - static_cast<uint64_t>(x_out * x_out);
+            }
+
+            if (huber_q2 > 0 && cnt == B) {
+                if (B == 8)
+                    err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
+                else if (B == 4)
+                    err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
+                else
+                    err_ema = ((err_ema * 31ULL) + (abs_sum << 4) + 16ULL) >> 5;
+            }
+
+            if (st.leak || any_nz) {
+                for (int j = 0; j < T; ++j) {
+                    int32_t wj = static_cast<int32_t>(w[j]);
+                    if (st.leak) wj -= (wj >> 10);
+                    int32_t dw_sum = 0;
+                    for (int k = 0; k < cnt; ++k) {
+                        if (g_blk[k] != 0) {
+                            dw_sum += (static_cast<int32_t>(reg[i + k + j]) * g_blk[k] + 16384) >> 15;
+                        }
+                    }
+                    w[j] = static_cast<int16_t>(std::clamp<int32_t>(wj + dw_sum, -16384, 16384));
+                }
+            }
+        }
+
+        state.stage = st;
+        state.w.assign(w, w + T);
+        if (is_cross) {
+            size_t const half = static_cast<size_t>(T / 2);
+            state.reg_tail.assign(reg + len, reg + len + half);
+        } else {
+            state.reg_tail.assign(reg + len, reg + len + T);
+        }
+        state.E = E;
+        state.err_ema = err_ema;
+        state.valid = true;
+    }
+
 } // namespace takx::detail

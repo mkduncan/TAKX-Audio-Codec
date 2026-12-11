@@ -686,6 +686,15 @@ namespace takx::detail {
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);
 
     // --- takx_nlms.cpp ---
+    struct HuberNlmsCarryState {
+        HuberNlmsStage stage{};
+        std::vector<int16_t> w;
+        std::vector<int16_t> reg_tail;
+        uint64_t E = 0ULL;
+        uint64_t err_ema = 256ULL;
+        bool valid = false;
+    };
+
     bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2);
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
                         SparseParams &out_s, std::vector<int64_t> &e3);
@@ -694,6 +703,46 @@ namespace takx::detail {
                          const int64_t *parent_e = nullptr);
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
                         const int64_t *parent_e);
+    void run_huber_nlms_carry(const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
+                              const int64_t *parent_e, HuberNlmsCarryState &state, bool use_carry);
+
+    // --- Format 2.2 Oracle Probe Support (experimental only, inactive by default) ---
+    struct OracleChannelData {
+        int ch_index = 0;
+        int parent_ch = -1;
+        bool all_zero = false;
+        uint8_t extra_wb = 0;
+        bool pre_diff = false;
+        std::vector<int64_t> channel_signal;
+        std::vector<int64_t> lpc_residuals;
+        std::vector<HuberNlmsStage> huber_stages;
+        std::vector<std::vector<int64_t>> stage_preds;
+        std::vector<int64_t> final_residuals;
+        size_t baseline_res_bytes = 0;
+        double channel_decode_macs = 0.0;
+    };
+
+    struct OracleFrameData {
+        uint8_t common_wb = 0;
+        uint8_t frame_diff = 0;
+        uint8_t decorr_type = 0;
+        bool has_post_fir = false;
+        size_t baseline_frame_bytes = 0;
+        double frame_decode_macs = 0.0;
+        std::vector<int> ch_order;
+        std::vector<OracleChannelData> channels;
+    };
+
+    using OracleFrameCallback = void (*)(void *ctx, uint64_t frame_idx, uint64_t start_sample, int n_samples,
+                                         const std::vector<std::vector<int64_t>> &raw_planar,
+                                         const OracleFrameData &oracle);
+    void set_oracle_observer(OracleFrameCallback cb, void *ctx) noexcept;
+    bool is_oracle_observer_active() noexcept;
+    void notify_oracle_frame(uint64_t frame_idx, uint64_t start_sample, int n_samples,
+                             const std::vector<std::vector<int64_t>> &raw_planar, const OracleFrameData &oracle);
+    [[nodiscard]] std::vector<uint8_t> encode_int_frame_oracle(const std::vector<std::vector<int64_t>> &planar,
+                                                               int n_samples, const TakxConfig &cfg,
+                                                               FrameStats *stats_out, OracleFrameData *oracle_out);
 
     // --- takx_subframe.cpp ---
     SubframeModel fit_subframe_model(const int64_t *full_x, int pos, int len, const TakxConfig &cfg,
@@ -733,7 +782,8 @@ namespace takx::detail {
                                                    const std::vector<DecorrEdge> &edges,
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
-                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr);
+                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr,
+                                                   OracleFrameData *oracle_out = nullptr);
 
 } // namespace takx::detail
 

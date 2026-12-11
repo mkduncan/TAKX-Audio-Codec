@@ -5,6 +5,7 @@
 #include "takx/psycho.hpp"
 #include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
+#include "takx_predictor_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -297,6 +298,10 @@ namespace takx {
             sparse_sf_total += res.stats.sparse_subframes;
             nlms_ch_total += res.stats.nlms_channels;
             if (res.stats.used_delay_fir) delay_fir_total++;
+            if (res.oracle_frame != nullptr) {
+                detail::notify_oracle_frame(total_frames - 1ULL, res.start_sample, static_cast<int>(res.n_samples),
+                                            res.oracle_raw_planar, *res.oracle_frame);
+            }
         };
 
         std::vector<uint8_t> pending_pcm;
@@ -391,7 +396,13 @@ namespace takx {
                 } else {
                     std::vector<std::vector<int64_t>> planar;
                     unpack_pcm_int(raw.data(), fmt, ch, n, planar);
-                    encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                    if (detail::is_oracle_observer_active()) {
+                        job.oracle_frame = std::make_shared<detail::OracleFrameData>();
+                        encoded = detail::encode_int_frame_oracle(planar, n, cfg, &job.stats, job.oracle_frame.get());
+                        job.oracle_raw_planar = std::move(planar);
+                    } else {
+                        encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                    }
                 }
 
                 job.chunk_payload.reserve(12u + encoded.size());

@@ -11,9 +11,14 @@
 #include <cstdint>
 #include <iosfwd>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
+
+namespace takx::detail {
+    struct OracleFrameData;
+}
 
 namespace takx::codec_detail {
 
@@ -103,6 +108,8 @@ namespace takx::codec_detail {
         std::vector<uint8_t> chunk_payload;
         std::vector<uint8_t> corr_chunk_payload;
         FrameStats stats;
+        std::vector<std::vector<int64_t>> oracle_raw_planar;
+        std::shared_ptr<detail::OracleFrameData> oracle_frame;
     };
 
     bool read_exact(std::istream &is, uint8_t *dst, size_t n);

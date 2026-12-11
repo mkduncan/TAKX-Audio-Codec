@@ -668,7 +668,8 @@ namespace takx::detail {
                                                    const std::vector<DecorrEdge> &edges,
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
-                                                   FrameStats &stats_out, size_t *screen_bytes_out) {
+                                                   FrameStats &stats_out, size_t *screen_bytes_out,
+                                                   OracleFrameData *oracle_out) {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
@@ -685,6 +686,7 @@ namespace takx::detail {
             std::vector<HuberNlmsStage> huber_stages;
             std::vector<int> sf_lens;
             std::vector<uint8_t> sf_headers;
+            std::vector<int64_t> channel_signal;
             std::vector<int64_t> lpc_residuals;
             std::vector<int64_t> final_residuals;
             double macs = 0.0;
@@ -799,6 +801,7 @@ namespace takx::detail {
                         pl.range_clamp = rc;
                         pl.sf_lens = sf_lens;
                         pl.sf_headers = std::move(hdr_buf);
+                        if (oracle_out != nullptr && !fast_screen) pl.channel_signal = sig;
                         pl.lpc_residuals = std::move(res_buf);
                         pl.macs = sum_macs;
                         pl.pitch_cnt = sum_p;
@@ -871,6 +874,7 @@ namespace takx::detail {
                 sp.pre_diff = false;
                 sp.range_clamp = pl.range_clamp;
                 sp.sf_lens = {n_samples};
+                if (oracle_out != nullptr) sp.channel_signal = vec;
                 sp.lpc_residuals.resize(static_cast<size_t>(n_samples));
                 SubframeModel sm = fit_subframe_model(vec.data(), 0, n_samples, cfg, sp.range_clamp,
                                                       sp.lpc_residuals.data(), false, 24);
@@ -1235,8 +1239,27 @@ namespace takx::detail {
         uint32_t pitch_sf_cnt = 0;
         uint32_t sparse_sf_cnt = 0;
 
+        if (oracle_out != nullptr) {
+            oracle_out->common_wb = common_wb;
+            oracle_out->frame_diff = frame_diff;
+            oracle_out->decorr_type = decorr_type;
+            oracle_out->has_post_fir = has_post_fir;
+            oracle_out->ch_order = ch_order;
+            oracle_out->channels.clear();
+            oracle_out->channels.resize(static_cast<size_t>(channels));
+        }
+
         for (int ch : ch_order) {
             const auto &pl = plans[static_cast<size_t>(ch)];
+            if (oracle_out != nullptr) {
+                auto &oc = oracle_out->channels[static_cast<size_t>(ch)];
+                oc.ch_index = ch;
+                oc.parent_ch = parent_of[static_cast<size_t>(ch)];
+                oc.all_zero = pl.all_zero;
+                oc.extra_wb = pl.extra_wb;
+                oc.pre_diff = pl.pre_diff;
+                oc.channel_decode_macs = pl.macs;
+            }
             if (pl.all_zero) {
                 out.push_back(0x01u);
                 continue;
@@ -1288,9 +1311,40 @@ namespace takx::detail {
             rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));
             out.insert(out.end(), res_bytes.begin(), res_bytes.end());
 
+            if (oracle_out != nullptr) {
+                auto &oc = oracle_out->channels[static_cast<size_t>(ch)];
+                oc.channel_signal = pl.channel_signal;
+                oc.lpc_residuals = pl.lpc_residuals;
+                oc.huber_stages = pl.huber_stages;
+                oc.final_residuals = pl.final_residuals;
+                oc.baseline_res_bytes = res_bytes.size();
+                if (!pl.huber_stages.empty()) {
+                    const int64_t *par_lpc = (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
+                                                 ? plans[static_cast<size_t>(p_ch)].lpc_residuals.data()
+                                                 : nullptr;
+                    std::vector<int64_t> cur = pl.lpc_residuals;
+                    std::vector<int64_t> nxt(static_cast<size_t>(n_samples));
+                    oc.stage_preds.resize(pl.huber_stages.size());
+                    for (size_t s = 0; s < pl.huber_stages.size(); ++s) {
+                        run_huber_nlms(true, cur.data(), nxt.data(), n_samples, pl.huber_stages[s], par_lpc);
+                        oc.stage_preds[s].resize(static_cast<size_t>(n_samples));
+                        for (int i = 0; i < n_samples; ++i) {
+                            oc.stage_preds[s][static_cast<size_t>(i)] =
+                                cur[static_cast<size_t>(i)] - nxt[static_cast<size_t>(i)];
+                        }
+                        cur.swap(nxt);
+                    }
+                }
+            }
+
             total_macs += pl.macs / static_cast<double>(channels);
             pitch_sf_cnt += pl.pitch_cnt;
             sparse_sf_cnt += pl.sparse_cnt;
+        }
+
+        if (oracle_out != nullptr) {
+            oracle_out->baseline_frame_bytes = out.size();
+            oracle_out->frame_decode_macs = total_macs;
         }
 
         stats_out.decode_macs = total_macs;
