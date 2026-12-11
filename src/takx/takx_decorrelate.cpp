@@ -1124,7 +1124,7 @@ namespace takx::detail {
                         for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
                         cur_pos = p2;
                     }
-                    if (active.size() >= 3u && p3 > cur_pos + 64) {
+                    if (active.size() >= 2u && p3 > cur_pos + 64) {
                         uint64_t const step_len = static_cast<uint64_t>(p3 - cur_pos);
                         for (size_t idx : active) {
                             const auto &st = elig[idx];
@@ -1135,9 +1135,17 @@ namespace takx::detail {
                                                         n_samples, st, states[idx]);
                         }
                         auto scores = rank_active(p3);
-                        size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
-                        active.resize(n_keep);
-                        for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
+                        if (active.size() >= 3u) {
+                            size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                            active.resize(n_keep);
+                            for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
+                        } else {
+                            active[0] = scores[0].second;
+                            active[1] = scores[1].second;
+                            if (scores[1].first > scores[0].first + 32.0) {
+                                active.resize(1);
+                            }
+                        }
                         cur_pos = p3;
                     }
 

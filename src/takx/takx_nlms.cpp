@@ -21,7 +21,7 @@ namespace takx::detail {
         if (pref_e[static_cast<size_t>(len)] <= 1e-6) return false;
 
         int const lag_step = (preset >= 3) ? 2 : 4;
-        int const sample_step = (len >= 8192) ? 8 : 4;
+        int const sample_step = 4;
         std::array<std::pair<double, int>, 5> top_lags{{{-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}}};
 
         const float *yp = yf.data();
@@ -166,7 +166,7 @@ namespace takx::detail {
         double const E0 = pref_e[static_cast<size_t>(len)];
         if (E0 <= 1e-6) return false;
 
-        int const pre_step = (len >= 8192) ? 8 : ((len > 2048) ? 4 : 2);
+        int const pre_step = (len > 2048) ? 4 : 2;
         std::vector<std::pair<double, int>> lag_scores;
         lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
         const float *yp = yf.data();

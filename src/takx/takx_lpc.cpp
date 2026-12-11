@@ -1872,9 +1872,7 @@ namespace takx::detail {
             std::vector<double> rw(static_cast<size_t>(P));
 
             for (int it = 0; it < irls_iters; ++it) {
-                int const irls_step = (irls_iters == 1 && n_rows > 12288 && P >= 16)
-                                          ? 4
-                                          : ((irls_iters == 1 && n_rows > 6144 && P >= 12) ? 2 : 1);
+                int const irls_step = (irls_iters == 1 && n_rows > 8192) ? 2 : 1;
                 double sum_abs = 0.0;
                 int cnt_e = 0;
                 for (int t = 0; t < n_rows; t += irls_step) {
@@ -1940,7 +1938,7 @@ namespace takx::detail {
         ExpandedLpc exp_lpc;
         double const dsh_hdr_bits = (dshift > 0) ? 8.0 : 0.0;
 
-        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len);
+        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, true);
         std::vector<int64_t> probe_best;
         std::vector<int64_t> probe_tmp;
         double best_probe_bits = 0.0;
@@ -2021,7 +2019,7 @@ namespace takx::detail {
                         q[static_cast<size_t>(m)] = orig;
                         continue;
                     }
-                    if (eval_cur_q(0.5, 0.0)) return true;
+                    if (eval_cur_q(0.5, 4.0)) return true;
                     q[static_cast<size_t>(m)] = orig;
                 }
                 return false;
@@ -2077,7 +2075,7 @@ namespace takx::detail {
             }
             if (big_delta || touched_cnt == 0) continue;
             for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, 2.0)) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, 4.0)) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }

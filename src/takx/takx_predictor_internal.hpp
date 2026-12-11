@@ -739,10 +739,23 @@ namespace takx::detail {
         std::array<int, kMaxBlocks> offsets{};
     };
 
-    inline LpcProbeLayout make_lpc_probe_layout(int sf_len) noexcept {
+    inline LpcProbeLayout make_lpc_probe_layout(int sf_len, int max_blocks = 16, bool allow_2k = false) noexcept {
         LpcProbeLayout lay{};
+        if (allow_2k && sf_len >= 2048 && sf_len < 4096) {
+            int const nb = 4;
+            int const bl = 128;
+            lay.n_blocks = nb;
+            lay.block_len = bl;
+            lay.total_samples = nb * bl;
+            lay.scale = static_cast<double>(sf_len) / static_cast<double>(lay.total_samples);
+            int const span = sf_len - bl;
+            for (int b = 0; b < nb; ++b) {
+                lay.offsets[static_cast<size_t>(b)] = (b * span) / (nb - 1);
+            }
+            return lay;
+        }
         if (sf_len < 4096) return lay;
-        int const nb = (sf_len >= 24576) ? 16 : 8;
+        int const nb = std::min(max_blocks, (sf_len >= 24576) ? 16 : 8);
         int const bl = std::clamp(((sf_len / (nb * 4)) / 64) * 64, 128, 256);
         if (nb * bl * 2 > sf_len) return lay;
         lay.n_blocks = nb;

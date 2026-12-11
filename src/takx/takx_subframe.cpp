@@ -100,7 +100,7 @@ namespace takx::detail {
                             return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
                         });
                         std::vector<int> pruned = {0};
-                        int const take = std::min<int>(3, static_cast<int>(fs_ranked.size()));
+                        int const take = std::min<int>(2, static_cast<int>(fs_ranked.size()));
                         for (int k = 0; k < take; ++k) pruned.push_back(fs_ranked[static_cast<size_t>(k)].second);
                         std::stable_sort(pruned.begin(), pruned.end());
                         orders = std::move(pruned);
@@ -193,7 +193,7 @@ namespace takx::detail {
         std::memcpy(best_e1.data(), x, static_cast<size_t>(len) * sizeof(int64_t));
 
         LpcProbeLayout const probe = make_lpc_probe_layout(len);
-        bool const use_probe = (probe.n_blocks > 0);
+        bool const use_probe = (!fast_screen && probe.n_blocks > 0);
         std::vector<int64_t> probe_tmp;
         double best_j = 0.0;
         if (use_probe) {
