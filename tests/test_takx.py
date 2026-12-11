@@ -710,6 +710,164 @@ def main():
         check(ref_mf_sk.pcm_bytes == pcm16[51234 * 4:53282 * 4],
               "Independent reference decoder matches multi-frame SeekTable --seek=51234:53282 bit-for-bit")
 
+        print("\n=== 9. Damaged-File Recovery (--recover) ===")
+
+        def parse_tkx2_audio_frames(blob: bytes):
+            if blob[:4] != b"TKX2":
+                raise ValueError("Not TKX2")
+            pos = 34
+            frames = []
+            while pos < len(blob):
+                ct = blob[pos]
+                if ct == 0xFF:
+                    break
+                plen = int.from_bytes(blob[pos + 1:pos + 9], "little")
+                if ct == 0x10:
+                    f_start = int.from_bytes(blob[pos + 9:pos + 17], "little")
+                    f_n = int.from_bytes(blob[pos + 17:pos + 21], "little")
+                    frames.append((pos, plen, f_start, f_n))
+                pos += 13 + plen
+            return frames
+
+        rec_inputs = [
+            ("int16", out_v, pcm16, 4, 0x00),
+        ]
+        # Build multi-frame Int8, Int24, and Float32 files (70,000 samples @ 22.05 kHz >= 4 frames).
+        n_rec = 70000
+        pcm_rec_i8 = bytes(clamp_int(int(round(128.0 + 90.0 * math.sin(2.0 * math.pi * 330.0 * i / 22050.0))), 1, 254)
+                           for i in range(n_rec))
+        p_rec_i8_w = os.path.join(tmp, "rec_i8.wav")
+        write_wav(p_rec_i8_w, pcm_rec_i8, 22050, 1, 8)
+        p_rec_i8_tx = os.path.join(tmp, "rec_i8.takx")
+        r_e8 = run([TAKC, "-e", "-x", "-p0", "-overwrite", "-q", p_rec_i8_w, p_rec_i8_tx])
+        check(r_e8.returncode == 0, "encode multi-frame Int8 for --recover test")
+        rec_inputs.append(("int8", p_rec_i8_tx, pcm_rec_i8, 1, 0x80))
+
+        raw_rec_24 = bytearray(n_rec * 6)
+        for i in range(n_rec):
+            t24 = 2.0 * math.pi * 440.0 * i / 22050.0
+            lv = int(round(0.6 * math.sin(t24) * 8388607.0))
+            rv = int(round(0.55 * math.sin(t24 + 0.1) * 8388607.0))
+            raw_rec_24[i * 6:i * 6 + 3] = (lv & 0xFFFFFF).to_bytes(3, "little")
+            raw_rec_24[i * 6 + 3:i * 6 + 6] = (rv & 0xFFFFFF).to_bytes(3, "little")
+        p_rec_i24_w = os.path.join(tmp, "rec_i24.wav")
+        write_wav(p_rec_i24_w, bytes(raw_rec_24), 22050, 2, 24)
+        p_rec_i24_tx = os.path.join(tmp, "rec_i24.takx")
+        r_e24 = run([TAKC, "-e", "-x", "-p0", "-overwrite", "-q", p_rec_i24_w, p_rec_i24_tx])
+        check(r_e24.returncode == 0, "encode multi-frame Int24 for --recover test")
+        rec_inputs.append(("int24", p_rec_i24_tx, bytes(raw_rec_24), 6, 0x00))
+
+        pcm_rec_f32 = pack_f32_interleaved([
+            [round(0.5 * math.sin(2.0 * math.pi * 440.0 * i / 22050.0) * 8388607.0) / 8388608.0 for i in range(n_rec)]
+        ])
+        p_rec_f32_w = os.path.join(tmp, "rec_f32.wav")
+        write_wav(p_rec_f32_w, pcm_rec_f32, 22050, 1, 32, is_float=True)
+        p_rec_f32_tx = os.path.join(tmp, "rec_f32.takx")
+        r_ef32 = run([TAKC, "-e", "-x", "-p0", "-overwrite", "-q", p_rec_f32_w, p_rec_f32_tx])
+        check(r_ef32.returncode == 0, "encode multi-frame Float32 for --recover test")
+        rec_inputs.append(("float32", p_rec_f32_tx, pcm_rec_f32, 4, 0x00))
+
+        for label, tkx_path, orig_pcm, frame_bytes, silence_byte in rec_inputs:
+            raw_tkx = bytearray(open(tkx_path, "rb").read())
+            frames = parse_tkx2_audio_frames(bytes(raw_tkx))
+            check(len(frames) >= 4, f"--recover fixture {label} has >=4 frames ({len(frames)})")
+            if len(frames) < 4:
+                continue
+
+            # Flip byte inside Frame 1 body
+            pos1, plen1, f1_s, f1_n = frames[1]
+            mut1 = bytearray(raw_tkx)
+            mut1[pos1 + 24] ^= 0x3C
+            dmg1_tx = os.path.join(tmp, f"dmg_{label}_f1.takx")
+            open(dmg1_tx, "wb").write(mut1)
+
+            norm_out = os.path.join(tmp, f"norm_{label}_fail.wav")
+            rn_fail = run([TAKC, "-d", "-overwrite", "-q", dmg1_tx, norm_out])
+            check(rn_fail.returncode == 1 and not os.path.exists(norm_out),
+                  f"normal decode rejects byte-flipped {label} and leaves no output")
+
+            rec1_wav = os.path.join(tmp, f"rec_{label}_f1.wav")
+            rr1 = run([TAKC, "-d", "--recover", "-overwrite", dmg1_tx, rec1_wav])
+            rr1_err = rr1.stderr.decode(errors="replace")
+            got_pcm1 = read_wav_pcm(rec1_wav) if os.path.exists(rec1_wav) else b""
+            b0 = f1_s * frame_bytes
+            b1 = (f1_s + f1_n) * frame_bytes
+            ok1 = (
+                rr1.returncode == 2
+                and "damaged frame(s) replaced with silence" in rr1_err
+                and f"{f1_n} samples" in rr1_err
+                and len(got_pcm1) == len(orig_pcm)
+                and got_pcm1[:b0] == orig_pcm[:b0]
+                and got_pcm1[b0:b1] == bytes([silence_byte]) * (b1 - b0)
+                and got_pcm1[b1:] == orig_pcm[b1:]
+            )
+            check(ok1, f"--recover {label} frame-1 body flip -> exit 2, exact silence, undamaged frames bit-exact")
+
+        # Additional Int16 recovery checks: CRC flip, PayloadLength flip (SeekTable resync), multi-frame flip, clean=0, invalid flags=1
+        raw_16 = open(out_v, "rb").read()
+        frames_16 = parse_tkx2_audio_frames(raw_16)
+        if len(frames_16) >= 4:
+            # 1) CRC-32 flip in Frame 2
+            pos2, plen2, f2_s, f2_n = frames_16[2]
+            mut_crc = bytearray(raw_16)
+            mut_crc[pos2 + 9 + plen2] ^= 0x01
+            p_crc = os.path.join(tmp, "dmg_int16_crc.takx")
+            open(p_crc, "wb").write(mut_crc)
+            w_crc = os.path.join(tmp, "rec_int16_crc.wav")
+            r_crc = run([TAKC, "-d", "--recover", "-overwrite", p_crc, w_crc])
+            pcm_crc = read_wav_pcm(w_crc) if os.path.exists(w_crc) else b""
+            c0, c1 = f2_s * 4, (f2_s + f2_n) * 4
+            check(r_crc.returncode == 2 and pcm_crc[:c0] == pcm16[:c0] and
+                  pcm_crc[c0:c1] == b"\x00" * (c1 - c0) and pcm_crc[c1:] == pcm16[c1:],
+                  "--recover Int16 frame-2 CRC byte flip -> exit 2, undamaged frames bit-exact")
+
+            # 2) PayloadLength byte flip in Frame 1 (forces SeekTable resync)
+            p1, pl1, f1s, f1n = frames_16[1]
+            mut_len = bytearray(raw_16)
+            mut_len[p1 + 2] ^= 0xFF
+            p_len = os.path.join(tmp, "dmg_int16_plen.takx")
+            open(p_len, "wb").write(mut_len)
+            w_len = os.path.join(tmp, "rec_int16_plen.wav")
+            r_len = run([TAKC, "-d", "--recover", "-overwrite", p_len, w_len])
+            pcm_len = read_wav_pcm(w_len) if os.path.exists(w_len) else b""
+            l0, l1 = f1s * 4, (f1s + f1n) * 4
+            check(r_len.returncode == 2 and pcm_len[:l0] == pcm16[:l0] and
+                  pcm_len[l0:l1] == b"\x00" * (l1 - l0) and pcm_len[l1:] == pcm16[l1:],
+                  "--recover Int16 frame-1 PayloadLength flip -> SeekTable resync, undamaged frames bit-exact")
+
+            # 3) Multi-frame flips (Frame 0 + Frame 2)
+            p0, _pl0, f0s, f0n = frames_16[0]
+            mut_2 = bytearray(raw_16)
+            mut_2[p0 + 25] ^= 0x80
+            mut_2[pos2 + 25] ^= 0x40
+            p_2 = os.path.join(tmp, "dmg_int16_multi.takx")
+            open(p_2, "wb").write(mut_2)
+            w_2 = os.path.join(tmp, "rec_int16_multi.wav")
+            r_2 = run([TAKC, "-d", "--recover", "-overwrite", p_2, w_2])
+            pcm_2 = read_wav_pcm(w_2) if os.path.exists(w_2) else b""
+            a0, a1 = f0s * 4, (f0s + f0n) * 4
+            check(r_2.returncode == 2
+                  and f"2/{len(frames_16)} damaged frame(s)" in r_2.stderr.decode(errors="replace")
+                  and pcm_2[a0:a1] == b"\x00" * (a1 - a0)
+                  and pcm_2[a1:c0] == pcm16[a1:c0]
+                  and pcm_2[c0:c1] == b"\x00" * (c1 - c0)
+                  and pcm_2[c1:] == pcm16[c1:],
+                  "--recover Int16 two damaged frames -> exit 2, intermediate/trailing frames bit-exact")
+
+        # 4) Undamaged file with --recover exits 0 and matches PCM bit-for-bit
+        w_clean = os.path.join(tmp, "rec_int16_clean.wav")
+        r_clean = run([TAKC, "-d", "--recover", "-overwrite", out_v, w_clean])
+        check(r_clean.returncode == 0 and read_wav_pcm(w_clean) == pcm16,
+              "--recover on undamaged file exits 0 and decodes bit-exactly")
+
+        # 5) Invalid combinations / fatal corrupt header -> exit 1
+        r_bad_seek = run([TAKC, "-d", "--recover", "--seek=0:100", out_v, w_clean])
+        check(r_bad_seek.returncode == 1, "--recover combined with --seek exits 1")
+        bad_hdr_p = os.path.join(tmp, "bad_header_rec.takx")
+        open(bad_hdr_p, "wb").write(b"NOPE" + raw_16[4:])
+        r_bad_hdr = run([TAKC, "-d", "--recover", "-overwrite", bad_hdr_p, w_clean])
+        check(r_bad_hdr.returncode == 1, "--recover on corrupt stream header exits 1")
+
     print(f"\nTAK-X VERIFICATION SUMMARY: PASS={passed}, FAIL={failed}")
     print(f"SUMMARY [test_takx]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
     sys.exit(0 if failed == 0 else 1)

@@ -105,6 +105,9 @@ namespace takx {
         bool const is_stdin = (&takx_in == &std::cin);
         bool const is_stdout = (wav_out == &std::cout);
 
+        if (opts.recover_damaged && opts.has_range) {
+            throw std::runtime_error("TAK-X: --recover cannot be combined with --seek");
+        }
         if (corr_in == nullptr && (opts.require_correction || !opts.correction_file.empty())) {
             throw std::runtime_error("TAK-X: hybrid correction file required (-c) but not available");
         }
@@ -117,6 +120,10 @@ namespace takx {
 
         CorrHeaderInfo corr_info;
         bool const use_corr = (corr_in != nullptr);
+        if (opts.recover_damaged && use_corr) {
+            throw std::runtime_error(
+                "TAK-X: --recover is not supported with hybrid .takxc sidecars (pass -noc to recover the main stream)");
+        }
         std::vector<uint8_t> corr_wave_head;
         std::vector<uint8_t> corr_wave_tail;
         if (use_corr) {
@@ -481,7 +488,9 @@ namespace takx {
 
         // Full sequential O(frame)-RAM streaming decode (parallelized across WorkerPool).
         int num_threads = opts.threads;
-        if (num_threads <= 0) {
+        if (opts.recover_damaged) {
+            num_threads = 1;
+        } else if (num_threads <= 0) {
             if (info.total_samples > 0 && info.total_samples <= 32768ULL) {
                 num_threads = 1;
             } else {
@@ -497,6 +506,45 @@ namespace takx {
         }
         size_t const max_in_flight = (pool != nullptr) ? static_cast<size_t>(num_threads * 2) : 1u;
 
+        // Best-effort SeekTable pre-probe for recovery resync when chunk framing is corrupted.
+        std::vector<SeekEntry> recovery_seek_table;
+        uint64_t recovery_file_size = 0ULL;
+        if (opts.recover_damaged && !is_stdin) {
+            try {
+                takx_in.seekg(0, std::ios::end);
+                std::streamoff const fsize = takx_in.tellg();
+                if (fsize >= static_cast<std::streamoff>(kHeaderSize + kFooterSize)) {
+                    recovery_file_size = static_cast<uint64_t>(fsize);
+                    takx_in.seekg(fsize - static_cast<std::streamoff>(kFooterSize), std::ios::beg);
+                    std::array<uint8_t, kFooterSize> pfbytes{};
+                    if (read_exact(takx_in, pfbytes.data(), pfbytes.size())) {
+                        TakxStreamInfo probe_info = info;
+                        parse_footer_bytes(pfbytes, probe_info);
+                        if (probe_info.has_seek_table && probe_info.seek_table_offset >= kHeaderSize &&
+                            recovery_file_size >= 13ULL && probe_info.seek_table_offset < recovery_file_size - 13ULL) {
+                            takx_in.seekg(static_cast<std::streamoff>(probe_info.seek_table_offset), std::ios::beg);
+                            uint8_t shdr[9]{};
+                            if (read_exact(takx_in, shdr, 9u) && shdr[0] == kChunkSeekTable) {
+                                uint64_t const splen = read_u64(shdr + 1u);
+                                if (splen <= kMaxFrameChunkBytes) {
+                                    std::vector<uint8_t> st_buf;
+                                    uint8_t scrc[4]{};
+                                    if (read_chunk_payload(takx_in, splen, st_buf) && read_exact(takx_in, scrc, 4u) &&
+                                        detail::crc32_chunk(kChunkSeekTable, splen, st_buf.data()) == read_u32(scrc)) {
+                                        parse_seek_table_payload(st_buf, recovery_seek_table);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (const std::exception &) {
+                recovery_seek_table.clear();
+            }
+            takx_in.clear();
+            takx_in.seekg(static_cast<std::streamoff>(kHeaderSize), std::ios::beg);
+        }
+
         bool wrote_wav_header = false;
         bool synthesized_header = false;
         bool synthesized_header_is_rf64 = false;
@@ -510,8 +558,8 @@ namespace takx {
             if (opts.verify_only || wav_out == nullptr || wrote_wav_header) return;
             // S2 & S3: .takxc WaveMeta takes precedence when present (even with head_len == 0),
             // falling back to main .takx WaveMeta when .takxc carries none.
-            if (use_corr && opts.restore_wave_meta && (corr_info.flags & kFlagExactFile) != 0u && !opts.has_range &&
-                has_corr_wave_meta) {
+            if (!opts.recover_damaged && use_corr && opts.restore_wave_meta &&
+                (corr_info.flags & kFlagExactFile) != 0u && !opts.has_range && has_corr_wave_meta) {
                 if (!corr_wave_head.empty()) {
                     wav_out->write(reinterpret_cast<const char *>(corr_wave_head.data()),
                                    static_cast<std::streamsize>(corr_wave_head.size()));
@@ -521,7 +569,8 @@ namespace takx {
                 wrote_wav_header = true;
                 return;
             }
-            if (opts.restore_wave_meta && info.exact_file_reconstructible && !opts.has_range && has_main_wave_meta) {
+            if (!opts.recover_damaged && opts.restore_wave_meta && info.exact_file_reconstructible && !opts.has_range &&
+                has_main_wave_meta) {
                 if (!main_wave_head.empty()) {
                     wav_out->write(reinterpret_cast<const char *>(main_wave_head.data()),
                                    static_cast<std::streamsize>(main_wave_head.size()));
@@ -558,14 +607,11 @@ namespace takx {
         uint64_t expected_next_sample = 0;
         uint64_t written_range_samples = 0;
 
-        auto drain_decoded = [&]() {
-            DecodedFrameJobResult dj = in_flight.front().get();
-            in_flight.pop_front();
-
+        auto consume_decoded = [&](DecodedFrameJobResult &&dj) {
             if (use_corr) {
                 main_md5_ctx.update(dj.lossy_pcm.data(), dj.lossy_pcm.size());
                 restored_md5_ctx.update(dj.final_pcm.data(), dj.final_pcm.size());
-            } else if (opts.verify_md5 && info.has_md5) {
+            } else if (opts.verify_md5 && info.has_md5 && res.damaged_frames == 0 && !res.stream_damaged) {
                 main_md5_ctx.update(dj.final_pcm.data(), dj.final_pcm.size());
             }
 
@@ -592,6 +638,75 @@ namespace takx {
             }
             res.decoded_samples += dj.f_n;
             res.decoded_frames++;
+        };
+
+        auto drain_decoded = [&]() {
+            DecodedFrameJobResult dj = in_flight.front().get();
+            in_flight.pop_front();
+            consume_decoded(std::move(dj));
+        };
+
+        std::vector<uint8_t> silence_chunk;
+        auto emit_silence = [&](uint64_t start_sample, uint64_t count, const std::string &reason) {
+            size_t const frame_bytes =
+                static_cast<size_t>(info.channels) * static_cast<size_t>(info.bits_per_sample / 8u);
+            if (frame_bytes > 0u && count > 0ULL) {
+                uint8_t const fill_byte = (info.format == SampleFormat::Int8) ? 0x80u : 0x00u;
+                size_t const max_chunk_frames = std::max<size_t>(1u, size_t{65536} / frame_bytes);
+                size_t const want_buf_bytes =
+                    static_cast<size_t>(std::min<uint64_t>(count, static_cast<uint64_t>(max_chunk_frames))) *
+                    frame_bytes;
+                if (silence_chunk.size() < want_buf_bytes ||
+                    (!silence_chunk.empty() && silence_chunk[0] != fill_byte)) {
+                    silence_chunk.assign(want_buf_bytes, fill_byte);
+                }
+                if (!opts.verify_only && wav_out != nullptr) {
+                    ensure_output_header();
+                    uint64_t rem = count;
+                    while (rem > 0ULL) {
+                        size_t const batch = static_cast<size_t>(std::min<uint64_t>(rem, max_chunk_frames));
+                        wav_out->write(reinterpret_cast<const char *>(silence_chunk.data()),
+                                       static_cast<std::streamsize>(batch * frame_bytes));
+                        if (!(*wav_out)) throw std::runtime_error("TAK-X: output PCM write error");
+                        rem -= batch;
+                    }
+                }
+            }
+            res.decoded_samples += count;
+            res.decoded_frames++;
+            res.damaged_frames++;
+            res.lost_samples += count;
+            res.stream_damaged = true;
+            if (res.lost_ranges.size() < 1024u) {
+                res.lost_ranges.push_back(LostRange{start_sample, count, reason});
+            }
+        };
+
+        auto resync_via_seek_table = [&](std::streamoff failed_off, const std::string &reason) -> bool {
+            if (!opts.recover_damaged || is_stdin || recovery_seek_table.empty()) return false;
+            auto it = std::lower_bound(recovery_seek_table.begin(), recovery_seek_table.end(), expected_next_sample,
+                                       [](const SeekEntry &se, uint64_t target) { return se.start_sample < target; });
+            if (it == recovery_seek_table.end()) return false;
+            if (it->n_samples == 0u || it->n_samples > kMaxFrameSamples) return false;
+            uint64_t const gap = it->start_sample - expected_next_sample;
+            if (gap > static_cast<uint64_t>(kMaxFrameSamples) * 16ULL) return false;
+            uint64_t const loss = gap + static_cast<uint64_t>(it->n_samples);
+            if (loss == 0ULL) return false;
+            emit_silence(expected_next_sample, loss, reason);
+            expected_next_sample = it->start_sample + static_cast<uint64_t>(it->n_samples);
+
+            auto next_it = it + 1;
+            if (next_it == recovery_seek_table.end()) {
+                return false;
+            }
+            uint64_t const next_off = next_it->file_offset;
+            if (next_off < kHeaderSize || (failed_off >= 0 && next_off <= static_cast<uint64_t>(failed_off)) ||
+                (recovery_file_size > 0ULL && next_off >= recovery_file_size)) {
+                return false;
+            }
+            takx_in.clear();
+            takx_in.seekg(static_cast<std::streamoff>(next_off), std::ios::beg);
+            return static_cast<bool>(takx_in);
         };
 
         auto read_seq_corr_frame = [&](uint64_t exp_start, uint32_t exp_n, std::vector<uint8_t> &cpayload) {
@@ -634,6 +749,9 @@ namespace takx {
         };
 
         while (true) {
+            std::streamoff const chunk_offset = (opts.recover_damaged && !is_stdin)
+                                                    ? static_cast<std::streamoff>(takx_in.tellg())
+                                                    : static_cast<std::streamoff>(-1);
             int const ctype = takx_in.get();
             if (ctype == EOF) break;
             uint8_t const type = static_cast<uint8_t>(ctype);
@@ -642,28 +760,104 @@ namespace takx {
                 std::array<uint8_t, kFooterSize> fbytes{};
                 fbytes[0] = kChunkFooter;
                 if (!read_exact(takx_in, fbytes.data() + 1u, kFooterSize - 1u)) {
+                    if (opts.recover_damaged) {
+                        res.stream_damaged = true;
+                        break;
+                    }
                     throw std::runtime_error("TAK-X: truncated stream footer");
                 }
-                parse_footer_bytes(fbytes, info);
-                saw_footer = true;
+                if (opts.recover_damaged) {
+                    try {
+                        parse_footer_bytes(fbytes, info);
+                        saw_footer = true;
+                    } catch (const std::exception &) {
+                        res.stream_damaged = true;
+                    }
+                } else {
+                    parse_footer_bytes(fbytes, info);
+                    saw_footer = true;
+                }
                 break;
             }
 
             uint8_t len_b[8]{};
-            if (!read_exact(takx_in, len_b, 8u)) throw std::runtime_error("TAK-X: truncated chunk length");
+            if (!read_exact(takx_in, len_b, 8u)) {
+                if (opts.recover_damaged) {
+                    if (resync_via_seek_table(chunk_offset, "truncated chunk length")) continue;
+                    res.stream_damaged = true;
+                    break;
+                }
+                throw std::runtime_error("TAK-X: truncated chunk length");
+            }
             uint64_t const plen = read_u64(len_b);
 
             uint64_t const max_allowed = (type == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
-            if (plen > max_allowed) throw std::runtime_error("TAK-X: chunk length exceeds safety limit");
+            if (plen > max_allowed) {
+                if (opts.recover_damaged) {
+                    if (resync_via_seek_table(chunk_offset, "oversized chunk")) continue;
+                    res.stream_damaged = true;
+                    break;
+                }
+                throw std::runtime_error("TAK-X: chunk length exceeds safety limit");
+            }
 
             std::vector<uint8_t> payload;
             uint8_t crc_b[4]{};
             if (!read_chunk_payload(takx_in, plen, payload) || !read_exact(takx_in, crc_b, 4u)) {
+                if (opts.recover_damaged) {
+                    if (resync_via_seek_table(chunk_offset, "truncated chunk body or CRC")) continue;
+                    res.stream_damaged = true;
+                    break;
+                }
                 throw std::runtime_error("TAK-X: truncated chunk body or CRC");
             }
             uint32_t const stored_crc = read_u32(crc_b);
 
             if (type != kChunkAudioFrame) {
+                if (opts.recover_damaged) {
+                    bool const known_meta = (type == kChunkWaveMeta || type == kChunkTags || type == kChunkSeekTable);
+                    if (chunk_offset >= 0) {
+                        bool const at_known_frame = std::any_of(
+                            recovery_seek_table.begin(), recovery_seek_table.end(),
+                            [&](const SeekEntry &se) { return se.file_offset == static_cast<uint64_t>(chunk_offset); });
+                        if (at_known_frame) {
+                            if (resync_via_seek_table(chunk_offset, "corrupt chunk type at frame boundary")) continue;
+                            res.stream_damaged = true;
+                            break;
+                        }
+                    }
+                    if (!known_meta) {
+                        if (resync_via_seek_table(chunk_offset, "corrupt chunk type")) continue;
+                        res.stream_damaged = true;
+                        break;
+                    }
+                    if (detail::crc32_chunk(type, plen, payload.data()) != stored_crc) {
+                        res.stream_damaged = true;
+                        continue;
+                    }
+                    try {
+                        if (type == kChunkWaveMeta) {
+                            if (plen < 16ULL) {
+                                res.stream_damaged = true;
+                            } else {
+                                ByteReader wm(payload);
+                                uint64_t const hlen = wm.read_u64_le("TAK-X: truncated WaveMeta header");
+                                uint64_t const tlen = wm.read_u64_le("TAK-X: truncated WaveMeta header");
+                                if (hlen > wm.remaining() || tlen != wm.remaining() - hlen) {
+                                    res.stream_damaged = true;
+                                }
+                            }
+                        } else if (type == kChunkTags) {
+                            parse_tags_payload(payload, info.tags);
+                        } else if (type == kChunkSeekTable) {
+                            parse_seek_table_payload(payload, info.seek_table);
+                        }
+                    } catch (const std::exception &) {
+                        res.stream_damaged = true;
+                    }
+                    continue;
+                }
+
                 if (detail::crc32_chunk(type, plen, payload.data()) != stored_crc) {
                     throw std::runtime_error("TAK-X: chunk CRC-32 mismatch");
                 }
@@ -694,6 +888,77 @@ namespace takx {
             }
 
             saw_audio_frame = true;
+            if (opts.recover_damaged) {
+                bool const crc_ok = (detail::crc32_chunk(kChunkAudioFrame, plen, payload.data()) == stored_crc);
+                uint64_t f_start = 0;
+                uint32_t f_n = 0;
+                bool hdr_ok = false;
+                if (plen >= 12ULL) {
+                    f_start = read_u64(payload.data());
+                    f_n = read_u32(payload.data() + 8u);
+                    hdr_ok = (f_n >= 1u && f_n <= kMaxFrameSamples && f_start == expected_next_sample);
+                }
+                if (!crc_ok) {
+                    if (hdr_ok) {
+                        emit_silence(f_start, f_n, "audio frame CRC-32 mismatch");
+                        expected_next_sample += f_n;
+                        if (!is_stdin && !recovery_seek_table.empty() && chunk_offset >= 0) {
+                            auto next_it = std::lower_bound(
+                                recovery_seek_table.begin(), recovery_seek_table.end(), expected_next_sample,
+                                [](const SeekEntry &se, uint64_t target) { return se.start_sample < target; });
+                            if (next_it != recovery_seek_table.end() && next_it->start_sample == expected_next_sample &&
+                                next_it->file_offset > static_cast<uint64_t>(chunk_offset) &&
+                                (recovery_file_size == 0ULL || next_it->file_offset < recovery_file_size)) {
+                                std::streamoff const cur_off = takx_in.tellg();
+                                if (cur_off < 0 || static_cast<uint64_t>(cur_off) != next_it->file_offset) {
+                                    takx_in.clear();
+                                    takx_in.seekg(static_cast<std::streamoff>(next_it->file_offset), std::ios::beg);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if (resync_via_seek_table(chunk_offset, "corrupt audio frame header/CRC")) continue;
+                    res.stream_damaged = true;
+                    break;
+                }
+                if (!hdr_ok) {
+                    if (resync_via_seek_table(chunk_offset, "invalid audio frame header")) continue;
+                    res.stream_damaged = true;
+                    break;
+                }
+                expected_next_sample += f_n;
+
+                auto decode_rec = [pay = std::move(payload), fmt = info.format, ch = info.channels, f_start,
+                                   f_n]() -> DecodedFrameJobResult {
+                    DecodedFrameJobResult dj;
+                    dj.f_start = f_start;
+                    dj.f_n = f_n;
+                    auto fspan = std::span<const uint8_t>(pay).subspan(12u);
+                    if (fmt == SampleFormat::Float32) {
+                        std::vector<std::vector<uint32_t>> f32_bits;
+                        detail::decode_float32_frame(fspan, ch, static_cast<int>(f_n), f32_bits);
+                        pack_pcm_float32(f32_bits, ch, 0, static_cast<int>(f_n), dj.final_pcm);
+                    } else if (fmt == SampleFormat::Float64) {
+                        std::vector<std::vector<uint64_t>> f64_bits;
+                        detail::decode_float64_frame(fspan, ch, static_cast<int>(f_n), f64_bits);
+                        pack_pcm_float64(f64_bits, ch, 0, static_cast<int>(f_n), dj.final_pcm);
+                    } else {
+                        static thread_local std::vector<std::vector<int64_t>> tl_int_planar;
+                        detail::decode_int_frame(fspan, ch, static_cast<int>(f_n), tl_int_planar);
+                        pack_pcm_int(tl_int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.final_pcm);
+                    }
+                    return dj;
+                };
+                try {
+                    DecodedFrameJobResult dj = decode_rec();
+                    consume_decoded(std::move(dj));
+                } catch (const std::exception &ex) {
+                    emit_silence(f_start, f_n, std::string("frame decode error: ") + ex.what());
+                }
+                continue;
+            }
+
             if (detail::crc32_chunk(kChunkAudioFrame, plen, payload.data()) != stored_crc) {
                 throw std::runtime_error("TAK-X: audio frame CRC-32 mismatch");
             }
@@ -766,81 +1031,102 @@ namespace takx {
 
         while (!in_flight.empty()) drain_decoded();
 
-        if (!saw_footer) {
-            throw std::runtime_error("TAK-X: stream truncated before footer");
-        }
-        if (res.decoded_samples != info.total_samples) {
-            throw std::runtime_error("TAK-X: decoded sample count does not match footer");
-        }
-        if (res.decoded_frames != info.total_frames) {
-            throw std::runtime_error("TAK-X: decoded frame count does not match footer");
-        }
+        if (opts.recover_damaged) {
+            if (!saw_footer) {
+                res.stream_damaged = true;
+            } else if (res.decoded_samples != info.total_samples || res.decoded_frames != info.total_frames) {
+                res.stream_damaged = true;
+            }
+            if (res.decoded_frames == 0 && res.stream_damaged && !saw_footer) {
+                throw std::runtime_error("TAK-X: no audio frames could be recovered");
+            }
+            if (res.damaged_frames == 0 && !res.stream_damaged && opts.verify_md5 && info.has_md5) {
+                main_md5_ctx.finalize();
+                auto const main_md5 = main_md5_ctx.digest();
+                if (main_md5 == info.md5) {
+                    res.computed_md5 = main_md5;
+                    res.md5_verified = true;
+                } else {
+                    res.stream_damaged = true;
+                }
+            }
+        } else {
+            if (!saw_footer) {
+                throw std::runtime_error("TAK-X: stream truncated before footer");
+            }
+            if (res.decoded_samples != info.total_samples) {
+                throw std::runtime_error("TAK-X: decoded sample count does not match footer");
+            }
+            if (res.decoded_frames != info.total_frames) {
+                throw std::runtime_error("TAK-X: decoded frame count does not match footer");
+            }
 
-        if (use_corr) {
-            // Consume any trailing SeekTable in .takxc and validate its CXKT footer.
-            bool saw_cfooter = false;
-            while (true) {
-                int const ct = corr_in->get();
-                if (ct == EOF) break;
-                uint8_t const ctype = static_cast<uint8_t>(ct);
-                if (ctype == kChunkFooter) {
-                    std::array<uint8_t, kCorrFooterSize> cf{};
-                    cf[0] = kChunkFooter;
-                    if (!read_exact(*corr_in, cf.data() + 1u, kCorrFooterSize - 1u)) {
-                        throw std::runtime_error("TAK-X: truncated .takxc footer");
+            if (use_corr) {
+                // Consume any trailing SeekTable in .takxc and validate its CXKT footer.
+                bool saw_cfooter = false;
+                while (true) {
+                    int const ct = corr_in->get();
+                    if (ct == EOF) break;
+                    uint8_t const ctype = static_cast<uint8_t>(ct);
+                    if (ctype == kChunkFooter) {
+                        std::array<uint8_t, kCorrFooterSize> cf{};
+                        cf[0] = kChunkFooter;
+                        if (!read_exact(*corr_in, cf.data() + 1u, kCorrFooterSize - 1u)) {
+                            throw std::runtime_error("TAK-X: truncated .takxc footer");
+                        }
+                        parse_corr_footer(cf, corr_info);
+                        saw_cfooter = true;
+                        break;
                     }
-                    parse_corr_footer(cf, corr_info);
-                    saw_cfooter = true;
-                    break;
+                    uint8_t clen_b[8]{};
+                    if (!read_exact(*corr_in, clen_b, 8u))
+                        throw std::runtime_error("TAK-X: truncated .takxc trailing chunk");
+                    uint64_t const cplen = read_u64(clen_b);
+                    uint64_t const max_allowed = (ctype == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
+                    if (cplen > max_allowed) throw std::runtime_error("TAK-X: oversized .takxc trailing chunk");
+                    if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
+                        throw std::runtime_error("TAK-X: unknown .takxc trailing chunk type");
+                    }
+                    std::vector<uint8_t> body;
+                    uint8_t ccrc_b[4]{};
+                    if (!read_chunk_payload(*corr_in, cplen, body) || !read_exact(*corr_in, ccrc_b, 4u)) {
+                        throw std::runtime_error("TAK-X: truncated .takxc trailing chunk body");
+                    }
+                    if (detail::crc32_chunk(ctype, cplen, body.data()) != read_u32(ccrc_b)) {
+                        throw std::runtime_error("TAK-X: .takxc trailing chunk CRC-32 mismatch");
+                    }
+                    validate_corr_meta_payload(ctype, body);
                 }
-                uint8_t clen_b[8]{};
-                if (!read_exact(*corr_in, clen_b, 8u))
-                    throw std::runtime_error("TAK-X: truncated .takxc trailing chunk");
-                uint64_t const cplen = read_u64(clen_b);
-                uint64_t const max_allowed = (ctype == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
-                if (cplen > max_allowed) throw std::runtime_error("TAK-X: oversized .takxc trailing chunk");
-                if (ctype != kChunkWaveMeta && ctype != kChunkSeekTable && ctype != kChunkTags) {
-                    throw std::runtime_error("TAK-X: unknown .takxc trailing chunk type");
+                if (!saw_cfooter) throw std::runtime_error("TAK-X: .takxc missing CXKT footer");
+                if (corr_info.total_samples != res.decoded_samples || corr_info.total_frames != res.decoded_frames) {
+                    throw std::runtime_error("TAK-X: .takxc sample/frame count mismatch");
                 }
-                std::vector<uint8_t> body;
-                uint8_t ccrc_b[4]{};
-                if (!read_chunk_payload(*corr_in, cplen, body) || !read_exact(*corr_in, ccrc_b, 4u)) {
-                    throw std::runtime_error("TAK-X: truncated .takxc trailing chunk body");
-                }
-                if (detail::crc32_chunk(ctype, cplen, body.data()) != read_u32(ccrc_b)) {
-                    throw std::runtime_error("TAK-X: .takxc trailing chunk CRC-32 mismatch");
-                }
-                validate_corr_meta_payload(ctype, body);
             }
-            if (!saw_cfooter) throw std::runtime_error("TAK-X: .takxc missing CXKT footer");
-            if (corr_info.total_samples != res.decoded_samples || corr_info.total_frames != res.decoded_frames) {
-                throw std::runtime_error("TAK-X: .takxc sample/frame count mismatch");
-            }
-        }
 
-        if (use_corr) {
-            main_md5_ctx.finalize();
-            auto const main_md5 = main_md5_ctx.digest();
-            if (info.has_md5 && main_md5 != info.md5) {
-                throw std::runtime_error("TAK-X: MD5 verification FAILED (decoded PCM differs from footer MD5)");
+            if (use_corr) {
+                main_md5_ctx.finalize();
+                auto const main_md5 = main_md5_ctx.digest();
+                if (info.has_md5 && main_md5 != info.md5) {
+                    throw std::runtime_error("TAK-X: MD5 verification FAILED (decoded PCM differs from footer MD5)");
+                }
+                if (main_md5 != corr_info.lossy_md5) {
+                    throw std::runtime_error("TAK-X: .takxc lossy MD5 mismatch (wrong correction file paired)");
+                }
+                restored_md5_ctx.finalize();
+                res.computed_md5 = restored_md5_ctx.digest();
+                if (res.computed_md5 != corr_info.orig_md5) {
+                    throw std::runtime_error("TAK-X: hybrid lossless MD5 verification FAILED");
+                }
+                res.md5_verified = true;
+            } else if (opts.verify_md5 && info.has_md5) {
+                main_md5_ctx.finalize();
+                auto const main_md5 = main_md5_ctx.digest();
+                if (main_md5 != info.md5) {
+                    throw std::runtime_error("TAK-X: MD5 verification FAILED (decoded PCM differs from footer MD5)");
+                }
+                res.computed_md5 = main_md5;
+                res.md5_verified = true;
             }
-            if (main_md5 != corr_info.lossy_md5) {
-                throw std::runtime_error("TAK-X: .takxc lossy MD5 mismatch (wrong correction file paired)");
-            }
-            restored_md5_ctx.finalize();
-            res.computed_md5 = restored_md5_ctx.digest();
-            if (res.computed_md5 != corr_info.orig_md5) {
-                throw std::runtime_error("TAK-X: hybrid lossless MD5 verification FAILED");
-            }
-            res.md5_verified = true;
-        } else if (opts.verify_md5 && info.has_md5) {
-            main_md5_ctx.finalize();
-            auto const main_md5 = main_md5_ctx.digest();
-            if (main_md5 != info.md5) {
-                throw std::runtime_error("TAK-X: MD5 verification FAILED (decoded PCM differs from footer MD5)");
-            }
-            res.computed_md5 = main_md5;
-            res.md5_verified = true;
         }
 
         if (!opts.verify_only && wav_out != nullptr) {
