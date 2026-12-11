@@ -18,7 +18,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
   - Two independent CI runs (`48799664249` & `48799690000`) produce byte-identical `docs/assets/benchmark_public.json` (SHA-256 `9a49327d04d4807f73a129af68c2a655e61ada44de9e569bfe348b212c3fb554`), rendered into `README.md` and drift-checked by `tools/check_docs.py`.
 - **Damaged-file recovery (`takc --recover`, PR #10 `bf652c7`):**
   - Skips frames whose CRC fails (and resyncs via `SeekTable`), writes silence for lost samples, reports lost sample/time ranges to `stderr`, and exits with code `2` on partial recovery (`0` when undamaged). Verified via unit tests, byte-flip integration tests (`tests/test_takx.py` `99/99`), and `fuzz_takx_decode`.
-- **Deterministic encoder work counter:** Reports `EncoderWorkCounter` multiply-accumulates and candidate evaluations from `takc` (`--benchmark` / verbose summary) to quantify search reductions deterministically across platforms.
+- **Deterministic encoder work counter:** Reports `EncoderWorkCounter` multiply-accumulates and candidate evaluations on `takc`'s default (non-quiet) TAK-X encode summary line (`Encode work: ... MACs (...) | candidates: ...`) to quantify search reductions deterministically across platforms.
 
 ### Changed & Compression Results
 - **Cheaper deterministic encoder search (Item 5, `5a6b9a8`, CI `48797213792` vs `2.4.0` baseline `48778906455`):**
@@ -33,7 +33,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
   - **TAK-X v2.1 `-p4m`**: **`22,532,516` B (`44.26%` PCM)** — `-0.66 pp` vs Reference TAK `2.3.3 -p4m` (`22,867,273` B, `44.92%`), `-1.76 pp` vs `FLAC 1.5.0 -8` (`23,429,677` B, `46.03%`), `-0.57 pp` vs Monkey's Audio `13.51` Insane (`22,821,004` B, `44.83%`); `-0.0946%` smaller and `3.104x` fewer MACs (`3,498.58B` vs `10,858.03B`) than `2.4.0`.
   - **TAK-X v2.1 `-p3`**: **`22,576,493` B (`44.35%` PCM)** — `-0.57 pp` vs Reference TAK `-p4m`, `-1.68 pp` vs `FLAC -8`; `-0.3178%` smaller and `2.242x` fewer MACs (`1,080.31B` vs `2,421.57B`) than `2.4.0`.
   - **TAK-X v2.1 `-p2`**: `22,744,180` B (`44.68%` PCM); **`-p1`**: `22,983,885` B (`45.15%`); **`-p0`**: `27,196,172` B (`53.43%`).
-- **Stream-hash manifest regeneration (`tests/conformance/stream_hashes.json`, `2.4.0 -> 2.5.0`):** Single regeneration across all 39 pinned streams (94 checks, 0 `platform_overrides`): 15 unchanged (`-p0`/`-p1`/TAK 2.3.3/hybrid `.takxc`), 24 high-preset (`-p2+`) TAK-X streams updated (`368,773 -> 371,511` B total on `stream_hashes.json` suite, verified identical across all 7 CI targets in `48808196229`).
+  - **Comparison codecs (`50,904,000` B PCM):** Monkey's Audio `13.51` Extra High (`-c4000`) `22,850,956` B (`44.89%`), `HALAC 1.9.9 -6` `23,092,859` B (`45.37%`), `Reference TAK 2.3.3 -p2` `23,195,553` B (`45.57%`), `WavPack 5.9.0 -hhx4` `23,377,048` B (`45.92%`), `FLAC 1.5.0 -8pe` `23,409,981` B (`45.99%`), `WavPack 5.9.0 -hh` `24,568,414` B (`48.26%`), `HALAC 1.9.9 -0` `26,029,298` B (`51.13%`).
+- **Stream-hash manifest regeneration (`tests/conformance/stream_hashes.json`, `2.4.0 -> 2.5.0`):** Single regeneration across all 39 pinned streams (94 checks, 0 `platform_overrides`): 15 unchanged (all 9 TAK 2.3.3 entries, all 4 TAK-X `-p0` entries, `takx/int8_mono/p1`, and the hybrid `.takxc` sidecar), 24 TAK-X `-p1+` streams updated (`368,773 -> 371,511` B total across the 39 synthetic manifest streams, verified identical across all 7 CI targets in `48808196229`).
 
 ## [2.4.0] - 2026-12-11
 
