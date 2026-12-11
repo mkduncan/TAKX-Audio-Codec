@@ -7,9 +7,11 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+- **Record corrections & archived evidence:** Corrected hosted-runner ARM64 decode speedups across `2.4.0` docs and release notes to quote the tagged `v2.4.0` commit (`2.37x` s16 / `2.14x` s24 on `48745916637`) and name all three measured runs; stated the shipped `2.5.0` vs `2.4.0` threshold misses (`-p3` work `2.242x < 3.0x`; `-p4m` size `-0.0946%` vs `0.10%`) and `-p2` regression (`+1,540` B); clarified `2.5.0` decoder (`--recover`) and seed-replay fuzz wording; recorded failed/cancelled CI runs on `3028380` and `838d64b`; updated `docs/assets/coverage_summary.json` and `README.md` coverage to `v2.5.0` (`48835022299`); archived expiring CI work-counter and oracle artifacts under `docs/assets/experiments/`.
+
 ## [2.5.0] - 2026-12-11
 
-> **Public Reproducible Benchmark, Faster Encoder Search, Bidirectional NLMS Cascade & Damaged-File Recovery:** The TAK-X bitstream format (`TKX2`/`TKXC` v2.1), all decoders, and the TAK 2.3.3 compatibility encoder are unchanged. TAK-X high-preset outputs remain byte-identical across all 7 CI targets with zero `platform_overrides` (`stream_hashes.json`: 39 entries / 94 checks regenerated once cleanly from `2.4.0`). No format revision (`2.2` / `2.6.0`) is needed: all five format 2.2 oracle experiments failed their improvement thresholds on the public corpus and are archived in `docs/EXPERIMENTS.md`.
+> **Public Reproducible Benchmark, Faster Encoder Search, Bidirectional NLMS Cascade & Damaged-File Recovery:** The TAK-X bitstream format (`TKX2`/`TKXC` v2.1), the TAK 2.3.3 decoder/encoder, and normal (non-`--recover`) TAK-X decode output are unchanged; the TAK-X decoder adds opt-in `--recover` damaged-stream recovery. TAK-X `-p1+` outputs remain byte-identical across all 7 CI targets with zero `platform_overrides` (`stream_hashes.json`: 39 entries / 94 checks regenerated once cleanly from `2.4.0`). No format revision (`2.2` / `2.6.0`) is needed: all five format 2.2 oracle experiments failed their improvement thresholds on the public corpus and are archived in `docs/EXPERIMENTS.md` and `docs/assets/experiments/oracle_v22_report_48759315790.json`.
 
 ### Added
 - **Public reproducible CI benchmark (`.github/workflows/bench.yml`, `tools/public_corpus.json`, `tools/bench_public.py`):**
@@ -17,22 +19,22 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
   - Excludes **MPEG-4 ALS RM23** (ISO/IEC 14496-5 non-conforming licence clause) and **OptimFROG 5.100** (`losslessaudio.org/License.php` direct-link restriction; CI run `48754039459`).
   - Two independent CI runs (`48799664249` & `48799690000`) produce byte-identical `docs/assets/benchmark_public.json` (SHA-256 `9a49327d04d4807f73a129af68c2a655e61ada44de9e569bfe348b212c3fb554`), rendered into `README.md` and drift-checked by `tools/check_docs.py`.
 - **Damaged-file recovery (`takc --recover`, PR #10 `bf652c7`):**
-  - Skips frames whose CRC fails (and resyncs via `SeekTable`), writes silence for lost samples, reports lost sample/time ranges to `stderr`, and exits with code `2` on partial recovery (`0` when undamaged). Verified via unit tests, byte-flip integration tests (`tests/test_takx.py` `99/99`), and `fuzz_takx_decode`.
+  - Skips frames whose CRC fails (and resyncs via `SeekTable`), writes silence for lost samples, reports lost sample/time ranges to `stderr`, and exits with code `2` on partial recovery (`0` when undamaged). Verified via unit tests, byte-flip integration tests (`tests/test_takx.py` `99/99`), and deterministic corpus seed replay of `fuzz_takx_decode` (no live libFuzzer run has executed on `2.5.0` yet).
 - **Deterministic encoder work counter:** Reports `EncoderWorkCounter` multiply-accumulates and candidate evaluations on `takc`'s default (non-quiet) TAK-X encode summary line (`Encode work: ... MACs (...) | candidates: ...`) to quantify search reductions deterministically across platforms.
 
 ### Changed & Compression Results
-- **Cheaper deterministic encoder search (Item 5, `5a6b9a8`, CI `48797213792` vs `2.4.0` baseline `48778906455`):**
+- **Cheaper deterministic encoder search (Item 5, `5a6b9a8`, CI `48797213792` vs `2.4.0` baseline `48778906455`, archived in `docs/assets/experiments/bench_item5_v16_48797213792.json` & `bench_240_work_baseline_48778906455.json`):**
   - Added exact causal 1/8-prefix Huber-NLMS candidate racing (dropping the worse half without restart), fixed-point `cost_q6` single-winner rANS selection (`include/takx/takx_rans_encode.hpp`), deterministic radix-2 real-FFT exact autocorrelation (`compute_autocorr_fft` in `src/takx/takx_lpc.cpp`), per-frame exact `ChannelPlanCache` + `SubframeFitCache`, and pruned PARCOR polish.
-  - Standalone public-corpus work reduction (passing `>= 3.0x` work drop and `<= +0.02%` size delta gates):
-    - `-p3`: `2,421.57B -> 761.80B` MACs (**`3.179x` fewer MACs**), size `22,648,461 -> 22,651,771` B (`+0.0146%`).
-    - `-p4m`: `10,858.03B -> 2,955.32B` MACs (**`3.674x` fewer MACs**), size `22,553,853 -> 22,557,640` B (`+0.0168%`).
-- **Bidirectional long-to-short NLMS cascade (Item 6, `8851ba3`, CI `48778914257`):**
+  - Standalone public-corpus work reduction (before combining with Item 6):
+    - `-p3`: `2,421.57B -> 761.80B` MACs (`3.179x` fewer MACs), size `22,648,461 -> 22,651,771` B (`+0.0146%`).
+    - `-p4m`: `10,858.03B -> 2,955.32B` MACs (`3.674x` fewer MACs), size `22,553,853 -> 22,557,640` B (`+0.0168%`).
+- **Bidirectional long-to-short NLMS cascade (Item 6, `8851ba3`, CI `48778914257`, archived in `docs/assets/experiments/bench_item6_long_short_48778914257.json`):**
   - Evaluates long-to-short (`256/512 -> 64/128 -> 16/32`) alongside short-to-long NLMS cascades.
-  - Standalone public-corpus shrinkage (`>= 0.10%` gate): `-p3` `22,648,461 -> 22,573,267` B (**`-0.3320%`**); `-p4m` `22,553,853 -> 22,527,396` B (**`-0.1173%`**).
-- **Combined `2.5.0` public-corpus results (CI `48799664249` & `48799690000`, `50,904,000` B PCM):**
-  - **TAK-X v2.1 `-p4m`**: **`22,532,516` B (`44.26%` PCM)** — `-0.66 pp` vs Reference TAK `2.3.3 -p4m` (`22,867,273` B, `44.92%`), `-1.76 pp` vs `FLAC 1.5.0 -8` (`23,429,677` B, `46.03%`), `-0.57 pp` vs Monkey's Audio `13.51` Insane (`22,821,004` B, `44.83%`); `-0.0946%` smaller and `3.104x` fewer MACs (`3,498.58B` vs `10,858.03B`) than `2.4.0`.
-  - **TAK-X v2.1 `-p3`**: **`22,576,493` B (`44.35%` PCM)** — `-0.57 pp` vs Reference TAK `-p4m`, `-1.68 pp` vs `FLAC -8`; `-0.3178%` smaller and `2.242x` fewer MACs (`1,080.31B` vs `2,421.57B`) than `2.4.0`.
-  - **TAK-X v2.1 `-p2`**: `22,744,180` B (`44.68%` PCM); **`-p1`**: `22,983,885` B (`45.15%`); **`-p0`**: `27,196,172` B (`53.43%`).
+  - Standalone public-corpus shrinkage (before combining with Item 5): `-p3` `22,648,461 -> 22,573,267` B (`-0.3320%`); `-p4m` `22,553,853 -> 22,527,396` B (`-0.1173%`).
+- **Combined `2.5.0` shipped public-corpus results vs `2.4.0` (tagged `v2.5.0` CI runs `48835032351` & `48842162762`, `docs/assets/benchmark_public.json` vs `docs/assets/experiments/bench_240_full_48772347894.json` & `bench_240_work_baseline_48778906455.json`, `50,904,000` B PCM):**
+  - **TAK-X v2.1 `-p4m`**: **`22,532,516` B (`44.26%` PCM)** — `-0.66 pp` vs Reference TAK `2.3.3 -p4m` (`22,867,273` B, `44.92%`), `-1.76 pp` vs `FLAC 1.5.0 -8` (`23,429,677` B, `46.03%`), `-0.57 pp` vs Monkey's Audio `13.51` Insane (`22,821,004` B, `44.83%`); `-0.0946%` smaller (`-21,337` B) and **`3.104x` fewer MACs** (`3,498.58B` vs `10,858.03B`) than `2.4.0` (as shipped, `-0.0946%` is slightly below Item 6's `>= 0.10%` standalone threshold).
+  - **TAK-X v2.1 `-p3`**: **`22,576,493` B (`44.35%` PCM)** — `-0.57 pp` vs Reference TAK `-p4m`, `-1.68 pp` vs `FLAC -8`; `-0.3178%` smaller (`-71,968` B) and **`2.242x` fewer MACs** (`1,080.31B` vs `2,421.57B`) than `2.4.0` (as shipped with both cascades evaluated, `2.242x` is below Item 5's `>= 3.0x` standalone target).
+  - **TAK-X v2.1 `-p2` (`+1,540` B regression):** `22,744,180` B (`44.68%` PCM), **`+1,540` B (`+0.0068%`) larger** than `2.4.0` (`22,742,640` B in `48772347894`); **`-p4`**: `22,558,154` B (`44.32%`, `-22,744` B vs `2.4.0`); **`-p1`**: `22,983,885` B (`45.15%`, `-9,654` B vs `2.4.0`); **`-p0`**: `27,196,172` B (`53.43%`, `+0` B).
   - **Comparison codecs (`50,904,000` B PCM):** Monkey's Audio `13.51` Extra High (`-c4000`) `22,850,956` B (`44.89%`), `HALAC 1.9.9 -6` `23,092,859` B (`45.37%`), `Reference TAK 2.3.3 -p2` `23,195,553` B (`45.57%`), `WavPack 5.9.0 -hhx4` `23,377,048` B (`45.92%`), `FLAC 1.5.0 -8pe` `23,409,981` B (`45.99%`), `WavPack 5.9.0 -hh` `24,568,414` B (`48.26%`), `HALAC 1.9.9 -0` `26,029,298` B (`51.13%`).
 - **Stream-hash manifest regeneration (`tests/conformance/stream_hashes.json`, `2.4.0 -> 2.5.0`):** Single regeneration across all 39 pinned streams (94 checks, 0 `platform_overrides`): 15 unchanged (all 9 TAK 2.3.3 entries, all 4 TAK-X `-p0` entries, `takx/int8_mono/p1`, and the hybrid `.takxc` sidecar), 24 TAK-X `-p1+` streams updated (`368,773 -> 371,511` B total across the 39 synthetic manifest streams, verified identical across all 7 CI targets in `48808196229`).
 
@@ -49,9 +51,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **ARM64 parity tests & CI benchmark tooling:** Added differential NEON-vs-scalar parity tests in `tests/unit/test_correctness_and_simd.cpp` (conformance streams + random inputs), `TAKX_DISABLE_SIMD=1` scalar parity checks (`test_conformance.py` `611/611` and `test_takx.py` `78/78`) on both `ubuntu-24.04-arm` and `macos-15` in `.github/workflows/ci.yml`, and `tools/bench_arm64_decode.py`.
 
 ### Performance (Hosted-Runner ARM64 Decode Measurement)
-- **GitHub-hosted ARM64 runner decode speedup (`ubuntu-24.04-arm`, GCC, `tools/bench_arm64_decode.py`, single-threaded `-tn1`, median of 5 interleaved scalar vs NEON runs on the same file and preset, bit-exact decoded SHA-256; Build & Test run `48737845953`, job `149822540379` on `77818d3`):**
-  - `30.0 s` 16-bit 44.1 kHz stereo TAK-X `-p2`: scalar **`342.15 ms` (`87.68x` RT)** → NEON **`113.40 ms` (`264.56x` RT)** (**`3.02x` faster**; runs `[341.61, 342.18, 342.15, 341.98, 342.48]` ms vs `[113.0, 113.4, 113.74, 113.24, 115.13]` ms).
-  - `15.0 s` 24-bit 44.1 kHz stereo TAK-X `-p2`: scalar **`183.33 ms` (`81.82x` RT)** → NEON **`69.35 ms` (`216.29x` RT)** (**`2.64x` faster**; runs `[183.0, 183.5, 183.45, 183.33, 183.12]` ms vs `[68.83, 69.69, 69.07, 69.51, 69.35]` ms).
+- **GitHub-hosted ARM64 runner decode speedup (`ubuntu-24.04-arm`, GCC, `tools/bench_arm64_decode.py`, single-threaded `-tn1`, median of 5 interleaved scalar vs NEON runs on the same file and preset, bit-exact decoded SHA-256; authoritative tagged `v2.4.0` `dcdb0a9` Build & Test run `48745916637`, job `149849352060`):**
+  - `30.0 s` 16-bit 44.1 kHz stereo TAK-X `-p2`: scalar **`262.36 ms` (`114.35x` RT)** → NEON **`110.61 ms` (`271.22x` RT)** (**`2.37x` faster**; runs `[271.26, 262.36, 262.07, 262.4, 262.22]` ms vs `[116.84, 110.4, 110.63, 110.41, 110.61]` ms).
+  - `15.0 s` 24-bit 44.1 kHz stereo TAK-X `-p2`: scalar **`142.36 ms` (`105.37x` RT)** → NEON **`66.55 ms` (`225.41x` RT)** (**`2.14x` faster**; runs `[142.85, 145.73, 141.95, 142.36, 141.94]` ms vs `[66.74, 66.55, 66.44, 66.84, 66.18]` ms).
+  - All three hosted-runner measurements across `2.4.0`–`2.5.0`: PR #8 `77818d3` (`48737845953`, `3.02x` s16 / `2.64x` s24 — highest of the three, previously quoted in error), `v2.4.0` tag `dcdb0a9` (`48745916637`, `2.37x` s16 / `2.14x` s24), and `v2.5.0` tag `2b618dd` (`48835022299`, `2.40x` s16 / `2.17x` s24).
 
 ## [2.3.0] - 2026-12-10
 

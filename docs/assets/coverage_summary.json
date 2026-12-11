@@ -1,9 +1,9 @@
 {
   "title": "Source-Based Code Coverage (Linux Clang llvm-cov)",
-  "version": "2.3.0",
-  "commit": "b324b053000ac7f4fafdf7b06d465a93be9128bd",
-  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48497431567",
-  "date": "2026-12-10",
+  "version": "2.5.0",
+  "commit": "2b618dd5fab887e8503e63f6dda5f0200ee81e00",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48835022299",
+  "date": "2026-12-11",
   "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
   "suites": "13/13 CTest suites (cpp_unit_tests, library_example, conformance_vectors, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io})",
   "filter": "-ignore-filename-regex='tests/|examples/'",
@@ -14,20 +14,20 @@
       "license": "MIT",
       "files": 23,
       "lines": {
-        "covered": 13308,
-        "count": 13885
+        "covered": 16040,
+        "count": 16695
       },
       "functions": {
-        "covered": 381,
-        "count": 398
+        "covered": 447,
+        "count": 465
       },
       "regions": {
-        "covered": 8030,
-        "count": 8632
+        "covered": 9181,
+        "count": 9853
       },
       "branches": {
-        "covered": 5488,
-        "count": 6290
+        "covered": 6292,
+        "count": 7236
       }
     },
     {
@@ -36,19 +36,19 @@
       "license": "LGPL-2.1-or-later",
       "files": 23,
       "lines": {
-        "covered": 7734,
-        "count": 8608
+        "covered": 7762,
+        "count": 8606
       },
       "functions": {
-        "covered": 245,
+        "covered": 247,
         "count": 262
       },
       "regions": {
-        "covered": 4866,
+        "covered": 4882,
         "count": 5538
       },
       "branches": {
-        "covered": 3372,
+        "covered": 3390,
         "count": 4228
       }
     },
@@ -80,40 +80,40 @@
       "license": "LGPL-2.1-or-later",
       "files": 5,
       "lines": {
-        "covered": 2088,
-        "count": 2975
+        "covered": 2121,
+        "count": 3031
       },
       "functions": {
         "covered": 52,
         "count": 58
       },
       "regions": {
-        "covered": 1801,
-        "count": 2385
+        "covered": 1845,
+        "count": 2438
       },
       "branches": {
-        "covered": 1178,
-        "count": 1916
+        "covered": 1204,
+        "count": 1962
       }
     }
   ],
   "totals": {
     "files": 58,
     "lines": {
-      "covered": 26312,
-      "count": 29415
+      "covered": 29105,
+      "count": 32279
     },
     "functions": {
-      "covered": 787,
-      "count": 830
+      "covered": 855,
+      "count": 897
     },
     "regions": {
-      "covered": 17606,
-      "count": 20200
+      "covered": 18817,
+      "count": 21474
     },
     "branches": {
-      "covered": 11988,
-      "count": 15406
+      "covered": 12836,
+      "count": 16398
     }
   }
 }
