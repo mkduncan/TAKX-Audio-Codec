@@ -1991,6 +1991,9 @@ namespace takx::detail {
             return false;
         };
 
+        double const p_gate =
+            (max_polish_taps >= 20) ? std::max(8.0, 2.5 * probe.scale) : std::max(4.0, 1.0 * probe.scale);
+
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
             std::vector<int> tail_taps;
@@ -2019,7 +2022,7 @@ namespace takx::detail {
                         q[static_cast<size_t>(m)] = orig;
                         continue;
                     }
-                    if (eval_cur_q(0.5, 4.0)) return true;
+                    if (eval_cur_q(0.5, p_gate)) return true;
                     q[static_cast<size_t>(m)] = orig;
                 }
                 return false;
@@ -2075,7 +2078,7 @@ namespace takx::detail {
             }
             if (big_delta || touched_cnt == 0) continue;
             for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, 4.0)) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, p_gate)) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }

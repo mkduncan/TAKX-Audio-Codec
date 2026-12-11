@@ -1106,7 +1106,7 @@ namespace takx::detail {
                     for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
 
                     int cur_pos = p1;
-                    if (active.size() >= 4u && p2 > cur_pos + 64) {
+                    if (active.size() >= 3u && p2 > cur_pos + 64) {
                         uint64_t const step_len = static_cast<uint64_t>(p2 - cur_pos);
                         for (size_t idx : active) {
                             const auto &st = elig[idx];
