@@ -406,9 +406,9 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                 p16_st[1][static_cast<size_t>(i)] = static_cast<int16_t>(next_u32() >> 16);
             }
             p16_mono[0][static_cast<size_t>(kStart)] = -32768LL;
-            p16_mono[0][static_cast<size_t>(kStart + 1)] = 32767LL;
+            p16_mono[0][static_cast<size_t>(kStart) + size_t{1}] = 32767LL;
             p16_st[0][static_cast<size_t>(kStart)] = -32768LL;
-            p16_st[1][static_cast<size_t>(kStart + 1)] = 32767LL;
+            p16_st[1][static_cast<size_t>(kStart) + size_t{1}] = 32767LL;
 
             std::vector<uint8_t> out_simd, out_scalar;
             {
@@ -437,7 +437,7 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                 p24_st[1][static_cast<size_t>(i)] = (static_cast<int32_t>(next_u32()) >> 8);
             }
             p24_st[0][static_cast<size_t>(kStart)] = -8388608LL;
-            p24_st[1][static_cast<size_t>(kStart + 1)] = 8388607LL;
+            p24_st[1][static_cast<size_t>(kStart) + size_t{1}] = 8388607LL;
             {
                 ScopedSimdToggle const on(false);
                 takx::codec_detail::pack_pcm_int(p24_st, takx::SampleFormat::Int24, 2, kStart, count, out_simd);
@@ -455,7 +455,7 @@ TEST_CASE("simd_vs_scalar_differential_all_kernels") {
                 p32_st[1][static_cast<size_t>(i)] = static_cast<int32_t>(next_u32());
             }
             p32_st[0][static_cast<size_t>(kStart)] = std::numeric_limits<int32_t>::min();
-            p32_st[1][static_cast<size_t>(kStart + 1)] = std::numeric_limits<int32_t>::max();
+            p32_st[1][static_cast<size_t>(kStart) + size_t{1}] = std::numeric_limits<int32_t>::max();
             {
                 ScopedSimdToggle const on(false);
                 takx::codec_detail::pack_pcm_int(p32_st, takx::SampleFormat::Int32, 2, kStart, count, out_simd);
