@@ -902,3 +902,79 @@ TEST_CASE("det_math_accuracy_and_simd_double_bit_identity") {
         }
     }
 }
+
+TEST_CASE("encoder_work_counter_deterministic_across_threads_and_simd") {
+    using namespace takx;
+
+    // 16384 stereo frames of correlated multi-tone + LCG noise to exercise LPC, polish, NLMS, and rANS.
+    constexpr uint32_t kSr = 44100u;
+    constexpr uint32_t kFrames = 16384u;
+    constexpr uint32_t kDataBytes = kFrames * 4u;
+    std::string wav;
+    wav.reserve(44u + kDataBytes);
+    wav.append("RIFF", 4);
+    put_le32(wav, 36u + kDataBytes);
+    wav.append("WAVEfmt ", 8);
+    put_le32(wav, 16u);
+    put_le16(wav, 1u);
+    put_le16(wav, 2u);
+    put_le32(wav, kSr);
+    put_le32(wav, kSr * 4u);
+    put_le16(wav, 4u);
+    put_le16(wav, 16u);
+    wav.append("data", 4);
+    put_le32(wav, kDataBytes);
+
+    uint32_t rng = 0x9E3779B9u;
+    for (uint32_t i = 0; i < kFrames; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        int32_t const n0 = static_cast<int32_t>(static_cast<int16_t>(rng >> 16)) / 24;
+        rng = rng * 1664525u + 1013904223u;
+        int32_t const n1 = static_cast<int32_t>(static_cast<int16_t>(rng >> 16)) / 32;
+        double const ph = 6.28318530717958647692 * 330.0 * static_cast<double>(i) / static_cast<double>(kSr);
+        double const ph2 = 6.28318530717958647692 * 1470.0 * static_cast<double>(i) / static_cast<double>(kSr);
+        int32_t const l = static_cast<int32_t>(std::llround(9000.0 * std::sin(ph) + 3500.0 * std::cos(ph2))) + n0;
+        int32_t const r =
+            static_cast<int32_t>(std::llround(8100.0 * std::sin(ph - 0.12) + 2900.0 * std::cos(ph2))) + n0 / 2 + n1;
+        put_le16(wav, static_cast<uint16_t>(static_cast<int16_t>(std::clamp(l, -32768, 32767))));
+        put_le16(wav, static_cast<uint16_t>(static_cast<int16_t>(std::clamp(r, -32768, 32767))));
+    }
+
+    auto run_enc = [&](int threads, bool disable_simd, std::string &out_bytes) -> TakxEncodeResult {
+        struct ScopedTakxDisable {
+            bool prev;
+            explicit ScopedTakxDisable(bool d) noexcept : prev(takx::simd::simd_disabled()) {
+                takx::simd::set_simd_disabled(d);
+            }
+            ~ScopedTakxDisable() noexcept { takx::simd::set_simd_disabled(prev); }
+        } guard(disable_simd);
+        ScopedSimdToggle const decomp_guard(disable_simd);
+
+        std::istringstream wi(wav);
+        std::ostringstream to;
+        TakxConfig cfg;
+        cfg.preset = 3;
+        cfg.threads = threads;
+        auto res = TakxCodec::encode_stream(wi, to, cfg, wav.size());
+        out_bytes = to.str();
+        return res;
+    };
+
+    std::string b1, b2, b3;
+    TakxEncodeResult const r1 = run_enc(1, false, b1);
+    TakxEncodeResult const r2 = run_enc(4, false, b2);
+    TakxEncodeResult const r3 = run_enc(1, true, b3);
+
+    CHECK(r1.enc_work.total_macs() > 0ULL);
+    CHECK(r1.enc_work.lpc_search_macs > 0ULL);
+    CHECK(r1.enc_work.parcor_polish_macs > 0ULL);
+    CHECK(r1.enc_work.nlms_macs > 0ULL);
+    CHECK(r1.enc_work.rans_candidates > 0ULL);
+    CHECK(r1.enc_work.rans_eval_samples > 0ULL);
+    CHECK(r1.enc_work.total_candidates() > 0ULL);
+
+    CHECK(r1.enc_work == r2.enc_work);
+    CHECK(r1.enc_work == r3.enc_work);
+    CHECK_EQ(b1, b2);
+    CHECK_EQ(b1, b3);
+}

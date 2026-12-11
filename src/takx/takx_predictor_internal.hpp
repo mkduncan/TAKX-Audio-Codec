@@ -37,6 +37,53 @@ namespace takx::detail {
     constexpr int64_t kSampleSafetyLimit = (1LL << 42);
     constexpr int64_t kLevinsonSafetyLimit = (1LL << 48);
 
+    inline EncoderWorkCounter *&active_enc_work_slot() noexcept {
+        thread_local EncoderWorkCounter *slot = nullptr;
+        return slot;
+    }
+
+    class ScopedEncWork {
+      public:
+        explicit ScopedEncWork(EncoderWorkCounter *w) noexcept : prev_(active_enc_work_slot()) {
+            active_enc_work_slot() = w;
+        }
+        ~ScopedEncWork() noexcept { active_enc_work_slot() = prev_; }
+        ScopedEncWork(const ScopedEncWork &) = delete;
+        ScopedEncWork &operator=(const ScopedEncWork &) = delete;
+
+      private:
+        EncoderWorkCounter *prev_;
+    };
+
+    inline void count_lpc_search_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->lpc_search_macs += m;
+    }
+
+    inline void count_lpc_cand(uint64_t macs) noexcept {
+        if (auto *w = active_enc_work_slot()) {
+            w->lpc_candidates += 1ULL;
+            w->lpc_search_macs += macs;
+        }
+    }
+
+    inline void count_parcor_polish_cand(uint64_t macs) noexcept {
+        if (auto *w = active_enc_work_slot()) {
+            w->parcor_polish_candidates += 1ULL;
+            w->parcor_polish_macs += macs;
+        }
+    }
+
+    inline void count_nlms_cand(uint64_t macs) noexcept {
+        if (auto *w = active_enc_work_slot()) {
+            w->nlms_candidates += 1ULL;
+            w->nlms_macs += macs;
+        }
+    }
+
+    inline void count_decorr_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->decorr_macs += m;
+    }
+
     struct RangeClamp {
         bool active = false;
         int64_t lo = -32768LL;

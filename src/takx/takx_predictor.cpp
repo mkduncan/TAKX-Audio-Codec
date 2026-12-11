@@ -11,6 +11,8 @@ namespace takx::detail {
             throw std::runtime_error("TAK-X invalid frame dimensions");
         }
         int const preset = std::clamp(cfg.preset, 0, 4);
+        EncoderWorkCounter frame_work{};
+        ScopedEncWork const work_guard(&frame_work);
 
         uint64_t global_or = 0ULL;
         for (int ch = 0; ch < channels; ++ch) {
@@ -266,6 +268,7 @@ namespace takx::detail {
                                     eb.child = 1;
                                     std::vector<int64_t> dummy_res;
                                     if (!fit_cross_channel_fir(sub_M, sub_S, bd, btaps, eb, dummy_res, false)) continue;
+                                    count_decorr_macs(static_cast<uint64_t>(sl) * static_cast<uint64_t>(btaps));
                                     std::vector<int64_t> seg(static_cast<size_t>(sl));
                                     int const hw = btaps / 2;
                                     int const d = static_cast<int>(eb.delay);
@@ -414,7 +417,10 @@ namespace takx::detail {
                     best_stats = st;
                 }
             }
-            if (stats_out != nullptr) *stats_out = best_stats;
+            if (stats_out != nullptr) {
+                *stats_out = best_stats;
+                stats_out->enc_work = frame_work;
+            }
             return best_bytes;
         }
 
@@ -568,7 +574,10 @@ namespace takx::detail {
                 best_stats = st;
             }
         }
-        if (stats_out != nullptr) *stats_out = best_stats;
+        if (stats_out != nullptr) {
+            *stats_out = best_stats;
+            stats_out->enc_work = frame_work;
+        }
         return best_bytes;
     }
 

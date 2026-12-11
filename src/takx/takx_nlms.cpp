@@ -25,8 +25,12 @@ namespace takx::detail {
         std::array<std::pair<double, int>, 5> top_lags{{{-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}, {-1.0, 0}}};
 
         const float *yp = yf.data();
+        uint64_t ltp_macs = 0;
         for (int lag = kMinPitchLag; lag <= max_lag; lag += lag_step) {
             float num_f = 0.0f;
+            if (lag + 1 < len) {
+                ltp_macs += static_cast<uint64_t>((len - lag - 1 + sample_step - 1) / sample_step);
+            }
             for (int i = lag + 1; i < len; i += sample_step) {
                 num_f += yp[i] * yp[i - lag];
             }
@@ -45,7 +49,10 @@ namespace takx::detail {
             }
         }
 
-        if (top_lags[0].first < 0.08) return false;
+        if (top_lags[0].first < 0.08) {
+            count_lpc_search_macs(ltp_macs);
+            return false;
+        }
 
         int best_lag = top_lags[0].second;
         double best_score = 0.0;
@@ -58,6 +65,7 @@ namespace takx::detail {
                 const float *a = yp + lag + 1;
                 const float *b = yp + 1;
                 int const cnt = len - lag - 1;
+                if (cnt > 0) ltp_macs += static_cast<uint64_t>(cnt);
                 for (int i = 0; i < cnt; ++i) num += static_cast<double>(a[i] * b[i]);
                 double const ea = pref_e[static_cast<size_t>(len)] - pref_e[static_cast<size_t>(lag) + size_t{1}];
                 double const eb = pref_e[static_cast<size_t>(len - lag)] - pref_e[1];
@@ -71,7 +79,12 @@ namespace takx::detail {
             }
         }
 
-        if (best_score < 0.12) return false;
+        if (best_score < 0.12) {
+            count_lpc_search_macs(ltp_macs);
+            return false;
+        }
+        ltp_macs += 9ULL * static_cast<uint64_t>(std::max(0, len - best_lag - 1));
+        count_lpc_search_macs(ltp_macs);
 
         std::vector<double> G(9, 0.0);
         std::vector<double> rhs(3, 0.0);
@@ -106,6 +119,7 @@ namespace takx::detail {
         if (!any_nonzero) return false;
 
         e2.resize(static_cast<size_t>(len));
+        count_lpc_search_macs(3ULL * static_cast<uint64_t>(std::max(0, len - best_lag - 1)));
         for (int i = 0; i <= best_lag; ++i) e2[static_cast<size_t>(i)] = e1[static_cast<size_t>(i)];
         int64_t const p0 = qt[0], p1 = qt[1], p2 = qt[2];
         for (int i = best_lag + 1; i < len; ++i) {
@@ -148,8 +162,10 @@ namespace takx::detail {
         std::vector<std::pair<double, int>> lag_scores;
         lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
         const float *yp = yf.data();
+        uint64_t sp_macs = 0;
         for (int d = start_lag; d <= max_lag; ++d) {
             if (ltp.active && std::abs(d - static_cast<int>(ltp.lag)) <= 2) continue;
+            if (d < len) sp_macs += static_cast<uint64_t>((len - d + pre_step - 1) / pre_step);
             float num = 0.0f;
             for (int i = d; i < len; i += pre_step) num += yp[i] * yp[i - d];
             double const ed = pref_e[static_cast<size_t>(len - d)];
@@ -182,6 +198,7 @@ namespace takx::detail {
                     }
                 }
                 if (dup) continue;
+                if (d < len) sp_macs += static_cast<uint64_t>((len - d + scan_step - 1) / scan_step);
                 double num = 0.0;
                 for (int i = d; i < len; i += scan_step)
                     num += cur_res[static_cast<size_t>(i)] * y[static_cast<size_t>(i - d)];
@@ -242,7 +259,11 @@ namespace takx::detail {
                 next_E += err * err;
             }
             cur_E = next_E;
+            sp_macs += static_cast<uint64_t>(std::max(0, len - i0)) * static_cast<uint64_t>(K) *
+                           static_cast<uint64_t>(K + 3) / 2ULL +
+                       static_cast<uint64_t>(len) * static_cast<uint64_t>(K);
         }
+        count_lpc_search_macs(sp_macs);
 
         if (chosen_lags.empty()) return false;
         for (size_t k = 0; k < chosen_lags.size(); ++k) {
@@ -257,6 +278,7 @@ namespace takx::detail {
 
         int const K = static_cast<int>(out_s.lags.size());
         e3.resize(static_cast<size_t>(len));
+        count_lpc_search_macs(static_cast<uint64_t>(len) * static_cast<uint64_t>(K));
         for (int i = 0; i < len; ++i) {
             int64_t sum = 512LL;
             for (int k = 0; k < K; ++k) {

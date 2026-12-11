@@ -213,7 +213,16 @@ namespace takc_cli {
                           << "  Frames: " << res.total_frames << " | Avg decode MACs/sample: " << std::setprecision(1)
                           << res.avg_decode_macs << " | NLMS ch: " << res.nlms_channels
                           << " | LTP pitch sf: " << res.pitch_subframes << " | Sparse sf: " << res.sparse_subframes
-                          << " | Delay-FIR fr: " << res.delay_fir_frames << "\n";
+                          << " | Delay-FIR fr: " << res.delay_fir_frames << "\n"
+                          << "  Encode work: " << res.enc_work.total_macs()
+                          << " MACs (lpc=" << res.enc_work.lpc_search_macs
+                          << ", polish=" << res.enc_work.parcor_polish_macs << ", nlms=" << res.enc_work.nlms_macs
+                          << ", decorr=" << res.enc_work.decorr_macs
+                          << ") | candidates: " << res.enc_work.total_candidates()
+                          << " (lpc=" << res.enc_work.lpc_candidates
+                          << ", polish=" << res.enc_work.parcor_polish_candidates
+                          << ", nlms=" << res.enc_work.nlms_candidates << ", rans=" << res.enc_work.rans_candidates
+                          << ")\n";
                 if (res.lossy) {
                     std::cout << "  Psychoacoustic (-lossy" << xcfg.lossy_quality << "): avg shift "
                               << std::setprecision(2) << res.avg_shift_bits << " b/s, SNR " << std::setprecision(1)

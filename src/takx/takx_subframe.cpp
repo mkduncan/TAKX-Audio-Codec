@@ -214,6 +214,7 @@ namespace takx::detail {
 
         auto try_parcor = [&](const std::vector<int32_t> &cand_q, uint8_t grid, int qbits, int dsh) {
             if (!try_expand_parcor_levinson(cand_q, grid, pos == 0, exp_lpc, qbits)) return;
+            count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
             if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
             double const hdr_bits =
                 static_cast<double>(estimate_parcor_pack_bits(cand_q, grid)) + (dsh > 0 ? 8.0 : 0.0);
@@ -233,6 +234,7 @@ namespace takx::detail {
         auto try_direct_q15 = [&](const std::vector<int32_t> &c_lag, int dsh) {
             expand_direct_lpc_q15(c_lag, exp_lpc);
             if (exp_lpc.order <= 0) return;
+            count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
             if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
             double const hdr_bits = static_cast<double>(estimate_direct_lpc_pack_bits(c_lag)) + (dsh > 0 ? 8.0 : 0.0);
             double const j = sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
@@ -715,6 +717,7 @@ namespace takx::detail {
                 pref_r[static_cast<size_t>(a) + size_t{1}][static_cast<size_t>(lag)] += acc;
             }
         }
+        count_lpc_search_macs(static_cast<uint64_t>(kDpOrd + 1) * static_cast<uint64_t>(n_samples));
 
         auto interval_cost = [&](int a, int b) -> double {
             int const len = bounds[static_cast<size_t>(b)] - bounds[static_cast<size_t>(a)];
@@ -853,6 +856,7 @@ namespace takx::detail {
             double const k = std::clamp(-2.0 * num / den, -0.9999, 0.9999);
             (void)takx::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k);
             b_cur.swap(b_next);
+            count_lpc_search_macs(4ULL * static_cast<uint64_t>(n));
         }
         constexpr int kSeg = 64;
         double bits = 48.0;

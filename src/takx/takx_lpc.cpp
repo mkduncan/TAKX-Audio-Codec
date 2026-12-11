@@ -1107,6 +1107,7 @@ namespace takx::detail {
             double const f_sq =
                 takx::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k_q);
             b_cur.swap(b_next);
+            count_lpc_search_macs(4ULL * static_cast<uint64_t>(n));
             if (guide_err_out != nullptr && m == snap_m) {
                 *guide_err_out = f;
             }
@@ -1148,6 +1149,9 @@ namespace takx::detail {
 
         std::vector<double> r(static_cast<size_t>(max_order + 1), 0.0);
         takx::simd::autocorr_range_d_simd(w.data(), len, r.data(), 0, max_order);
+        int const ac_ord = std::min(max_order, len);
+        count_lpc_search_macs(static_cast<uint64_t>(ac_ord + 1) * static_cast<uint64_t>(len) -
+                              static_cast<uint64_t>(ac_ord) * static_cast<uint64_t>(ac_ord + 1) / 2ULL);
         if (r[0] <= 1e-12) return;
         r[0] *= 1.000001;
 
@@ -1319,6 +1323,7 @@ namespace takx::detail {
                   (static_cast<size_t>(r) + size_t{1})] = val;
             }
         }
+        count_lpc_search_macs(2ULL * static_cast<uint64_t>(P) * static_cast<uint64_t>(n_rows));
         double trace = 0.0;
         for (int r = 0; r < P; ++r)
             trace += R[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)];
@@ -1376,6 +1381,9 @@ namespace takx::detail {
                 for (int r = 0; r < P; ++r)
                     Gw[static_cast<size_t>(r) * static_cast<size_t>(P) + static_cast<size_t>(r)] += rw_ridge;
                 std::vector<double> sol_rev;
+                count_lpc_search_macs(
+                    static_cast<uint64_t>(cnt_e) *
+                    (static_cast<uint64_t>(P) + static_cast<uint64_t>(P) * static_cast<uint64_t>(P + 3) / 2ULL));
                 if (!cholesky_solve_spd(Gw, rw, P, sol_rev)) break;
                 a_rev = std::move(sol_rev);
             }
@@ -1429,8 +1437,12 @@ namespace takx::detail {
                         int32_t const nv = orig + delta;
                         if (nv < -lim || nv > lim) continue;
                         q[static_cast<size_t>(m)] = nv;
-                        if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
-                            !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
+                        if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits)) {
+                            q[static_cast<size_t>(m)] = orig;
+                            continue;
+                        }
+                        count_parcor_polish_cand(static_cast<uint64_t>(sf_len) * static_cast<uint64_t>(exp_lpc.order));
+                        if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
                             q[static_cast<size_t>(m)] = orig;
                             continue;
                         }
@@ -1474,8 +1486,12 @@ namespace takx::detail {
                 }
             }
             if (!touched) continue;
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) ||
-                !apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits)) {
+                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
+                continue;
+            }
+            count_parcor_polish_cand(static_cast<uint64_t>(sf_len) * static_cast<uint64_t>(exp_lpc.order));
+            if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
                 continue;
             }
