@@ -107,6 +107,10 @@ namespace takx::detail {
                     }
                 }
                 families.push_back(std::move(tuk3));
+
+                ParcorFamily burg0{0u, {}};
+                compute_closed_loop_burg(est_x, est_len, std::min(top_order, 32), 0u, nullptr, burg0.q, E_b0, nullptr);
+                families.push_back(std::move(burg0));
             } else if (preset == 0) {
                 ParcorFamily pf{0u, {}};
                 compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, pf.q);
@@ -120,16 +124,21 @@ namespace takx::detail {
                 compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, yw0.q);
                 families.push_back(std::move(yw0));
             } else {
-                ParcorFamily burg0{0u, {}};
-                compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, E_b0, &guide_err);
-                if (static_cast<int>(E_b0.size()) > top_order) {
+                // Stage 1 MDL pruning of ALL orders > 0 via fast Yule-Walker energy before running Burg.
+                std::array<uint8_t, 2> const yw_grids{0u, 3u};
+                std::vector<std::vector<int32_t>> yw_qs;
+                std::vector<double> E_yw;
+                compute_windowed_parcor_multi(est_x, est_len, top_order, 0, yw_grids, yw_qs, &E_yw);
+                if (static_cast<int>(E_yw.size()) > top_order) {
                     std::vector<std::pair<double, int>> ranked;
                     std::vector<std::pair<double, int>> lo_ranked;
                     for (int o : orders) {
-                        if (o <= 0 || o > static_cast<int>(burg0.q.size())) continue;
-                        std::vector<int32_t> const sub0(burg0.q.begin(), burg0.q.begin() + o);
-                        uint32_t const hdr = estimate_parcor_pack_bits(sub0, 0u);
-                        double const e_o = std::max(1e-6, E_b0[static_cast<size_t>(o)]);
+                        if (o <= 0 || o > static_cast<int>(yw_qs[0].size())) continue;
+                        std::vector<int32_t> const sub0(yw_qs[0].begin(), yw_qs[0].begin() + o);
+                        std::vector<int32_t> const sub3(yw_qs[1].begin(), yw_qs[1].begin() + o);
+                        uint32_t const hdr =
+                            std::min(estimate_parcor_pack_bits(sub0, 0u), estimate_parcor_pack_bits(sub3, 3u));
+                        double const e_o = std::max(1e-6, E_yw[static_cast<size_t>(o)]);
                         double const mdl = static_cast<double>(len) * 0.5 * takx::det::det_log2(e_o) +
                                            static_cast<double>(hdr) + tap_weight * static_cast<double>(o);
                         ranked.push_back({mdl, o});
@@ -156,28 +165,19 @@ namespace takx::detail {
                     }
                 }
                 int const eff_top = *std::max_element(orders.begin(), orders.end());
-                if (static_cast<int>(burg0.q.size()) > eff_top) {
-                    burg0.q.resize(static_cast<size_t>(eff_top));
-                }
-                families.push_back(std::move(burg0));
 
                 if (eff_top > 0) {
-                    ParcorFamily burg3{3u, {}};
-                    std::vector<double> E_b3;
-                    compute_closed_loop_burg(est_x, est_len, eff_top, 3u, nullptr, burg3.q, E_b3, nullptr);
-                    families.push_back(std::move(burg3));
+                    std::array<uint8_t, 4> const burg_grids{0u, 3u, 1u, 2u};
+                    std::vector<std::vector<int32_t>> burg_qs;
+                    compute_closed_loop_burg_multi(est_x, est_len, eff_top, 1u, burg_grids, nullptr, burg_qs, E_b0,
+                                                   &guide_err);
+                    families.push_back(ParcorFamily{0u, std::move(burg_qs[0])});
+                    families.push_back(ParcorFamily{3u, std::move(burg_qs[1])});
+                    burg_q1 = std::move(burg_qs[2]);
+                    burg_q2 = std::move(burg_qs[3]);
 
-                    std::array<uint8_t, 2> const fine_grids{1u, 2u};
-                    std::vector<std::vector<int32_t>> fine_qs;
-                    std::vector<double> E_bf;
-                    compute_closed_loop_burg_multi(est_x, est_len, eff_top, 1u, fine_grids, nullptr, fine_qs, E_bf,
-                                                   nullptr);
-                    burg_q1 = std::move(fine_qs[0]);
-                    burg_q2 = std::move(fine_qs[1]);
-
-                    std::array<uint8_t, 2> const yw_grids{0u, 3u};
-                    std::vector<std::vector<int32_t>> yw_qs;
-                    compute_windowed_parcor_multi(est_x, est_len, eff_top, 0, yw_grids, yw_qs, nullptr);
+                    yw_qs[0].resize(static_cast<size_t>(eff_top));
+                    yw_qs[1].resize(static_cast<size_t>(eff_top));
                     families.push_back(ParcorFamily{0u, std::move(yw_qs[0])});
                     families.push_back(ParcorFamily{3u, std::move(yw_qs[1])});
                 }
@@ -197,7 +197,7 @@ namespace takx::detail {
         std::memcpy(best_e1.data(), x, static_cast<size_t>(len) * sizeof(int64_t));
 
         LpcProbeLayout const probe = make_lpc_probe_layout(len, 16, true);
-        bool const use_probe = (!fast_screen && probe.n_blocks > 0);
+        bool const use_probe = (probe.n_blocks > 0);
         std::vector<int64_t> probe_tmp;
         double best_j = 0.0;
         if (use_probe) {
@@ -360,26 +360,26 @@ namespace takx::detail {
                                 wts[static_cast<size_t>(i)] = 1.0 / (eps + std::abs(guide_err[static_cast<size_t>(i)]));
                             }
                             uint8_t const ig = (max_sec_o > 24) ? uint8_t{3u} : uint8_t{0u};
-                            std::vector<int32_t> irls_q;
+                            std::array<uint8_t, 2> const irls_grids{3u, 0u};
+                            std::vector<std::vector<int32_t>> irls_qs;
                             std::vector<double> E_im;
-                            compute_closed_loop_burg(est_x, est_len, max_sec_o, ig, wts.data(), irls_q, E_im, nullptr);
-                            std::vector<int32_t> irls_alt_q;
-                            uint8_t const alt_grid = (ig == 3u) ? uint8_t{0u} : uint8_t{3u};
-                            if (preset >= 4 && cfg.max_compression) {
-                                std::vector<double> E_ia;
-                                compute_closed_loop_burg(est_x, est_len, max_sec_o, alt_grid, wts.data(), irls_alt_q,
-                                                         E_ia, nullptr);
-                            }
+                            compute_closed_loop_burg_multi(est_x, est_len, max_sec_o, ig, irls_grids, wts.data(),
+                                                           irls_qs, E_im, nullptr);
+                            size_t const main_idx = (ig == 3u) ? size_t{0} : size_t{1};
                             for (int k = 0; k < n_take; ++k) {
                                 int const o = ord_scores[static_cast<size_t>(k)].second;
-                                if (o > 0 && o <= static_cast<int>(irls_q.size())) {
-                                    std::vector<int32_t> sub_q(irls_q.begin(), irls_q.begin() + o);
+                                if (o > 0 && o <= static_cast<int>(irls_qs[main_idx].size())) {
+                                    std::vector<int32_t> sub_q(irls_qs[main_idx].begin(),
+                                                               irls_qs[main_idx].begin() + o);
                                     try_parcor(sub_q, ig, primary_qb, 0);
                                 }
-                                if (preset >= 4 && cfg.max_compression && o > 0 &&
-                                    o <= static_cast<int>(irls_alt_q.size())) {
-                                    std::vector<int32_t> sub_q(irls_alt_q.begin(), irls_alt_q.begin() + o);
-                                    try_parcor(sub_q, alt_grid, primary_qb, 0);
+                                if (preset >= 4 && cfg.max_compression) {
+                                    size_t const alt_idx = size_t{1} - main_idx;
+                                    if (o > 0 && o <= static_cast<int>(irls_qs[alt_idx].size())) {
+                                        std::vector<int32_t> sub_q(irls_qs[alt_idx].begin(),
+                                                                   irls_qs[alt_idx].begin() + o);
+                                        try_parcor(sub_q, irls_grids[alt_idx], primary_qb, 0);
+                                    }
                                 }
                             }
                         }
@@ -437,46 +437,43 @@ namespace takx::detail {
         // Exact Covariance Cholesky IRLS-L1 Estimator (direct Q15 + Levinson step-down PARCOR Q15).
         if (!fast_screen && preset >= 2 && est_len >= 64 && max_order >= 4) {
             int const win_o = best_is_direct ? static_cast<int>(best_c_direct.size()) : static_cast<int>(best_q.size());
-            int const max_cov = (preset >= 3) ? 32 : 24;
-            std::vector<int> cov_orders;
-            auto add_co = [&](int co) {
-                if (co >= 4 && co <= max_cov && co <= max_order && est_len > co + 24 &&
-                    std::find(cov_orders.begin(), cov_orders.end(), co) == cov_orders.end()) {
-                    cov_orders.push_back(co);
-                }
-            };
-            if (win_o >= 4) add_co(std::min(win_o, max_cov));
-            add_co(16);
-            if (preset >= 3) {
-                add_co(24);
-                add_co(32);
-            }
-            if (preset >= 4) {
-                add_co(12);
-            }
-            int const irls_passes = (preset >= 4 && cfg.max_compression) ? 2 : 1;
-            std::vector<double> c_lag, k_vec;
-            for (int co : cov_orders) {
-                if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag)) continue;
-                std::vector<int32_t> c_q15(static_cast<size_t>(co));
-                for (int j = 0; j < co; ++j) {
-                    long long const v = std::llround(c_lag[static_cast<size_t>(j)] * 32768.0);
-                    c_q15[static_cast<size_t>(j)] = static_cast<int32_t>(std::clamp(v, -524287LL, 524287LL));
-                }
-                try_direct_q15(c_q15, 0);
-
-                if (direct_to_parcor(c_lag, k_vec)) {
-                    for (uint8_t gm : {uint8_t{0u}, uint8_t{1u}}) {
-                        std::vector<int32_t> q_cov(static_cast<size_t>(co));
-                        for (int m = 0; m < co; ++m)
-                            q_cov[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], gm);
-                        try_parcor(q_cov, gm, 15, 0);
+            int const cov_win_limit = (preset >= 4 && cfg.max_compression) ? 64 : 48;
+            if (win_o <= cov_win_limit) {
+                int const max_cov = (preset >= 3) ? 32 : 24;
+                std::vector<int> cov_orders;
+                auto add_co = [&](int co) {
+                    if (cov_orders.size() < 2u && co >= 4 && co <= max_cov && co <= max_order && est_len > co + 24 &&
+                        std::find(cov_orders.begin(), cov_orders.end(), co) == cov_orders.end()) {
+                        cov_orders.push_back(co);
                     }
-                    if (co >= 12) {
-                        std::vector<int32_t> q_cov3(static_cast<size_t>(co));
-                        for (int m = 0; m < co; ++m)
-                            q_cov3[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 3u);
-                        try_parcor(q_cov3, 3u, 15, 0);
+                };
+                if (win_o >= 4) add_co(std::min(win_o, max_cov));
+                add_co(16);
+                int const irls_passes = 1;
+                std::vector<double> c_lag, k_vec;
+                for (int co : cov_orders) {
+                    if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag)) continue;
+                    std::vector<int32_t> c_q15(static_cast<size_t>(co));
+                    for (int j = 0; j < co; ++j) {
+                        long long const v = std::llround(c_lag[static_cast<size_t>(j)] * 32768.0);
+                        c_q15[static_cast<size_t>(j)] = static_cast<int32_t>(std::clamp(v, -524287LL, 524287LL));
+                    }
+                    try_direct_q15(c_q15, 0);
+
+                    if (direct_to_parcor(c_lag, k_vec)) {
+                        for (uint8_t gm : {uint8_t{0u}, uint8_t{1u}}) {
+                            std::vector<int32_t> q_cov(static_cast<size_t>(co));
+                            for (int m = 0; m < co; ++m)
+                                q_cov[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], gm);
+                            try_parcor(q_cov, gm, 15, 0);
+                        }
+                        if (co >= 12) {
+                            std::vector<int32_t> q_cov3(static_cast<size_t>(co));
+                            for (int m = 0; m < co; ++m)
+                                q_cov3[static_cast<size_t>(m)] =
+                                    quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 3u);
+                            try_parcor(q_cov3, 3u, 15, 0);
+                        }
                     }
                 }
             }

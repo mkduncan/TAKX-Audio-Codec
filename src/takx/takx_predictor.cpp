@@ -385,9 +385,9 @@ namespace takx::detail {
             int const n_finalists = (preset <= 1) ? 1 : ((preset == 2) ? (cfg.extra_search ? 2 : 1) : 2);
             std::vector<size_t> final_indices;
             for (size_t i = 0; i < top_cands.size() && static_cast<int>(final_indices.size()) < n_finalists; ++i) {
-                if (i == 1u && preset >= 3 &&
+                if (i == 1u && preset == 3 &&
                     top_cands[1].screen_bytes >
-                        top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 64u) + size_t{64}) {
+                        top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 16u) + size_t{128}) {
                     continue;
                 }
                 final_indices.push_back(i);

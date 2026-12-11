@@ -906,7 +906,6 @@ namespace takx::detail {
                 int const n_deep =
                     (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
                 for (int k = 0; k < n_deep; ++k) {
-                    if (k == 1 && ch_specs[1].sc_cost > ch_specs[0].sc_cost * 1.01 + 64.0) continue;
                     eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig,
                                          ch_specs[static_cast<size_t>(k)].is_diff, no_clamp,
                                          ch_specs[static_cast<size_t>(k)].sf_lens, false);
@@ -1061,11 +1060,10 @@ namespace takx::detail {
                 };
 
                 if (elig.size() >= 3u && n_samples >= 512) {
-                    // Exact causal multi-round successive halving: race on [0, p1) -> [p1, p2) -> [p2, p3)
-                    // -> [p3, n_samples) without restarting any survivor.
+                    // Exact causal successive halving: race on [0, p1) -> optional [p1, p2) -> full frame
+                    // without restarting any survivor.
                     int const p1 = std::max(64, (n_samples / 8) & ~7);
                     int const p2 = (n_samples / 4) & ~7;
-                    int const p3 = (n_samples / 2) & ~7;
                     size_t const m = elig.size();
                     std::vector<HuberNlmsState> states(m);
                     std::vector<std::vector<int64_t>> outs(m);
@@ -1108,7 +1106,7 @@ namespace takx::detail {
                     for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
 
                     int cur_pos = p1;
-                    if (active.size() >= 3u && p2 > cur_pos + 64) {
+                    if (active.size() >= 4u && p2 > cur_pos + 64) {
                         uint64_t const step_len = static_cast<uint64_t>(p2 - cur_pos);
                         for (size_t idx : active) {
                             const auto &st = elig[idx];
@@ -1119,34 +1117,10 @@ namespace takx::detail {
                                                         n_samples, st, states[idx]);
                         }
                         auto scores = rank_active(p2);
-                        size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                        size_t const n_keep = std::max<size_t>(size_t{2}, (active.size() + size_t{1}) / size_t{2});
                         active.resize(n_keep);
                         for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
                         cur_pos = p2;
-                    }
-                    if (active.size() >= 2u && p3 > cur_pos + 64) {
-                        uint64_t const step_len = static_cast<uint64_t>(p3 - cur_pos);
-                        for (size_t idx : active) {
-                            const auto &st = elig[idx];
-                            int const T = kHuberTaps[st.tap_code & 7u];
-                            const auto &re = get_reg(st);
-                            add_nlms_macs(2ULL * static_cast<uint64_t>(T) * step_len);
-                            run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), cur_pos, p3,
-                                                        n_samples, st, states[idx]);
-                        }
-                        auto scores = rank_active(p3);
-                        if (active.size() >= 3u) {
-                            size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
-                            active.resize(n_keep);
-                            for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
-                        } else {
-                            active[0] = scores[0].second;
-                            active[1] = scores[1].second;
-                            if (scores[1].first > scores[0].first + 32.0) {
-                                active.resize(1);
-                            }
-                        }
-                        cur_pos = p3;
                     }
 
                     uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(cur_pos);
