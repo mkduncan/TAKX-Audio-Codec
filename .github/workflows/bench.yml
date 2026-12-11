@@ -90,6 +90,7 @@ jobs:
             tar -C /tmp/bench_src -xf bench_tools/archives/flac-1.5.0.tar.xz
             cmake -S /tmp/bench_src/flac-1.5.0 -B /tmp/bench_src/flac-build -G Ninja \
               -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=ON \
+              -DWITH_OGG=OFF -DBUILD_CXXLIBS=OFF \
               -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF
             cmake --build /tmp/bench_src/flac-build --parallel --target flacapp
             cp /tmp/bench_src/flac-build/objs/flac bench_tools/bin/flac || cp "$(find /tmp/bench_src/flac-build -type f -name flac -executable | head -1)" bench_tools/bin/flac
@@ -100,7 +101,7 @@ jobs:
             cmake -S /tmp/bench_src/wavpack-5.9.0 -B /tmp/bench_src/wv-build -G Ninja \
               -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWAVPACK_BUILD_PROGRAMS=ON \
               -DWAVPACK_BUILD_DOCS=OFF -DWAVPACK_BUILD_COOLEDIT_PLUGIN=OFF -DWAVPACK_BUILD_WINAMP_PLUGIN=OFF -DBUILD_TESTING=OFF
-            cmake --build /tmp/bench_src/wv-build --parallel --target wavpack wvunpack
+            cmake --build /tmp/bench_src/wv-build --parallel --target wavpackapp wvunpack
             cp "$(find /tmp/bench_src/wv-build -type f -name wavpack -executable | head -1)" bench_tools/bin/wavpack
             cp "$(find /tmp/bench_src/wv-build -type f -name wvunpack -executable | head -1)" bench_tools/bin/wvunpack
           fi

@@ -296,8 +296,8 @@ def build_specs(args: argparse.Namespace) -> list[dict]:
                 "tool_id": None,
                 "cli": f"takc -e -x {flag}",
                 "ext": ".takx",
-                "enc": lambda i, o, fl=flag, b=takc: ([b, "-e", "-x", fl, "-tn1", "-overwrite", "-q", str(i), str(o)], None),
-                "dec": lambda i, o, b=takc: ([b, "-d", "-tn1", "-overwrite", "-q", str(i), str(o)], None),
+                "enc": lambda i, o, fl=flag, b=takc: ([b, "-e", "-x", fl, "-overwrite", "-q", str(i), str(o)], None),
+                "dec": lambda i, o, b=takc: ([b, "-d", "-overwrite", "-q", str(i), str(o)], None),
             })
 
         for flag, label in [
@@ -311,8 +311,8 @@ def build_specs(args: argparse.Namespace) -> list[dict]:
                 "tool_id": None,
                 "cli": f"takc -e -tak {flag} -md5",
                 "ext": ".tak",
-                "enc": lambda i, o, fl=flag, b=takc: ([b, "-e", "-tak", fl, "-md5", "-tn1", "-overwrite", "-q", str(i), str(o)], None),
-                "dec": lambda i, o, b=takc: ([b, "-d", "-tn1", "-overwrite", "-q", str(i), str(o)], None),
+                "enc": lambda i, o, fl=flag, b=takc: ([b, "-e", "-tak", fl, "-md5", "-overwrite", "-q", str(i), str(o)], None),
+                "dec": lambda i, o, b=takc: ([b, "-d", "-overwrite", "-q", str(i), str(o)], None),
             })
 
     if args.ref_takc:
