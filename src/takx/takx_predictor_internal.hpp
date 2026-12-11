@@ -73,6 +73,10 @@ namespace takx::detail {
         }
     }
 
+    inline void add_parcor_polish_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->parcor_polish_macs += m;
+    }
+
     inline void add_nlms_macs(uint64_t m) noexcept {
         if (auto *w = active_enc_work_slot()) w->nlms_macs += m;
     }
@@ -683,6 +687,8 @@ namespace takx::detail {
         int hp = 0;
         std::vector<double> pw;
         std::vector<double> cw;
+        mutable int cached_max_delay = -1;
+        mutable std::vector<double> delay_scores;
     };
 
     // --- takx_lpc.cpp ---
@@ -715,13 +721,66 @@ namespace takx::detail {
 #endif
     bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
                                    const RangeClamp &clamp, int64_t *e1_out);
+
+    struct LpcProbeLayout {
+        static constexpr int kMaxBlocks = 16;
+        int n_blocks = 0;
+        int block_len = 0;
+        int total_samples = 0;
+        double scale = 1.0;
+        std::array<int, kMaxBlocks> offsets{};
+    };
+
+    inline LpcProbeLayout make_lpc_probe_layout(int sf_len) noexcept {
+        LpcProbeLayout lay{};
+        if (sf_len < 4096) return lay;
+        int const nb = (sf_len >= 24576) ? 16 : 8;
+        int const bl = std::clamp(((sf_len / (nb * 4)) / 64) * 64, 128, 256);
+        if (nb * bl * 2 > sf_len) return lay;
+        lay.n_blocks = nb;
+        lay.block_len = bl;
+        lay.total_samples = nb * bl;
+        lay.scale = static_cast<double>(sf_len) / static_cast<double>(lay.total_samples);
+        int const span = sf_len - bl;
+        for (int b = 0; b < nb; ++b) {
+            lay.offsets[static_cast<size_t>(b)] = (b * span) / (nb - 1);
+        }
+        return lay;
+    }
+
+    inline void extract_probe_from_full(const int64_t *full_e1, const LpcProbeLayout &lay,
+                                        int64_t *probe_out) noexcept {
+        for (int b = 0; b < lay.n_blocks; ++b) {
+            std::ptrdiff_t const dst_off = static_cast<std::ptrdiff_t>(b) * static_cast<std::ptrdiff_t>(lay.block_len);
+            std::memcpy(probe_out + dst_off, full_e1 + lay.offsets[static_cast<size_t>(b)],
+                        static_cast<size_t>(lay.block_len) * sizeof(int64_t));
+        }
+    }
+
+    inline bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
+                                             const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
+                                             int64_t *probe_out) {
+        for (int b = 0; b < lay.n_blocks; ++b) {
+            std::ptrdiff_t const dst_off = static_cast<std::ptrdiff_t>(b) * static_cast<std::ptrdiff_t>(lay.block_len);
+            if (!apply_expanded_lpc_fwd_at(full_x, pos + lay.offsets[static_cast<size_t>(b)], lay.block_len, lpc,
+                                           dshift, clamp, probe_out + dst_off)) {
+                return false;
+            }
+        }
+        return true;
+    }
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
                                   std::vector<double> *guide_err_out = nullptr);
+    void compute_closed_loop_burg_multi(const int64_t *x, int len, int max_order, uint8_t drive_grid,
+                                        std::span<const uint8_t> out_grids, const double *weights,
+                                        std::vector<std::vector<int32_t>> &qs_out, std::vector<double> &E_by_order,
+                                        std::vector<double> *guide_err_out = nullptr);
     void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
                                  std::vector<int32_t> &q_out);
     void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
-                                       std::span<const uint8_t> grids, std::vector<std::vector<int32_t>> &qs_out);
+                                       std::span<const uint8_t> grids, std::vector<std::vector<int32_t>> &qs_out,
+                                       std::vector<double> *E_by_order_out = nullptr);
     bool solve_linear_system(std::vector<double> A, std::vector<double> b, int n, std::vector<double> &x);
     bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n, std::vector<double> &x);
     bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);

@@ -475,7 +475,8 @@ namespace takx {
                                            static_cast<size_t>(sub)];
                             } else {
                                 int const bw = static_cast<int>(std::bit_width(q));
-                                cost += (11ULL + 6ULL + static_cast<uint64_t>(bw)) * 64ULL;
+                                cost +=
+                                    static_cast<uint64_t>(cq[24]) + static_cast<uint64_t>(bw) * 64ULL - 12ULL * 64ULL;
                             }
                         }
                         c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
@@ -560,7 +561,8 @@ namespace takx {
                                              static_cast<size_t>(sub)];
                     } else {
                         int const bw = static_cast<int>(std::bit_width(q));
-                        sample_bits_q6 += (11ULL + 6ULL + static_cast<uint64_t>(bw)) * 64ULL;
+                        sample_bits_q6 +=
+                            static_cast<uint64_t>(cq[24]) + static_cast<uint64_t>(bw) * 64ULL - 12ULL * 64ULL;
                     }
                     sample_bits_q6 += (static_cast<uint64_t>(kb) + (a != 0ULL ? 1ULL : 0ULL)) * 64ULL;
                     if (mod_mode == 1u) {
@@ -571,7 +573,7 @@ namespace takx {
                     }
                 }
             }
-            plan.est_q6 = (23ULL + (mod_mode == 2u ? 1ULL : 0ULL) + mbw_bytes) * 512ULL + sample_bits_q6;
+            plan.est_q6 = (22ULL + (mod_mode == 2u ? 1ULL : 0ULL) + mbw_bytes) * 512ULL + sample_bits_q6;
             return plan;
         }
 
@@ -728,7 +730,7 @@ namespace takx {
                     static_cast<uint64_t>(std::max<int64_t>(0LL, takx::det::round_bounded_i64(bits * 64.0)));
                 sym_q6 += static_cast<uint64_t>(counts[s]) * cost_s_q6;
             }
-            return (20ULL + static_cast<uint64_t>(tmp_hdr.size())) * 512ULL + sym_q6 + extra_bits * 64ULL;
+            return (15ULL + static_cast<uint64_t>(tmp_hdr.size())) * 512ULL + sym_q6 + extra_bits * 64ULL;
         }
 
         inline uint64_t estimate_rice_q6(const int64_t *res, int len) noexcept {

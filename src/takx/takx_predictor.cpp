@@ -385,6 +385,11 @@ namespace takx::detail {
             int const n_finalists = (preset <= 1) ? 1 : ((preset == 2) ? (cfg.extra_search ? 2 : 1) : 2);
             std::vector<size_t> final_indices;
             for (size_t i = 0; i < top_cands.size() && static_cast<int>(final_indices.size()) < n_finalists; ++i) {
+                if (i == 1u && preset >= 3 &&
+                    top_cands[1].screen_bytes >
+                        top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 64u) + size_t{64}) {
+                    continue;
+                }
                 final_indices.push_back(i);
             }
             if (preset >= 3 && !top_cands.empty()) {
@@ -393,10 +398,11 @@ namespace takx::detail {
                     if (top_cands[idx].decorr_type <= 3u) has_simple = true;
                 }
                 if (!has_simple) {
-                    for (size_t i = final_indices.size(); i < top_cands.size(); ++i) {
+                    for (size_t i = 1u; i < top_cands.size(); ++i) {
+                        if (std::find(final_indices.begin(), final_indices.end(), i) != final_indices.end()) continue;
                         if (top_cands[i].decorr_type <= 3u &&
                             top_cands[i].screen_bytes <=
-                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + 32u) {
+                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + size_t{32}) {
                             final_indices.push_back(i);
                             break;
                         }

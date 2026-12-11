@@ -278,6 +278,8 @@ namespace takx::detail {
     void prewhiten_stereo_pair(const std::vector<int64_t> &parent, const std::vector<int64_t> &child,
                                WhitenedPair &out) {
         int const n = static_cast<int>(child.size());
+        out.cached_max_delay = -1;
+        out.delay_scores.clear();
         std::vector<int32_t> wq;
         std::vector<double> wE;
         compute_closed_loop_burg(parent.data(), n, 10, 1u, nullptr, wq, wE, nullptr);
@@ -329,36 +331,55 @@ namespace takx::detail {
         const auto &cw = wp->cw;
 
         int const step = (n > 4096) ? 2 : 1;
+        if (max_delay > wp->cached_max_delay) {
+            int const old_md = wp->cached_max_delay;
+            std::vector<double> next_scores(static_cast<size_t>(max_delay) * size_t{2} + size_t{1}, 0.0);
+            if (old_md >= 0) {
+                for (int d = -old_md; d <= old_md; ++d) {
+                    int const s_old = d + old_md;
+                    int const s_new = d + max_delay;
+                    next_scores[static_cast<size_t>(s_new)] = wp->delay_scores[static_cast<size_t>(s_old)];
+                }
+            }
+            uint64_t delay_macs = 0;
+            for (int d = -max_delay; d <= max_delay; ++d) {
+                if (old_md >= 0 && d >= -old_md && d <= old_md) continue;
+                double num = 0.0, ep = 0.0, ec = 0.0;
+                int const lo = std::max(hp, d + hp);
+                int const hi = std::min(n, n + d);
+                if (hi > lo) {
+                    delay_macs +=
+                        3ULL *
+                        ((static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(step) - 1ULL) /
+                         static_cast<uint64_t>(step));
+                }
+                for (int i = lo; i < hi; i += step) {
+                    double const p = pw[static_cast<size_t>(i - d)];
+                    double const c = cw[static_cast<size_t>(i)];
+                    num += p * c;
+                    ep += p * p;
+                    ec += c * c;
+                }
+                double const denom = std::sqrt(ep * ec);
+                double const sc = (denom > 1e-9) ? (std::abs(num) / denom) : 0.0;
+                int const s_new = d + max_delay;
+                next_scores[static_cast<size_t>(s_new)] = sc;
+            }
+            count_decorr_macs(delay_macs);
+            wp->delay_scores = std::move(next_scores);
+            wp->cached_max_delay = max_delay;
+        }
+
         int best_d = 0;
         double best_score = 0.0;
-
-        uint64_t delay_macs = 0;
         for (int d = -max_delay; d <= max_delay; ++d) {
-            double num = 0.0, ep = 0.0, ec = 0.0;
-            int const lo = std::max(hp, d + hp);
-            int const hi = std::min(n, n + d);
-            if (hi > lo) {
-                delay_macs +=
-                    3ULL *
-                    ((static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(step) - 1ULL) /
-                     static_cast<uint64_t>(step));
-            }
-            for (int i = lo; i < hi; i += step) {
-                double const p = pw[static_cast<size_t>(i - d)];
-                double const c = cw[static_cast<size_t>(i)];
-                num += p * c;
-                ep += p * p;
-                ec += c * c;
-            }
-            double const denom = std::sqrt(ep * ec);
-            if (denom <= 1e-9) continue;
-            double const sc = std::abs(num) / denom;
+            int const s_idx = d + wp->cached_max_delay;
+            double const sc = wp->delay_scores[static_cast<size_t>(s_idx)];
             if (sc > best_score) {
                 best_score = sc;
                 best_d = d;
             }
         }
-        count_decorr_macs(delay_macs);
         if (best_score < 0.05) return false;
 
         int const half_w = n_taps / 2;
@@ -366,32 +387,46 @@ namespace takx::detail {
         int const hi = std::min(n, n + best_d - half_w);
         if (hi - lo < 32) return false;
 
-        std::vector<double> G(static_cast<size_t>(n_taps * n_taps), 0.0);
+        std::vector<double> G(static_cast<size_t>(n_taps) * static_cast<size_t>(n_taps), 0.0);
         std::vector<double> rhs(static_cast<size_t>(n_taps), 0.0);
-        int const mat_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
-        uint64_t const n_mat =
-            (static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(mat_step) - 1ULL) /
-            static_cast<uint64_t>(mat_step);
-        uint64_t const nt_u = static_cast<uint64_t>(n_taps);
-        count_decorr_macs(n_mat * (nt_u * (nt_u + 3ULL) / 2ULL));
-        double const sign_mul = add_sign ? -1.0 : 1.0;
-
-        for (int i = lo; i < hi; i += mat_step) {
-            double const y = sign_mul * cw[static_cast<size_t>(i)];
-            const double *pv = pw.data() + (i - best_d - half_w);
-            for (int r = 0; r < n_taps; ++r) {
-                double const vr = pv[r];
-                rhs[static_cast<size_t>(r)] += y * vr;
-                double *Gr = G.data() + static_cast<size_t>(r * n_taps);
-                for (int c = r; c < n_taps; ++c) Gr[c] += vr * pv[c];
+        int const n_rows = hi - lo;
+        int const base = lo - best_d - half_w;
+        size_t const base_u = static_cast<size_t>(base);
+        size_t const n_rows_u = static_cast<size_t>(n_rows);
+        size_t const nt_sz = static_cast<size_t>(n_taps);
+        for (int c = 0; c < n_taps; ++c) {
+            size_t const cu = static_cast<size_t>(c);
+            double acc = 0.0;
+            for (int t = 0; t < n_rows; ++t) {
+                size_t const tu = static_cast<size_t>(t);
+                acc += pw[base_u + tu] * pw[base_u + tu + cu];
+            }
+            G[cu] = acc;
+            G[cu * nt_sz] = acc;
+        }
+        for (int r = 0; r + 1 < n_taps; ++r) {
+            size_t const ru = static_cast<size_t>(r);
+            for (int c = r; c + 1 < n_taps; ++c) {
+                size_t const cu = static_cast<size_t>(c);
+                double const val = G[ru * nt_sz + cu] + pw[base_u + n_rows_u + ru] * pw[base_u + n_rows_u + cu] -
+                                   pw[base_u + ru] * pw[base_u + cu];
+                G[(ru + size_t{1}) * nt_sz + (cu + size_t{1})] = val;
+                G[(cu + size_t{1}) * nt_sz + (ru + size_t{1})] = val;
             }
         }
+        double const sign_mul = add_sign ? -1.0 : 1.0;
+        for (int t = 0; t < n_rows; ++t) {
+            size_t const y_idx = static_cast<size_t>(lo) + static_cast<size_t>(t);
+            double const y = sign_mul * cw[y_idx];
+            const double *pv = pw.data() + (base + t);
+            for (int r = 0; r < n_taps; ++r) rhs[static_cast<size_t>(r)] += y * pv[r];
+        }
+        uint64_t const nt_u = static_cast<uint64_t>(n_taps);
+        count_decorr_macs(2ULL * nt_u * static_cast<uint64_t>(n_rows));
         double trace = 0.0;
         for (int r = 0; r < n_taps; ++r) {
-            for (int c = 0; c < r; ++c)
-                G[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(c)] =
-                    G[static_cast<size_t>(c) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
-            trace += G[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
+            size_t const ru = static_cast<size_t>(r);
+            trace += G[ru * nt_sz + ru];
         }
         double const ridge = 2e-4 * (trace / static_cast<double>(n_taps) + 1.0);
         for (int r = 0; r < n_taps; ++r)
@@ -402,10 +437,11 @@ namespace takx::detail {
 
         // 1-step IRLS L1 refinement.
         {
+            int const irls_step = (n > 4096 && n_taps >= 15) ? 4 : ((n > 4096 && n_taps >= 9) ? 2 : 1);
             std::vector<double> err(static_cast<size_t>(hi - lo), 0.0);
             double sum_abs = 0.0;
             int cnt_e = 0;
-            for (int i = lo; i < hi; i += mat_step) {
+            for (int i = lo; i < hi; i += irls_step) {
                 const double *pv = pw.data() + (i - best_d - half_w);
                 double pred = 0.0;
                 for (int t = 0; t < n_taps; ++t) pred += sol[static_cast<size_t>(t)] * pv[t];
@@ -417,7 +453,7 @@ namespace takx::detail {
             double const eps = std::max(1.0, 0.25 * (sum_abs / static_cast<double>(std::max(1, cnt_e))));
             std::vector<double> Gw(static_cast<size_t>(n_taps * n_taps), 0.0);
             std::vector<double> rw(static_cast<size_t>(n_taps), 0.0);
-            for (int i = lo; i < hi; i += mat_step) {
+            for (int i = lo; i < hi; i += irls_step) {
                 double const wi = 1.0 / (eps + err[static_cast<size_t>(i - lo)]);
                 double const wy = wi * sign_mul * cw[static_cast<size_t>(i)];
                 const double *pv = pw.data() + (i - best_d - half_w);
@@ -440,7 +476,10 @@ namespace takx::detail {
                 Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)] += rw_ridge;
             std::vector<double> sol_w;
             if (cholesky_solve_spd(Gw, rw, n_taps, sol_w)) sol = std::move(sol_w);
-            count_decorr_macs(n_mat * (nt_u + nt_u * (nt_u + 3ULL) / 2ULL));
+            uint64_t const n_irls =
+                (static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(irls_step) - 1ULL) /
+                static_cast<uint64_t>(irls_step);
+            count_decorr_macs(n_irls * (nt_u + nt_u * (nt_u + 3ULL) / 2ULL));
         }
 
         edge_out.delay = static_cast<int8_t>(best_d);
@@ -701,6 +740,7 @@ namespace takx::detail {
                 int const n_deep =
                     (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
                 for (int k = 0; k < n_deep; ++k) {
+                    if (k == 1 && ch_specs[1].sc_cost > ch_specs[0].sc_cost * 1.01 + 64.0) continue;
                     eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig,
                                          ch_specs[static_cast<size_t>(k)].is_diff, no_clamp,
                                          ch_specs[static_cast<size_t>(k)].sf_lens, false);
@@ -854,53 +894,102 @@ namespace takx::detail {
                     return entry;
                 };
 
-                if (elig.size() >= 4u && n_samples >= 512) {
-                    // Exact causal 1/8-prefix racing: run all candidates on prefix [0, prefix_len),
-                    // drop the worse half, and continue survivors seamlessly without restarting.
-                    int const prefix_len = std::max(64, (n_samples / 8) & ~7);
+                if (elig.size() >= 3u && n_samples >= 512) {
+                    // Exact causal multi-round successive halving: race on [0, p1) -> [p1, p2) -> [p2, p3)
+                    // -> [p3, n_samples) without restarting any survivor.
+                    int const p1 = std::max(64, (n_samples / 8) & ~7);
+                    int const p2 = (n_samples / 4) & ~7;
+                    int const p3 = (n_samples / 2) & ~7;
                     size_t const m = elig.size();
                     std::vector<HuberNlmsState> states(m);
-                    std::vector<std::vector<int64_t>> prefix_outs(
-                        m, std::vector<int64_t>(static_cast<size_t>(prefix_len)));
-                    std::vector<std::pair<double, size_t>> scores;
-                    scores.reserve(m);
+                    std::vector<std::vector<int64_t>> outs(m);
+                    std::vector<size_t> active(m);
+                    for (size_t i = 0; i < m; ++i) active[i] = i;
 
-                    for (size_t idx = 0; idx < m; ++idx) {
+                    auto rank_active = [&](int end_pos) {
+                        std::vector<std::pair<double, size_t>> scores;
+                        scores.reserve(active.size());
+                        for (size_t idx : active) {
+                            int const T = kHuberTaps[elig[idx].tap_code & 7u];
+                            double const frac = static_cast<double>(end_pos) / static_cast<double>(n_samples);
+                            double const pen_p =
+                                24.0 * frac + lam * static_cast<double>(T) * (static_cast<double>(end_pos) / 1024.0);
+                            double const psc = rans::estimate_residual_bits(outs[idx].data(), end_pos) + pen_p;
+                            scores.push_back({psc, idx});
+                        }
+                        std::stable_sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) {
+                            return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
+                        });
+                        return scores;
+                    };
+
+                    for (size_t idx : active) {
                         const auto &st = elig[idx];
                         int const T = kHuberTaps[st.tap_code & 7u];
                         const auto &re = get_reg(st);
+                        outs[idx].resize(static_cast<size_t>(p1));
                         states[idx].E = re.init_E;
-                        count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(prefix_len));
-                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), prefix_outs[idx].data(), 0,
-                                                    prefix_len, n_samples, st, states[idx]);
-                        double const pen_p = 24.0 * (static_cast<double>(prefix_len) / static_cast<double>(n_samples)) +
-                                             lam * static_cast<double>(T) * (static_cast<double>(prefix_len) / 1024.0);
-                        double const psc = rans::estimate_residual_bits(prefix_outs[idx].data(), prefix_len) + pen_p;
-                        scores.push_back({psc, idx});
+                        count_nlms_cand(2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(p1));
+                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), 0, p1, n_samples,
+                                                    st, states[idx]);
                     }
-                    std::stable_sort(scores.begin(), scores.end(), [](const auto &a, const auto &b) {
-                        return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
-                    });
+                    {
+                        auto scores = rank_active(p1);
+                        size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                        active.resize(n_keep);
+                        for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
+                    }
+                    for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
 
-                    size_t const n_keep = (m + size_t{1}) / size_t{2};
-                    uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(prefix_len);
-                    for (size_t r = 0; r < n_keep; ++r) {
-                        size_t const idx = scores[r].second;
+                    int cur_pos = p1;
+                    if (active.size() >= 3u && p2 > cur_pos + 64) {
+                        uint64_t const step_len = static_cast<uint64_t>(p2 - cur_pos);
+                        for (size_t idx : active) {
+                            const auto &st = elig[idx];
+                            int const T = kHuberTaps[st.tap_code & 7u];
+                            const auto &re = get_reg(st);
+                            add_nlms_macs(2ULL * static_cast<uint64_t>(T) * step_len);
+                            run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), cur_pos, p2,
+                                                        n_samples, st, states[idx]);
+                        }
+                        auto scores = rank_active(p2);
+                        size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                        active.resize(n_keep);
+                        for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
+                        cur_pos = p2;
+                    }
+                    if (active.size() >= 3u && p3 > cur_pos + 64) {
+                        uint64_t const step_len = static_cast<uint64_t>(p3 - cur_pos);
+                        for (size_t idx : active) {
+                            const auto &st = elig[idx];
+                            int const T = kHuberTaps[st.tap_code & 7u];
+                            const auto &re = get_reg(st);
+                            add_nlms_macs(2ULL * static_cast<uint64_t>(T) * step_len);
+                            run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), cur_pos, p3,
+                                                        n_samples, st, states[idx]);
+                        }
+                        auto scores = rank_active(p3);
+                        size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                        active.resize(n_keep);
+                        for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
+                        cur_pos = p3;
+                    }
+
+                    uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(cur_pos);
+                    for (size_t idx : active) {
                         const auto &st = elig[idx];
                         int const T = kHuberTaps[st.tap_code & 7u];
                         const auto &re = get_reg(st);
-                        std::memcpy(cand_buf.data(), prefix_outs[idx].data(),
-                                    static_cast<size_t>(prefix_len) * sizeof(int64_t));
                         add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
-                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), cand_buf.data(), prefix_len,
+                        run_huber_nlms_encode_range(final_out.data(), re.reg.data(), outs[idx].data(), cur_pos,
                                                     n_samples, n_samples, st, states[idx]);
                         double const pen_bits =
                             24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
-                        double const eb = rans::estimate_residual_bits(cand_buf.data(), n_samples) + pen_bits;
+                        double const eb = rans::estimate_residual_bits(outs[idx].data(), n_samples) + pen_bits;
                         if (eb + 4.0 < best_est) {
                             best_est = eb;
                             best_st = st;
-                            best_stage_buf = cand_buf;
+                            best_stage_buf = std::move(outs[idx]);
                             found = true;
                         }
                     }
@@ -1125,19 +1214,22 @@ namespace takx::detail {
             // Compare against Short-LPC + Deep Cascaded Huber-NLMS competitor when safe (!has_post_fir).
             if (!has_post_fir && has_short_plan[static_cast<size_t>(ch)]) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
-                double sp_added = 0.0;
-                size_t sp_ggd = 0;
-                fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
-                                  sp_ggd);
-                sp.macs += sp_added;
+                size_t const sp_pre_ggd = rans::quick_ggd_bytes(sp.lpc_residuals.data(), n_samples);
+                if (sp_pre_ggd <= primary_ggd + (primary_ggd / 4u) + size_t{256}) {
+                    double sp_added = 0.0;
+                    size_t sp_ggd = 0;
+                    fit_huber_cascade(sp.lpc_residuals, par_ptr, sp.macs, sp.huber_stages, sp.final_residuals, sp_added,
+                                      sp_ggd);
+                    sp.macs += sp_added;
 
-                size_t const pl_hdr = pl.sf_headers.size() +
-                                      (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
-                                      pl.huber_stages.size() * 3u + clamp_hdr_bytes(pl.range_clamp);
-                size_t const sp_hdr =
-                    sp.sf_headers.size() + sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
-                if (sp_ggd + sp_hdr < primary_ggd + pl_hdr) {
-                    pl = std::move(sp);
+                    size_t const pl_hdr = pl.sf_headers.size() +
+                                          (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
+                                          pl.huber_stages.size() * 3u + clamp_hdr_bytes(pl.range_clamp);
+                    size_t const sp_hdr =
+                        sp.sf_headers.size() + sp.huber_stages.size() * 3u + clamp_hdr_bytes(sp.range_clamp);
+                    if (sp_ggd + sp_hdr < primary_ggd + pl_hdr) {
+                        pl = std::move(sp);
+                    }
                 }
             }
 
