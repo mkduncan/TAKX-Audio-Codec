@@ -241,7 +241,8 @@ def prepare_excerpts(manifest: dict, cache_dir: Path, work_dir: Path, flac_bin: 
         if flac_bin:
             run_checked([flac_bin, "-d", "-f", "-s", "-o", str(full_wav), str(src_flac)])
         else:
-            run_checked(["ffmpeg", "-nostdin", "-y", "-v", "error", "-threads", "1", "-i", str(src_flac), str(full_wav)])
+            pcm_codec = "pcm_s24le" if int(t["bits_per_sample"]) == 24 else "pcm_s16le"
+            run_checked(["ffmpeg", "-nostdin", "-y", "-v", "error", "-threads", "1", "-i", str(src_flac), "-c:a", pcm_codec, str(full_wav)])
 
         sr, ch, bps, full_pcm = extract_wav_pcm(full_wav)
         full_wav.unlink(missing_ok=True)
