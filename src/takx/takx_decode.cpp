@@ -682,7 +682,6 @@ namespace takx {
             }
         };
 
-        bool resync_reached_end = false;
         auto resync_via_seek_table = [&](std::streamoff failed_off, const std::string &reason) -> bool {
             if (!opts.recover_damaged || is_stdin || recovery_seek_table.empty()) return false;
             auto it = std::lower_bound(recovery_seek_table.begin(), recovery_seek_table.end(), expected_next_sample,
@@ -690,6 +689,7 @@ namespace takx {
             if (it == recovery_seek_table.end()) return false;
             if (it->n_samples == 0u || it->n_samples > kMaxFrameSamples) return false;
             uint64_t const gap = it->start_sample - expected_next_sample;
+            if (gap > static_cast<uint64_t>(kMaxFrameSamples) * 16ULL) return false;
             uint64_t const loss = gap + static_cast<uint64_t>(it->n_samples);
             if (loss == 0ULL) return false;
             emit_silence(expected_next_sample, loss, reason);
@@ -697,7 +697,6 @@ namespace takx {
 
             auto next_it = it + 1;
             if (next_it == recovery_seek_table.end()) {
-                resync_reached_end = true;
                 return false;
             }
             uint64_t const next_off = next_it->file_offset;

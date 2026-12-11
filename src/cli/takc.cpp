@@ -135,7 +135,7 @@ static void print_help(const char *prog_name) {
         << "  -version          Print the program version\n"
         << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
-        << "Exit codes: 0 on success, 1 on fatal error or declined overwrite, 2 on partial recovery (--recover).\n\n";
+        << "Exit codes: 0 on success, 1 on any error or declined overwrite, 2 on partial recovery (--recover).\n\n";
 }
 
 static int run_takc_main(int argc, char **argv) {

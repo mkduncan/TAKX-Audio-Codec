@@ -3,6 +3,7 @@
 #include "takx/takx_codec.hpp"
 #include "takx_codec_internal.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
