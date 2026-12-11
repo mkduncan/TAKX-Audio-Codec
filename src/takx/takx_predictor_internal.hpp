@@ -37,6 +37,61 @@ namespace takx::detail {
     constexpr int64_t kSampleSafetyLimit = (1LL << 42);
     constexpr int64_t kLevinsonSafetyLimit = (1LL << 48);
 
+    inline EncoderWorkCounter *&active_enc_work_slot() noexcept {
+        thread_local EncoderWorkCounter *slot = nullptr;
+        return slot;
+    }
+
+    class ScopedEncWork {
+      public:
+        explicit ScopedEncWork(EncoderWorkCounter *w) noexcept : prev_(active_enc_work_slot()) {
+            active_enc_work_slot() = w;
+        }
+        ~ScopedEncWork() noexcept { active_enc_work_slot() = prev_; }
+        ScopedEncWork(const ScopedEncWork &) = delete;
+        ScopedEncWork &operator=(const ScopedEncWork &) = delete;
+
+      private:
+        EncoderWorkCounter *prev_;
+    };
+
+    inline void count_lpc_search_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->lpc_search_macs += m;
+    }
+
+    inline void count_lpc_cand(uint64_t macs) noexcept {
+        if (auto *w = active_enc_work_slot()) {
+            w->lpc_candidates += 1ULL;
+            w->lpc_search_macs += macs;
+        }
+    }
+
+    inline void count_parcor_polish_cand(uint64_t macs) noexcept {
+        if (auto *w = active_enc_work_slot()) {
+            w->parcor_polish_candidates += 1ULL;
+            w->parcor_polish_macs += macs;
+        }
+    }
+
+    inline void add_parcor_polish_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->parcor_polish_macs += m;
+    }
+
+    inline void add_nlms_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->nlms_macs += m;
+    }
+
+    inline void count_nlms_cand(uint64_t macs) noexcept {
+        if (auto *w = active_enc_work_slot()) {
+            w->nlms_candidates += 1ULL;
+            w->nlms_macs += macs;
+        }
+    }
+
+    inline void count_decorr_macs(uint64_t m) noexcept {
+        if (auto *w = active_enc_work_slot()) w->decorr_macs += m;
+    }
+
     struct RangeClamp {
         bool active = false;
         int64_t lo = -32768LL;
@@ -632,6 +687,8 @@ namespace takx::detail {
         int hp = 0;
         std::vector<double> pw;
         std::vector<double> cw;
+        mutable int cached_max_delay = -1;
+        mutable std::vector<double> delay_scores;
     };
 
     // --- takx_lpc.cpp ---
@@ -672,11 +729,80 @@ namespace takx::detail {
 #endif
     bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
                                    const RangeClamp &clamp, int64_t *e1_out);
+
+    struct LpcProbeLayout {
+        static constexpr int kMaxBlocks = 16;
+        int n_blocks = 0;
+        int block_len = 0;
+        int total_samples = 0;
+        double scale = 1.0;
+        std::array<int, kMaxBlocks> offsets{};
+    };
+
+    inline LpcProbeLayout make_lpc_probe_layout(int sf_len, int max_blocks = 16, bool allow_2k = false) noexcept {
+        LpcProbeLayout lay{};
+        if (allow_2k && sf_len >= 2048 && sf_len < 4096) {
+            int const nb = 4;
+            int const bl = 128;
+            lay.n_blocks = nb;
+            lay.block_len = bl;
+            lay.total_samples = nb * bl;
+            lay.scale = static_cast<double>(sf_len) / static_cast<double>(lay.total_samples);
+            int const span = sf_len - bl;
+            for (int b = 0; b < nb; ++b) {
+                lay.offsets[static_cast<size_t>(b)] = (b * span) / (nb - 1);
+            }
+            return lay;
+        }
+        if (sf_len < 4096) return lay;
+        int const nb = std::min(max_blocks, (sf_len >= 24576) ? 16 : 8);
+        int const bl = std::clamp(((sf_len / (nb * 4)) / 64) * 64, 128, 256);
+        if (nb * bl * 2 > sf_len) return lay;
+        lay.n_blocks = nb;
+        lay.block_len = bl;
+        lay.total_samples = nb * bl;
+        lay.scale = static_cast<double>(sf_len) / static_cast<double>(lay.total_samples);
+        int const span = sf_len - bl;
+        for (int b = 0; b < nb; ++b) {
+            lay.offsets[static_cast<size_t>(b)] = (b * span) / (nb - 1);
+        }
+        return lay;
+    }
+
+    inline void extract_probe_from_full(const int64_t *full_e1, const LpcProbeLayout &lay,
+                                        int64_t *probe_out) noexcept {
+        for (int b = 0; b < lay.n_blocks; ++b) {
+            std::ptrdiff_t const dst_off = static_cast<std::ptrdiff_t>(b) * static_cast<std::ptrdiff_t>(lay.block_len);
+            std::memcpy(probe_out + dst_off, full_e1 + lay.offsets[static_cast<size_t>(b)],
+                        static_cast<size_t>(lay.block_len) * sizeof(int64_t));
+        }
+    }
+
+    inline bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
+                                             const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
+                                             int64_t *probe_out) {
+        for (int b = 0; b < lay.n_blocks; ++b) {
+            std::ptrdiff_t const dst_off = static_cast<std::ptrdiff_t>(b) * static_cast<std::ptrdiff_t>(lay.block_len);
+            if (!apply_expanded_lpc_fwd_at(full_x, pos + lay.offsets[static_cast<size_t>(b)], lay.block_len, lpc,
+                                           dshift, clamp, probe_out + dst_off)) {
+                return false;
+            }
+        }
+        return true;
+    }
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
                                   std::vector<double> *guide_err_out = nullptr);
+    void compute_closed_loop_burg_multi(const int64_t *x, int len, int max_order, uint8_t drive_grid,
+                                        std::span<const uint8_t> out_grids, const double *weights,
+                                        std::vector<std::vector<int32_t>> &qs_out, std::vector<double> &E_by_order,
+                                        std::vector<double> *guide_err_out = nullptr);
+    void compute_autocorr_fft(const double *x, int len, int max_lag, double *r_out);
     void compute_windowed_parcor(const int64_t *x, int len, int max_order, int win_mode, uint8_t grid_mode,
                                  std::vector<int32_t> &q_out);
+    void compute_windowed_parcor_multi(const int64_t *x, int len, int max_order, int win_mode,
+                                       std::span<const uint8_t> grids, std::vector<std::vector<int32_t>> &qs_out,
+                                       std::vector<double> *E_by_order_out = nullptr);
     bool solve_linear_system(std::vector<double> A, std::vector<double> b, int n, std::vector<double> &x);
     bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n, std::vector<double> &x);
     bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);
@@ -686,12 +812,25 @@ namespace takx::detail {
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);
 
     // --- takx_nlms.cpp ---
-    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2);
+    bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,
+                       std::vector<double> *autocorr_out = nullptr);
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
-                        SparseParams &out_s, std::vector<int64_t> &e3);
+                        SparseParams &out_s, std::vector<int64_t> &e3,
+                        const std::vector<double> *precomp_autocorr = nullptr);
     // Legacy 64-tap NLMS decoder (decode-only in takx_core; encoder emits v2.1 Cascaded Huber-NLMS).
     void run_nlms_decode(const int64_t *in_sig, int64_t *out_sig, int len, uint8_t mode, int nlms_shift,
                          const int64_t *parent_e = nullptr);
+    struct HuberNlmsState {
+        alignas(32) int16_t w[512]{};
+        uint64_t E = 0ULL;
+        uint64_t err_ema = 256ULL;
+        int pos = 0;
+    };
+
+    void prepare_huber_nlms_reg(const int64_t *src_sig, int len, int T, bool is_cross, int shift_s,
+                                std::vector<int16_t> &reg_out, uint64_t &init_E_out);
+    void run_huber_nlms_encode_range(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
+                                     int end_i, int total_len, const HuberNlmsStage &st, HuberNlmsState &state);
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
                         const int64_t *parent_e);
 
@@ -729,11 +868,57 @@ namespace takx::detail {
     void compute_channel_topology(int channels, uint8_t decorr_type, const std::vector<DecorrEdge> &edges,
                                   std::vector<int> &ch_order, std::vector<int> &parent_of);
     uint8_t count_trailing_zeros_channel(const std::vector<int64_t> &ch, bool &all_zero);
+
+    struct ChannelPlan {
+        bool all_zero = false;
+        uint8_t extra_wb = 0;
+        bool pre_diff = false;
+        RangeClamp range_clamp{};
+        std::vector<HuberNlmsStage> huber_stages;
+        std::vector<int> sf_lens;
+        std::vector<uint8_t> sf_headers;
+        std::vector<int64_t> lpc_residuals;
+        std::vector<int64_t> final_residuals;
+        double macs = 0.0;
+        uint32_t pitch_cnt = 0;
+        uint32_t sparse_cnt = 0;
+    };
+
+    struct ChannelPlanCache {
+        struct Stage1Entry {
+            bool fast_screen = false;
+            bool frame_diff_le1 = false;
+            uint64_t sig_hash = 0;
+            std::vector<int64_t> raw_sig;
+            ChannelPlan plan;
+            bool has_short_plan = false;
+            ChannelPlan short_plan;
+        };
+        struct RootNlmsEntry {
+            uint64_t res_hash = 0;
+            std::vector<int64_t> lpc_res;
+            double base_macs = 0.0;
+            std::vector<HuberNlmsStage> stages;
+            std::vector<int64_t> final_res;
+            double added_macs = 0.0;
+            size_t final_ggd = 0;
+        };
+        struct RootRansEntry {
+            uint64_t final_hash = 0;
+            std::vector<int64_t> final_res;
+            std::vector<uint8_t> encoded_bytes;
+        };
+        std::vector<Stage1Entry> stage1;
+        std::vector<RootNlmsEntry> root_nlms;
+        std::vector<RootRansEntry> root_rans;
+    };
+
     std::vector<uint8_t> encode_candidate_topology(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
                                                    const std::vector<DecorrEdge> &edges,
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
-                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr);
+                                                   FrameStats &stats_out, size_t *screen_bytes_out = nullptr,
+                                                   ChannelPlanCache *cache = nullptr);
 
 } // namespace takx::detail
 

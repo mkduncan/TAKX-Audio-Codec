@@ -11,6 +11,8 @@ namespace takx::detail {
             throw std::runtime_error("TAK-X invalid frame dimensions");
         }
         int const preset = std::clamp(cfg.preset, 0, 4);
+        EncoderWorkCounter frame_work{};
+        ScopedEncWork const work_guard(&frame_work);
 
         uint64_t global_or = 0ULL;
         for (int ch = 0; ch < channels; ++ch) {
@@ -266,6 +268,7 @@ namespace takx::detail {
                                     eb.child = 1;
                                     std::vector<int64_t> dummy_res;
                                     if (!fit_cross_channel_fir(sub_M, sub_S, bd, btaps, eb, dummy_res, false)) continue;
+                                    count_decorr_macs(static_cast<uint64_t>(sl) * static_cast<uint64_t>(btaps));
                                     std::vector<int64_t> seg(static_cast<size_t>(sl));
                                     int const hw = btaps / 2;
                                     int const d = static_cast<int>(eb.delay);
@@ -367,12 +370,13 @@ namespace takx::detail {
                 }
             }
 
+            ChannelPlanCache ch_cache;
             if (top_cands.size() > 1u) {
                 for (auto &sc : top_cands) {
                     FrameStats dummy_st{};
                     (void)encode_candidate_topology(common_wb, sc.frame_diff, sc.decorr_type, sc.edges, sc.work,
                                                     n_samples, cfg, sc.decorr_macs, sc.used_fir, dummy_st,
-                                                    &sc.screen_bytes);
+                                                    &sc.screen_bytes, &ch_cache);
                 }
                 std::stable_sort(top_cands.begin(), top_cands.end(), [](const StereoCand &a, const StereoCand &b) {
                     return a.screen_bytes < b.screen_bytes;
@@ -390,10 +394,11 @@ namespace takx::detail {
                     if (top_cands[idx].decorr_type <= 3u) has_simple = true;
                 }
                 if (!has_simple) {
-                    for (size_t i = final_indices.size(); i < top_cands.size(); ++i) {
+                    for (size_t i = 1u; i < top_cands.size(); ++i) {
+                        if (std::find(final_indices.begin(), final_indices.end(), i) != final_indices.end()) continue;
                         if (top_cands[i].decorr_type <= 3u &&
                             top_cands[i].screen_bytes <=
-                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + 32u) {
+                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + size_t{32}) {
                             final_indices.push_back(i);
                             break;
                         }
@@ -408,13 +413,16 @@ namespace takx::detail {
                 FrameStats st{};
                 std::vector<uint8_t> cand_bytes =
                     encode_candidate_topology(common_wb, sc.frame_diff, sc.decorr_type, sc.edges, std::move(sc.work),
-                                              n_samples, cfg, sc.decorr_macs, sc.used_fir, st, nullptr);
+                                              n_samples, cfg, sc.decorr_macs, sc.used_fir, st, nullptr, &ch_cache);
                 if (best_bytes.empty() || cand_bytes.size() < best_bytes.size()) {
                     best_bytes = std::move(cand_bytes);
                     best_stats = st;
                 }
             }
-            if (stats_out != nullptr) *stats_out = best_stats;
+            if (stats_out != nullptr) {
+                *stats_out = best_stats;
+                stats_out->enc_work = frame_work;
+            }
             return best_bytes;
         }
 
@@ -542,12 +550,13 @@ namespace takx::detail {
             NdCand nc;
             if (build_nd_cand(fd, nc)) nd_cands.push_back(std::move(nc));
         }
+        ChannelPlanCache nd_ch_cache;
         if (nd_cands.size() > 1u) {
             for (auto &nc : nd_cands) {
                 FrameStats dummy_st{};
                 (void)encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges, nc.work,
                                                 n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, dummy_st,
-                                                &nc.screen_bytes);
+                                                &nc.screen_bytes, &nd_ch_cache);
             }
             std::stable_sort(nd_cands.begin(), nd_cands.end(),
                              [](const NdCand &a, const NdCand &b) { return a.screen_bytes < b.screen_bytes; });
@@ -562,13 +571,16 @@ namespace takx::detail {
             FrameStats st{};
             auto cb =
                 encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges, std::move(nc.work),
-                                          n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, st, nullptr);
+                                          n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, st, nullptr, &nd_ch_cache);
             if (best_bytes.empty() || cb.size() < best_bytes.size()) {
                 best_bytes = std::move(cb);
                 best_stats = st;
             }
         }
-        if (stats_out != nullptr) *stats_out = best_stats;
+        if (stats_out != nullptr) {
+            *stats_out = best_stats;
+            stats_out->enc_work = frame_work;
+        }
         return best_bytes;
     }
 

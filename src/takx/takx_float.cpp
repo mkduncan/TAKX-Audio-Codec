@@ -165,7 +165,9 @@ namespace takx::detail {
             if (lay.mant_tz >= 24u) continue;
             rans::push_u32_le(out, static_cast<uint32_t>(lay.tail_bits.size()));
             out.insert(out.end(), lay.tail_bits.begin(), lay.tail_bits.end());
-            auto hi_bytes = rans::encode_residuals(lay.hi_res.data(), n_samples, cfg.preset);
+            auto hi_bytes = rans::encode_residuals(lay.hi_res.data(), n_samples, cfg.preset, nullptr,
+                                                   stats_out ? &stats_out->enc_work.rans_candidates : nullptr,
+                                                   stats_out ? &stats_out->enc_work.rans_eval_samples : nullptr);
             rans::push_u32_le(out, static_cast<uint32_t>(hi_bytes.size()));
             out.insert(out.end(), hi_bytes.begin(), hi_bytes.end());
         }
@@ -350,7 +352,9 @@ namespace takx::detail {
             if (lay.mant_tz >= 53u) continue;
             rans::push_u32_le(out, static_cast<uint32_t>(lay.tail_bits.size()));
             out.insert(out.end(), lay.tail_bits.begin(), lay.tail_bits.end());
-            auto hi_bytes = rans::encode_residuals(lay.hi_res.data(), n_samples, cfg.preset);
+            auto hi_bytes = rans::encode_residuals(lay.hi_res.data(), n_samples, cfg.preset, nullptr,
+                                                   stats_out ? &stats_out->enc_work.rans_candidates : nullptr,
+                                                   stats_out ? &stats_out->enc_work.rans_eval_samples : nullptr);
             rans::push_u32_le(out, static_cast<uint32_t>(hi_bytes.size()));
             out.insert(out.end(), hi_bytes.begin(), hi_bytes.end());
         }
