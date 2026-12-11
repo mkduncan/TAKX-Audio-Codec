@@ -218,7 +218,7 @@ namespace takx::detail {
         };
         std::vector<LpcShortCand> shortlist;
         size_t cand_seq = 0;
-        size_t const kTopFinal = fast_screen ? size_t{2} : ((preset >= 4) ? size_t{12} : size_t{8});
+        size_t const kTopFinal = fast_screen ? size_t{2} : ((preset >= 4) ? size_t{12} : size_t{6});
         auto record_shortlist = [&](bool is_direct, const std::vector<int32_t> &coeff, uint8_t grid, int qbits, int dsh,
                                     double probe_j) {
             for (auto &sc : shortlist) {
@@ -331,7 +331,7 @@ namespace takx::detail {
                 return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
             });
             if (n_primary < families.size()) {
-                int const keep_sec = (preset >= 4 && cfg.max_compression) ? 7 : ((preset >= 3) ? 5 : 4);
+                int const keep_sec = (preset >= 4 && cfg.max_compression) ? 7 : ((preset >= 4) ? 5 : 4);
                 int const n_take = std::min<int>(keep_sec, static_cast<int>(ord_scores.size()));
                 for (int k = 0; k < n_take; ++k) {
                     int const o = ord_scores[static_cast<size_t>(k)].second;
@@ -377,7 +377,8 @@ namespace takx::detail {
                                     std::vector<int32_t> sub_q(irls_qs[alt_idx].begin(), irls_qs[alt_idx].begin() + o);
                                     try_parcor(sub_q, irls_grids[alt_idx], primary_qb, 0);
                                 }
-                                if (preset >= 3 && k < 3 && o > 0 && o <= static_cast<int>(irls_qs[2].size())) {
+                                if (preset >= 3 && k < ((preset >= 4) ? 3 : 2) && o > 0 &&
+                                    o <= static_cast<int>(irls_qs[2].size())) {
                                     std::vector<int32_t> sub_q(irls_qs[2].begin(), irls_qs[2].begin() + o);
                                     try_parcor(sub_q, 1u, primary_qb, 0);
                                 }
@@ -446,10 +447,10 @@ namespace takx::detail {
         // Exact Covariance Cholesky IRLS-L1 Estimator (direct Q15 + Levinson step-down PARCOR Q15).
         if (!fast_screen && preset >= 2 && est_len >= 64 && max_order >= 4) {
             int const win_o = best_is_direct ? static_cast<int>(best_c_direct.size()) : static_cast<int>(best_q.size());
-            int const cov_win_limit = (preset >= 4) ? max_order : ((preset == 3) ? 64 : 48);
+            int const cov_win_limit = (preset >= 4) ? max_order : 48;
             if (win_o <= cov_win_limit) {
                 int const max_cov = (preset >= 3) ? 32 : 24;
-                size_t const max_cov_orders = (preset >= 4) ? size_t{5} : ((preset == 3) ? size_t{3} : size_t{2});
+                size_t const max_cov_orders = (preset >= 4) ? size_t{5} : size_t{2};
                 std::vector<int> cov_orders;
                 auto add_co = [&](int co) {
                     if (cov_orders.size() < max_cov_orders && co >= 4 && co <= max_cov && co <= max_order &&
@@ -566,7 +567,7 @@ namespace takx::detail {
             best_grid = 0u;
             best_dshift = 0;
             best_j = sf_res_bits(best_e1.data()) + 8.0;
-            double const shortlist_gate = ((preset >= 4) ? 128.0 : 96.0) * probe.scale;
+            double const shortlist_gate = ((preset >= 4) ? 128.0 : 64.0) * probe.scale;
             for (size_t si = 0; si < shortlist.size(); ++si) {
                 if (si >= 2u && shortlist[si].probe_j > shortlist[0].probe_j + shortlist_gate) break;
                 const auto &sc = shortlist[si];
@@ -604,7 +605,7 @@ namespace takx::detail {
         // Coordinate-descent PARCOR polish (leading + dominant tail taps) + selective 4-tap group-width squeezing.
         if (!fast_screen && preset >= 1 && !best_is_direct && !best_q.empty()) {
             int const pol_taps =
-                (preset <= 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 16 : (cfg.max_compression ? 32 : 20)));
+                (preset <= 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 12 : (cfg.max_compression ? 32 : 20)));
             int const pol_passes = (preset >= 4 && cfg.max_compression) ? 2 : ((preset >= 2) ? 1 : 0);
             polish_parcor_codes(full_x, pos, len, best_q, best_grid, best_qbits, best_dshift, clamp, pol_taps,
                                 pol_passes, use_ggd_cost, best_e1, best_j, tap_weight);

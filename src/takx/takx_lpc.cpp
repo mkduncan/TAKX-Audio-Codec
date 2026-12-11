@@ -2157,7 +2157,7 @@ namespace takx::detail {
         ExpandedLpc exp_lpc;
         double const dsh_hdr_bits = (dshift > 0) ? 8.0 : 0.0;
 
-        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, false);
+        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, max_polish_taps < 20);
         std::vector<int64_t> probe_best;
         std::vector<int64_t> probe_tmp;
         double best_probe_bits = 0.0;
@@ -2211,7 +2211,7 @@ namespace takx::detail {
         };
 
         double const p_gate =
-            (max_polish_taps >= 16) ? std::max(8.0, 2.5 * probe.scale) : std::max(4.0, 1.5 * probe.scale);
+            (max_polish_taps >= 20) ? std::max(8.0, 2.5 * probe.scale) : std::max(6.0, 1.5 * probe.scale);
 
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
@@ -2225,7 +2225,7 @@ namespace takx::detail {
                 std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
-                int const tail_take = std::min<int>((max_polish_taps >= 16) ? 8 : 4, static_cast<int>(tail.size()));
+                int const tail_take = std::min<int>((max_polish_taps >= 20) ? 8 : 4, static_cast<int>(tail.size()));
                 tail_taps.reserve(static_cast<size_t>(tail_take));
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }
@@ -2256,7 +2256,7 @@ namespace takx::detail {
                         no_imp_streak = 0;
                     } else {
                         ++no_imp_streak;
-                        if (m >= 4 && no_imp_streak >= 6) break;
+                        if (m >= 4 && no_imp_streak >= ((max_polish_taps >= 20) ? 6 : 4)) break;
                     }
                 }
                 for (int m : tail_taps) {
