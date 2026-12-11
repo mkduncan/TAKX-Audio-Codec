@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -241,7 +242,8 @@ def prepare_excerpts(manifest: dict, cache_dir: Path, work_dir: Path, flac_bin: 
         if flac_bin:
             run_checked([flac_bin, "-d", "-f", "-s", "-o", str(full_wav), str(src_flac)])
         else:
-            run_checked(["ffmpeg", "-nostdin", "-y", "-v", "error", "-threads", "1", "-i", str(src_flac), str(full_wav)])
+            pcm_codec = "pcm_s24le" if int(t["bits_per_sample"]) == 24 else "pcm_s16le"
+            run_checked(["ffmpeg", "-nostdin", "-y", "-v", "error", "-threads", "1", "-i", str(src_flac), "-c:a", pcm_codec, str(full_wav)])
 
         sr, ch, bps, full_pcm = extract_wav_pcm(full_wav)
         full_wav.unlink(missing_ok=True)
@@ -466,6 +468,32 @@ def filter_specs(specs: list[dict], codec_arg: str) -> list[dict]:
     return selected
 
 
+def _run_track(spec: dict, cdir: Path, t: dict) -> tuple[int, dict, dict | None]:
+    enc_path = cdir / f"{t['id']}{spec['ext']}"
+    dec_path = cdir / f"{t['id']}_dec.wav"
+    cmd_e, env_e = spec["enc"](t["wav_path"], enc_path)
+    enc_out = run_checked(cmd_e, env_e)
+    cmd_d, env_d = spec["dec"](enc_path, dec_path)
+    run_checked(cmd_d, env_d)
+
+    dsr, dch, dbps, dpcm = extract_wav_pcm(dec_path)
+    if (dsr, dch, dbps) != (int(t["sample_rate"]), int(t["channels"]), int(t["bits_per_sample"])):
+        raise RuntimeError(f"Format mismatch on decode for {spec['key']} / {t['id']}")
+    if dpcm != t["pcm"]:
+        raise RuntimeError(f"BIT-EXACT VERIFICATION FAILED for {spec['key']} / {t['id']}")
+
+    sz = enc_path.stat().st_size
+    track_entry: dict = {"id": t["id"], "bytes": sz}
+    tw: dict[str, int] | None = None
+    m = WORK_RE.search(enc_out) if spec["key"].startswith("takx_") else None
+    if m:
+        tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups())}
+        track_entry["work"] = tw
+    enc_path.unlink(missing_ok=True)
+    dec_path.unlink(missing_ok=True)
+    return sz, track_entry, tw
+
+
 def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -> dict:
     specs = filter_specs(build_specs(args), args.codecs)
     if not specs:
@@ -488,34 +516,26 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
             row_work: dict[str, int] = {k: 0 for k in WORK_KEYS}
             all_have_work = spec["key"].startswith("takx_")
 
-            for t in tracks:
-                enc_path = cdir / f"{t['id']}{spec['ext']}"
-                dec_path = cdir / f"{t['id']}_dec.wav"
-                cmd_e, env_e = spec["enc"](t["wav_path"], enc_path)
-                enc_out = run_checked(cmd_e, env_e)
-                cmd_d, env_d = spec["dec"](enc_path, dec_path)
-                run_checked(cmd_d, env_d)
+            if tracks and spec["tool_id"] in {"flac", "wavpack", "mac", "ofr"}:
+                with ThreadPoolExecutor(max_workers=min(len(tracks), os.cpu_count() or 1)) as ex:
+                    results = list(ex.map(lambda tr: _run_track(spec, cdir, tr), tracks))
+            else:
+                results = [_run_track(spec, cdir, tr) for tr in tracks]
 
-                dsr, dch, dbps, dpcm = extract_wav_pcm(dec_path)
-                if (dsr, dch, dbps) != (int(t["sample_rate"]), int(t["channels"]), int(t["bits_per_sample"])):
-                    raise RuntimeError(f"Format mismatch on decode for {spec['key']} / {t['id']}")
-                if dpcm != t["pcm"]:
-                    raise RuntimeError(f"BIT-EXACT VERIFICATION FAILED for {spec['key']} / {t['id']}")
-
-                sz = enc_path.stat().st_size
+            for sz, track_entry, tw in results:
                 total_bytes += sz
-                track_entry: dict = {"id": t["id"], "bytes": sz}
-                m = WORK_RE.search(enc_out) if spec["key"].startswith("takx_") else None
-                if m:
-                    tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups())}
-                    track_entry["work"] = tw
+                if tw is not None:
                     for k, v in tw.items():
                         row_work[k] += v
                 else:
                     all_have_work = False
                 per_track.append(track_entry)
-                enc_path.unlink(missing_ok=True)
-                dec_path.unlink(missing_ok=True)
+
+            print(
+                f"[bench] {spec['key']}: {total_bytes} B ({100.0 * total_bytes / total_pcm:.2f}%)",
+                file=sys.stderr,
+                flush=True,
+            )
 
             if spec["tool_id"]:
                 used_tools.add(spec["tool_id"])
