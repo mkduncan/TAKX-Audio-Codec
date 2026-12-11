@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.3.0](https://img.shields.io/badge/Version-2.3.0-informational.svg)](include/takx/version.hpp)
+[![Version: 2.4.0](https://img.shields.io/badge/Version-2.4.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -17,7 +17,7 @@
 - **TAK-X v2.1 Compression (`TKX2`)**
   - Bit-exact `Int8`, `Int16`, `Int24`, `Int32`, `Float32`, and `Float64` PCM (preserving `-0.0`, subnormals, `±Inf`, arbitrary NaN payloads, and `>0 dBFS` peaks).
   - `1..32` channels, `1..768 kHz` sample rates, RIFF WAV & EBU RF64 (`>4 GiB`) whole-file archival, IEEE CRC-32 per chunk, canonical PCM MD5, native UTF-8 `TagMeta`, and delta-packed 6-byte O(1) 64-bit `SeekTable`.
-  - **Predictor stack**: Q13/Q15 companded PARCOR & Direct Q15 dense LPC (`<= 252` taps) fitted via Levinson, Closed-Loop Quantized Burg, and causal Covariance Cholesky IRLS-L1; hard-clipping `RangeClamp`; up to 16 DP variable-boundary subframes; fractional-delay LTP & greedy OMP Sparse LPC; **Cascaded Block-Tiled Division-Free Q15 Huber-NLMS** (`0..4` stages, `16..512` temporal + `32/64` non-causal cross-channel taps, `B in {1, 4, 8}`, AVX2 bit-identical to scalar); pre-whitened IRLS-L1 stereo FIR up to **31 taps** + multichannel spanning forest.
+  - **Predictor stack**: Q13/Q15 companded PARCOR & Direct Q15 dense LPC (`<= 252` taps) fitted via Levinson, Closed-Loop Quantized Burg, and causal Covariance Cholesky IRLS-L1; hard-clipping `RangeClamp`; up to 16 DP variable-boundary subframes; fractional-delay LTP & greedy OMP Sparse LPC; **Cascaded Block-Tiled Division-Free Q15 Huber-NLMS** (`0..4` stages, `16..512` temporal + `32/64` non-causal cross-channel taps, `B in {1, 4, 8}`, AVX2 and ARM64 NEON bit-identical to scalar); pre-whitened IRLS-L1 stereo FIR up to **31 taps** + multichannel spanning forest.
   - **Mode 5 `FastRans16` entropy coding**: 4-way interleaved 32-bit rANS with 16-bit renormalization, branchless Mag+Sign decoding, 8 KiB L1-resident LUTs (`8` GGD shapes $\beta \in [0.65, 2.35]$ $\times$ `24` 1/8-octave scales, `M = 2048`), Viterbi-DP partition lengths `{16, 32, 64, 128}`, and causal/cross-channel volatility modulation.
   - Optional psychoacoustic lossy (`-lossy0..5`) and hybrid lossless restoration sidecar (`.takxc` / `"TKXC"`) with synchronized O(1) `--seek`.
 - **TAK 2.3.3 Compatibility (`tBaK`)**
@@ -25,7 +25,7 @@
   - Cross-checked in CI (Linux + Wine) against Thomas Becker's reference `Takc.exe` 2.3.3 binary across 8/16/24-bit, 1/2/6-channel, 44.1–192 kHz matrices (see [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 - **SIMD & Threading Coverage**
   - **x86-64 & x86 32-bit**: runtime CPUID-dispatched AVX2 (plus FMA for TAK 2.3.3; TAK-X double kernels use non-contracted AVX2 ordered reductions matching scalar bit-for-bit) plus SSE2 (with portable scalar fallback on pre-SSE2 32-bit x86) across LPC reconstruction, decorrelation FIR, Huber-NLMS, residual calculation, autocorrelation/Burg, and PCM packing.
-  - **ARM64 (NEON)**: NEON currently accelerates **4 kernels** in [simd_primitives.hpp](include/takx/simd_primitives.hpp) (`autocorr_range_d_neon`, `burg_dot_d_neon`, `burg_update_d_neon`) and [simd_dot.hpp](include/tak_decoder/simd_dot.hpp) (`dot_i16_neon`), used by TAK 2.3.3 dot products and TAK 2.3.3 / TAK-X encoder autocorrelation and Burg estimation. The TAK-X DSP modules under [src/takx/](src/takx/) have no dedicated NEON kernels; ARM64 LPC reconstruction, decorrelation FIR, Huber-NLMS, and PCM packing run portable scalar C++20.
+  - **ARM64 (NEON)**: runtime `TAKX_DISABLE_SIMD`-respecting NEON kernels bit-identical to scalar across TAK-X LPC synthesis (`lpc_inv_i16_neon`, `lpc_inv_i32_neon` in [takx_lpc.cpp](src/takx/takx_lpc.cpp), dispatched from [takx_subframe.cpp](src/takx/takx_subframe.cpp)) and forward `i16` residual (`lpc_fwd_i16_neon`), decorrelation FIR (`apply_edge_fir_body_neon` in [takx_decorrelate.cpp](src/takx/takx_decorrelate.cpp)), legacy 64-tap NLMS decode (`run_nlms_decode_neon`) & Cascaded Huber-NLMS (`run_huber_nlms_neon_16_b1`, `run_huber_nlms_neon_core` in [takx_nlms.cpp](src/takx/takx_nlms.cpp), `B in {1, 4, 8}`, temporal `16..512` and cross-channel `32/64` taps), little-endian PCM packing (`Int16` mono/stereo, `Int24` stereo, `Int32` stereo in [takx_codec.cpp](src/takx/takx_codec.cpp)), non-contracted double autocorrelation/Burg estimation ([simd_primitives.hpp](include/takx/simd_primitives.hpp)), and TAK 2.3.3 `dot_i16_neon` & `Int16` mono/stereo PCM packing ([simd_dot.hpp](include/tak_decoder/simd_dot.hpp)). Paths that remain scalar on ARM64 are itemized under [Limitations](#limitations).
   - **Multi-threading**: persistent bounded-queue worker pool (`-tn#`) parallelizes encoding and decoding in both TAK 2.3.3 and TAK-X modes with deterministic byte-identical output across thread counts.
 - **Zero Compile-Time Third-Party Dependencies**
   - Links only the C++20 standard library and OS threads (`Threads::Threads`). Enforces zero compiler warnings via `-DTAKX_WERROR=ON` (`-Werror` / `/WX`) across all 7 CI-verified platform/compiler targets in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -40,7 +40,7 @@ Tables 2 and 3 below are backed by JSON generated directly by [tools/benchmark.p
 - **Host**: `11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz` laptop (4 cores / 8 logical CPUs, AVX2/FMA, Windows AMD64)
 - **Tools & dates**: Table 1 measured `2026-12-06` with `takc 2.1.0` (Clang 23 Release, C++20); Tables 2–3 measured `2026-12-07` with `takc 2.2.1` (Clang 23.1.6 Release, C++20); Reference `Takc.exe 2.3.3` (32-bit), `FFmpeg 9.0.2` (`gyan.dev`), Python `3.12.10`
 - **Timing & threading method (Table 1 — provisional laptop measurements)**: All encode/decode timings in Table 1 were measured on the `i5-1135G7` laptop on `2026-12-06` and are **provisional** (subject to thermal throttling and background laptop load; byte counts are deterministic). Encode speed is aggregate corpus duration / total wall-clock encode time using default auto-threading (`-tn0`: up to 8 worker threads for TAK-X and TAK 2.3.3; single-threaded for Reference `Takc.exe`; FFmpeg defaults for FLAC/WavPack). Decode timings are median of 3 runs after 1 warmup pass (`-tn1` vs default auto-threading).
-- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1` or `2.3.0`). Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`. In `2.3.0`, eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable sort tie-breaks made TAK-X encoding byte-identical across all 7 CI targets (`syn18` totals: `p0=500,959`, `p1=267,576`, `p2=262,629`, `p3=216,012`, `p4=225,891`, `p4m=179,624` B vs `2.2.2` `p4m=178,785` B; `+839` B on `24b_long` Frame 2, `+0.063 pp` of its PCM), while the bitstream format, decoders, and TAK 2.3.3 encoder are unchanged; Tables 1–3 retain those `takc 2.1.0`/`2.2.1` laptop measurements.
+- **Carry-over note**: Table 1 was measured on the private 8-track commercial studio corpus with `takc 2.1.0` (that commercial corpus was not re-encoded on `2.2.1` or `2.3.0`). Tables 2 and 3 were measured directly on `takc 2.2.1` with `tools/benchmark.py --json`. In `2.3.0`, eliminating platform-dependent `libm` transcendentals, FMA contractions, and unstable sort tie-breaks made TAK-X encoding byte-identical across all 7 CI targets (`syn18` totals: `p0=500,959`, `p1=267,576`, `p2=262,629`, `p3=216,012`, `p4=225,891`, `p4m=179,624` B vs `2.2.2` `p4m=178,785` B; `+839` B on `24b_long` Frame 2, `+0.063 pp` of its PCM), while the bitstream format, decoders, and TAK 2.3.3 encoder are unchanged; Tables 1–3 retain those `takc 2.1.0`/`2.2.1` laptop measurements. In `2.4.0`, adding bit-identical ARM64 NEON decode kernels leaves encoded streams and decoded PCM unchanged and does not alter Tables 1–3 (hosted-runner ARM64 decode ratios are reported in [CHANGELOG.md](CHANGELOG.md)).
 
 ### 1. Studio Music Corpus (8 Tracks, `22,842,000` B PCM) & 180 s WAV Decode (`31,752,000` B PCM)
 
@@ -165,9 +165,9 @@ All 7 targets below are built with `-Wall -Wextra -Wpedantic -Werror` (or `/W4 /
 | Platform | Architecture | Compiler | CI Workflow Role |
 | :--- | :--- | :--- | :--- |
 | Linux (`ubuntu-24.04`) | x86-64 | GCC, Clang | Build + CTest + ASan/UBSan + Coverage + Code Quality + Wine `Takc.exe` compat + libFuzzer |
-| Linux (`ubuntu-24.04-arm`) | ARM64 | GCC | Build + CTest |
+| Linux (`ubuntu-24.04-arm`) | ARM64 | GCC | Build + CTest + scalar parity + ARM64 decode benchmark |
 | Linux (`ubuntu-24.04`) | x86 (32-bit, `-m32`) | GCC (`g++-multilib`) | Build + CTest |
-| macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest + Consumer jobs |
+| macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest + scalar parity + Consumer jobs |
 | Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC | Build + CTest + Consumer jobs |
 
 Prebuilt macOS release archives target Apple Silicon (`arm64`) only; no Intel (`x86-64`) macOS runner is configured, and Intel macOS is untested.
@@ -367,7 +367,7 @@ Measured in GitHub Actions CI on the `v2.3.0` release commit ([Build & Test run 
 | `cli` (LGPL-2.1+) | `5` | `70.18%` (`2,088/2,975`) | `89.66%` (`52/58`) | `75.51%` (`1,801/2,385`) | `61.48%` (`1,178/1,916`) |
 | **Total (`include/` + `src/`)** | **`58`** | **`89.45%`** (`26,312/29,415`) | **`94.82%`** (`787/830`) | **`87.16%`** (`17,606/20,200`) | **`77.81%`** (`11,988/15,406`) |
 
-- **CI log visibility & coverage:** `Linux x64 (GCC)` runs `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks; `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
+- **CI log visibility & coverage:** `Linux x64 (GCC)`, `Linux ARM64 (GCC)`, and `macOS ARM64` run `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks (`ubuntu-24.04-arm` also runs `tools/bench_arm64_decode.py`); `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.
 
 ---
@@ -416,6 +416,7 @@ Measured in GitHub Actions CI on the `v2.3.0` release commit ([Build & Test run 
 │   └── ...                     # TAK-X, conformance, multi-format, sanitizer, & reference suites
 └── tools/
     ├── benchmark.py            # Reproducible compression & decode throughput benchmark script
+    ├── bench_arm64_decode.py   # Hosted-runner ARM64 NEON-vs-scalar decode benchmark script
     ├── generate_chart.py       # Light/dark SVG & PNG benchmark chart generator
     ├── check_docs.py           # Benchmark math, version, chart, fixture, & SPDX drift checker
     └── trace_bits.py           # TAK bitstream bit-budget analyzer
@@ -425,7 +426,9 @@ Measured in GitHub Actions CI on the `v2.3.0` release commit ([Build & Test run 
 
 ## Limitations
 
-- **ARM64 SIMD coverage:** NEON accelerates only 4 helper kernels (`autocorr_range_d_neon`, `burg_dot_d_neon`, `burg_update_d_neon` in `include/takx/simd_primitives.hpp`, plus `dot_i16_neon` in `include/tak_decoder/simd_dot.hpp`). TAK-X decoding, decorrelation FIR, Huber-NLMS, and PCM packing run scalar C++20 on ARM64, so ARM64 decode throughput is lower than AVX2 x86-64.
+- **ARM64 SIMD coverage:** NEON accelerates TAK-X LPC synthesis (`i16`/`i32`) and `i16` forward residual, decorrelation FIR, legacy 64-tap NLMS decode and Cascaded Huber-NLMS (`B in {1, 4, 8}`, temporal `16..512` and cross-channel `32/64` taps), little-endian PCM packing (`Int16` mono/stereo, `Int24` stereo, `Int32` stereo), double autocorr/Burg, and TAK 2.3.3 `dot_i16` & `Int16` mono/stereo packing. The following paths remain scalar C++20 on ARM64:
+  - *TAK-X:* rANS entropy encode/decode (scalar on all architectures), fractional-delay LTP and sparse LPC stages (scalar on all architectures), PCM packing for `Int8`, `Float32`, `Float64`, `Int24`/`Int32` mono, and `>2`-channel layouts, forward LPC when coefficients exceed `int16`, and Huber-NLMS configurations outside the NEON fast paths (`B = 1` with `T > 16` or cross-channel `B = 1`).
+  - *TAK 2.3.3 compatibility core:* subframe LPC reconstruction (`reconstruct_subframe_i32`/`i64`), encoder residual calculation (`calc_residual`), stereo decorrelation modes 4–7 FIR, and entropy block cost estimation.
 - **High-preset encode speed:** Maximum-compression presets (`-p3` at `0.8x` RT and `-p4m` at `0.2x` RT on the studio corpus) prioritize compression ratio over encoding speed and are much slower than Reference `Takc.exe` (`60.9x` RT at `-p4m`) or `FLAC -8 (FFmpeg)` (`72.2x` RT). Use `-p0` (`115.9x` RT) or `-p1` (`9.5x` RT) for fast encoding.
 - **Format ecosystem:** `.takx` (`TKX2`) is a custom format supported only by this codebase (plus its independent Python reference decoder `tests/reference_decoder.py`); no third-party audio player or upstream FFmpeg demuxer/decoder reads `.takx`.
 - **Optional runtime FFmpeg dependency:** Built-in Tier-1 codecs (`--backend=native`) need no external tools, but Tier-2 formats (`WavPack`, `ALAC`, `TTA`, `APE`, `MP3`, `Opus`, `Vorbis`, `AAC`, `AC-3`, `E-AC-3`, `MP2`, `WMA`) require `ffmpeg` and `ffprobe` on `PATH` at runtime.

@@ -1,6 +1,6 @@
-# TAKX Audio Codec — 2.2.x–2.3.x Conformance & Hardening Ledger
+# TAKX Audio Codec — 2.2.x–2.4.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`) as well as the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), and the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.3.0 Verified — 0 Open, 0 Implemented)
+## Summary Totals (2.4.0 Verified — 0 Open, 0 Implemented)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -27,6 +27,18 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | Spec/Code Mismatches (`S1`–`S12`) | 12 | 9 | 0 | 3 | 0 | 0 |
 | Round-2 New Defects (`N1`–`N9`) | 9 | 8 | 0 | 1 | 0 | 0 |
 | 2.3.0 Determinism & Release Audit (`V230-01`–`V230-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
+| 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
+
+---
+
+## 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V240-01 | TAK-X LPC synthesis (`i16`/`i32`), forward LPC (`i16`), and decorrelation FIR NEON kernels (`src/takx/takx_lpc.cpp`, `takx_subframe.cpp`, `takx_decorrelate.cpp`) | `verified` | `77818d3` | `simd_vs_scalar_differential_all_kernels` (`tests/unit/test_correctness_and_simd.cpp`), `conformance_vectors` (`611/611`), `takx_codec_suite` (`78/78`); Build & Test `48737845953` (16/16), Ref Compat `48737845952` (4/4), CodeQL `48737846019` (1/1) | Dispatched via `takx_subframe.cpp` and `takx_decorrelate.cpp` on AArch64; bit-identical to scalar reference |
+| V240-02 | TAK-X legacy 64-tap NLMS decode and Cascaded Huber-NLMS NEON kernels (`src/takx/takx_nlms.cpp`) | `verified` | `77818d3` | `simd_vs_scalar_differential_all_kernels` (`tests/unit/test_correctness_and_simd.cpp`), `conformance_vectors` (`611/611`), `takx_codec_suite` (`78/78`); Build & Test `48737845953` (16/16), Ref Compat `48737845952` (4/4), CodeQL `48737846019` (1/1) | Covers legacy 64-tap NLMS decode (`run_nlms_decode_neon`) and `B in {1, 4, 8}` temporal (`16..512`) & cross-channel (`32/64`) Huber-NLMS |
+| V240-03 | AArch64 NEON little-endian PCM packing (`src/takx/takx_codec.cpp`, `include/tak_decoder/simd_dot.hpp`) | `verified` | `77818d3` | `simd_vs_scalar_differential_all_kernels`, `conformance_vectors` (`611/611`), `roundtrip_suite` (`810/810`); Build & Test `48737845953` (16/16), Ref Compat `48737845952` (4/4), CodeQL `48737846019` (1/1) | TAK-X `Int16` mono/stereo, `Int24` stereo, `Int32` stereo + TAK 2.3.3 `pack_mono_i16_neon` & `pack_stereo_i16_neon` |
+| V240-04 | ARM64 NEON-vs-scalar parity CI checks (`ubuntu-24.04-arm`, `macos-15`), unchanged `stream_hashes.json`, and hosted-runner ARM64 decode benchmark | `verified` | `77818d3` | `TAKX_DISABLE_SIMD=1` `test_conformance.py` (`611/611`) & `test_takx.py` (`78/78`) on `ubuntu-24.04-arm` + `macos-15`, `stream_hash_manifest` (`94/94`), `tools/bench_arm64_decode.py` (`3.02x` s16 / `2.64x` s24); Build & Test `48737845953` (16/16) | Output & `stream_hashes.json` unchanged (`0` diffs across all 7 CI targets) |
 
 ---
 

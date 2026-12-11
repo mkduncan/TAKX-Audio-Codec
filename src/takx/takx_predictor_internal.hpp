@@ -719,6 +719,14 @@ namespace takx::detail {
     bool lpc_inv_i32_avx2(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
                           int dshift, const RangeClamp &clamp);
 #endif
+#if TAK_ARM_NEON
+    template <bool HasClamp>
+    bool lpc_inv_i16_neon(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
+                          int dshift, const RangeClamp &clamp);
+    template <bool HasClamp>
+    bool lpc_inv_i32_neon(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
+                          int dshift, const RangeClamp &clamp);
+#endif
     bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
                                    const RangeClamp &clamp, int64_t *e1_out);
 

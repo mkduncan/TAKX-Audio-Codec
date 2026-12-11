@@ -183,6 +183,168 @@ namespace takx::detail {
                 cp[i] = v;
             }
         }
+#elif TAK_ARM_NEON
+        template <bool IsAdd>
+        void apply_edge_fir_body_neon(const int64_t *__restrict pp, int64_t *__restrict cp, int lo_in, int hi_in, int d,
+                                      int half_w, int nt, const std::array<int16_t, kMaxDecorrTaps> &taps) {
+            int const count = hi_in - lo_in;
+            int const p_lo = lo_in - d - half_w;
+            int const p_len = count + nt - 1;
+
+            bool taps_ok_i16 = true;
+            for (int t = 0; t < nt; ++t) {
+                if (taps[static_cast<size_t>(t)] == -32768) {
+                    taps_ok_i16 = false;
+                    break;
+                }
+            }
+
+            bool all_i16 = taps_ok_i16;
+            bool all_i32 = true;
+            for (int k = 0; k < p_len; ++k) {
+                int64_t const v = pp[p_lo + k];
+                if (static_cast<uint64_t>(v + 32768LL) > 65535ULL) {
+                    all_i16 = false;
+                    if (static_cast<uint64_t>(v + 2147483648LL) > 4294967295ULL) {
+                        all_i32 = false;
+                        break;
+                    }
+                }
+            }
+
+            uint64_t ovf_acc = 0ULL;
+
+            if (all_i16) {
+                thread_local std::vector<int16_t> tl_p16;
+                size_t const need = static_cast<size_t>(p_len) + size_t{32};
+                if (tl_p16.size() < need) tl_p16.resize(need, 0);
+                int16_t *__restrict p16 = tl_p16.data();
+                for (int k = 0; k < p_len; ++k) p16[k] = static_cast<int16_t>(pp[p_lo + k]);
+                std::memset(p16 + p_len, 0, 32u * sizeof(int16_t));
+
+                alignas(16) int16_t tpad[32]{};
+                for (int t = 0; t < nt; ++t) tpad[t] = taps[static_cast<size_t>(t)];
+                int const nt_pad = (nt + 7) & ~7;
+
+                int k = 0;
+                for (; k + 7 < count; k += 8) {
+                    int64x2_t s0 = vdupq_n_s64(0);
+                    int64x2_t s1 = vdupq_n_s64(0);
+                    int64x2_t s2 = vdupq_n_s64(0);
+                    int64x2_t s3 = vdupq_n_s64(0);
+                    int64x2_t s4 = vdupq_n_s64(0);
+                    int64x2_t s5 = vdupq_n_s64(0);
+                    int64x2_t s6 = vdupq_n_s64(0);
+                    int64x2_t s7 = vdupq_n_s64(0);
+                    for (int t = 0; t < nt_pad; t += 8) {
+                        int16x8_t const vt = vld1q_s16(tpad + t);
+                        int16x4_t const vt_lo = vget_low_s16(vt);
+                        int16x8_t const vx0 = vld1q_s16(p16 + k + t);
+                        int16x8_t const vx8 = vld1q_s16(p16 + k + t + 8);
+                        int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                        int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                        int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                        int16x8_t const vx4 = vextq_s16(vx0, vx8, 4);
+                        int16x8_t const vx5 = vextq_s16(vx0, vx8, 5);
+                        int16x8_t const vx6 = vextq_s16(vx0, vx8, 6);
+                        int16x8_t const vx7 = vextq_s16(vx0, vx8, 7);
+                        s0 = vpadalq_s32(s0, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx0)), vt, vx0));
+                        s1 = vpadalq_s32(s1, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx1)), vt, vx1));
+                        s2 = vpadalq_s32(s2, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx2)), vt, vx2));
+                        s3 = vpadalq_s32(s3, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx3)), vt, vx3));
+                        s4 = vpadalq_s32(s4, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx4)), vt, vx4));
+                        s5 = vpadalq_s32(s5, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx5)), vt, vx5));
+                        s6 = vpadalq_s32(s6, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx6)), vt, vx6));
+                        s7 = vpadalq_s32(s7, vmlal_high_s16(vmull_s16(vt_lo, vget_low_s16(vx7)), vt, vx7));
+                    }
+                    int64_t *c = cp + lo_in + k;
+                    auto upd = [&](int j, int64x2_t sj) noexcept {
+                        int64_t const pj = 4096LL + vaddvq_s64(sj);
+                        int64_t const v = IsAdd ? (c[j] + (pj >> 13)) : (c[j] - (pj >> 13));
+                        ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
+                        c[j] = v;
+                    };
+                    upd(0, s0);
+                    upd(1, s1);
+                    upd(2, s2);
+                    upd(3, s3);
+                    upd(4, s4);
+                    upd(5, s5);
+                    upd(6, s6);
+                    upd(7, s7);
+                }
+                for (; k < count; ++k) {
+                    int64_t sum = 4096LL;
+                    const int16_t *r0 = p16 + k;
+                    for (int t = 0; t < nt; ++t)
+                        sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
+                    int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
+                    ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
+                    cp[lo_in + k] = v;
+                }
+                if (ovf_acc != 0ULL) [[unlikely]] {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                return;
+            }
+
+            if (all_i32) {
+                thread_local std::vector<int32_t> tl_p32;
+                size_t const need = static_cast<size_t>(p_len) + size_t{8};
+                if (tl_p32.size() < need) tl_p32.resize(need, 0);
+                int32_t *__restrict p32 = tl_p32.data();
+                for (int k = 0; k < p_len; ++k) p32[k] = static_cast<int32_t>(pp[p_lo + k]);
+                std::memset(p32 + p_len, 0, 8u * sizeof(int32_t));
+
+                int64x2_t const vbias = vdupq_n_s64(4096LL);
+                int k = 0;
+                for (; k + 3 < count; k += 4) {
+                    int64x2_t sum_lo = vbias;
+                    int64x2_t sum_hi = vbias;
+                    const int32_t *r0 = p32 + k;
+                    for (int t = 0; t < nt; ++t) {
+                        int32x4_t const vp = vld1q_s32(r0 + t);
+                        int32x4_t const vt = vdupq_n_s32(static_cast<int32_t>(taps[static_cast<size_t>(t)]));
+                        sum_lo = vmlal_s32(sum_lo, vget_low_s32(vp), vget_low_s32(vt));
+                        sum_hi = vmlal_high_s32(sum_hi, vp, vt);
+                    }
+                    alignas(16) int64_t s4[4];
+                    vst1q_s64(s4, sum_lo);
+                    vst1q_s64(s4 + 2, sum_hi);
+                    int64_t *c = cp + lo_in + k;
+                    for (int j = 0; j < 4; ++j) {
+                        int64_t const v = IsAdd ? (c[j] + (s4[j] >> 13)) : (c[j] - (s4[j] >> 13));
+                        ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
+                        c[j] = v;
+                    }
+                }
+                for (; k < count; ++k) {
+                    int64_t sum = 4096LL;
+                    const int32_t *r0 = p32 + k;
+                    for (int t = 0; t < nt; ++t)
+                        sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * static_cast<int64_t>(r0[t]);
+                    int64_t const v = IsAdd ? (cp[lo_in + k] + (sum >> 13)) : (cp[lo_in + k] - (sum >> 13));
+                    ovf_acc |= static_cast<uint64_t>(exceeds_safety_limit(v, kSampleSafetyLimit));
+                    cp[lo_in + k] = v;
+                }
+                if (ovf_acc != 0ULL) [[unlikely]] {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                return;
+            }
+
+            // Full 64-bit fallback
+            for (int i = lo_in; i < hi_in; ++i) {
+                int64_t sum = 4096LL;
+                const int64_t *pi = pp + (i - d - half_w);
+                for (int t = 0; t < nt; ++t) sum += static_cast<int64_t>(taps[static_cast<size_t>(t)]) * pi[t];
+                int64_t const v = IsAdd ? (cp[i] + (sum >> 13)) : (cp[i] - (sum >> 13));
+                if (exceeds_safety_limit(v, kSampleSafetyLimit)) {
+                    throw std::runtime_error(IsAdd ? "TAK-X decorr FIR add overflow" : "TAK-X decorr FIR sub overflow");
+                }
+                cp[i] = v;
+            }
+        }
 #endif
     } // namespace
 
@@ -230,6 +392,10 @@ namespace takx::detail {
 #if TAK_X86_SIMD
             if (takx::simd::cpu_supports_avx2() && (hi_in - lo_in) >= 16) {
                 apply_edge_fir_body_avx2<IsAdd>(pp, cp, lo_in, hi_in, d, half_w, nt, e.taps);
+            } else
+#elif TAK_ARM_NEON
+            if (!takx::simd::simd_disabled() && (hi_in - lo_in) >= 16) {
+                apply_edge_fir_body_neon<IsAdd>(pp, cp, lo_in, hi_in, d, half_w, nt, e.taps);
             } else
 #endif
             {
