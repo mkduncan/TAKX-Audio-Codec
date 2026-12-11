@@ -29,6 +29,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / "tools" / "public_corpus.json"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+WORK_RE = re.compile(
+    r"Encode work: (\d+) MACs \(lpc=(\d+), polish=(\d+), nlms=(\d+), decorr=(\d+)\) \| "
+    r"candidates: (\d+) \(lpc=(\d+), polish=(\d+), nlms=(\d+), rans=(\d+)\)"
+)
+WORK_KEYS = (
+    "macs",
+    "lpc_macs",
+    "polish_macs",
+    "nlms_macs",
+    "decorr_macs",
+    "candidates",
+    "lpc_candidates",
+    "polish_candidates",
+    "nlms_candidates",
+    "rans_candidates",
+)
 ALLOWED_LICENSES = ("CC0-1.0", "Public Domain Mark 1.0")
 
 
@@ -258,11 +274,12 @@ def prepare_excerpts(manifest: dict, cache_dir: Path, work_dir: Path, flac_bin: 
     return prepared
 
 
-def run_checked(cmd: list[str], env: dict[str, str] | None = None) -> None:
+def run_checked(cmd: list[str], env: dict[str, str] | None = None) -> str:
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     if proc.returncode != 0:
         out = (proc.stderr or proc.stdout).decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{out[:500]}")
+    return proc.stdout.decode("utf-8", errors="replace")
 
 
 def wine_path(path: Path) -> str:
@@ -296,7 +313,7 @@ def build_specs(args: argparse.Namespace) -> list[dict]:
                 "tool_id": None,
                 "cli": f"takc -e -x {flag}",
                 "ext": ".takx",
-                "enc": lambda i, o, fl=flag, b=takc: ([b, "-e", "-x", fl, "-overwrite", "-q", str(i), str(o)], None),
+                "enc": lambda i, o, fl=flag, b=takc: ([b, "-e", "-x", fl, "-overwrite", str(i), str(o)], None),
                 "dec": lambda i, o, b=takc: ([b, "-d", "-overwrite", "-q", str(i), str(o)], None),
             })
 
@@ -468,12 +485,14 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
             cdir.mkdir(parents=True, exist_ok=True)
             total_bytes = 0
             per_track: list[dict] = []
+            row_work: dict[str, int] = {k: 0 for k in WORK_KEYS}
+            all_have_work = spec["key"].startswith("takx_")
 
             for t in tracks:
                 enc_path = cdir / f"{t['id']}{spec['ext']}"
                 dec_path = cdir / f"{t['id']}_dec.wav"
                 cmd_e, env_e = spec["enc"](t["wav_path"], enc_path)
-                run_checked(cmd_e, env_e)
+                enc_out = run_checked(cmd_e, env_e)
                 cmd_d, env_d = spec["dec"](enc_path, dec_path)
                 run_checked(cmd_d, env_d)
 
@@ -485,20 +504,32 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
 
                 sz = enc_path.stat().st_size
                 total_bytes += sz
-                per_track.append({"id": t["id"], "bytes": sz})
+                track_entry: dict = {"id": t["id"], "bytes": sz}
+                m = WORK_RE.search(enc_out) if spec["key"].startswith("takx_") else None
+                if m:
+                    tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups())}
+                    track_entry["work"] = tw
+                    for k, v in tw.items():
+                        row_work[k] += v
+                else:
+                    all_have_work = False
+                per_track.append(track_entry)
                 enc_path.unlink(missing_ok=True)
                 dec_path.unlink(missing_ok=True)
 
             if spec["tool_id"]:
                 used_tools.add(spec["tool_id"])
-            rows.append({
+            row_entry: dict = {
                 "codec": spec["codec"],
                 "key": spec["key"],
                 "cli": spec["cli"],
                 "bytes": total_bytes,
                 "ratio_pct": round(100.0 * total_bytes / total_pcm, 6),
                 "per_track": per_track,
-            })
+            }
+            if all_have_work and tracks:
+                row_entry["work"] = row_work
+            rows.append(row_entry)
 
     rows.sort(key=lambda r: (r["bytes"], r["key"]))
     ref_bytes = next((r["bytes"] for r in rows if r["key"] == "ref_p4m"), None)
