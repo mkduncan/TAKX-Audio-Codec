@@ -204,7 +204,7 @@
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     }
   },
-  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.4.0) | TAKX Audio Codec 2.4.0, 64 bit",
+  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.5.0) | TAKX Audio Codec 2.5.0, 64 bit",
   "mode": "TAKX_DISABLE_SIMD=1 -tn1 (verified byte-identical to default SIMD on -p2/-p4m/hybrid)",
   "schema_version": 3
 }

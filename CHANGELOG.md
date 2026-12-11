@@ -7,6 +7,35 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-11
+
+> **Public Reproducible Benchmark, Faster Encoder Search, Bidirectional NLMS Cascade & Damaged-File Recovery:** The TAK-X bitstream format (`TKX2`/`TKXC` v2.1), all decoders, and the TAK 2.3.3 compatibility encoder are unchanged. TAK-X high-preset outputs remain byte-identical across all 7 CI targets with zero `platform_overrides` (`stream_hashes.json`: 39 entries / 94 checks regenerated once cleanly from `2.4.0`). No format revision (`2.2` / `2.6.0`) is needed: all five format 2.2 oracle experiments failed their improvement thresholds on the public corpus and are archived in `docs/EXPERIMENTS.md`.
+
+### Added
+- **Public reproducible CI benchmark (`.github/workflows/bench.yml`, `tools/public_corpus.json`, `tools/bench_public.py`):**
+  - Measures 6 × 30 s CC0 / Public Domain Mark 1.0 recordings (`180.0 s`, `50,904,000` B PCM, 16-bit & 24-bit, `44.1`–`96 kHz`), SHA-256 verifying every source FLAC, extracted WAV excerpt, and comparison codec (`FLAC 1.5.0`, `WavPack 5.9.0 --no-threads`, `Monkey's Audio 13.51`, `Reference TAK 2.3.3` via Wine, and `HALAC 1.9.9` via Wine), and verifying bit-exact PCM identity on every output.
+  - Excludes **MPEG-4 ALS RM23** (ISO/IEC 14496-5 non-conforming licence clause) and **OptimFROG 5.100** (`losslessaudio.org/License.php` direct-link restriction; CI run `48754039459`).
+  - Two independent CI runs (`48799664249` & `48799690000`) produce byte-identical `docs/assets/benchmark_public.json` (SHA-256 `9a49327d04d4807f73a129af68c2a655e61ada44de9e569bfe348b212c3fb554`), rendered into `README.md` and drift-checked by `tools/check_docs.py`.
+- **Damaged-file recovery (`takc --recover`, PR #10 `bf652c7`):**
+  - Skips frames whose CRC fails (and resyncs via `SeekTable`), writes silence for lost samples, reports lost sample/time ranges to `stderr`, and exits with code `2` on partial recovery (`0` when undamaged). Verified via unit tests, byte-flip integration tests (`tests/test_takx.py` `99/99`), and `fuzz_takx_decode`.
+- **Deterministic encoder work counter:** Reports `EncoderWorkCounter` multiply-accumulates and candidate evaluations on `takc`'s default (non-quiet) TAK-X encode summary line (`Encode work: ... MACs (...) | candidates: ...`) to quantify search reductions deterministically across platforms.
+
+### Changed & Compression Results
+- **Cheaper deterministic encoder search (Item 5, `5a6b9a8`, CI `48797213792` vs `2.4.0` baseline `48778906455`):**
+  - Added exact causal 1/8-prefix Huber-NLMS candidate racing (dropping the worse half without restart), fixed-point `cost_q6` single-winner rANS selection (`include/takx/takx_rans_encode.hpp`), deterministic radix-2 real-FFT exact autocorrelation (`compute_autocorr_fft` in `src/takx/takx_lpc.cpp`), per-frame exact `ChannelPlanCache` + `SubframeFitCache`, and pruned PARCOR polish.
+  - Standalone public-corpus work reduction (passing `>= 3.0x` work drop and `<= +0.02%` size delta gates):
+    - `-p3`: `2,421.57B -> 761.80B` MACs (**`3.179x` fewer MACs**), size `22,648,461 -> 22,651,771` B (`+0.0146%`).
+    - `-p4m`: `10,858.03B -> 2,955.32B` MACs (**`3.674x` fewer MACs**), size `22,553,853 -> 22,557,640` B (`+0.0168%`).
+- **Bidirectional long-to-short NLMS cascade (Item 6, `8851ba3`, CI `48778914257`):**
+  - Evaluates long-to-short (`256/512 -> 64/128 -> 16/32`) alongside short-to-long NLMS cascades.
+  - Standalone public-corpus shrinkage (`>= 0.10%` gate): `-p3` `22,648,461 -> 22,573,267` B (**`-0.3320%`**); `-p4m` `22,553,853 -> 22,527,396` B (**`-0.1173%`**).
+- **Combined `2.5.0` public-corpus results (CI `48799664249` & `48799690000`, `50,904,000` B PCM):**
+  - **TAK-X v2.1 `-p4m`**: **`22,532,516` B (`44.26%` PCM)** — `-0.66 pp` vs Reference TAK `2.3.3 -p4m` (`22,867,273` B, `44.92%`), `-1.76 pp` vs `FLAC 1.5.0 -8` (`23,429,677` B, `46.03%`), `-0.57 pp` vs Monkey's Audio `13.51` Insane (`22,821,004` B, `44.83%`); `-0.0946%` smaller and `3.104x` fewer MACs (`3,498.58B` vs `10,858.03B`) than `2.4.0`.
+  - **TAK-X v2.1 `-p3`**: **`22,576,493` B (`44.35%` PCM)** — `-0.57 pp` vs Reference TAK `-p4m`, `-1.68 pp` vs `FLAC -8`; `-0.3178%` smaller and `2.242x` fewer MACs (`1,080.31B` vs `2,421.57B`) than `2.4.0`.
+  - **TAK-X v2.1 `-p2`**: `22,744,180` B (`44.68%` PCM); **`-p1`**: `22,983,885` B (`45.15%`); **`-p0`**: `27,196,172` B (`53.43%`).
+  - **Comparison codecs (`50,904,000` B PCM):** Monkey's Audio `13.51` Extra High (`-c4000`) `22,850,956` B (`44.89%`), `HALAC 1.9.9 -6` `23,092,859` B (`45.37%`), `Reference TAK 2.3.3 -p2` `23,195,553` B (`45.57%`), `WavPack 5.9.0 -hhx4` `23,377,048` B (`45.92%`), `FLAC 1.5.0 -8pe` `23,409,981` B (`45.99%`), `WavPack 5.9.0 -hh` `24,568,414` B (`48.26%`), `HALAC 1.9.9 -0` `26,029,298` B (`51.13%`).
+- **Stream-hash manifest regeneration (`tests/conformance/stream_hashes.json`, `2.4.0 -> 2.5.0`):** Single regeneration across all 39 pinned streams (94 checks, 0 `platform_overrides`): 15 unchanged (all 9 TAK 2.3.3 entries, all 4 TAK-X `-p0` entries, `takx/int8_mono/p1`, and the hybrid `.takxc` sidecar), 24 TAK-X `-p1+` streams updated (`368,773 -> 371,511` B total across the 39 synthetic manifest streams, verified identical across all 7 CI targets in `48808196229`).
+
 ## [2.4.0] - 2026-12-11
 
 > **AArch64 NEON TAK-X Decode Release:** Encoded `.takx`/`.tak` streams and decoded PCM outputs are **unchanged and bit-identical** to `2.3.0` (`stream_hashes.json` unchanged, `94/94` checks passing on all 7 CI targets with `0` platform overrides; `611/611` conformance checks passing with NEON and `TAKX_DISABLE_SIMD=1`). Format (`TKX2`/`TKXC`) is unchanged.
@@ -220,7 +249,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.2...v2.3.0
 [2.2.2]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.1...v2.2.2

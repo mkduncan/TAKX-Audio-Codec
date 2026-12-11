@@ -46,9 +46,11 @@ jobs:
           set -euo pipefail
           if [ "${{ steps.scope.outputs.need_tools }}" = "true" ]; then
             sudo dpkg --add-architecture i386
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
             sudo apt-get update
             sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine64 wine32
           else
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
             sudo apt-get update
             sudo apt-get install -y cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg
           fi
