@@ -1190,8 +1190,10 @@ namespace takx::detail {
                         }
                         {
                             auto scores = rank_active(p1);
+                            int max_t = 0;
+                            for (size_t idx : active) max_t = std::max(max_t, kHuberTaps[elig[idx].tap_code & 7u]);
                             size_t const n_keep =
-                                (preset == 3 && active.size() >= size_t{6})
+                                (preset == 3 && max_t >= 256 && active.size() >= size_t{6})
                                     ? std::max<size_t>(size_t{2}, active.size() / size_t{3})
                                     : ((active.size() + size_t{1}) / size_t{2});
                             active.resize(n_keep);
@@ -1473,9 +1475,9 @@ namespace takx::detail {
             };
 
             if (preset == 3) {
-                size_t s1_gain = 0;
-                run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain);
                 if (allow_both_dirs) {
+                    size_t s1_gain = 0;
+                    run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain);
                     std::vector<HuberNlmsStage> stl_stages;
                     std::vector<int64_t> stl_out;
                     double stl_macs = 0.0;
@@ -1488,6 +1490,8 @@ namespace takx::detail {
                         added_macs_out = stl_macs;
                         final_ggd_bytes_out = stl_ggd;
                     }
+                } else {
+                    run_cascade(false, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, nullptr);
                 }
             } else {
                 run_cascade(false, stages_out, final_out, added_macs_out, final_ggd_bytes_out);

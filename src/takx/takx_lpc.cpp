@@ -2214,7 +2214,10 @@ namespace takx::detail {
         };
 
         double const p_gate =
-            (max_polish_taps >= 20) ? std::max(8.0, 2.5 * probe.scale) : std::max(6.0, 1.5 * probe.scale);
+            (max_polish_taps >= 20)
+                ? std::max(8.0, 2.5 * probe.scale)
+                : ((max_polish_taps == 12) ? std::max(4.0, 0.5 * probe.scale) : std::max(6.0, 1.5 * probe.scale));
+        double const sq_gate = (max_polish_taps == 12) ? std::max(1.5, 0.15 * probe.scale) : p_gate;
 
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
@@ -2228,9 +2231,7 @@ namespace takx::detail {
                 std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
-                int const tail_take =
-                    std::min<int>((max_polish_taps >= 20) ? 8 : ((max_polish_taps == 8) ? 2 : 4),
-                                 static_cast<int>(tail.size()));
+                int const tail_take = std::min<int>((max_polish_taps >= 20) ? 8 : 4, static_cast<int>(tail.size()));
                 tail_taps.reserve(static_cast<size_t>(tail_take));
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }
@@ -2261,7 +2262,7 @@ namespace takx::detail {
                         no_imp_streak = 0;
                     } else {
                         ++no_imp_streak;
-                        int const streak_lim = (max_polish_taps >= 20) ? 6 : ((max_polish_taps == 8) ? 3 : 4);
+                        int const streak_lim = (max_polish_taps >= 20) ? 6 : 4;
                         if (max_polish_taps != 10 && m >= 4 && no_imp_streak >= streak_lim) {
                             break;
                         }
@@ -2296,8 +2297,7 @@ namespace takx::detail {
                 }
                 clamped_vals[j] = clamped;
                 if (clamped != saved[j]) {
-                    int const max_sq_delta = (max_polish_taps == 8) ? 2 : 4;
-                    if (max_polish_taps != 10 && std::abs(saved[j] - clamped) > max_sq_delta) {
+                    if (max_polish_taps != 10 && std::abs(saved[j] - clamped) > 4) {
                         big_delta = true;
                         break;
                     }
@@ -2306,7 +2306,7 @@ namespace takx::detail {
             }
             if (big_delta || touched_cnt == 0) continue;
             for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, p_gate)) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, sq_gate)) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }
