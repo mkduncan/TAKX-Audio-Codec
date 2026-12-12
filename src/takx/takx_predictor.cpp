@@ -386,6 +386,11 @@ namespace takx::detail {
             int const n_finalists = (preset <= 1) ? 1 : ((preset == 2) ? (cfg.extra_search ? 2 : 1) : 2);
             std::vector<size_t> final_indices;
             for (size_t i = 0; i < top_cands.size() && static_cast<int>(final_indices.size()) < n_finalists; ++i) {
+                if (preset == 3 && i > 0u &&
+                    top_cands[i].screen_bytes >
+                        top_cands[0].screen_bytes + (top_cands[0].screen_bytes / size_t{128}) + size_t{24}) {
+                    continue;
+                }
                 final_indices.push_back(i);
             }
             if (preset >= 3 && !top_cands.empty()) {
@@ -394,11 +399,13 @@ namespace takx::detail {
                     if (top_cands[idx].decorr_type <= 3u) has_simple = true;
                 }
                 if (!has_simple) {
+                    size_t const simple_div = (preset == 3) ? size_t{200} : size_t{100};
+                    size_t const simple_pad = (preset == 3) ? size_t{16} : size_t{32};
                     for (size_t i = 1u; i < top_cands.size(); ++i) {
                         if (std::find(final_indices.begin(), final_indices.end(), i) != final_indices.end()) continue;
                         if (top_cands[i].decorr_type <= 3u &&
                             top_cands[i].screen_bytes <=
-                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 100u) + size_t{32}) {
+                                top_cands[0].screen_bytes + (top_cands[0].screen_bytes / simple_div) + simple_pad) {
                             final_indices.push_back(i);
                             break;
                         }

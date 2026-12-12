@@ -979,7 +979,7 @@ namespace takx::detail {
 
             // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames.
             if (!fast_screen && cfg.enable_nlms && preset >= 2 && n_samples >= 2048 &&
-                pl.macs > (preset >= 3 ? 36.0 : 48.0)) {
+                pl.macs > ((preset >= 4) ? 36.0 : 48.0)) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
                 sp.all_zero = false;
                 sp.extra_wb = pl.extra_wb;
@@ -1093,7 +1093,8 @@ namespace takx::detail {
 
             auto run_cascade = [&](bool long_to_short, std::vector<HuberNlmsStage> &st_out,
                                    std::vector<int64_t> &buf_out, double &macs_out, size_t &ggd_out,
-                                   bool skip_stl_long = false, size_t *stage1_gain_out = nullptr) {
+                                   bool skip_stl_long = false, size_t *stage1_gain_out = nullptr,
+                                   size_t stl_long_ggd_limit = SIZE_MAX) {
                 st_out.clear();
                 buf_out = base_res;
                 macs_out = 0.0;
@@ -1208,8 +1209,9 @@ namespace takx::detail {
                             auto scores2 = rank_active(p2);
                             active.clear();
                             active.push_back(scores2[0].second);
-                            if (scores2.size() >= 2u && scores2[1].first <= scores2[0].first + 8.0) {
-                                active.push_back(scores2[1].second);
+                            active.push_back(scores2[1].second);
+                            if (scores2.size() >= 3u && scores2[2].first <= scores2[0].first + 4.0) {
+                                active.push_back(scores2[2].second);
                             }
                             tail_start = p2;
                         }
@@ -1384,7 +1386,8 @@ namespace takx::detail {
                             int8_t const sh_c =
                                 (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
                             std::vector<HuberNlmsStage> c3;
-                            if (!skip_stl_long) {
+                            bool const run_s3_256 = (!skip_stl_long) && (ggd_out <= stl_long_ggd_limit);
+                            if (run_s3_256) {
                                 for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
                                     c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
                                     c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
@@ -1477,13 +1480,15 @@ namespace takx::detail {
 
             if (preset == 3) {
                 size_t s1_gain = 0;
-                run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain);
-                if (allow_both_dirs && s1_gain < size_t{48}) {
+                run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain,
+                            SIZE_MAX);
+                if (allow_both_dirs) {
                     std::vector<HuberNlmsStage> stl_stages;
                     std::vector<int64_t> stl_out;
                     double stl_macs = 0.0;
                     size_t stl_ggd = 0;
-                    run_cascade(false, stl_stages, stl_out, stl_macs, stl_ggd, s1_gain == 0u, nullptr);
+                    run_cascade(false, stl_stages, stl_out, stl_macs, stl_ggd, s1_gain == 0u, nullptr,
+                                final_ggd_bytes_out + size_t{192});
                     if (cascade_cost_bytes(stl_stages, stl_ggd) <
                         cascade_cost_bytes(stages_out, final_ggd_bytes_out)) {
                         stages_out = std::move(stl_stages);
