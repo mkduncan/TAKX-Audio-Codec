@@ -949,6 +949,18 @@ namespace takx {
                         best_q6 = m1.est_q6;
                         best_fast = std::move(m1);
                     }
+                    if (preset >= 3) {
+                        for (int sh_nb : {best_sh + 1, best_sh - 1}) {
+                            if (sh_nb < 0 || sh_nb > 7 || sh_nb == best_sh) continue;
+                            FastRans16Plan m1_nb = plan_fast_rans16(res, len, best_sidx, sh_nb, 1u, abs_r.data(),
+                                                                    nz_cnt, nullptr, reuse_for(best_sidx));
+                            record_fast(m1_nb);
+                            if (m1_nb.est_q6 < best_q6) {
+                                best_q6 = m1_nb.est_q6;
+                                best_fast = std::move(m1_nb);
+                            }
+                        }
+                    }
                     if (preset >= 3 && best_sidx != 2) {
                         FastRans16Plan m1_64 =
                             plan_fast_rans16(res, len, 2, best_sh, 1u, abs_r.data(), nz_cnt, nullptr, reuse_for(2));
@@ -1000,6 +1012,18 @@ namespace takx {
                     if (mp.est_q6 < best_q6) {
                         best_q6 = mp.est_q6;
                         best_fast = std::move(mp);
+                    }
+                    if (preset >= 3) {
+                        for (int sh_nb : {best_sh + 1, best_sh - 1}) {
+                            if (sh_nb < 0 || sh_nb > 7 || sh_nb == best_sh) continue;
+                            FastRans16Plan mp_nb = plan_fast_rans16(res, len, best_sidx, sh_nb, 2u, abs_r.data(),
+                                                                    nz_cnt, parent_res, reuse_for(best_sidx));
+                            record_fast(mp_nb);
+                            if (mp_nb.est_q6 < best_q6) {
+                                best_q6 = mp_nb.est_q6;
+                                best_fast = std::move(mp_nb);
+                            }
+                        }
                     }
                     if (best_sidx != 2) {
                         FastRans16Plan mp64 =
