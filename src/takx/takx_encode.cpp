@@ -233,11 +233,17 @@ namespace takx {
                 ? 8192
                 : ((preset == 1)
                        ? 12288
-                       : ((preset == 2) ? 16384 : ((preset == 3) ? 24576 : (cfg.max_compression ? 49152 : 32768))));
+                       : ((preset == 2) ? 16384 : ((preset == 3) ? 32768 : (cfg.max_compression ? 49152 : 32768))));
         if (wav.sample_rate > 96000u)
             base_frame_samples = std::min(65536, (base_frame_samples * 3) / 2);
         else if (wav.sample_rate > 48000u)
             base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
+        else if (preset >= 3 && wav.sample_rate <= 16000u)
+            base_frame_samples = std::max(4096, base_frame_samples / 4);
+        else if (preset >= 3 && wav.sample_rate <= 24000u)
+            base_frame_samples = std::max(4096, base_frame_samples / 2);
+        if (preset >= 3 && (wav.format == SampleFormat::Float32 || wav.format == SampleFormat::Float64))
+            base_frame_samples = std::min(base_frame_samples, 24576);
 
         int num_threads = cfg.threads;
         if (num_threads <= 0) {

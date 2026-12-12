@@ -744,7 +744,7 @@ namespace takx::detail {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : ((preset == 3) ? 12 : 16)));
+        int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : 16));
 
         std::vector<int> ch_order, parent_of;
         compute_channel_topology(channels, decorr_type, edges, ch_order, parent_of);
