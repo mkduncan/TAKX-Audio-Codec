@@ -397,7 +397,8 @@ namespace takx {
 
         inline FastRans16Plan plan_fast_rans16(const int64_t *res, int len, int seg_idx, int shape, uint8_t mod_mode,
                                                const uint64_t *abs_r, uint64_t nz_cnt, const int64_t *parent_res,
-                                               const std::vector<uint8_t> *reuse_seg_m = nullptr) {
+                                               const std::vector<uint8_t> *reuse_seg_m = nullptr,
+                                               bool wide_dp = false) {
             (void)res;
             const auto &bank_sh = get_fast_ggd_bank()[static_cast<size_t>(shape & 7)];
             int const seg_shift = 4 + (seg_idx & 3); // 16, 32, 64, 128
@@ -445,38 +446,71 @@ namespace takx {
                     return 12u * 64u;
                 };
 
-                constexpr int kMaxCand = 9;
-                std::vector<int> c_mode(static_cast<size_t>(num_segs) * size_t{9});
+                constexpr int kMaxCand = 11;
+                std::vector<int> c_mode(static_cast<size_t>(num_segs) * static_cast<size_t>(kMaxCand));
                 std::vector<int> c_cnt(static_cast<size_t>(num_segs));
-                std::vector<uint64_t> dp(static_cast<size_t>(num_segs) * size_t{9});
-                std::vector<int> par(static_cast<size_t>(num_segs) * size_t{9}, -1);
+                std::vector<uint64_t> dp(static_cast<size_t>(num_segs) * static_cast<size_t>(kMaxCand));
+                std::vector<int> par(static_cast<size_t>(num_segs) * static_cast<size_t>(kMaxCand), -1);
+                std::vector<uint64_t> scaled_pe;
+                if (mod_mode == 2u && parent_res != nullptr) {
+                    scaled_pe.resize(static_cast<size_t>(len));
+                    for (int i = 0; i < len; ++i) {
+                        scaled_pe[static_cast<size_t>(i)] =
+                            (fast_parent_env_q4_at(parent_res, len, i) * static_cast<uint64_t>(plan.par_gain) + 32ULL) >>
+                            6;
+                    }
+                }
 
                 for (int b = 0; b < num_segs; ++b) {
                     int const s0 = b << seg_shift;
                     int const s1 = std::min(len, s0 + seg_len);
-                    int const lo = std::max(0, center_m[static_cast<size_t>(b)] - 4);
+                    int const lo = std::max(0, center_m[static_cast<size_t>(b)] - (wide_dp ? 6 : 4));
                     int const hi = std::min(255, center_m[static_cast<size_t>(b)] + 4);
                     int cnt = 0;
                     int const base_off = b * kMaxCand;
                     for (int m = lo; m <= hi; ++m) {
-                        int kb = 0, li = 0;
-                        fast_mode_to_kb_lut(m, kb, li);
-                        const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
-                        uint64_t cost =
-                            (static_cast<uint64_t>(s1) - static_cast<uint64_t>(s0)) * static_cast<uint64_t>(kb) * 64ULL;
-                        for (int i = s0; i < s1; ++i) {
-                            uint64_t const q = abs_r[i] >> kb;
-                            if (q < 16ULL) {
-                                cost += cq[static_cast<size_t>(q)];
-                            } else if (q < 256ULL) {
-                                int const msb = 63 - static_cast<int>(std::countl_zero(q));
-                                uint64_t const sub = (q >> (msb - 1)) & 1ULL;
-                                cost += cq[size_t{16} + size_t{2} * (static_cast<size_t>(msb) - size_t{4}) +
-                                           static_cast<size_t>(sub)];
-                            } else {
-                                int const bw = static_cast<int>(std::bit_width(q));
-                                cost +=
-                                    static_cast<uint64_t>(cq[24]) + static_cast<uint64_t>(bw) * 64ULL - 12ULL * 64ULL;
+                        uint64_t cost = 0ULL;
+                        if (mod_mode == 2u && parent_res != nullptr) {
+                            for (int i = s0; i < s1; ++i) {
+                                int const em = modulate_fast_mode(m, 2u, 0u, scaled_pe[static_cast<size_t>(i)]);
+                                int kb = 0, li = 0;
+                                fast_mode_to_kb_lut(em, kb, li);
+                                const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
+                                uint64_t const q = abs_r[i] >> kb;
+                                cost += static_cast<uint64_t>(kb) * 64ULL;
+                                if (q < 16ULL) {
+                                    cost += cq[static_cast<size_t>(q)];
+                                } else if (q < 256ULL) {
+                                    int const msb = 63 - static_cast<int>(std::countl_zero(q));
+                                    uint64_t const sub = (q >> (msb - 1)) & 1ULL;
+                                    cost += cq[size_t{16} + size_t{2} * (static_cast<size_t>(msb) - size_t{4}) +
+                                               static_cast<size_t>(sub)];
+                                } else {
+                                    int const bw = static_cast<int>(std::bit_width(q));
+                                    cost += static_cast<uint64_t>(cq[24]) + static_cast<uint64_t>(bw) * 64ULL -
+                                            12ULL * 64ULL;
+                                }
+                            }
+                        } else {
+                            int kb = 0, li = 0;
+                            fast_mode_to_kb_lut(m, kb, li);
+                            const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
+                            cost = (static_cast<uint64_t>(s1) - static_cast<uint64_t>(s0)) *
+                                   static_cast<uint64_t>(kb) * 64ULL;
+                            for (int i = s0; i < s1; ++i) {
+                                uint64_t const q = abs_r[i] >> kb;
+                                if (q < 16ULL) {
+                                    cost += cq[static_cast<size_t>(q)];
+                                } else if (q < 256ULL) {
+                                    int const msb = 63 - static_cast<int>(std::countl_zero(q));
+                                    uint64_t const sub = (q >> (msb - 1)) & 1ULL;
+                                    cost += cq[size_t{16} + size_t{2} * (static_cast<size_t>(msb) - size_t{4}) +
+                                               static_cast<size_t>(sub)];
+                                } else {
+                                    int const bw = static_cast<int>(std::bit_width(q));
+                                    cost += static_cast<uint64_t>(cq[24]) + static_cast<uint64_t>(bw) * 64ULL -
+                                            12ULL * 64ULL;
+                                }
                             }
                         }
                         c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
@@ -529,7 +563,7 @@ namespace takx {
             uint64_t const mbw_bits = fast_rans16_seg_traj_bits(plan.seg_m);
             uint64_t const mbw_bytes = (mbw_bits + 7ULL) >> 3;
             uint64_t sample_bits_q6 = 0ULL;
-            if (mod_mode == 0u && ran_dp) {
+            if ((mod_mode == 0u || (mod_mode == 2u && parent_res != nullptr)) && ran_dp) {
                 uint64_t const trans_bits = mbw_bits - 8ULL;
                 sample_bits_q6 = (dp_best_q6 - trans_bits * 64ULL) + nz_cnt * 64ULL;
             } else {
@@ -868,12 +902,14 @@ namespace takx {
                     if (preset >= 3) top_plans.push_back({plan_seq++, p});
                 };
 
-                best_fast = plan_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nz_cnt, nullptr);
+                bool const wide_dp = (preset >= 3);
+                best_fast = plan_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp);
                 record_fast(best_fast);
                 best_q6 = best_fast.est_q6;
                 best_kind = WinnerKind::Fast16;
                 if (sh1 != sh0) {
-                    FastRans16Plan c1 = plan_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nz_cnt, nullptr);
+                    FastRans16Plan c1 =
+                        plan_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp);
                     record_fast(c1);
                     if (c1.est_q6 < best_q6) {
                         best_q6 = c1.est_q6;
@@ -886,7 +922,8 @@ namespace takx {
                 // Sweep segment lengths: {16, 32, 128} at -p2+ using fixed-point DP costs
                 auto try_seg = [&](int sidx) {
                     if (len < kFastSegLengths[static_cast<size_t>(sidx)] * 2) return;
-                    FastRans16Plan cand = plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt, nullptr);
+                    FastRans16Plan cand =
+                        plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp);
                     record_fast(cand);
                     get_segm(sidx, &cand);
                     if (cand.est_q6 < best_q6) {
@@ -927,8 +964,8 @@ namespace takx {
                     }
                     if (best_alt_sh >= 0 &&
                         (best_alt_q6 <= best_q6 + 4ULL * 512ULL || (best_alt_sh == sh1 && best_sidx != 2))) {
-                        FastRans16Plan full_alt =
-                            plan_fast_rans16(res, len, best_sidx, best_alt_sh, 0u, abs_r.data(), nz_cnt, nullptr);
+                        FastRans16Plan full_alt = plan_fast_rans16(res, len, best_sidx, best_alt_sh, 0u, abs_r.data(),
+                                                                   nz_cnt, nullptr, nullptr, wide_dp);
                         record_fast(full_alt);
                         if (full_alt.est_q6 < best_q6) {
                             best_q6 = full_alt.est_q6;
@@ -972,6 +1009,22 @@ namespace takx {
                             if (m1_nb.est_q6 < best_q6) {
                                 best_q6 = m1_nb.est_q6;
                                 best_fast = std::move(m1_nb);
+                            }
+                        }
+                        if (const auto *base_sm = reuse_for(best_sidx)) {
+                            std::vector<uint8_t> seg_m1(base_sm->size());
+                            for (size_t i = 0; i < base_sm->size(); ++i) {
+                                seg_m1[i] = ((*base_sm)[i] > 0u) ? static_cast<uint8_t>((*base_sm)[i] - 1u) : uint8_t{0};
+                            }
+                            for (int sh_nb : {best_sh, best_sh + 1, best_sh + 2}) {
+                                if (sh_nb < 0 || sh_nb > 7) continue;
+                                FastRans16Plan m1_s = plan_fast_rans16(res, len, best_sidx, sh_nb, 1u, abs_r.data(),
+                                                                       nz_cnt, nullptr, &seg_m1);
+                                record_fast(m1_s);
+                                if (m1_s.est_q6 < best_q6) {
+                                    best_q6 = m1_s.est_q6;
+                                    best_fast = std::move(m1_s);
+                                }
                             }
                         }
                     }
@@ -1020,9 +1073,11 @@ namespace takx {
                 // Cross-channel parent envelope modulation (mod=2)
                 if (parent_res != nullptr) {
                     FastRans16Plan mp = plan_fast_rans16(res, len, best_sidx, best_sh, 2u, abs_r.data(), nz_cnt,
-                                                         parent_res, reuse_for(best_sidx));
+                                                         parent_res, (preset >= 3) ? nullptr : reuse_for(best_sidx),
+                                                         wide_dp);
                     record_fast(mp);
                     get_segm(best_sidx, &mp);
+                    std::vector<uint8_t> const mp_segm = mp.seg_m;
                     if (mp.est_q6 < best_q6) {
                         best_q6 = mp.est_q6;
                         best_fast = std::move(mp);
@@ -1031,7 +1086,7 @@ namespace takx {
                         for (int sh_nb : {best_sh + 1, best_sh + 2, best_sh - 1}) {
                             if (sh_nb < 0 || sh_nb > 7 || sh_nb == best_sh) continue;
                             FastRans16Plan mp_nb = plan_fast_rans16(res, len, best_sidx, sh_nb, 2u, abs_r.data(),
-                                                                    nz_cnt, parent_res, reuse_for(best_sidx));
+                                                                    nz_cnt, parent_res, &mp_segm);
                             record_fast(mp_nb);
                             if (mp_nb.est_q6 < best_q6) {
                                 best_q6 = mp_nb.est_q6;
