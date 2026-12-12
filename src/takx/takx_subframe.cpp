@@ -84,7 +84,7 @@ namespace takx::detail {
                 std::vector<double> E_fs;
                 compute_windowed_parcor_multi(est_x, est_len, top_order, 1, fs_grids, tuk_qs, &E_fs);
                 ParcorFamily tuk3{3u, std::move(tuk_qs[0])};
-                if (static_cast<int>(E_fs.size()) > top_order) {
+                if (preset != 2 && static_cast<int>(E_fs.size()) > top_order) {
                     std::vector<std::pair<double, int>> fs_ranked;
                     for (int o : orders) {
                         if (o <= 0 || o > static_cast<int>(tuk3.q.size())) continue;
@@ -122,6 +122,40 @@ namespace takx::detail {
 
                 ParcorFamily yw0{0u, {}};
                 compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, yw0.q);
+                families.push_back(std::move(yw0));
+            } else if (preset == 2) {
+                ParcorFamily burg0{0u, {}};
+                compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, E_b0, &guide_err);
+                families.push_back(std::move(burg0));
+                if (!cfg.max_compression && static_cast<int>(E_b0.size()) > top_order) {
+                    std::vector<int> pruned;
+                    std::vector<std::pair<double, int>> hi_ords;
+                    for (int o : orders) {
+                        if (o <= 32) {
+                            pruned.push_back(o);
+                        } else {
+                            double const e_o = std::max(1e-6, E_b0[static_cast<size_t>(o)]);
+                            double const mdl =
+                                static_cast<double>(len) * 0.5 * takx::det::det_log2(e_o) + 5.0 * static_cast<double>(o);
+                            hi_ords.push_back({mdl, o});
+                        }
+                    }
+                    std::stable_sort(hi_ords.begin(), hi_ords.end());
+                    for (int k = 0; k < std::min<int>(3, static_cast<int>(hi_ords.size())); ++k) {
+                        pruned.push_back(hi_ords[static_cast<size_t>(k)].second);
+                    }
+                    std::stable_sort(pruned.begin(), pruned.end());
+                    orders = std::move(pruned);
+                }
+                int const eff_top = *std::max_element(orders.begin(), orders.end());
+
+                ParcorFamily burg3{3u, {}};
+                std::vector<double> E_b3;
+                compute_closed_loop_burg(est_x, est_len, eff_top, 3u, nullptr, burg3.q, E_b3, nullptr);
+                families.push_back(std::move(burg3));
+
+                ParcorFamily yw0{0u, {}};
+                compute_windowed_parcor(est_x, est_len, eff_top, 0, 0u, yw0.q);
                 families.push_back(std::move(yw0));
             } else {
                 // Stage 1 MDL pruning of ALL orders > 0 via fast Yule-Walker energy before running Burg.
@@ -196,7 +230,7 @@ namespace takx::detail {
         std::memcpy(best_e1.data(), x, static_cast<size_t>(len) * sizeof(int64_t));
 
         LpcProbeLayout const probe = make_lpc_probe_layout(len, 16, false);
-        bool const use_probe = (probe.n_blocks > 0);
+        bool const use_probe = (probe.n_blocks > 0 && preset != 2);
         std::vector<int64_t> probe_tmp;
         double best_j = 0.0;
         if (use_probe) {
@@ -511,35 +545,54 @@ namespace takx::detail {
                 double const pre_dsh_best_j = best_j;
 
                 std::vector<int> cand_dsh;
-                if ((peak >> 1) >= 256LL) {
-                    double j_d1 = std::numeric_limits<double>::infinity();
-                    try_parcor(seed_q, seed_grid, seed_qb, 1, &j_d1);
-                    if (peak > 32767LL || j_d1 <= pre_dsh_best_j + (use_probe ? (32.0 * probe.scale) : 32.0)) {
-                        cand_dsh = {2, 3, 4};
-                    }
-                }
-                if (peak > 32767LL) {
-                    int const hi_dsh =
-                        std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
-                    for (int dsh : cand_dsh) {
-                        if ((peak >> dsh) < 256LL) continue;
-                        try_parcor(seed_q, seed_grid, seed_qb, dsh);
-                    }
-                    cand_dsh.clear();
-                    if (hi_dsh - 1 >= 5 && (peak >> (hi_dsh - 1)) >= 256LL) {
-                        try_parcor(seed_q, seed_grid, seed_qb, hi_dsh - 1);
-                    }
-                    if (hi_dsh != 1 && (peak >> hi_dsh) >= 256LL) {
-                        double const prev_b = best_j;
-                        try_parcor(seed_q, seed_grid, seed_qb, hi_dsh);
-                        if (best_j < prev_b && hi_dsh + 1 <= 12 && (peak >> (hi_dsh + 1)) >= 256LL) {
-                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh + 1);
+                if (preset == 2) {
+                    cand_dsh = {1, 2, 3, 4};
+                    if (peak > 32767LL) {
+                        int const hi_dsh =
+                            std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
+                        if (std::find(cand_dsh.begin(), cand_dsh.end(), hi_dsh) == cand_dsh.end()) {
+                            cand_dsh.push_back(hi_dsh);
+                        }
+                        if (hi_dsh + 1 <= 12 &&
+                            std::find(cand_dsh.begin(), cand_dsh.end(), hi_dsh + 1) == cand_dsh.end()) {
+                            cand_dsh.push_back(hi_dsh + 1);
                         }
                     }
-                } else {
                     for (int dsh : cand_dsh) {
                         if ((peak >> dsh) < 256LL) continue;
                         try_parcor(seed_q, seed_grid, seed_qb, dsh);
+                    }
+                } else {
+                    if ((peak >> 1) >= 256LL) {
+                        double j_d1 = std::numeric_limits<double>::infinity();
+                        try_parcor(seed_q, seed_grid, seed_qb, 1, &j_d1);
+                        if (peak > 32767LL || j_d1 <= pre_dsh_best_j + (use_probe ? (32.0 * probe.scale) : 32.0)) {
+                            cand_dsh = {2, 3, 4};
+                        }
+                    }
+                    if (peak > 32767LL) {
+                        int const hi_dsh =
+                            std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
+                        for (int dsh : cand_dsh) {
+                            if ((peak >> dsh) < 256LL) continue;
+                            try_parcor(seed_q, seed_grid, seed_qb, dsh);
+                        }
+                        cand_dsh.clear();
+                        if (hi_dsh - 1 >= 5 && (peak >> (hi_dsh - 1)) >= 256LL) {
+                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh - 1);
+                        }
+                        if (hi_dsh != 1 && (peak >> hi_dsh) >= 256LL) {
+                            double const prev_b = best_j;
+                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh);
+                            if (best_j < prev_b && hi_dsh + 1 <= 12 && (peak >> (hi_dsh + 1)) >= 256LL) {
+                                try_parcor(seed_q, seed_grid, seed_qb, hi_dsh + 1);
+                            }
+                        }
+                    } else {
+                        for (int dsh : cand_dsh) {
+                            if ((peak >> dsh) < 256LL) continue;
+                            try_parcor(seed_q, seed_grid, seed_qb, dsh);
+                        }
                     }
                 }
                 if (best_dshift > 0 && !best_is_direct) {
