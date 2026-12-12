@@ -1,0 +1,871 @@
+{
+  "schema_version": 1,
+  "corpus_name": "TAKX Public Lossless Audio Corpus (6 x 30 s, 16-bit & 24-bit CC0/PDM)",
+  "corpus_manifest_sha256": "5d875d580db0a6b6b14b91f0efaf331c5064b270798228d378510b8754fb94ab",
+  "pcm_bytes": 50904000,
+  "total_duration_s": 180.0,
+  "tracks": [
+    {
+      "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "title": "Chopin: Cello Sonata in G Minor, Op. 65 - II. Scherzo",
+      "performer_source": "Musopen (The Complete Works of Frederic Chopin)",
+      "collection": "musopen-chopin-complete-works-flac",
+      "filename": "Cello Sonata in G Minor, Op. 65 - II. Scherzo.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/musopen-chopin-complete-works-flac/Cello%20Sonata%20in%20G%20Minor%2C%20Op.%2065%20-%20II.%20Scherzo.flac",
+      "source_bytes": 19815392,
+      "source_sha256": "3a738c260ef88f7715f048ea344579eb0185e8c192da9e318a576acd9e85a07e",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1323000,
+      "n_frames": 1323000,
+      "pcm_bytes": 5292000,
+      "excerpt_wav_bytes": 5292044,
+      "excerpt_wav_sha256": "7e2df339d206037d092d9d9853c020a1bbf8cb1d84607d3f5669fa452511b5fb"
+    },
+    {
+      "id": "02_chopin_etude_op10_12_16b_48k",
+      "title": "Chopin: Etude Op. 10, No. 12 'Revolutionary'",
+      "performer_source": "Musopen (The Complete Works of Frederic Chopin)",
+      "collection": "musopen-chopin-complete-works-flac",
+      "filename": "Etude Op. 10, no. 12 in C minor - 'Revolutionary'.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/musopen-chopin-complete-works-flac/Etude%20Op.%2010%2C%20no.%2012%20in%20C%20minor%20-%20%27Revolutionary%27.flac",
+      "source_bytes": 10891752,
+      "source_sha256": "5ecc101a59ecf051c86fed7d57740f96ff8d985004a16aca5601b291c44bd785",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 1440000,
+      "pcm_bytes": 5760000,
+      "excerpt_wav_bytes": 5760044,
+      "excerpt_wav_sha256": "3e10fdf5c7241a2437543fc7e7fa13ceb835c420ac178260035c2012b7651881"
+    },
+    {
+      "id": "03_chopin_polonaise_op53_16b_44k",
+      "title": "Chopin: Polonaise in A-flat Major 'Heroique', Op. 53",
+      "performer_source": "Musopen (The Complete Works of Frederic Chopin)",
+      "collection": "musopen-chopin-complete-works-flac",
+      "filename": "Polonaise in A flat major 'Heroique', Op. 53.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/musopen-chopin-complete-works-flac/Polonaise%20in%20A%20flat%20major%20%27Heroique%27%2C%20Op.%2053.flac",
+      "source_bytes": 22339355,
+      "source_sha256": "eaeef62a1412d732dbdc2a8d6a6ececbae642297b95735bb706083a241a41323",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "start_s": 60,
+      "duration_s": 30,
+      "start_frame": 2646000,
+      "n_frames": 1323000,
+      "pcm_bytes": 5292000,
+      "excerpt_wav_bytes": 5292044,
+      "excerpt_wav_sha256": "1aeac9f27d4b10c6c8eaf3d3bf090726a2e2d4d1d3f27fd57a00c8de252eff67"
+    },
+    {
+      "id": "04_mozart_figaro_overture_24b_48k",
+      "title": "Mozart: The Marriage of Figaro Overture",
+      "performer_source": "Musopen Collection as FLAC",
+      "collection": "MusopenCollectionAsFlac",
+      "filename": "Mozart_MarriageOfFigaro/WolfgangAmadeusMozart-MarriageOfFigaro.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/MusopenCollectionAsFlac/Mozart_MarriageOfFigaro/WolfgangAmadeusMozart-MarriageOfFigaro.flac",
+      "source_bytes": 44098215,
+      "source_sha256": "484cb77a1a5ba764c17128e385058baefc0cf2076c542bc07cb91b05450d121d",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 1440000,
+      "pcm_bytes": 8640000,
+      "excerpt_wav_bytes": 8640044,
+      "excerpt_wav_sha256": "646fe1bcb4c7d42164d655ce57652ddd1579e929cbd91244a97212fb88f48f56"
+    },
+    {
+      "id": "05_beethoven_quartet_op18_6_24b_48k",
+      "title": "Beethoven: String Quartet No. 6, Op. 18 No. 6 - I. Allegro con brio",
+      "performer_source": "Musopen Collection as FLAC",
+      "collection": "MusopenCollectionAsFlac",
+      "filename": "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-01-AllegroConBrio.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/MusopenCollectionAsFlac/Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-01-AllegroConBrio.flac",
+      "source_bytes": 44564991,
+      "source_sha256": "08c046f56ac87b26d66ec31c1bbd64f14e9b242bed8c22f343a90266a6686132",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 1440000,
+      "pcm_bytes": 8640000,
+      "excerpt_wav_bytes": 8640044,
+      "excerpt_wav_sha256": "1a81f2c14d8da2744975cd1e476047c50d44fdb8fa7c6f5021a638549880adbf"
+    },
+    {
+      "id": "06_bach_open_goldberg_var4_24b_96k",
+      "title": "Bach: Open Goldberg Variations, BWV 988 - Variatio 4 (Kimiko Ishizaka)",
+      "performer_source": "Open Goldberg Variations (Kimiko Ishizaka)",
+      "collection": "OpenGoldbergVariations",
+      "filename": "Kimiko Ishizaka - J.S. Bach- -Open- Goldberg Variations, BWV 988 (Piano) - 05 Variatio 4 a 1 Clav..flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/OpenGoldbergVariations/Kimiko%20Ishizaka%20-%20J.S.%20Bach-%20-Open-%20Goldberg%20Variations%2C%20BWV%20988%20%28Piano%29%20-%2005%20Variatio%204%20a%201%20Clav..flac",
+      "source_bytes": 19963388,
+      "source_sha256": "d544334f6f23133caa930e3654d1ebc46f0c1d3e31e6fb382d915f2bd3d1397d",
+      "sample_rate": 96000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "start_s": 15,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 2880000,
+      "pcm_bytes": 17280000,
+      "excerpt_wav_bytes": 17280044,
+      "excerpt_wav_sha256": "b4319264f97e53a4ef47952390e273a0f2eae440ef88e94833facb02910feab0"
+    }
+  ],
+  "comparison_tools": {},
+  "dropped_tools": [
+    {
+      "name": "MPEG-4 ALS RM23",
+      "reason": "License restriction: ISO/IEC 14496-5 reference software grants copyright only for hardware or software products claiming conformance to the MPEG-4 Audio standards ('Copyright is not released for non MPEG-4 Audio conforming products')."
+    },
+    {
+      "name": "OptimFROG 5.100",
+      "reason": "License / hosting policy restriction: losslessaudio.org/License.php states 'Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page', and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (CI run 48754039459). Optional --ofr support remains in tools/bench_public.py for local manual downloads."
+    }
+  ],
+  "ref_tak_codec": null,
+  "flac_codec": null,
+  "verified_bit_exact": true,
+  "rows": [
+    {
+      "codec": "TAK-X v2.1 `-p4m`",
+      "key": "takx_p4m",
+      "cli": "takc -e -x -p4m",
+      "bytes": 22532516,
+      "ratio_pct": 44.264726,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1949957,
+          "work": {
+            "macs": 421062352709,
+            "lpc_macs": 135920313821,
+            "polish_macs": 146355648384,
+            "nlms_macs": 123713309696,
+            "decorr_macs": 15073080808,
+            "candidates": 465607,
+            "lpc_candidates": 267705,
+            "polish_candidates": 180790,
+            "nlms_candidates": 17024,
+            "rans_candidates": 88
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1639964,
+          "work": {
+            "macs": 435521849982,
+            "lpc_macs": 140626954720,
+            "polish_macs": 131290369280,
+            "nlms_macs": 151364570112,
+            "decorr_macs": 12239955870,
+            "candidates": 373116,
+            "lpc_candidates": 217241,
+            "polish_candidates": 135199,
+            "nlms_candidates": 20566,
+            "rans_candidates": 110
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1349845,
+          "work": {
+            "macs": 393648365255,
+            "lpc_macs": 125894795919,
+            "polish_macs": 116060511880,
+            "nlms_macs": 143114095616,
+            "decorr_macs": 8578961840,
+            "candidates": 266654,
+            "lpc_candidates": 153694,
+            "polish_candidates": 94063,
+            "nlms_candidates": 18784,
+            "rans_candidates": 113
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5496768,
+          "work": {
+            "macs": 685999116535,
+            "lpc_macs": 208242482329,
+            "polish_macs": 277535612160,
+            "nlms_macs": 182777644032,
+            "decorr_macs": 17443378014,
+            "candidates": 641265,
+            "lpc_candidates": 359196,
+            "polish_candidates": 254805,
+            "nlms_candidates": 27114,
+            "rans_candidates": 150
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3968698,
+          "work": {
+            "macs": 492794428817,
+            "lpc_macs": 158787904232,
+            "polish_macs": 156416873216,
+            "nlms_macs": 166568389632,
+            "decorr_macs": 11021261737,
+            "candidates": 393254,
+            "lpc_candidates": 226940,
+            "polish_candidates": 143201,
+            "nlms_candidates": 22972,
+            "rans_candidates": 141
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8127284,
+          "work": {
+            "macs": 1069554818876,
+            "lpc_macs": 286455039489,
+            "polish_macs": 413517889792,
+            "nlms_macs": 343851829248,
+            "decorr_macs": 25730060347,
+            "candidates": 636911,
+            "lpc_candidates": 380976,
+            "polish_candidates": 210411,
+            "nlms_candidates": 45276,
+            "rans_candidates": 248
+          }
+        }
+      ],
+      "work": {
+        "macs": 3498580932174,
+        "lpc_macs": 1055927490510,
+        "polish_macs": 1241176904712,
+        "nlms_macs": 1111389838336,
+        "decorr_macs": 90086698616,
+        "candidates": 2776807,
+        "lpc_candidates": 1605752,
+        "polish_candidates": 1018469,
+        "nlms_candidates": 151736,
+        "rans_candidates": 850
+      },
+      "vs_ref_pp": null,
+      "vs_flac_pp": null
+    },
+    {
+      "codec": "TAK-X v2.1 `-p4`",
+      "key": "takx_p4",
+      "cli": "takc -e -x -p4",
+      "bytes": 22558154,
+      "ratio_pct": 44.315091,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1949711,
+          "work": {
+            "macs": 240082879095,
+            "lpc_macs": 66671145790,
+            "polish_macs": 50420726592,
+            "nlms_macs": 112714010624,
+            "decorr_macs": 10276996089,
+            "candidates": 251475,
+            "lpc_candidates": 165139,
+            "polish_candidates": 66000,
+            "nlms_candidates": 20200,
+            "rans_candidates": 136
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1642163,
+          "work": {
+            "macs": 241523117507,
+            "lpc_macs": 62924047255,
+            "polish_macs": 39421383680,
+            "nlms_macs": 130060539904,
+            "decorr_macs": 9117146668,
+            "candidates": 205271,
+            "lpc_candidates": 135930,
+            "polish_candidates": 47544,
+            "nlms_candidates": 21648,
+            "rans_candidates": 149
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1361829,
+          "work": {
+            "macs": 227999625613,
+            "lpc_macs": 57240167790,
+            "polish_macs": 36955501064,
+            "nlms_macs": 126378242048,
+            "decorr_macs": 7425714711,
+            "candidates": 163278,
+            "lpc_candidates": 105769,
+            "polish_candidates": 36553,
+            "nlms_candidates": 20800,
+            "rans_candidates": 156
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5499496,
+          "work": {
+            "macs": 363056291658,
+            "lpc_macs": 97926487508,
+            "polish_macs": 88650003200,
+            "nlms_macs": 161002761216,
+            "decorr_macs": 15477039734,
+            "candidates": 316596,
+            "lpc_candidates": 206731,
+            "polish_candidates": 81214,
+            "nlms_candidates": 28440,
+            "rans_candidates": 211
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3973704,
+          "work": {
+            "macs": 283008230867,
+            "lpc_macs": 77066445656,
+            "polish_macs": 47977693184,
+            "nlms_macs": 147743643648,
+            "decorr_macs": 10220448379,
+            "candidates": 257085,
+            "lpc_candidates": 170013,
+            "polish_candidates": 62717,
+            "nlms_candidates": 24156,
+            "rans_candidates": 199
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8131251,
+          "work": {
+            "macs": 592655959848,
+            "lpc_macs": 138666714605,
+            "polish_macs": 128588739584,
+            "nlms_macs": 300990607360,
+            "decorr_macs": 24409898299,
+            "candidates": 351338,
+            "lpc_candidates": 231646,
+            "polish_candidates": 80455,
+            "nlms_candidates": 38952,
+            "rans_candidates": 285
+          }
+        }
+      ],
+      "work": {
+        "macs": 1948326104588,
+        "lpc_macs": 500495008604,
+        "polish_macs": 392014047304,
+        "nlms_macs": 978889804800,
+        "decorr_macs": 76927243880,
+        "candidates": 1545043,
+        "lpc_candidates": 1015228,
+        "polish_candidates": 374483,
+        "nlms_candidates": 154196,
+        "rans_candidates": 1136
+      },
+      "vs_ref_pp": null,
+      "vs_flac_pp": null
+    },
+    {
+      "codec": "TAK-X v2.1 `-p3`",
+      "key": "takx_p3",
+      "cli": "takc -e -x -p3",
+      "bytes": 22576493,
+      "ratio_pct": 44.351118,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1951412,
+          "work": {
+            "macs": 143168009059,
+            "lpc_macs": 51989845312,
+            "polish_macs": 28977575176,
+            "nlms_macs": 55740370944,
+            "decorr_macs": 6460217627,
+            "candidates": 201363,
+            "lpc_candidates": 139327,
+            "polish_candidates": 46661,
+            "nlms_candidates": 15184,
+            "rans_candidates": 191
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1646073,
+          "work": {
+            "macs": 132053071843,
+            "lpc_macs": 44513699999,
+            "polish_macs": 21069315968,
+            "nlms_macs": 61693003776,
+            "decorr_macs": 4777052100,
+            "candidates": 149207,
+            "lpc_candidates": 100008,
+            "polish_candidates": 32549,
+            "nlms_candidates": 16448,
+            "rans_candidates": 202
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1360236,
+          "work": {
+            "macs": 121490575114,
+            "lpc_macs": 40918418736,
+            "polish_macs": 18845414864,
+            "nlms_macs": 57126008832,
+            "decorr_macs": 4600732682,
+            "candidates": 124782,
+            "lpc_candidates": 81362,
+            "polish_candidates": 27784,
+            "nlms_candidates": 15422,
+            "rans_candidates": 214
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5502615,
+          "work": {
+            "macs": 215969641618,
+            "lpc_macs": 76980341915,
+            "polish_macs": 50876552960,
+            "nlms_macs": 79130139648,
+            "decorr_macs": 8982607095,
+            "candidates": 274430,
+            "lpc_candidates": 189748,
+            "polish_candidates": 61276,
+            "nlms_candidates": 23120,
+            "rans_candidates": 286
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3976053,
+          "work": {
+            "macs": 145860843132,
+            "lpc_macs": 53530657485,
+            "polish_macs": 21917751296,
+            "nlms_macs": 64302471168,
+            "decorr_macs": 6109963183,
+            "candidates": 189883,
+            "lpc_candidates": 127274,
+            "polish_candidates": 44729,
+            "nlms_candidates": 17624,
+            "rans_candidates": 256
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8140104,
+          "work": {
+            "macs": 321767036957,
+            "lpc_macs": 106191285150,
+            "polish_macs": 57104412672,
+            "nlms_macs": 144427837440,
+            "decorr_macs": 14043501695,
+            "candidates": 287907,
+            "lpc_candidates": 199115,
+            "polish_candidates": 56736,
+            "nlms_candidates": 31670,
+            "rans_candidates": 386
+          }
+        }
+      ],
+      "work": {
+        "macs": 1080309177723,
+        "lpc_macs": 374124248597,
+        "polish_macs": 198791022936,
+        "nlms_macs": 462419831808,
+        "decorr_macs": 44974074382,
+        "candidates": 1227572,
+        "lpc_candidates": 836834,
+        "polish_candidates": 269735,
+        "nlms_candidates": 119468,
+        "rans_candidates": 1535
+      },
+      "vs_ref_pp": null,
+      "vs_flac_pp": null
+    },
+    {
+      "codec": "TAK-X v2.1 `-p2`",
+      "key": "takx_p2",
+      "cli": "takc -e -x -p2",
+      "bytes": 22742160,
+      "ratio_pct": 44.676568,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1978762,
+          "work": {
+            "macs": 55859838575,
+            "lpc_macs": 30937685770,
+            "polish_macs": 17009687616,
+            "nlms_macs": 4387559424,
+            "decorr_macs": 3524905765,
+            "candidates": 149690,
+            "lpc_candidates": 119702,
+            "polish_candidates": 25918,
+            "nlms_candidates": 3908,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1676051,
+          "work": {
+            "macs": 53471291932,
+            "lpc_macs": 26587430004,
+            "polish_macs": 20112091648,
+            "nlms_macs": 4569309184,
+            "decorr_macs": 2202461096,
+            "candidates": 113023,
+            "lpc_candidates": 84269,
+            "polish_candidates": 24362,
+            "nlms_candidates": 4216,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1382648,
+          "work": {
+            "macs": 49192817372,
+            "lpc_macs": 24980774745,
+            "polish_macs": 19069538288,
+            "nlms_macs": 2962348032,
+            "decorr_macs": 2180156307,
+            "candidates": 98717,
+            "lpc_candidates": 75681,
+            "polish_candidates": 20106,
+            "nlms_candidates": 2768,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5524191,
+          "work": {
+            "macs": 70868815030,
+            "lpc_macs": 41038323902,
+            "polish_macs": 20012508416,
+            "nlms_macs": 4945967104,
+            "decorr_macs": 4872015608,
+            "candidates": 189029,
+            "lpc_candidates": 158346,
+            "polish_candidates": 26007,
+            "nlms_candidates": 4500,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3998347,
+          "work": {
+            "macs": 57334330687,
+            "lpc_macs": 29903024209,
+            "polish_macs": 20757673728,
+            "nlms_macs": 3931296768,
+            "decorr_macs": 2742335982,
+            "candidates": 129642,
+            "lpc_candidates": 97962,
+            "polish_candidates": 27968,
+            "nlms_candidates": 3536,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8182161,
+          "work": {
+            "macs": 105538300342,
+            "lpc_macs": 57223889467,
+            "polish_macs": 34069796736,
+            "nlms_macs": 8788766720,
+            "decorr_macs": 5455847419,
+            "candidates": 186801,
+            "lpc_candidates": 145845,
+            "polish_candidates": 33946,
+            "nlms_candidates": 6728,
+            "rans_candidates": 282
+          }
+        }
+      ],
+      "work": {
+        "macs": 392265393938,
+        "lpc_macs": 210671128097,
+        "polish_macs": 131031296432,
+        "nlms_macs": 29585247232,
+        "decorr_macs": 20977722177,
+        "candidates": 866902,
+        "lpc_candidates": 681805,
+        "polish_candidates": 158307,
+        "nlms_candidates": 25656,
+        "rans_candidates": 1134
+      },
+      "vs_ref_pp": null,
+      "vs_flac_pp": null
+    },
+    {
+      "codec": "TAK-X v2.1 `-p1`",
+      "key": "takx_p1",
+      "cli": "takc -e -x -p1",
+      "bytes": 22983885,
+      "ratio_pct": 45.151432,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2005993,
+          "work": {
+            "macs": 8728055591,
+            "lpc_macs": 6994419636,
+            "polish_macs": 345144992,
+            "nlms_macs": 665512960,
+            "decorr_macs": 722978003,
+            "candidates": 55551,
+            "lpc_candidates": 51870,
+            "polish_candidates": 2817,
+            "nlms_candidates": 648,
+            "rans_candidates": 216
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1722954,
+          "work": {
+            "macs": 6443619241,
+            "lpc_macs": 5048880696,
+            "polish_macs": 236581888,
+            "nlms_macs": 723161088,
+            "decorr_macs": 434995569,
+            "candidates": 38903,
+            "lpc_candidates": 35717,
+            "polish_candidates": 2242,
+            "nlms_candidates": 708,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1427200,
+          "work": {
+            "macs": 6128852648,
+            "lpc_macs": 4796229544,
+            "polish_macs": 246422720,
+            "nlms_macs": 660925440,
+            "decorr_macs": 425274944,
+            "candidates": 36482,
+            "lpc_candidates": 33305,
+            "polish_candidates": 2313,
+            "nlms_candidates": 648,
+            "rans_candidates": 216
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5556536,
+          "work": {
+            "macs": 10550777667,
+            "lpc_macs": 8590708224,
+            "polish_macs": 350767104,
+            "nlms_macs": 727160832,
+            "decorr_macs": 882141507,
+            "candidates": 68945,
+            "lpc_candidates": 65479,
+            "polish_candidates": 2522,
+            "nlms_candidates": 708,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4049518,
+          "work": {
+            "macs": 7044483314,
+            "lpc_macs": 5525008736,
+            "polish_macs": 272300800,
+            "nlms_macs": 731977728,
+            "decorr_macs": 515196050,
+            "candidates": 42037,
+            "lpc_candidates": 38779,
+            "polish_candidates": 2314,
+            "nlms_candidates": 708,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8221684,
+          "work": {
+            "macs": 13779478718,
+            "lpc_macs": 10869820140,
+            "polish_macs": 467246336,
+            "nlms_macs": 1412259840,
+            "decorr_macs": 1030152402,
+            "candidates": 66962,
+            "lpc_candidates": 61719,
+            "polish_candidates": 3739,
+            "nlms_candidates": 1128,
+            "rans_candidates": 376
+          }
+        }
+      ],
+      "work": {
+        "macs": 52675267179,
+        "lpc_macs": 41825066976,
+        "polish_macs": 1918463840,
+        "nlms_macs": 4920997888,
+        "decorr_macs": 4010738475,
+        "candidates": 308880,
+        "lpc_candidates": 286869,
+        "polish_candidates": 15947,
+        "nlms_candidates": 4548,
+        "rans_candidates": 1516
+      },
+      "vs_ref_pp": null,
+      "vs_flac_pp": null
+    },
+    {
+      "codec": "TAK-X v2.1 `-p0`",
+      "key": "takx_p0",
+      "cli": "takc -e -x -p0",
+      "bytes": 27196172,
+      "ratio_pct": 53.426395,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2208692,
+          "work": {
+            "macs": 576947408,
+            "lpc_macs": 576947408,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3496,
+            "lpc_candidates": 3172,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 324
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 2253311,
+          "work": {
+            "macs": 622854400,
+            "lpc_macs": 622854400,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3700,
+            "lpc_candidates": 3348,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 352
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 2147426,
+          "work": {
+            "macs": 563188944,
+            "lpc_macs": 563188944,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3375,
+            "lpc_candidates": 3051,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 324
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5741895,
+          "work": {
+            "macs": 645509632,
+            "lpc_macs": 645509632,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 4087,
+            "lpc_candidates": 3735,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 352
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 5230131,
+          "work": {
+            "macs": 629078272,
+            "lpc_macs": 629078272,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3772,
+            "lpc_candidates": 3420,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 352
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 9614717,
+          "work": {
+            "macs": 1196665888,
+            "lpc_macs": 1196665888,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 5681,
+            "lpc_candidates": 5117,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 564
+          }
+        }
+      ],
+      "work": {
+        "macs": 4234244544,
+        "lpc_macs": 4234244544,
+        "polish_macs": 0,
+        "nlms_macs": 0,
+        "decorr_macs": 0,
+        "candidates": 24111,
+        "lpc_candidates": 21843,
+        "polish_candidates": 0,
+        "nlms_candidates": 0,
+        "rans_candidates": 2268
+      },
+      "vs_ref_pp": null,
+      "vs_flac_pp": null
+    }
+  ]
+}

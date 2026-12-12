@@ -1,0 +1,3772 @@
+{
+  "schema_version": 2,
+  "corpus_name": "TAKX Public Lossless Audio Corpus v2 (20 CC0/PDM excerpts across music, speech, mono, 8-bit, 5.1, 32-bit float & 192 kHz)",
+  "corpus_manifest_sha256": "973c2b9e454fd813debf6c231b29073374e8ed375191f8b362355778d58bb135",
+  "pcm_bytes": 93840000,
+  "int_pcm_bytes": 90000000,
+  "total_duration_s": 380.0,
+  "tracks": [
+    {
+      "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "title": "Chopin: Cello Sonata in G Minor, Op. 65 - II. Scherzo",
+      "performer_source": "Musopen (The Complete Works of Frederic Chopin)",
+      "collection": "musopen-chopin-complete-works-flac",
+      "filename": "Cello Sonata in G Minor, Op. 65 - II. Scherzo.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/musopen-chopin-complete-works-flac/Cello%20Sonata%20in%20G%20Minor%2C%20Op.%2065%20-%20II.%20Scherzo.flac",
+      "source_bytes": 19815392,
+      "source_sha256": "3a738c260ef88f7715f048ea344579eb0185e8c192da9e318a576acd9e85a07e",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1323000,
+      "n_frames": 1323000,
+      "pcm_bytes": 5292000,
+      "excerpt_wav_bytes": 5292044,
+      "excerpt_wav_sha256": "7e2df339d206037d092d9d9853c020a1bbf8cb1d84607d3f5669fa452511b5fb",
+      "category": "Classical (v1)",
+      "source_format": "flac",
+      "sample_format": "pcm"
+    },
+    {
+      "id": "02_chopin_etude_op10_12_16b_48k",
+      "title": "Chopin: Etude Op. 10, No. 12 'Revolutionary'",
+      "performer_source": "Musopen (The Complete Works of Frederic Chopin)",
+      "collection": "musopen-chopin-complete-works-flac",
+      "filename": "Etude Op. 10, no. 12 in C minor - 'Revolutionary'.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/musopen-chopin-complete-works-flac/Etude%20Op.%2010%2C%20no.%2012%20in%20C%20minor%20-%20%27Revolutionary%27.flac",
+      "source_bytes": 10891752,
+      "source_sha256": "5ecc101a59ecf051c86fed7d57740f96ff8d985004a16aca5601b291c44bd785",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 1440000,
+      "pcm_bytes": 5760000,
+      "excerpt_wav_bytes": 5760044,
+      "excerpt_wav_sha256": "3e10fdf5c7241a2437543fc7e7fa13ceb835c420ac178260035c2012b7651881",
+      "category": "Classical (v1)",
+      "source_format": "flac",
+      "sample_format": "pcm"
+    },
+    {
+      "id": "03_chopin_polonaise_op53_16b_44k",
+      "title": "Chopin: Polonaise in A-flat Major 'Heroique', Op. 53",
+      "performer_source": "Musopen (The Complete Works of Frederic Chopin)",
+      "collection": "musopen-chopin-complete-works-flac",
+      "filename": "Polonaise in A flat major 'Heroique', Op. 53.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/musopen-chopin-complete-works-flac/Polonaise%20in%20A%20flat%20major%20%27Heroique%27%2C%20Op.%2053.flac",
+      "source_bytes": 22339355,
+      "source_sha256": "eaeef62a1412d732dbdc2a8d6a6ececbae642297b95735bb706083a241a41323",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "start_s": 60,
+      "duration_s": 30,
+      "start_frame": 2646000,
+      "n_frames": 1323000,
+      "pcm_bytes": 5292000,
+      "excerpt_wav_bytes": 5292044,
+      "excerpt_wav_sha256": "1aeac9f27d4b10c6c8eaf3d3bf090726a2e2d4d1d3f27fd57a00c8de252eff67",
+      "category": "Classical (v1)",
+      "source_format": "flac",
+      "sample_format": "pcm"
+    },
+    {
+      "id": "04_mozart_figaro_overture_24b_48k",
+      "title": "Mozart: The Marriage of Figaro Overture",
+      "performer_source": "Musopen Collection as FLAC",
+      "collection": "MusopenCollectionAsFlac",
+      "filename": "Mozart_MarriageOfFigaro/WolfgangAmadeusMozart-MarriageOfFigaro.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/MusopenCollectionAsFlac/Mozart_MarriageOfFigaro/WolfgangAmadeusMozart-MarriageOfFigaro.flac",
+      "source_bytes": 44098215,
+      "source_sha256": "484cb77a1a5ba764c17128e385058baefc0cf2076c542bc07cb91b05450d121d",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 1440000,
+      "pcm_bytes": 8640000,
+      "excerpt_wav_bytes": 8640044,
+      "excerpt_wav_sha256": "646fe1bcb4c7d42164d655ce57652ddd1579e929cbd91244a97212fb88f48f56",
+      "category": "Classical (v1)",
+      "source_format": "flac",
+      "sample_format": "pcm"
+    },
+    {
+      "id": "05_beethoven_quartet_op18_6_24b_48k",
+      "title": "Beethoven: String Quartet No. 6, Op. 18 No. 6 - I. Allegro con brio",
+      "performer_source": "Musopen Collection as FLAC",
+      "collection": "MusopenCollectionAsFlac",
+      "filename": "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-01-AllegroConBrio.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/MusopenCollectionAsFlac/Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-01-AllegroConBrio.flac",
+      "source_bytes": 44564991,
+      "source_sha256": "08c046f56ac87b26d66ec31c1bbd64f14e9b242bed8c22f343a90266a6686132",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "start_s": 30,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 1440000,
+      "pcm_bytes": 8640000,
+      "excerpt_wav_bytes": 8640044,
+      "excerpt_wav_sha256": "1a81f2c14d8da2744975cd1e476047c50d44fdb8fa7c6f5021a638549880adbf",
+      "category": "Classical (v1)",
+      "source_format": "flac",
+      "sample_format": "pcm"
+    },
+    {
+      "id": "06_bach_open_goldberg_var4_24b_96k",
+      "title": "Bach: Open Goldberg Variations, BWV 988 - Variatio 4 (Kimiko Ishizaka)",
+      "performer_source": "Open Goldberg Variations (Kimiko Ishizaka)",
+      "collection": "OpenGoldbergVariations",
+      "filename": "Kimiko Ishizaka - J.S. Bach- -Open- Goldberg Variations, BWV 988 (Piano) - 05 Variatio 4 a 1 Clav..flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/OpenGoldbergVariations/Kimiko%20Ishizaka%20-%20J.S.%20Bach-%20-Open-%20Goldberg%20Variations%2C%20BWV%20988%20%28Piano%29%20-%2005%20Variatio%204%20a%201%20Clav..flac",
+      "source_bytes": 19963388,
+      "source_sha256": "d544334f6f23133caa930e3654d1ebc46f0c1d3e31e6fb382d915f2bd3d1397d",
+      "sample_rate": 96000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "start_s": 15,
+      "duration_s": 30,
+      "start_frame": 1440000,
+      "n_frames": 2880000,
+      "pcm_bytes": 17280000,
+      "excerpt_wav_bytes": 17280044,
+      "excerpt_wav_sha256": "b4319264f97e53a4ef47952390e273a0f2eae440ef88e94833facb02910feab0",
+      "category": "Classical (v1)",
+      "source_format": "flac",
+      "sample_format": "pcm"
+    },
+    {
+      "id": "07_pat_foley_band_rock_16b_44k",
+      "category": "Rock",
+      "title": "Pat Foley Band: Track 1 (Live at NH Hempfest 2016)",
+      "performer_source": "Pat Foley Band",
+      "collection": "PatFoleyBand2016-08-26.tcca-flac16",
+      "filename": "01.Track1.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/PatFoleyBand2016-08-26.tcca-flac16/01.Track1.flac",
+      "source_format": "flac",
+      "source_bytes": 27727806,
+      "source_sha256": "ab1904abf8ce1c6dbf0deac5066e4753969dcaf986012d2051f61254b2e91c24",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 30,
+      "duration_s": 15,
+      "start_frame": 1323000,
+      "n_frames": 661500,
+      "pcm_bytes": 2646000,
+      "excerpt_wav_bytes": 2646044,
+      "excerpt_wav_sha256": "cc45e44407a6ce2b32e0ab415ec615f041cb0eb242f3467bdaae63cb7072e80e"
+    },
+    {
+      "id": "08_streakin_healys_rock_24b_44k",
+      "category": "Rock",
+      "title": "The Streakin' Healys: Struggle in Life (Live at Plew's Brews)",
+      "performer_source": "The Streakin' Healys",
+      "collection": "SH2011-12-10.plews.flac",
+      "filename": "01_01StruggleInLife.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/SH2011-12-10.plews.flac/01_01StruggleInLife.flac",
+      "source_format": "flac",
+      "source_bytes": 28142915,
+      "source_sha256": "fc70656c6b86a3e1989feace4fd41e9e1134a6e387c66df67b1af29e0bf5189d",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "sample_format": "pcm",
+      "start_s": 20,
+      "duration_s": 15,
+      "start_frame": 882000,
+      "n_frames": 661500,
+      "pcm_bytes": 3969000,
+      "excerpt_wav_bytes": 3969044,
+      "excerpt_wav_sha256": "8fb3c4b0b045b5243039333373d8b086db58b42f6fef75285590d54174bc8986"
+    },
+    {
+      "id": "09_togos_mau5tek_electronic_16b_44k",
+      "category": "Electronic",
+      "title": "TOGoS: Mau5tek 1801 (version 'cm')",
+      "performer_source": "TOGoS",
+      "collection": "TOGoS-Mau5tek_1801-cm",
+      "filename": "TOGoS-Mau5tek_1801-cm.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/TOGoS-Mau5tek_1801-cm/TOGoS-Mau5tek_1801-cm.flac",
+      "source_format": "flac",
+      "source_bytes": 61490649,
+      "source_sha256": "587b9b4f77c845b5bedb14c1987bd254fe74230fb6cd4531ccecd59b1b95ccd4",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 30,
+      "duration_s": 15,
+      "start_frame": 1323000,
+      "n_frames": 661500,
+      "pcm_bytes": 2646000,
+      "excerpt_wav_bytes": 2646044,
+      "excerpt_wav_sha256": "d5d621fd14434399241b820b9a5a1bad544025f5156aa24380d3dc32371f0e0e"
+    },
+    {
+      "id": "10_autocad_our_skies_electronic_24b_48k",
+      "category": "Electronic",
+      "title": "AutoCad (mystified): Our Skies 2",
+      "performer_source": "AutoCad (Treetrunk)",
+      "collection": "AutoCad_Logarithm",
+      "filename": "02_Our_Skies_2.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/AutoCad_Logarithm/02_Our_Skies_2.flac",
+      "source_format": "flac",
+      "source_bytes": 38686369,
+      "source_sha256": "b662fdd23bc209a1e28f1d73f3bedb437bfcd372f1d42922a81fe017a6aa5a16",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "sample_format": "pcm",
+      "start_s": 30,
+      "duration_s": 15,
+      "start_frame": 1440000,
+      "n_frames": 720000,
+      "pcm_bytes": 4320000,
+      "excerpt_wav_bytes": 4320044,
+      "excerpt_wav_sha256": "4286b328803dd777b904547a5f24e91c5a2d470c6d3b011453ae8963a6bf2527"
+    },
+    {
+      "id": "11_duo_de_saxos_jazz_16b_44k",
+      "category": "Jazz",
+      "title": "Pelayo F. Arrizabalaga & Agusti Martinez: Duo de saxos 03",
+      "performer_source": "Pelayo F. Arrizabalaga & Agusti Martinez (Hazard Records)",
+      "collection": "hr067",
+      "filename": "hr067_duo_de_saxos_03.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/hr067/hr067_duo_de_saxos_03.wav",
+      "source_format": "wav",
+      "source_bytes": 53870722,
+      "source_sha256": "a75ebbe4c4bd3b2661acaae35490a3e70f83059512ed306ddec25dce98f14ba1",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 20,
+      "duration_s": 15,
+      "start_frame": 882000,
+      "n_frames": 661500,
+      "pcm_bytes": 2646000,
+      "excerpt_wav_bytes": 2646044,
+      "excerpt_wav_sha256": "204a3e921a4f74b4bc051505e8faa717f495615feccc15abc1cdf341b265d274"
+    },
+    {
+      "id": "12_thomas_park_jazz_funk_24b_48k",
+      "category": "Jazz",
+      "title": "Thomas Park: 20 Jazz Funk Hits \u2014 Winter a2",
+      "performer_source": "Thomas Park (Treetrunk 411)",
+      "collection": "20JazzFunkHits",
+      "filename": "02TPSG7132019Wintera2.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/20JazzFunkHits/02TPSG7132019Wintera2.flac",
+      "source_format": "flac",
+      "source_bytes": 52798962,
+      "source_sha256": "eab9ef88b0360f1bd2b3bf4244b054558da0efe9592d3704cf0ec48081e41973",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "sample_format": "pcm",
+      "start_s": 30,
+      "duration_s": 15,
+      "start_frame": 1440000,
+      "n_frames": 720000,
+      "pcm_bytes": 4320000,
+      "excerpt_wav_bytes": 4320044,
+      "excerpt_wav_sha256": "356ed1166e919472dccb0089defb100695d8b4721ba4092445fc37edde23b002"
+    },
+    {
+      "id": "13_courtney_odom_solo_voice_16b_44k",
+      "category": "Solo Voice",
+      "title": "Courtney Odom: A Word to No One (120 bpm, solo a cappella)",
+      "performer_source": "Courtney Odom",
+      "collection": "femaleacapellavocals",
+      "filename": "A Word to no one 120bpm.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/femaleacapellavocals/A%20Word%20to%20no%20one%20120bpm.wav",
+      "source_format": "wav",
+      "source_bytes": 31440298,
+      "source_sha256": "e4590427bd6945b0e439bb3c60a32cbf692dd150604cdf316e88e6f6e115cc75",
+      "sample_rate": 44100,
+      "channels": 1,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 15,
+      "duration_s": 15,
+      "start_frame": 661500,
+      "n_frames": 661500,
+      "pcm_bytes": 1323000,
+      "excerpt_wav_bytes": 1323044,
+      "excerpt_wav_sha256": "63de58ec87a0ddfc142e63118f86f6f31c3158e4f49c20418e3eab84548d5039"
+    },
+    {
+      "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+      "category": "Speech",
+      "title": "Rev. William H. Morgan: Recital of the 23rd Psalm (1919)",
+      "performer_source": "Rev. William H. Morgan D.D. (Library of Congress)",
+      "collection": "RecitalOfThe23rdPsalmFrom1919",
+      "filename": "23rdpsalm.wav",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/RecitalOfThe23rdPsalmFrom1919/23rdpsalm.wav",
+      "source_format": "wav",
+      "source_bytes": 10445070,
+      "source_sha256": "c8283b25166d2827d41894698feb14f6de86f3a5105a0d20b0752c1807acbade",
+      "sample_rate": 22050,
+      "channels": 1,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 10,
+      "duration_s": 15,
+      "start_frame": 220500,
+      "n_frames": 330750,
+      "pcm_bytes": 661500,
+      "excerpt_wav_bytes": 661544,
+      "excerpt_wav_sha256": "d91b9208c45832ab622b415debaad8db51e08a03d824564818a09d7114f0915a"
+    },
+    {
+      "id": "15_proverbs2_speech_24b_44k",
+      "category": "Speech",
+      "title": "Proverbs Bible Reading: Proverbs Chapter 2",
+      "performer_source": "amycat2020",
+      "collection": "ProverbsBibleReading",
+      "filename": "02 Proverbs 2.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/ProverbsBibleReading/02%20Proverbs%202.flac",
+      "source_format": "flac",
+      "source_bytes": 25156825,
+      "source_sha256": "da4fde18da36e1a7d61c1d4071bbc6aba8e6efdd1709e92f380b6f54fb4c6289",
+      "sample_rate": 44100,
+      "channels": 2,
+      "bits_per_sample": 24,
+      "sample_format": "pcm",
+      "start_s": 15,
+      "duration_s": 15,
+      "start_frame": 661500,
+      "n_frames": 661500,
+      "pcm_bytes": 3969000,
+      "excerpt_wav_bytes": 3969044,
+      "excerpt_wav_sha256": "98eef0066c85429dc1b8e3b6013539b1c2a74d0433dc0ef509a3258136cc48ab"
+    },
+    {
+      "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+      "category": "Mono (Jazz/Vocal)",
+      "title": "Edith Wilson & The Original Jazz Hounds: Birmingham Blues (1922, mono)",
+      "performer_source": "Edith Wilson & The Original Jazz Hounds",
+      "collection": "birmingham-blues",
+      "filename": "Birmingham Blues.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/birmingham-blues/Birmingham%20Blues.wav",
+      "source_format": "wav",
+      "source_bytes": 16204594,
+      "source_sha256": "58ff9d7408b73c7f5113f7d67a306da7033241c64a3f27e1cc593bc0a736258e",
+      "sample_rate": 44100,
+      "channels": 1,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 15,
+      "duration_s": 15,
+      "start_frame": 661500,
+      "n_frames": 661500,
+      "pcm_bytes": 1323000,
+      "excerpt_wav_bytes": 1323044,
+      "excerpt_wav_sha256": "6a0fdece8dc45956e26ea3fda9b293b00992bfe06e69dbae3cce59d3815628a9"
+    },
+    {
+      "id": "17_apollo11_small_step_8b_11k",
+      "category": "8-bit PCM",
+      "title": "Apollo 11: Neil Armstrong 'One Small Step' (NASA, 1969, 8-bit 11.025 kHz)",
+      "performer_source": "NASA / Neil Armstrong (Wikimedia Commons)",
+      "collection": "wikimedia-commons",
+      "filename": "Neil_Armstrong_small_step.wav",
+      "license": "Public Domain (PD-USGov-NASA)",
+      "license_url": "https://commons.wikimedia.org/wiki/File:Neil_Armstrong_small_step.wav",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/b/bb/Neil_Armstrong_small_step.wav",
+      "source_format": "wav",
+      "source_bytes": 265886,
+      "source_sha256": "9c2146638c3acba0c05643d18ee3a03fd2d5c167f89cf160579f97266b368cd2",
+      "sample_rate": 11025,
+      "channels": 1,
+      "bits_per_sample": 8,
+      "sample_format": "pcm",
+      "start_s": 1,
+      "duration_s": 20,
+      "start_frame": 11025,
+      "n_frames": 220500,
+      "pcm_bytes": 220500,
+      "excerpt_wav_bytes": 220544,
+      "excerpt_wav_sha256": "c6e97324a3f8a9fedf74a9a9de5c2b235598208f70dd9816145e3b98746c7209"
+    },
+    {
+      "id": "18_loschoperationen_pensassent_51_16b_44k",
+      "category": "5.1 Surround",
+      "title": "Loschoperationen: Pensassent (5.1 Surround)",
+      "performer_source": "Loschoperationen",
+      "collection": "balsamowachmy_5.1",
+      "filename": "01 pensassent 5.1.flac",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/balsamowachmy_5.1/01%20pensassent%205.1.flac",
+      "source_format": "flac",
+      "source_bytes": 63121636,
+      "source_sha256": "d05a2c90d7b5ecb36d032f1a831e093471b445480c9b7ad41e1eacf39a20b83c",
+      "sample_rate": 44100,
+      "channels": 6,
+      "bits_per_sample": 16,
+      "sample_format": "pcm",
+      "start_s": 20,
+      "duration_s": 10,
+      "start_frame": 882000,
+      "n_frames": 441000,
+      "pcm_bytes": 5292000,
+      "excerpt_wav_bytes": 5292068,
+      "excerpt_wav_sha256": "40ca16ee1a0e9b257e74596cc127cf5b91ec7451eeff774c429abf0824714de8",
+      "channel_mask": 63
+    },
+    {
+      "id": "19_amsterdam_tram_float32_48k",
+      "category": "32-bit Float",
+      "title": "Amsterdam Field Recordings: Tram With Bell and Pulling Away (32-bit float)",
+      "performer_source": "Richard Rose",
+      "collection": "AmsterdamFieldRecordings",
+      "filename": "TramWithBellAndPullingAway_14s_stereo.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://archive.org/download/AmsterdamFieldRecordings/TramWithBellAndPullingAway_14s_stereo.wav",
+      "source_format": "wav",
+      "source_bytes": 5294818,
+      "source_sha256": "a3dd7bce1cf5e118d1c33ab7fa0d0f8c89419d60d0e5ad8efd2e9b19766029e9",
+      "sample_rate": 48000,
+      "channels": 2,
+      "bits_per_sample": 32,
+      "sample_format": "float32",
+      "start_s": 2,
+      "duration_s": 10,
+      "start_frame": 96000,
+      "n_frames": 480000,
+      "pcm_bytes": 3840000,
+      "excerpt_wav_bytes": 3840044,
+      "excerpt_wav_sha256": "2024c77568fe44b24cd0a49b721cbf36e2f87fb79aaab5abbde39ddc919674f0"
+    },
+    {
+      "id": "20_aristotle_winds_192k_24b",
+      "category": "192 kHz Hi-Res",
+      "title": "Aristotle: The Situations and Names of Winds (LibriVox, 24-bit 192 kHz)",
+      "performer_source": "LibriVox",
+      "collection": "ventorumsitus",
+      "filename": "namesofwinds_aristotle.flac",
+      "license": "Public Domain Mark 1.0",
+      "license_url": "http://creativecommons.org/publicdomain/mark/1.0/",
+      "source_url": "https://archive.org/download/ventorumsitus/namesofwinds_aristotle.flac",
+      "source_format": "flac",
+      "source_bytes": 65257707,
+      "source_sha256": "f5a5739d2268d48fd0da9a77d17b03c538b61368055f73b0502462bba6be067c",
+      "sample_rate": 192000,
+      "channels": 1,
+      "bits_per_sample": 24,
+      "sample_format": "pcm",
+      "start_s": 15,
+      "duration_s": 10,
+      "start_frame": 2880000,
+      "n_frames": 1920000,
+      "pcm_bytes": 5760000,
+      "excerpt_wav_bytes": 5760044,
+      "excerpt_wav_sha256": "10946eb3a27f02399e597d0f8a04287da66dae8f1b6e812c36b070f1fed3adf1"
+    }
+  ],
+  "comparison_tools": {
+    "flac": {
+      "name": "FLAC",
+      "version": "1.5.0",
+      "license": "BSD-3-Clause / GPL-2.0-or-later",
+      "archive_url": "https://github.com/xiph/flac/releases/download/1.5.0/flac-1.5.0.tar.xz",
+      "archive_sha256": "f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920"
+    },
+    "halac": {
+      "name": "HALAC",
+      "version": "1.9.9",
+      "license": "MIT",
+      "archive_url": "https://github.com/Hakan-Abbas/HALAC-High-Availability-Lossless-Audio-Compression/releases/download/1.9.9/HALAC-1.9.9-win64.zip",
+      "archive_sha256": "4a9c4a90827657c0c8717674ea5b9925de820a30f3fb8e26c7e05c632bdfca3a"
+    },
+    "mac": {
+      "name": "Monkey's Audio",
+      "version": "13.51",
+      "license": "BSD-3-Clause",
+      "archive_url": "https://monkeysaudio.com/files/MAC_1351_SDK.zip",
+      "archive_sha256": "0b00d993181bf75be0c279e9532c038680ad70b737f8ca19c5825762ef1b1705"
+    },
+    "tak233": {
+      "name": "TAK",
+      "version": "2.3.3",
+      "license": "Freeware (already verified in matrix_compat.yml; fetched unmodified in CI, not redistributed)",
+      "archive_url": "http://thbeck.de/Download/TAK_2.3.3.zip",
+      "archive_sha256": "40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a",
+      "exe_sha256": "a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195"
+    },
+    "wavpack": {
+      "name": "WavPack",
+      "version": "5.9.0",
+      "license": "BSD-3-Clause",
+      "archive_url": "https://github.com/dbry/WavPack/releases/download/5.9.0/wavpack-5.9.0.tar.xz",
+      "archive_sha256": "b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff"
+    }
+  },
+  "dropped_tools": [
+    {
+      "name": "MPEG-4 ALS RM23",
+      "reason": "License restriction: ISO/IEC 14496-5 reference software grants copyright only for hardware or software products claiming conformance to the MPEG-4 Audio standards ('Copyright is not released for non MPEG-4 Audio conforming products')."
+    },
+    {
+      "name": "OptimFROG 5.100",
+      "reason": "License / hosting policy restriction: losslessaudio.org/License.php states 'Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page', and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (CI run 48754039459). Optional --ofr support remains in tools/bench_public.py for local manual downloads."
+    }
+  ],
+  "verified_bit_exact": true,
+  "rows": [
+    {
+      "codec": "TAK-X v2.1 `-p4`",
+      "key": "takx_p4",
+      "cli": "takc -e -x -p4",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 43415688,
+      "ratio_pct": 46.265652,
+      "int_bytes": 41412311,
+      "int_ratio_pct": 46.013679,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1949457,
+          "work": {
+            "macs": 240082879095,
+            "lpc_macs": 66671145790,
+            "polish_macs": 50420726592,
+            "nlms_macs": 112714010624,
+            "decorr_macs": 10276996089,
+            "candidates": 251905,
+            "lpc_candidates": 165139,
+            "polish_candidates": 66000,
+            "nlms_candidates": 20200,
+            "rans_candidates": 566
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1642003,
+          "work": {
+            "macs": 241512107459,
+            "lpc_macs": 62924047255,
+            "polish_macs": 39421383680,
+            "nlms_macs": 130049529856,
+            "decorr_macs": 9117146668,
+            "candidates": 205759,
+            "lpc_candidates": 135930,
+            "polish_candidates": 47544,
+            "nlms_candidates": 21648,
+            "rans_candidates": 637
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1361687,
+          "work": {
+            "macs": 227999625613,
+            "lpc_macs": 57240167790,
+            "polish_macs": 36955501064,
+            "nlms_macs": 126378242048,
+            "decorr_macs": 7425714711,
+            "candidates": 163746,
+            "lpc_candidates": 105769,
+            "polish_candidates": 36553,
+            "nlms_candidates": 20800,
+            "rans_candidates": 624
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5499470,
+          "work": {
+            "macs": 363052621642,
+            "lpc_macs": 97926487508,
+            "polish_macs": 88650003200,
+            "nlms_macs": 160999091200,
+            "decorr_macs": 15477039734,
+            "candidates": 317262,
+            "lpc_candidates": 206731,
+            "polish_candidates": 81214,
+            "nlms_candidates": 28440,
+            "rans_candidates": 877
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3973453,
+          "work": {
+            "macs": 283008230867,
+            "lpc_macs": 77066445656,
+            "polish_macs": 47977693184,
+            "nlms_macs": 147743643648,
+            "decorr_macs": 10220448379,
+            "candidates": 257689,
+            "lpc_candidates": 170013,
+            "polish_candidates": 62717,
+            "nlms_candidates": 24156,
+            "rans_candidates": 803
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8130877,
+          "work": {
+            "macs": 592660547368,
+            "lpc_macs": 138666714605,
+            "polish_macs": 128588739584,
+            "nlms_macs": 300995194880,
+            "decorr_macs": 24409898299,
+            "candidates": 352224,
+            "lpc_candidates": 231646,
+            "polish_candidates": 80455,
+            "nlms_candidates": 38952,
+            "rans_candidates": 1171
+          }
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1226615,
+          "work": {
+            "macs": 121891390340,
+            "lpc_macs": 39099199299,
+            "polish_macs": 16907955080,
+            "nlms_macs": 58169814912,
+            "decorr_macs": 7714421049,
+            "candidates": 221259,
+            "lpc_candidates": 157569,
+            "polish_candidates": 52348,
+            "nlms_candidates": 10988,
+            "rans_candidates": 354
+          }
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2250549,
+          "work": {
+            "macs": 122747556432,
+            "lpc_macs": 35829571576,
+            "polish_macs": 28653019676,
+            "nlms_macs": 52439610368,
+            "decorr_macs": 5825354812,
+            "candidates": 160915,
+            "lpc_candidates": 103684,
+            "polish_candidates": 46963,
+            "nlms_candidates": 9980,
+            "rans_candidates": 288
+          }
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1683733,
+          "work": {
+            "macs": 167368295716,
+            "lpc_macs": 43785096559,
+            "polish_macs": 36995220080,
+            "nlms_macs": 79471863424,
+            "decorr_macs": 7116115653,
+            "candidates": 144817,
+            "lpc_candidates": 94873,
+            "polish_candidates": 35831,
+            "nlms_candidates": 13800,
+            "rans_candidates": 313
+          }
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1911091,
+          "work": {
+            "macs": 106776844391,
+            "lpc_macs": 26685975314,
+            "polish_macs": 19082204672,
+            "nlms_macs": 57805560832,
+            "decorr_macs": 3203103573,
+            "candidates": 98144,
+            "lpc_candidates": 62717,
+            "polish_candidates": 25392,
+            "nlms_candidates": 9748,
+            "rans_candidates": 287
+          }
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 500339,
+          "work": {
+            "macs": 134259934585,
+            "lpc_macs": 38105268419,
+            "polish_macs": 19925523668,
+            "nlms_macs": 70428322944,
+            "decorr_macs": 5800819554,
+            "candidates": 86044,
+            "lpc_candidates": 54887,
+            "polish_candidates": 17959,
+            "nlms_candidates": 12852,
+            "rans_candidates": 346
+          }
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2626285,
+          "work": {
+            "macs": 144359259952,
+            "lpc_macs": 42118957422,
+            "polish_macs": 34377854720,
+            "nlms_macs": 59552297472,
+            "decorr_macs": 8310150338,
+            "candidates": 100893,
+            "lpc_candidates": 71031,
+            "polish_candidates": 18527,
+            "nlms_candidates": 10908,
+            "rans_candidates": 427
+          }
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 698397,
+          "work": {
+            "macs": 29390845073,
+            "lpc_macs": 8496107021,
+            "polish_macs": 5153469572,
+            "nlms_macs": 15741268480,
+            "decorr_macs": 0,
+            "candidates": 43929,
+            "lpc_candidates": 29197,
+            "polish_candidates": 11513,
+            "nlms_candidates": 3116,
+            "rans_candidates": 103
+          }
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 388667,
+          "work": {
+            "macs": 10902906958,
+            "lpc_macs": 3190240958,
+            "polish_macs": 1388080016,
+            "nlms_macs": 6324585984,
+            "decorr_macs": 0,
+            "candidates": 12369,
+            "lpc_candidates": 9000,
+            "polish_candidates": 2104,
+            "nlms_candidates": 1216,
+            "rans_candidates": 49
+          }
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1874407,
+          "work": {
+            "macs": 130791812826,
+            "lpc_macs": 35756523820,
+            "polish_macs": 27525846584,
+            "nlms_macs": 62824810240,
+            "decorr_macs": 4684632182,
+            "candidates": 156690,
+            "lpc_candidates": 99373,
+            "polish_candidates": 44743,
+            "nlms_candidates": 12284,
+            "rans_candidates": 290
+          }
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 582193,
+          "work": {
+            "macs": 32877169746,
+            "lpc_macs": 8468279682,
+            "polish_macs": 7900777296,
+            "nlms_macs": 16508112768,
+            "decorr_macs": 0,
+            "candidates": 25195,
+            "lpc_candidates": 17030,
+            "polish_candidates": 4868,
+            "nlms_candidates": 3192,
+            "rans_candidates": 105
+          }
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 84604,
+          "work": {
+            "macs": 9611801829,
+            "lpc_macs": 2756263141,
+            "polish_macs": 1178940672,
+            "nlms_macs": 5676598016,
+            "decorr_macs": 0,
+            "candidates": 7409,
+            "lpc_candidates": 4760,
+            "polish_candidates": 1560,
+            "nlms_candidates": 1064,
+            "rans_candidates": 25
+          }
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2577697,
+          "work": {
+            "macs": 124697909822,
+            "lpc_macs": 33071263841,
+            "polish_macs": 26501548728,
+            "nlms_macs": 63946268928,
+            "decorr_macs": 1178828325,
+            "candidates": 103623,
+            "lpc_candidates": 67920,
+            "polish_candidates": 23787,
+            "nlms_candidates": 11544,
+            "rans_candidates": 372
+          }
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2003377,
+          "work": {
+            "macs": 82874978693,
+            "lpc_macs": 24048558602,
+            "polish_macs": 11427030016,
+            "nlms_macs": 42007890944,
+            "decorr_macs": 5391499131,
+            "candidates": 61566,
+            "lpc_candidates": 44784,
+            "polish_candidates": 8208,
+            "nlms_candidates": 8296,
+            "rans_candidates": 278
+          }
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2450787,
+          "work": {
+            "macs": 67397120129,
+            "lpc_macs": 18598403457,
+            "polish_macs": 8299533056,
+            "nlms_macs": 40499183616,
+            "decorr_macs": 0,
+            "candidates": 55612,
+            "lpc_candidates": 39286,
+            "polish_candidates": 10836,
+            "nlms_candidates": 5320,
+            "rans_candidates": 170
+          }
+        }
+      ],
+      "work": {
+        "macs": 3234263838536,
+        "lpc_macs": 860504717715,
+        "polish_macs": 637331051140,
+        "nlms_macs": 1610275901184,
+        "decorr_macs": 126152168497,
+        "candidates": 2827050,
+        "lpc_candidates": 1871339,
+        "polish_candidates": 679122,
+        "nlms_candidates": 268504,
+        "rans_candidates": 8085
+      }
+    },
+    {
+      "codec": "TAK-X v2.1 `-p4m`",
+      "key": "takx_p4m",
+      "cli": "takc -e -x -p4m",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 43419726,
+      "ratio_pct": 46.269955,
+      "int_bytes": 41398027,
+      "int_ratio_pct": 45.997808,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1949852,
+          "work": {
+            "macs": 421062352709,
+            "lpc_macs": 135920313821,
+            "polish_macs": 146355648384,
+            "nlms_macs": 123713309696,
+            "decorr_macs": 15073080808,
+            "candidates": 465823,
+            "lpc_candidates": 267705,
+            "polish_candidates": 180790,
+            "nlms_candidates": 17024,
+            "rans_candidates": 304
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1639809,
+          "work": {
+            "macs": 435516344958,
+            "lpc_macs": 140626954720,
+            "polish_macs": 131290369280,
+            "nlms_macs": 151359065088,
+            "decorr_macs": 12239955870,
+            "candidates": 373386,
+            "lpc_candidates": 217241,
+            "polish_candidates": 135199,
+            "nlms_candidates": 20566,
+            "rans_candidates": 380
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1349708,
+          "work": {
+            "macs": 393662127815,
+            "lpc_macs": 125894795919,
+            "polish_macs": 116060511880,
+            "nlms_macs": 143127858176,
+            "decorr_macs": 8578961840,
+            "candidates": 266886,
+            "lpc_candidates": 153694,
+            "polish_candidates": 94063,
+            "nlms_candidates": 18784,
+            "rans_candidates": 345
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5496724,
+          "work": {
+            "macs": 685999116535,
+            "lpc_macs": 208242482329,
+            "polish_macs": 277535612160,
+            "nlms_macs": 182777644032,
+            "decorr_macs": 17443378014,
+            "candidates": 641665,
+            "lpc_candidates": 359196,
+            "polish_candidates": 254805,
+            "nlms_candidates": 27114,
+            "rans_candidates": 550
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3968546,
+          "work": {
+            "macs": 492794428817,
+            "lpc_macs": 158787904232,
+            "polish_macs": 156416873216,
+            "nlms_macs": 166568389632,
+            "decorr_macs": 11021261737,
+            "candidates": 393600,
+            "lpc_candidates": 226940,
+            "polish_candidates": 143201,
+            "nlms_candidates": 22972,
+            "rans_candidates": 487
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8127004,
+          "work": {
+            "macs": 1069552066364,
+            "lpc_macs": 286455039489,
+            "polish_macs": 413517889792,
+            "nlms_macs": 343849076736,
+            "decorr_macs": 25730060347,
+            "candidates": 637643,
+            "lpc_candidates": 380976,
+            "polish_candidates": 210411,
+            "nlms_candidates": 45276,
+            "rans_candidates": 980
+          }
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1224543,
+          "work": {
+            "macs": 249058323993,
+            "lpc_macs": 86156835873,
+            "polish_macs": 81072151188,
+            "nlms_macs": 73292646144,
+            "decorr_macs": 8536690788,
+            "candidates": 353124,
+            "lpc_candidates": 209060,
+            "polish_candidates": 132846,
+            "nlms_candidates": 10968,
+            "rans_candidates": 250
+          }
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2257796,
+          "work": {
+            "macs": 268787530001,
+            "lpc_macs": 75017059776,
+            "polish_macs": 118386942364,
+            "nlms_macs": 67015521024,
+            "decorr_macs": 8368006837,
+            "candidates": 217560,
+            "lpc_candidates": 117085,
+            "polish_candidates": 89856,
+            "nlms_candidates": 10436,
+            "rans_candidates": 183
+          }
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1682584,
+          "work": {
+            "macs": 306201550313,
+            "lpc_macs": 89111307286,
+            "polish_macs": 127050881840,
+            "nlms_macs": 83092723968,
+            "decorr_macs": 6946637219,
+            "candidates": 268796,
+            "lpc_candidates": 150661,
+            "polish_candidates": 106133,
+            "nlms_candidates": 11822,
+            "rans_candidates": 180
+          }
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1908932,
+          "work": {
+            "macs": 184142221645,
+            "lpc_macs": 58074852937,
+            "polish_macs": 53422608000,
+            "nlms_macs": 69307895808,
+            "decorr_macs": 3336864900,
+            "candidates": 142974,
+            "lpc_candidates": 80348,
+            "polish_candidates": 52431,
+            "nlms_candidates": 9978,
+            "rans_candidates": 217
+          }
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 496196,
+          "work": {
+            "macs": 219922100030,
+            "lpc_macs": 80277123984,
+            "polish_macs": 56564555092,
+            "nlms_macs": 75290812032,
+            "decorr_macs": 7789608922,
+            "candidates": 124362,
+            "lpc_candidates": 72668,
+            "polish_candidates": 40275,
+            "nlms_candidates": 11236,
+            "rans_candidates": 183
+          }
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2624829,
+          "work": {
+            "macs": 263232392179,
+            "lpc_macs": 79965082580,
+            "polish_macs": 106621853952,
+            "nlms_macs": 67783317504,
+            "decorr_macs": 8862138143,
+            "candidates": 148044,
+            "lpc_candidates": 89737,
+            "polish_candidates": 48102,
+            "nlms_candidates": 9942,
+            "rans_candidates": 263
+          }
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 697067,
+          "work": {
+            "macs": 98667807054,
+            "lpc_macs": 31670294310,
+            "polish_macs": 36719347752,
+            "nlms_macs": 30278164992,
+            "decorr_macs": 0,
+            "candidates": 133814,
+            "lpc_candidates": 72813,
+            "polish_candidates": 56199,
+            "nlms_candidates": 4700,
+            "rans_candidates": 102
+          }
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 388264,
+          "work": {
+            "macs": 39551224990,
+            "lpc_macs": 12626756834,
+            "polish_macs": 12221611324,
+            "nlms_macs": 14702856832,
+            "decorr_macs": 0,
+            "candidates": 32768,
+            "lpc_candidates": 20389,
+            "polish_candidates": 10057,
+            "nlms_candidates": 2256,
+            "rans_candidates": 66
+          }
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1882740,
+          "work": {
+            "macs": 249617665436,
+            "lpc_macs": 71478919282,
+            "polish_macs": 104270473528,
+            "nlms_macs": 68960369664,
+            "decorr_macs": 4907902962,
+            "candidates": 234158,
+            "lpc_candidates": 125970,
+            "polish_candidates": 97248,
+            "nlms_candidates": 10780,
+            "rans_candidates": 160
+          }
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 581377,
+          "work": {
+            "macs": 118881496305,
+            "lpc_macs": 32256022833,
+            "polish_macs": 53186777280,
+            "nlms_macs": 33438696192,
+            "decorr_macs": 0,
+            "candidates": 71920,
+            "lpc_candidates": 40520,
+            "polish_candidates": 26408,
+            "nlms_candidates": 4888,
+            "rans_candidates": 104
+          }
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 80463,
+          "work": {
+            "macs": 27543933638,
+            "lpc_macs": 10070918786,
+            "polish_macs": 6559626052,
+            "nlms_macs": 10913388800,
+            "decorr_macs": 0,
+            "candidates": 20166,
+            "lpc_candidates": 11374,
+            "polish_candidates": 7076,
+            "nlms_candidates": 1692,
+            "rans_candidates": 24
+          }
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2575660,
+          "work": {
+            "macs": 466866864013,
+            "lpc_macs": 125319111764,
+            "polish_macs": 208713516168,
+            "nlms_macs": 131640961536,
+            "decorr_macs": 1193274545,
+            "candidates": 294403,
+            "lpc_candidates": 163557,
+            "polish_candidates": 112507,
+            "nlms_candidates": 17928,
+            "rans_candidates": 411
+          }
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2021699,
+          "work": {
+            "macs": 141612165246,
+            "lpc_macs": 47721167132,
+            "polish_macs": 42650721664,
+            "nlms_macs": 45564472320,
+            "decorr_macs": 5675804130,
+            "candidates": 72885,
+            "lpc_candidates": 47648,
+            "polish_candidates": 17735,
+            "nlms_candidates": 7346,
+            "rans_candidates": 156
+          }
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2465933,
+          "work": {
+            "macs": 233743416814,
+            "lpc_macs": 76183783662,
+            "polish_macs": 75762197760,
+            "nlms_macs": 81797435392,
+            "decorr_macs": 0,
+            "candidates": 161176,
+            "lpc_candidates": 97804,
+            "polish_candidates": 53661,
+            "nlms_candidates": 9494,
+            "rans_candidates": 217
+          }
+        }
+      ],
+      "work": {
+        "macs": 6366415128855,
+        "lpc_macs": 1931856727549,
+        "polish_macs": 2324380168676,
+        "nlms_macs": 1964474605568,
+        "decorr_macs": 145703627062,
+        "candidates": 5055153,
+        "lpc_candidates": 2905386,
+        "polish_candidates": 1869003,
+        "nlms_candidates": 275202,
+        "rans_candidates": 5562
+      }
+    },
+    {
+      "codec": "TAK-X v2.1 `-p3`",
+      "key": "takx_p3",
+      "cli": "takc -e -x -p3",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 43471066,
+      "ratio_pct": 46.324665,
+      "int_bytes": 41450247,
+      "int_ratio_pct": 46.05583,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1953683,
+          "work": {
+            "macs": 103954901003,
+            "lpc_macs": 44882080033,
+            "polish_macs": 21734112352,
+            "nlms_macs": 31039067136,
+            "decorr_macs": 6299641482,
+            "candidates": 174475,
+            "lpc_candidates": 124819,
+            "polish_candidates": 40715,
+            "nlms_candidates": 8591,
+            "rans_candidates": 350
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1645857,
+          "work": {
+            "macs": 98786259652,
+            "lpc_macs": 40603412119,
+            "polish_macs": 16163449344,
+            "nlms_macs": 36460153856,
+            "decorr_macs": 5559244333,
+            "candidates": 126523,
+            "lpc_candidates": 91172,
+            "polish_candidates": 25641,
+            "nlms_candidates": 9414,
+            "rans_candidates": 296
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1360607,
+          "work": {
+            "macs": 88825204390,
+            "lpc_macs": 34881584719,
+            "polish_macs": 15022411040,
+            "nlms_macs": 34269297664,
+            "decorr_macs": 4651910967,
+            "candidates": 96220,
+            "lpc_candidates": 66166,
+            "polish_candidates": 20478,
+            "nlms_candidates": 9206,
+            "rans_candidates": 370
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5501250,
+          "work": {
+            "macs": 158586250249,
+            "lpc_macs": 66636892543,
+            "polish_macs": 38282271232,
+            "nlms_macs": 44242357248,
+            "decorr_macs": 9424729226,
+            "candidates": 223410,
+            "lpc_candidates": 160735,
+            "polish_candidates": 49297,
+            "nlms_candidates": 12851,
+            "rans_candidates": 527
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3976685,
+          "work": {
+            "macs": 113754581264,
+            "lpc_macs": 47992767748,
+            "polish_macs": 18861017088,
+            "nlms_macs": 40609785856,
+            "decorr_macs": 6291010572,
+            "candidates": 160856,
+            "lpc_candidates": 114397,
+            "polish_candidates": 35023,
+            "nlms_candidates": 11015,
+            "rans_candidates": 421
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8137688,
+          "work": {
+            "macs": 234434608002,
+            "lpc_macs": 92262603064,
+            "polish_macs": 48983416064,
+            "nlms_macs": 78284175360,
+            "decorr_macs": 14904413514,
+            "candidates": 238677,
+            "lpc_candidates": 171286,
+            "polish_candidates": 49399,
+            "nlms_candidates": 17233,
+            "rans_candidates": 759
+          }
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1229068,
+          "work": {
+            "macs": 58770483751,
+            "lpc_macs": 29152169909,
+            "polish_macs": 7664417608,
+            "nlms_macs": 17192190080,
+            "decorr_macs": 4761706154,
+            "candidates": 162968,
+            "lpc_candidates": 124503,
+            "polish_candidates": 32897,
+            "nlms_candidates": 5276,
+            "rans_candidates": 292
+          }
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2253910,
+          "work": {
+            "macs": 55779328959,
+            "lpc_macs": 24538826522,
+            "polish_macs": 11833553840,
+            "nlms_macs": 15811456128,
+            "decorr_macs": 3595492469,
+            "candidates": 106025,
+            "lpc_candidates": 75729,
+            "polish_candidates": 25267,
+            "nlms_candidates": 4840,
+            "rans_candidates": 189
+          }
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1683703,
+          "work": {
+            "macs": 75266599213,
+            "lpc_macs": 30088764803,
+            "polish_macs": 17092452128,
+            "nlms_macs": 23773299712,
+            "decorr_macs": 4312082570,
+            "candidates": 100818,
+            "lpc_candidates": 73202,
+            "polish_candidates": 21055,
+            "nlms_candidates": 6380,
+            "rans_candidates": 181
+          }
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1913516,
+          "work": {
+            "macs": 32741867360,
+            "lpc_macs": 14855252142,
+            "polish_macs": 2024035328,
+            "nlms_macs": 13890134528,
+            "decorr_macs": 1972445362,
+            "candidates": 37974,
+            "lpc_candidates": 27421,
+            "polish_candidates": 6523,
+            "nlms_candidates": 3843,
+            "rans_candidates": 187
+          }
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 504022,
+          "work": {
+            "macs": 57385283965,
+            "lpc_macs": 25918380553,
+            "polish_macs": 9418181852,
+            "nlms_macs": 18442224512,
+            "decorr_macs": 3606497048,
+            "candidates": 59166,
+            "lpc_candidates": 42284,
+            "polish_candidates": 10816,
+            "nlms_candidates": 5816,
+            "rans_candidates": 250
+          }
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2627029,
+          "work": {
+            "macs": 63709219411,
+            "lpc_macs": 29469148896,
+            "polish_macs": 12383774208,
+            "nlms_macs": 16753318400,
+            "decorr_macs": 5102977907,
+            "candidates": 75462,
+            "lpc_candidates": 59894,
+            "polish_candidates": 10274,
+            "nlms_candidates": 5010,
+            "rans_candidates": 284
+          }
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 698889,
+          "work": {
+            "macs": 12296519896,
+            "lpc_macs": 6008759128,
+            "polish_macs": 2164607360,
+            "nlms_macs": 4123153408,
+            "decorr_macs": 0,
+            "candidates": 29596,
+            "lpc_candidates": 22162,
+            "polish_candidates": 6129,
+            "nlms_candidates": 1236,
+            "rans_candidates": 69
+          }
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 388771,
+          "work": {
+            "macs": 4992352119,
+            "lpc_macs": 2346104215,
+            "polish_macs": 806371552,
+            "nlms_macs": 1839876352,
+            "decorr_macs": 0,
+            "candidates": 9108,
+            "lpc_candidates": 7187,
+            "polish_candidates": 1330,
+            "nlms_candidates": 550,
+            "rans_candidates": 41
+          }
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1877288,
+          "work": {
+            "macs": 59175286232,
+            "lpc_macs": 26108707283,
+            "polish_macs": 11786372628,
+            "nlms_macs": 18243981568,
+            "decorr_macs": 3036224753,
+            "candidates": 104495,
+            "lpc_candidates": 75317,
+            "polish_candidates": 23396,
+            "nlms_candidates": 5614,
+            "rans_candidates": 168
+          }
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 582353,
+          "work": {
+            "macs": 13699652069,
+            "lpc_macs": 5696610245,
+            "polish_macs": 3440375968,
+            "nlms_macs": 4562665856,
+            "decorr_macs": 0,
+            "candidates": 18331,
+            "lpc_candidates": 13970,
+            "polish_candidates": 3005,
+            "nlms_candidates": 1281,
+            "rans_candidates": 75
+          }
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 84831,
+          "work": {
+            "macs": 3996399382,
+            "lpc_macs": 1825201206,
+            "polish_macs": 811624416,
+            "nlms_macs": 1359573760,
+            "decorr_macs": 0,
+            "candidates": 5107,
+            "lpc_candidates": 3724,
+            "polish_candidates": 951,
+            "nlms_candidates": 411,
+            "rans_candidates": 21
+          }
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2579911,
+          "work": {
+            "macs": 54750140863,
+            "lpc_macs": 23489576426,
+            "polish_macs": 11791644080,
+            "nlms_macs": 18290092032,
+            "decorr_macs": 1178828325,
+            "candidates": 72181,
+            "lpc_candidates": 53323,
+            "polish_candidates": 13559,
+            "nlms_candidates": 5063,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2020819,
+          "work": {
+            "macs": 36768635509,
+            "lpc_macs": 17912285949,
+            "polish_macs": 5572774912,
+            "nlms_macs": 10019483648,
+            "decorr_macs": 3264091000,
+            "candidates": 46833,
+            "lpc_candidates": 38659,
+            "polish_candidates": 4411,
+            "nlms_candidates": 3593,
+            "rans_candidates": 170
+          }
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2451186,
+          "work": {
+            "macs": 26952993470,
+            "lpc_macs": 13222314174,
+            "polish_macs": 3814214144,
+            "nlms_macs": 9916465152,
+            "decorr_macs": 0,
+            "candidates": 39203,
+            "lpc_candidates": 30501,
+            "polish_candidates": 6501,
+            "nlms_candidates": 2073,
+            "rans_candidates": 128
+          }
+        }
+      ],
+      "work": {
+        "macs": 1354626566759,
+        "lpc_macs": 577891441677,
+        "polish_macs": 259651077144,
+        "nlms_macs": 439122752256,
+        "decorr_macs": 77961295682,
+        "candidates": 1887428,
+        "lpc_candidates": 1376451,
+        "polish_candidates": 386667,
+        "nlms_candidates": 119296,
+        "rans_candidates": 5014
+      }
+    },
+    {
+      "codec": "TAK-X v2.1 `-p2`",
+      "key": "takx_p2",
+      "cli": "takc -e -x -p2",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 43735320,
+      "ratio_pct": 46.606266,
+      "int_bytes": 41723311,
+      "int_ratio_pct": 46.359234,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1978762,
+          "work": {
+            "macs": 55859838575,
+            "lpc_macs": 30937685770,
+            "polish_macs": 17009687616,
+            "nlms_macs": 4387559424,
+            "decorr_macs": 3524905765,
+            "candidates": 149690,
+            "lpc_candidates": 119702,
+            "polish_candidates": 25918,
+            "nlms_candidates": 3908,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1676051,
+          "work": {
+            "macs": 53471291932,
+            "lpc_macs": 26587430004,
+            "polish_macs": 20112091648,
+            "nlms_macs": 4569309184,
+            "decorr_macs": 2202461096,
+            "candidates": 113023,
+            "lpc_candidates": 84269,
+            "polish_candidates": 24362,
+            "nlms_candidates": 4216,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1382648,
+          "work": {
+            "macs": 49192817372,
+            "lpc_macs": 24980774745,
+            "polish_macs": 19069538288,
+            "nlms_macs": 2962348032,
+            "decorr_macs": 2180156307,
+            "candidates": 98717,
+            "lpc_candidates": 75681,
+            "polish_candidates": 20106,
+            "nlms_candidates": 2768,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5524191,
+          "work": {
+            "macs": 70868815030,
+            "lpc_macs": 41038323902,
+            "polish_macs": 20012508416,
+            "nlms_macs": 4945967104,
+            "decorr_macs": 4872015608,
+            "candidates": 189029,
+            "lpc_candidates": 158346,
+            "polish_candidates": 26007,
+            "nlms_candidates": 4500,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3998347,
+          "work": {
+            "macs": 57334330687,
+            "lpc_macs": 29903024209,
+            "polish_macs": 20757673728,
+            "nlms_macs": 3931296768,
+            "decorr_macs": 2742335982,
+            "candidates": 129642,
+            "lpc_candidates": 97962,
+            "polish_candidates": 27968,
+            "nlms_candidates": 3536,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8182161,
+          "work": {
+            "macs": 105538300342,
+            "lpc_macs": 57223889467,
+            "polish_macs": 34069796736,
+            "nlms_macs": 8788766720,
+            "decorr_macs": 5455847419,
+            "candidates": 186801,
+            "lpc_candidates": 145845,
+            "polish_candidates": 33946,
+            "nlms_candidates": 6728,
+            "rans_candidates": 282
+          }
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1236759,
+          "work": {
+            "macs": 25392127089,
+            "lpc_macs": 16711766231,
+            "polish_macs": 4639702604,
+            "nlms_macs": 1648216320,
+            "decorr_macs": 2392441934,
+            "candidates": 97280,
+            "lpc_candidates": 78759,
+            "polish_candidates": 16805,
+            "nlms_candidates": 1634,
+            "rans_candidates": 82
+          }
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2271417,
+          "work": {
+            "macs": 29555281808,
+            "lpc_macs": 16376481865,
+            "polish_macs": 9277500544,
+            "nlms_macs": 1937335680,
+            "decorr_macs": 1963963719,
+            "candidates": 90049,
+            "lpc_candidates": 67028,
+            "polish_candidates": 21093,
+            "nlms_candidates": 1846,
+            "rans_candidates": 82
+          }
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1706113,
+          "work": {
+            "macs": 30389665617,
+            "lpc_macs": 18203184233,
+            "polish_macs": 7564556528,
+            "nlms_macs": 2084569600,
+            "decorr_macs": 2537355256,
+            "candidates": 80857,
+            "lpc_candidates": 67981,
+            "polish_candidates": 10790,
+            "nlms_candidates": 2004,
+            "rans_candidates": 82
+          }
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1925625,
+          "work": {
+            "macs": 23461627798,
+            "lpc_macs": 13071744523,
+            "polish_macs": 7530839296,
+            "nlms_macs": 1753095168,
+            "decorr_macs": 1105948811,
+            "candidates": 47980,
+            "lpc_candidates": 35788,
+            "polish_candidates": 10518,
+            "nlms_candidates": 1586,
+            "rans_candidates": 88
+          }
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 517028,
+          "work": {
+            "macs": 29118394505,
+            "lpc_macs": 15841806985,
+            "polish_macs": 9393940688,
+            "nlms_macs": 1894337280,
+            "decorr_macs": 1988309552,
+            "candidates": 57612,
+            "lpc_candidates": 47334,
+            "polish_candidates": 8262,
+            "nlms_candidates": 1934,
+            "rans_candidates": 82
+          }
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2637024,
+          "work": {
+            "macs": 36043526275,
+            "lpc_macs": 20158839441,
+            "polish_macs": 10898123904,
+            "nlms_macs": 2264908800,
+            "decorr_macs": 2721654130,
+            "candidates": 80750,
+            "lpc_candidates": 69442,
+            "polish_candidates": 9218,
+            "nlms_candidates": 2002,
+            "rans_candidates": 88
+          }
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 701766,
+          "work": {
+            "macs": 9017585376,
+            "lpc_macs": 5172466836,
+            "polish_macs": 2953828684,
+            "nlms_macs": 891289856,
+            "decorr_macs": 0,
+            "candidates": 32458,
+            "lpc_candidates": 23944,
+            "polish_candidates": 7561,
+            "nlms_candidates": 912,
+            "rans_candidates": 41
+          }
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 389795,
+          "work": {
+            "macs": 2934021906,
+            "lpc_macs": 2129885570,
+            "polish_macs": 528907920,
+            "nlms_macs": 275228416,
+            "decorr_macs": 0,
+            "candidates": 10462,
+            "lpc_candidates": 8525,
+            "polish_candidates": 1616,
+            "nlms_candidates": 300,
+            "rans_candidates": 21
+          }
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1892319,
+          "work": {
+            "macs": 32288949669,
+            "lpc_macs": 18488632418,
+            "polish_macs": 9638274400,
+            "nlms_macs": 2253817856,
+            "decorr_macs": 1908224995,
+            "candidates": 104361,
+            "lpc_candidates": 81791,
+            "polish_candidates": 20356,
+            "nlms_candidates": 2132,
+            "rans_candidates": 82
+          }
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 585906,
+          "work": {
+            "macs": 11309900966,
+            "lpc_macs": 5444571702,
+            "polish_macs": 4750494064,
+            "nlms_macs": 1114835200,
+            "decorr_macs": 0,
+            "candidates": 26155,
+            "lpc_candidates": 20577,
+            "polish_candidates": 4553,
+            "nlms_candidates": 984,
+            "rans_candidates": 41
+          }
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 76918,
+          "work": {
+            "macs": 3324572046,
+            "lpc_macs": 1558186350,
+            "polish_macs": 1453131680,
+            "nlms_macs": 313254016,
+            "decorr_macs": 0,
+            "candidates": 7042,
+            "lpc_candidates": 4933,
+            "polish_candidates": 1759,
+            "nlms_candidates": 336,
+            "rans_candidates": 14
+          }
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2610930,
+          "work": {
+            "macs": 38970943099,
+            "lpc_macs": 22736139943,
+            "polish_macs": 11583574160,
+            "nlms_macs": 3530228224,
+            "decorr_macs": 1121000772,
+            "candidates": 101776,
+            "lpc_candidates": 76514,
+            "polish_candidates": 21654,
+            "nlms_candidates": 3446,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2012009,
+          "work": {
+            "macs": 18387482445,
+            "lpc_macs": 13482423125,
+            "polish_macs": 2152809216,
+            "nlms_macs": 951500800,
+            "decorr_macs": 1800749304,
+            "candidates": 57048,
+            "lpc_candidates": 52513,
+            "polish_candidates": 3361,
+            "nlms_candidates": 1114,
+            "rans_candidates": 60
+          }
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2429551,
+          "work": {
+            "macs": 20862802069,
+            "lpc_macs": 13047211285,
+            "polish_macs": 5850923904,
+            "nlms_macs": 1964666880,
+            "decorr_macs": 0,
+            "candidates": 47664,
+            "lpc_candidates": 36790,
+            "polish_candidates": 9355,
+            "nlms_candidates": 1440,
+            "rans_candidates": 79
+          }
+        }
+      ],
+      "work": {
+        "macs": 703322274606,
+        "lpc_macs": 393094468604,
+        "polish_macs": 219247904024,
+        "nlms_macs": 52462531328,
+        "decorr_macs": 38517370650,
+        "candidates": 1708396,
+        "lpc_candidates": 1353724,
+        "polish_candidates": 305208,
+        "nlms_candidates": 47326,
+        "rans_candidates": 2138
+      }
+    },
+    {
+      "codec": "TAK-X v2.1 `-p1`",
+      "key": "takx_p1",
+      "cli": "takc -e -x -p1",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 44374478,
+      "ratio_pct": 47.287381,
+      "int_bytes": 42203749,
+      "int_ratio_pct": 46.893054,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2005993,
+          "work": {
+            "macs": 8728055591,
+            "lpc_macs": 6994419636,
+            "polish_macs": 345144992,
+            "nlms_macs": 665512960,
+            "decorr_macs": 722978003,
+            "candidates": 55551,
+            "lpc_candidates": 51870,
+            "polish_candidates": 2817,
+            "nlms_candidates": 648,
+            "rans_candidates": 216
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1722954,
+          "work": {
+            "macs": 6443619241,
+            "lpc_macs": 5048880696,
+            "polish_macs": 236581888,
+            "nlms_macs": 723161088,
+            "decorr_macs": 434995569,
+            "candidates": 38903,
+            "lpc_candidates": 35717,
+            "polish_candidates": 2242,
+            "nlms_candidates": 708,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1427200,
+          "work": {
+            "macs": 6128852648,
+            "lpc_macs": 4796229544,
+            "polish_macs": 246422720,
+            "nlms_macs": 660925440,
+            "decorr_macs": 425274944,
+            "candidates": 36482,
+            "lpc_candidates": 33305,
+            "polish_candidates": 2313,
+            "nlms_candidates": 648,
+            "rans_candidates": 216
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5556536,
+          "work": {
+            "macs": 10550777667,
+            "lpc_macs": 8590708224,
+            "polish_macs": 350767104,
+            "nlms_macs": 727160832,
+            "decorr_macs": 882141507,
+            "candidates": 68945,
+            "lpc_candidates": 65479,
+            "polish_candidates": 2522,
+            "nlms_candidates": 708,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4049518,
+          "work": {
+            "macs": 7044483314,
+            "lpc_macs": 5525008736,
+            "polish_macs": 272300800,
+            "nlms_macs": 731977728,
+            "decorr_macs": 515196050,
+            "candidates": 42037,
+            "lpc_candidates": 38779,
+            "polish_candidates": 2314,
+            "nlms_candidates": 708,
+            "rans_candidates": 236
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8221684,
+          "work": {
+            "macs": 13779478718,
+            "lpc_macs": 10869820140,
+            "polish_macs": 467246336,
+            "nlms_macs": 1412259840,
+            "decorr_macs": 1030152402,
+            "candidates": 66962,
+            "lpc_candidates": 61719,
+            "polish_candidates": 3739,
+            "nlms_candidates": 1128,
+            "rans_candidates": 376
+          }
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1248008,
+          "work": {
+            "macs": 4733993072,
+            "lpc_macs": 3855982328,
+            "polish_macs": 148834432,
+            "nlms_macs": 321057792,
+            "decorr_macs": 408118520,
+            "candidates": 30650,
+            "lpc_candidates": 28721,
+            "polish_candidates": 1497,
+            "nlms_candidates": 324,
+            "rans_candidates": 108
+          }
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2302239,
+          "work": {
+            "macs": 4340656922,
+            "lpc_macs": 3530907388,
+            "polish_macs": 87662080,
+            "nlms_macs": 325186560,
+            "decorr_macs": 396900894,
+            "candidates": 26651,
+            "lpc_candidates": 25136,
+            "polish_candidates": 1083,
+            "nlms_candidates": 324,
+            "rans_candidates": 108
+          }
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1726850,
+          "work": {
+            "macs": 4715047206,
+            "lpc_macs": 3865210724,
+            "polish_macs": 135590920,
+            "nlms_macs": 314979072,
+            "decorr_macs": 399266490,
+            "candidates": 30133,
+            "lpc_candidates": 28564,
+            "polish_candidates": 1137,
+            "nlms_candidates": 324,
+            "rans_candidates": 108
+          }
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1944380,
+          "work": {
+            "macs": 2983036337,
+            "lpc_macs": 2312397084,
+            "polish_macs": 75212288,
+            "nlms_macs": 371902464,
+            "decorr_macs": 223524501,
+            "candidates": 16209,
+            "lpc_candidates": 14748,
+            "polish_candidates": 989,
+            "nlms_candidates": 354,
+            "rans_candidates": 118
+          }
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 542916,
+          "work": {
+            "macs": 4673153294,
+            "lpc_macs": 3817046220,
+            "polish_macs": 143441408,
+            "nlms_macs": 308671488,
+            "decorr_macs": 403994178,
+            "candidates": 24840,
+            "lpc_candidates": 23322,
+            "polish_candidates": 1086,
+            "nlms_candidates": 324,
+            "rans_candidates": 108
+          }
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2664076,
+          "work": {
+            "macs": 5163737400,
+            "lpc_macs": 4217493864,
+            "polish_macs": 120139264,
+            "nlms_macs": 374654976,
+            "decorr_macs": 451449296,
+            "candidates": 32128,
+            "lpc_candidates": 30265,
+            "polish_candidates": 1391,
+            "nlms_candidates": 354,
+            "rans_candidates": 118
+          }
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 704115,
+          "work": {
+            "macs": 949120832,
+            "lpc_macs": 707457344,
+            "polish_macs": 75859200,
+            "nlms_macs": 165804288,
+            "decorr_macs": 0,
+            "candidates": 8492,
+            "lpc_candidates": 7488,
+            "polish_candidates": 788,
+            "nlms_candidates": 162,
+            "rans_candidates": 54
+          }
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 391055,
+          "work": {
+            "macs": 447718242,
+            "lpc_macs": 350618178,
+            "polish_macs": 26240672,
+            "nlms_macs": 70859392,
+            "decorr_macs": 0,
+            "candidates": 3602,
+            "lpc_candidates": 3238,
+            "polish_candidates": 256,
+            "nlms_candidates": 81,
+            "rans_candidates": 27
+          }
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1942282,
+          "work": {
+            "macs": 4289230196,
+            "lpc_macs": 3604687224,
+            "polish_macs": 50397184,
+            "nlms_macs": 325300992,
+            "decorr_macs": 308844796,
+            "candidates": 29576,
+            "lpc_candidates": 28436,
+            "polish_candidates": 708,
+            "nlms_candidates": 324,
+            "rans_candidates": 108
+          }
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 592700,
+          "work": {
+            "macs": 936158456,
+            "lpc_macs": 689688568,
+            "polish_macs": 81468160,
+            "nlms_macs": 165001728,
+            "decorr_macs": 0,
+            "candidates": 8635,
+            "lpc_candidates": 7815,
+            "polish_candidates": 604,
+            "nlms_candidates": 162,
+            "rans_candidates": 54
+          }
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 77628,
+          "work": {
+            "macs": 292751084,
+            "lpc_macs": 224861036,
+            "polish_macs": 19961984,
+            "nlms_macs": 47928064,
+            "decorr_macs": 0,
+            "candidates": 1823,
+            "lpc_candidates": 1603,
+            "polish_candidates": 148,
+            "nlms_candidates": 54,
+            "rans_candidates": 18
+          }
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2640322,
+          "work": {
+            "macs": 5610559590,
+            "lpc_macs": 4262211516,
+            "polish_macs": 329579344,
+            "nlms_macs": 643032576,
+            "decorr_macs": 375736154,
+            "candidates": 27396,
+            "lpc_candidates": 23767,
+            "polish_candidates": 2765,
+            "nlms_candidates": 648,
+            "rans_candidates": 216
+          }
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2170729,
+          "work": {
+            "macs": 3667721680,
+            "lpc_macs": 3021995008,
+            "polish_macs": 124567552,
+            "nlms_macs": 216281088,
+            "decorr_macs": 304878032,
+            "candidates": 22658,
+            "lpc_candidates": 21479,
+            "polish_candidates": 859,
+            "nlms_candidates": 240,
+            "rans_candidates": 80
+          }
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2443293,
+          "work": {
+            "macs": 2572112024,
+            "lpc_macs": 1939125784,
+            "polish_macs": 210745984,
+            "nlms_macs": 422240256,
+            "decorr_macs": 0,
+            "candidates": 14294,
+            "lpc_candidates": 12618,
+            "polish_candidates": 1256,
+            "nlms_candidates": 315,
+            "rans_candidates": 105
+          }
+        }
+      ],
+      "work": {
+        "macs": 98050263514,
+        "lpc_macs": 78224749242,
+        "polish_macs": 3548164312,
+        "nlms_macs": 8993898624,
+        "decorr_macs": 7283451336,
+        "candidates": 585967,
+        "lpc_candidates": 544069,
+        "polish_candidates": 30514,
+        "nlms_candidates": 8538,
+        "rans_candidates": 2846
+      }
+    },
+    {
+      "codec": "HALAC 1.9.9 `-6`",
+      "key": "halac_6",
+      "cli": "halac_sse2.exe encode -6 -t 1",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 44852456,
+      "ratio_pct": 47.796735,
+      "int_bytes": 42420955,
+      "int_ratio_pct": 47.134394,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2028335
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1730012
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1451970
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5601074
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4050597
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8230871
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1268212
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2291657
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1741937
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1942845
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 558464
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2685477
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 715916
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 396386
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1923431
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 597746
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 79705
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2674747
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2431501
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2451573
+        }
+      ]
+    },
+    {
+      "codec": "WavPack 5.9.0 `-hhx4`",
+      "key": "wavpack_hhx4",
+      "cli": "wavpack -hhx4 --no-threads",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 45534914,
+      "ratio_pct": 48.523992,
+      "int_bytes": 43494672,
+      "int_ratio_pct": 48.327413,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2056668
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1797152
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1491466
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5606286
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4128460
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8297016
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1255794
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2433610
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1759886
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2015058
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 608552
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2790356
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 724148
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 391678
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2197482
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 599500
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 87126
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2746288
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2040242
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2508146
+        }
+      ]
+    },
+    {
+      "codec": "Monkey's Audio 13.51 Insane (`-c5000`)",
+      "key": "mac_c5000",
+      "cli": "mac -c5000 -threads=1",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 46372436,
+      "ratio_pct": 49.416492,
+      "int_bytes": 43301928,
+      "int_ratio_pct": 48.113253,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1957472
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1663108
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1408720
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5606484
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4039756
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8145464
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1220148
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2470240
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1693156
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2028028
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 546460
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2655888
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 700344
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 389136
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2165040
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 582660
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 100136
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2731864
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 3070508
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 3197824
+        }
+      ]
+    },
+    {
+      "codec": "Monkey's Audio 13.51 Extra High (`-c4000`)",
+      "key": "mac_c4000",
+      "cli": "mac -c4000 -threads=1",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 46435360,
+      "ratio_pct": 49.483546,
+      "int_bytes": 43365888,
+      "int_ratio_pct": 48.18432,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1972060
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1693664
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1422016
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5537472
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4044112
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8181632
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1222544
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2450136
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1733708
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2028152
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 554092
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2662820
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 697440
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 388548
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2142440
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 583336
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 99816
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2756236
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 3069472
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 3195664
+        }
+      ]
+    },
+    {
+      "codec": "WavPack 5.9.0 `-hh`",
+      "key": "wavpack_hh",
+      "cli": "wavpack -hh --no-threads",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 47594514,
+      "ratio_pct": 50.718792,
+      "int_bytes": 45430488,
+      "int_ratio_pct": 50.47832,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2073360
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1893208
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1591414
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5613500
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4540858
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8856074
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1260452
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2527550
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1773412
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2422702
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 633632
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2828886
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 725558
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 391682
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2250598
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 603926
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 89224
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2830276
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2164026
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2524176
+        }
+      ]
+    },
+    {
+      "codec": "HALAC 1.9.9 `-0` (fast preset vs `-p0`)",
+      "key": "halac_0",
+      "cli": "halac_sse2.exe encode -0 -t 1",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 50828074,
+      "ratio_pct": 54.164614,
+      "int_bytes": 48340938,
+      "int_ratio_pct": 53.712153,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2159564
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 2239938
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1761511
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5803906
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 5281128
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8783251
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1392610
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2824967
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1816573
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2590356
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 636295
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 3127608
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 769361
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 409199
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2545965
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 637188
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 89163
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2939448
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2487136
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2532907
+        }
+      ]
+    },
+    {
+      "codec": "TAK-X v2.1 `-p0`",
+      "key": "takx_p0",
+      "cli": "takc -e -x -p0",
+      "supported_tracks": 20,
+      "total_tracks": 20,
+      "all_supported": true,
+      "bytes": 51132461,
+      "ratio_pct": 54.488982,
+      "int_bytes": 48647700,
+      "int_ratio_pct": 54.053,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2208692,
+          "work": {
+            "macs": 576947408,
+            "lpc_macs": 576947408,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3496,
+            "lpc_candidates": 3172,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 324
+          }
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 2253311,
+          "work": {
+            "macs": 622854400,
+            "lpc_macs": 622854400,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3700,
+            "lpc_candidates": 3348,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 352
+          }
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 2147426,
+          "work": {
+            "macs": 563188944,
+            "lpc_macs": 563188944,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3375,
+            "lpc_candidates": 3051,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 324
+          }
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5741895,
+          "work": {
+            "macs": 645509632,
+            "lpc_macs": 645509632,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 4087,
+            "lpc_candidates": 3735,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 352
+          }
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 5230131,
+          "work": {
+            "macs": 629078272,
+            "lpc_macs": 629078272,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3772,
+            "lpc_candidates": 3420,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 352
+          }
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 9614717,
+          "work": {
+            "macs": 1196665888,
+            "lpc_macs": 1196665888,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 5681,
+            "lpc_candidates": 5117,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 564
+          }
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1346683,
+          "work": {
+            "macs": 289485484,
+            "lpc_macs": 289485484,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1766,
+            "lpc_candidates": 1604,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2698561,
+          "work": {
+            "macs": 286608108,
+            "lpc_macs": 286608108,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1645,
+            "lpc_candidates": 1483,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1786148,
+          "work": {
+            "macs": 291824276,
+            "lpc_macs": 291824276,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1736,
+            "lpc_candidates": 1574,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2767792,
+          "work": {
+            "macs": 308688512,
+            "lpc_macs": 308688512,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1909,
+            "lpc_candidates": 1733,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 599729,
+          "work": {
+            "macs": 281808536,
+            "lpc_macs": 281808536,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1697,
+            "lpc_candidates": 1535,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2790050,
+          "work": {
+            "macs": 310368896,
+            "lpc_macs": 310368896,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1763,
+            "lpc_candidates": 1587,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 176
+          }
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 731126,
+          "work": {
+            "macs": 36537412,
+            "lpc_macs": 36537412,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 833,
+            "lpc_candidates": 752,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 81
+          }
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 392439,
+          "work": {
+            "macs": 20544958,
+            "lpc_macs": 20544958,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 443,
+            "lpc_candidates": 402,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 41
+          }
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2313827,
+          "work": {
+            "macs": 285745900,
+            "lpc_macs": 285745900,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1627,
+            "lpc_candidates": 1465,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 162
+          }
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 630854,
+          "work": {
+            "macs": 38951072,
+            "lpc_macs": 38951072,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 869,
+            "lpc_candidates": 788,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 81
+          }
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 77648,
+          "work": {
+            "macs": 13343756,
+            "lpc_macs": 13343756,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 287,
+            "lpc_candidates": 260,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 27
+          }
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2816039,
+          "work": {
+            "macs": 1164390040,
+            "lpc_macs": 1164390040,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 3578,
+            "lpc_candidates": 3254,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 324
+          }
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "bytes": 2484761,
+          "work": {
+            "macs": 216180848,
+            "lpc_macs": 216180848,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1370,
+            "lpc_candidates": 1252,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 118
+          }
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2500632,
+          "work": {
+            "macs": 98133144,
+            "lpc_macs": 98133144,
+            "polish_macs": 0,
+            "nlms_macs": 0,
+            "decorr_macs": 0,
+            "candidates": 1667,
+            "lpc_candidates": 1510,
+            "polish_candidates": 0,
+            "nlms_candidates": 0,
+            "rans_candidates": 157
+          }
+        }
+      ],
+      "work": {
+        "macs": 7876855486,
+        "lpc_macs": 7876855486,
+        "polish_macs": 0,
+        "nlms_macs": 0,
+        "decorr_macs": 0,
+        "candidates": 45301,
+        "lpc_candidates": 41042,
+        "polish_candidates": 0,
+        "nlms_candidates": 0,
+        "rans_candidates": 4259
+      }
+    },
+    {
+      "codec": "TAKX (TAK 2.3.3 mode) `-p4m`",
+      "key": "compat_p4m",
+      "cli": "takc -e -tak -p4m -md5",
+      "supported_tracks": 19,
+      "total_tracks": 20,
+      "all_supported": false,
+      "bytes": null,
+      "ratio_pct": null,
+      "int_bytes": 41550058,
+      "int_ratio_pct": 46.166731,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1962454
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1660475
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1364953
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5524240
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 3997825
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8152774
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1232247
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2218454
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1711494
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1913502
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 513093
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2636512
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 697726
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 389852
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1852711
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 585668
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 73773
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2624003
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "status": "unsupported",
+          "bytes": null
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2438302
+        }
+      ]
+    },
+    {
+      "codec": "TAKX (TAK 2.3.3 mode) `-p2`",
+      "key": "compat_p2",
+      "cli": "takc -e -tak -p2 -md5",
+      "supported_tracks": 19,
+      "total_tracks": 20,
+      "all_supported": false,
+      "bytes": null,
+      "ratio_pct": null,
+      "int_bytes": 42098878,
+      "int_ratio_pct": 46.776531,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2014771
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1706492
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1414753
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5580446
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4055610
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8202331
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1236052
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2259374
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1745219
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 1936425
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 557393
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2654821
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 702751
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 390125
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1908301
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 590296
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 74132
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2635231
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "status": "unsupported",
+          "bytes": null
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2434355
+        }
+      ]
+    },
+    {
+      "codec": "Reference TAK 2.3.3 `-p4m`",
+      "key": "ref_p4m",
+      "cli": "Takc.exe -e -p4m",
+      "supported_tracks": 19,
+      "total_tracks": 20,
+      "all_supported": false,
+      "bytes": null,
+      "ratio_pct": null,
+      "int_bytes": 42151065,
+      "int_ratio_pct": 46.834517,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 1978192
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1674222
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1388900
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5534559
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4112485
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8178915
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1236762
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2281595
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1728958
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2107356
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 531366
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2645157
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 702085
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 391821
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 1922155
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 586685
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 74610
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2634885
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "status": "unsupported",
+          "bytes": null
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2440357
+        }
+      ]
+    },
+    {
+      "codec": "Reference TAK 2.3.3 `-p2`",
+      "key": "ref_p2",
+      "cli": "Takc.exe -e -p2",
+      "supported_tracks": 19,
+      "total_tracks": 20,
+      "all_supported": false,
+      "bytes": null,
+      "ratio_pct": null,
+      "int_bytes": 42791595,
+      "int_ratio_pct": 47.546217,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2033199
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1729399
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1446205
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5605345
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4159371
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8222034
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1247130
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2329822
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1764317
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2120239
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 569454
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2685079
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 710268
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 394282
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2008373
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 593941
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 76915
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2657074
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "status": "unsupported",
+          "bytes": null
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2439148
+        }
+      ]
+    },
+    {
+      "codec": "FLAC 1.5.0 `-8pe`",
+      "key": "flac_8pe",
+      "cli": "flac -8 -p -e --no-padding --verify",
+      "supported_tracks": 19,
+      "total_tracks": 20,
+      "all_supported": false,
+      "bytes": null,
+      "ratio_pct": null,
+      "int_bytes": 43540715,
+      "int_ratio_pct": 48.378572,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2062672
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1778345
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1493454
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5630967
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4148186
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8296357
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1270712
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2464187
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1768283
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2070810
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 607898
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2735028
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 729215
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 394078
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2232541
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 599580
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 82049
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2709486
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "status": "unsupported",
+          "bytes": null
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2466867
+        }
+      ]
+    },
+    {
+      "codec": "FLAC 1.5.0 `-8`",
+      "key": "flac_8",
+      "cli": "flac -8 --no-padding --verify",
+      "supported_tracks": 19,
+      "total_tracks": 20,
+      "all_supported": false,
+      "bytes": null,
+      "ratio_pct": null,
+      "int_bytes": 43604551,
+      "int_ratio_pct": 48.449501,
+      "per_track": [
+        {
+          "id": "01_chopin_cello_sonata_scherzo_16b_44k",
+          "bytes": 2064587
+        },
+        {
+          "id": "02_chopin_etude_op10_12_16b_48k",
+          "bytes": 1783431
+        },
+        {
+          "id": "03_chopin_polonaise_op53_16b_44k",
+          "bytes": 1499446
+        },
+        {
+          "id": "04_mozart_figaro_overture_24b_48k",
+          "bytes": 5633221
+        },
+        {
+          "id": "05_beethoven_quartet_op18_6_24b_48k",
+          "bytes": 4150388
+        },
+        {
+          "id": "06_bach_open_goldberg_var4_24b_96k",
+          "bytes": 8298604
+        },
+        {
+          "id": "07_pat_foley_band_rock_16b_44k",
+          "bytes": 1272304
+        },
+        {
+          "id": "08_streakin_healys_rock_24b_44k",
+          "bytes": 2464690
+        },
+        {
+          "id": "09_togos_mau5tek_electronic_16b_44k",
+          "bytes": 1769510
+        },
+        {
+          "id": "10_autocad_our_skies_electronic_24b_48k",
+          "bytes": 2073125
+        },
+        {
+          "id": "11_duo_de_saxos_jazz_16b_44k",
+          "bytes": 609970
+        },
+        {
+          "id": "12_thomas_park_jazz_funk_24b_48k",
+          "bytes": 2736818
+        },
+        {
+          "id": "13_courtney_odom_solo_voice_16b_44k",
+          "bytes": 729945
+        },
+        {
+          "id": "14_morgan_23rd_psalm_1919_speech_16b_22k",
+          "bytes": 394648
+        },
+        {
+          "id": "15_proverbs2_speech_24b_44k",
+          "bytes": 2234066
+        },
+        {
+          "id": "16_edith_wilson_birmingham_blues_mono_16b_44k",
+          "bytes": 599755
+        },
+        {
+          "id": "17_apollo11_small_step_8b_11k",
+          "bytes": 83941
+        },
+        {
+          "id": "18_loschoperationen_pensassent_51_16b_44k",
+          "bytes": 2734961
+        },
+        {
+          "id": "19_amsterdam_tram_float32_48k",
+          "status": "unsupported",
+          "bytes": null
+        },
+        {
+          "id": "20_aristotle_winds_192k_24b",
+          "bytes": 2471141
+        }
+      ]
+    }
+  ]
+}
