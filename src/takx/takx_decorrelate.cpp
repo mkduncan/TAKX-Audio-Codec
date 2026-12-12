@@ -1037,7 +1037,7 @@ namespace takx::detail {
             (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
             int const p_ch = ch_order[0];
             int const c_ch = ch_order[1];
-            int const post_taps = (preset >= 4 && cfg.max_compression) ? 31 : ((preset >= 4) ? 23 : ((preset == 3) ? 17 : 9));
+            int const post_taps = (preset >= 4 && cfg.max_compression) ? 31 : ((preset >= 4) ? 23 : ((preset == 3) ? 15 : 9));
             int const max_d = (preset >= 3) ? kMaxDecorrDelay : 8;
             size_t const base_bytes =
                 rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
