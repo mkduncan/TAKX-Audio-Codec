@@ -12,6 +12,12 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
   - Keeps the v1 corpus (`tools/public_corpus.json`, `docs/assets/benchmark_public.json`, README v1 table) untouched for continuity while adding 14 CC0 / Public Domain excerpts across rock, electronic, jazz, solo voice, speech, mono, 8-bit `11.025 kHz`, `5.1` surround (`channel_mask=0x3F`), `32-bit` IEEE float, and `24-bit` `192 kHz` (`20` tracks total, `380.0 s`, `93,840,000` B PCM / `90,000,000` B integer PCM).
   - Extends `tools/bench_public.py` for `.wav`/`.flac`, float32, and `channel_mask` inputs, `"unsupported"` cells for external tools that refuse an input (while requiring TAK-X to pass all 20 tracks bit-identically), README v2 table generation (`--update-readme-v2`), and `tools/check_docs.py` / `bench.yml` drift gating across both `v1` and `v2`.
 
+### Changed
+- **Corpus v2 completion, licence-page audit & `bench.yml` coverage:**
+  - Opened and verified each of the 14 new Corpus v2 source pages (`2026-12-12`) and recorded `source_page_url`, exact `license_page_statement`, and `license_checked_date` in `tools/public_corpus_v2.json` (`docs/assets/benchmark_public_v2.json` SHA-256 `e14e8993...`), `tools/bench_public.py` manifest validation, and the `README.md` v2 manifest table (`0` tracks needed replacement).
+  - Widened `.github/workflows/bench.yml` `pull_request` paths to cover every directory that can change a benchmark row (`CMakeLists.txt`, `include/{takx,tak_encoder,tak_decoder,tak_io}/**`, `src/{takx,tak_compat,io,cli}/**`, `tools/ci_apt_install.sh`, and existing corpus/bench paths) and enabled `push` runs on `main`/`master`.
+  - Updated `README.md` to cite the passing PR #21 v2 benchmark run (`48922248846`) and the `2.5` libFuzzer runs on `main` (`48882358202` and `48894522336`), and added the missing `PR #21` (`956e4c0`) and `main` merge (`3e7528e`) rows in `docs/VERIFICATION.md`.
+
 ## [2.5.1] - 2026-12-12
 
 > **Maintenance Release — Corrected Records, Live `2.5.0` Fuzzing Verification, Hardened CI `apt` Installs & Benchmark Drift Gate:** No codec, bitstream (`TKX2`/`TKXC` v2.1), decoder, or encoder changes; `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides) and `docs/assets/benchmark_public.json` (`9a49327d...`) are byte-identical to `2.5.0`.
