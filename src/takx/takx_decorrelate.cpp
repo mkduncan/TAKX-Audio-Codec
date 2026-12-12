@@ -744,7 +744,7 @@ namespace takx::detail {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : ((preset == 3) ? 12 : 16)));
+        int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : 16));
 
         std::vector<int> ch_order, parent_of;
         compute_channel_topology(channels, decorr_type, edges, ch_order, parent_of);
@@ -1037,7 +1037,7 @@ namespace takx::detail {
             (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
             int const p_ch = ch_order[0];
             int const c_ch = ch_order[1];
-            int const post_taps = (preset >= 4) ? (cfg.max_compression ? 31 : 23) : ((preset == 3) ? 15 : 9);
+            int const post_taps = (preset >= 4 && cfg.max_compression) ? 31 : ((preset >= 3) ? 23 : 9);
             int const max_d = (preset >= 3) ? kMaxDecorrDelay : 8;
             size_t const base_bytes =
                 rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
@@ -1337,6 +1337,25 @@ namespace takx::detail {
                             used_cross = true;
                         }
                     };
+                    auto run_p3_stage4 = [&]() {
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        int8_t const sh_c =
+                            (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
+                        std::vector<HuberNlmsStage> c4;
+                        if (par_ptr != nullptr && !used_cross) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                c4.push_back({7u, mc, 1u, false, sh_c, 4u, 4u});
+                            }
+                            if (run_stage_search(c4) && kHuberIsCross[st_out.back().tap_code & 7u]) {
+                                used_cross = true;
+                            }
+                        } else if (par_ptr == nullptr) {
+                            for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                c4.push_back({0u, mc, 0u, false, sh, 0u, 4u});
+                            }
+                            (void)run_stage_search(c4);
+                        }
+                    };
                     if (long_to_short) {
                         size_t const pre_s1_ggd = ggd_out;
                         // Stage 1: Long harmonic tracker (256t/512t B=8)
@@ -1356,32 +1375,27 @@ namespace takx::detail {
                         }
                         // Stage 2: Mid/long tracker (64t/128t) + optional cross-channel (32c/64c)
                         run_p3_mid();
-                        // Stage 3: Fast short tracker (16t/32t) or cross-channel 64c if not yet used
-                        run_p3_short(true);
+                        // Stage 3: Fast short tracker (16t/32t)
+                        run_p3_short(false);
+                        // Stage 4: Cross-channel 64c fallback or fine 16t B=1 root polish
+                        run_p3_stage4();
                     } else {
                         // Stage 1: Fast short tracker (16t B=4/8, 32t B=8)
                         run_p3_short(false);
                         // Stage 2: Mid/long tracker (64t/128t B=8) + optional cross-channel (32c/64c B=8)
                         run_p3_mid();
-                        // Stage 3: Long harmonic tracker (256t B=8) or cross-channel if not yet used
-                        {
+                        // Stage 3: Long harmonic tracker (256t B=8) when not skipped
+                        if (!skip_stl_long) {
                             int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
-                            int8_t const sh_c =
-                                (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
                             std::vector<HuberNlmsStage> c3;
-                            if (!skip_stl_long) {
-                                for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
-                                    c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
-                                    c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
-                                }
+                            for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
+                                c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
+                                c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
                             }
-                            if (par_ptr != nullptr && !used_cross) {
-                                for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
-                                    c3.push_back({7u, mc, 1u, false, sh_c, 4u, 4u});
-                                }
-                            }
-                            if (!c3.empty()) (void)run_stage_search(c3);
+                            (void)run_stage_search(c3);
                         }
+                        // Stage 4: Cross-channel 64c fallback or fine 16t B=1 root polish
+                        run_p3_stage4();
                     }
                 } else {
                     // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning.

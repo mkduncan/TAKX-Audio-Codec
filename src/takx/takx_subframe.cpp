@@ -196,18 +196,31 @@ namespace takx::detail {
                 int const eff_top = *std::max_element(orders.begin(), orders.end());
 
                 if (eff_top > 0) {
-                    std::array<uint8_t, 2> const g01{0u, 1u};
-                    std::vector<std::vector<int32_t>> b01;
-                    compute_closed_loop_burg_multi(est_x, est_len, eff_top, 0u, g01, nullptr, b01, E_b0, &guide_err);
-                    families.push_back(ParcorFamily{0u, std::move(b01[0])});
-                    burg_q1 = std::move(b01[1]);
+                    if (preset == 3) {
+                        std::array<uint8_t, 4> const g0123{0u, 1u, 2u, 3u};
+                        std::vector<std::vector<int32_t>> b_all;
+                        uint8_t const drv = (eff_top > 64) ? uint8_t{3u} : uint8_t{0u};
+                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, drv, g0123, nullptr, b_all, E_b0,
+                                                       &guide_err);
+                        families.push_back(ParcorFamily{0u, std::move(b_all[0])});
+                        families.push_back(ParcorFamily{3u, std::move(b_all[3])});
+                        burg_q1 = std::move(b_all[1]);
+                        burg_q2 = std::move(b_all[2]);
+                    } else {
+                        std::array<uint8_t, 2> const g01{0u, 1u};
+                        std::vector<std::vector<int32_t>> b01;
+                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, 0u, g01, nullptr, b01, E_b0,
+                                                       &guide_err);
+                        families.push_back(ParcorFamily{0u, std::move(b01[0])});
+                        burg_q1 = std::move(b01[1]);
 
-                    std::array<uint8_t, 2> const g32{3u, 2u};
-                    std::vector<std::vector<int32_t>> b32;
-                    std::vector<double> E_b3;
-                    compute_closed_loop_burg_multi(est_x, est_len, eff_top, 3u, g32, nullptr, b32, E_b3, nullptr);
-                    families.push_back(ParcorFamily{3u, std::move(b32[0])});
-                    burg_q2 = std::move(b32[1]);
+                        std::array<uint8_t, 2> const g32{3u, 2u};
+                        std::vector<std::vector<int32_t>> b32;
+                        std::vector<double> E_b3;
+                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, 3u, g32, nullptr, b32, E_b3, nullptr);
+                        families.push_back(ParcorFamily{3u, std::move(b32[0])});
+                        burg_q2 = std::move(b32[1]);
+                    }
 
                     yw_qs[0].resize(static_cast<size_t>(eff_top));
                     yw_qs[1].resize(static_cast<size_t>(eff_top));
@@ -603,11 +616,22 @@ namespace takx::detail {
                     std::vector<int32_t> q_yw3;
                     compute_windowed_parcor(sh_x.data(), est_len, win_ord, 0, 3u, q_yw3);
                     try_parcor(q_yw3, 3u, seed_qb, best_dshift);
-                    for (uint8_t gm : {uint8_t{0u}, uint8_t{3u}}) {
-                        std::vector<int32_t> q_sh;
+                    if (preset == 3) {
+                        std::array<uint8_t, 2> const sh_grids{0u, 3u};
+                        std::vector<std::vector<int32_t>> q_sh;
                         std::vector<double> E_sh;
-                        compute_closed_loop_burg(sh_x.data(), est_len, win_ord, gm, nullptr, q_sh, E_sh, nullptr);
-                        try_parcor(q_sh, gm, seed_qb, best_dshift);
+                        uint8_t const sh_drv = (best_grid == 3u) ? uint8_t{3u} : uint8_t{0u};
+                        compute_closed_loop_burg_multi(sh_x.data(), est_len, win_ord, sh_drv, sh_grids, nullptr, q_sh,
+                                                       E_sh, nullptr);
+                        try_parcor(q_sh[0], 0u, seed_qb, best_dshift);
+                        try_parcor(q_sh[1], 3u, seed_qb, best_dshift);
+                    } else {
+                        for (uint8_t gm : {uint8_t{0u}, uint8_t{3u}}) {
+                            std::vector<int32_t> q_sh;
+                            std::vector<double> E_sh;
+                            compute_closed_loop_burg(sh_x.data(), est_len, win_ord, gm, nullptr, q_sh, E_sh, nullptr);
+                            try_parcor(q_sh, gm, seed_qb, best_dshift);
+                        }
                     }
                 }
             }
