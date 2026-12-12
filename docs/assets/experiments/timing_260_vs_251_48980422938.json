@@ -1,0 +1,268 @@
+{
+  "schema_version": 1,
+  "corpus": "public_corpus_v1",
+  "manifest": "tools/public_corpus.json",
+  "manifest_sha256": "5d875d580db0a6b6b14b91f0efaf331c5064b270798228d378510b8754fb94ab",
+  "tracks": 6,
+  "total_duration_s": 180.0,
+  "total_pcm_bytes": 50904000,
+  "baseline": {
+    "label": "v2.5.1",
+    "commit": "8f1cba744d34fb35ee955f7575bb49fd5f0d8268",
+    "version": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.5.1)"
+  },
+  "candidate": {
+    "label": "candidate-01ab8fe",
+    "commit": "01ab8fe50f9af441b6cc79eaeba11013b166770a",
+    "version": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.5.1)"
+  },
+  "methodology": {
+    "interleaving": "AB/BA per iteration",
+    "runs": 5,
+    "decode_warmup_runs": 1,
+    "threads": 0,
+    "ratio_definition": "baseline_median_s / candidate_median_s (>1.00x means candidate is faster)"
+  },
+  "presets": [
+    {
+      "preset": "p0",
+      "baseline_bytes": 27196172,
+      "candidate_bytes": 27196172,
+      "delta_bytes": 0,
+      "encode_ratio": 1.0094,
+      "decode_ratio": 1.008,
+      "baseline_encode_median_s": 1.011096,
+      "candidate_encode_median_s": 1.001672,
+      "baseline_encode_runs_s": [
+        1.010432,
+        1.011096,
+        1.014629,
+        1.014445,
+        1.009776
+      ],
+      "candidate_encode_runs_s": [
+        1.00477,
+        1.005263,
+        0.997965,
+        0.992771,
+        1.001672
+      ],
+      "baseline_decode_median_s": 0.183468,
+      "candidate_decode_median_s": 0.182013,
+      "baseline_decode_runs_s": [
+        0.184197,
+        0.180892,
+        0.187168,
+        0.183468,
+        0.182592
+      ],
+      "candidate_decode_runs_s": [
+        0.178839,
+        0.182013,
+        0.181095,
+        0.183727,
+        0.185572
+      ]
+    },
+    {
+      "preset": "p1",
+      "baseline_bytes": 22983885,
+      "candidate_bytes": 22983885,
+      "delta_bytes": 0,
+      "encode_ratio": 0.9915,
+      "decode_ratio": 1.0024,
+      "baseline_encode_median_s": 7.934781,
+      "candidate_encode_median_s": 8.003176,
+      "baseline_encode_runs_s": [
+        7.94733,
+        7.918921,
+        7.934781,
+        7.933514,
+        7.953044
+      ],
+      "candidate_encode_runs_s": [
+        8.025889,
+        8.024624,
+        7.987554,
+        7.977069,
+        8.003176
+      ],
+      "baseline_decode_median_s": 0.261462,
+      "candidate_decode_median_s": 0.260836,
+      "baseline_decode_runs_s": [
+        0.264974,
+        0.263755,
+        0.257213,
+        0.258335,
+        0.261462
+      ],
+      "candidate_decode_runs_s": [
+        0.262359,
+        0.263875,
+        0.259485,
+        0.253821,
+        0.260836
+      ]
+    },
+    {
+      "preset": "p2",
+      "baseline_bytes": 22744180,
+      "candidate_bytes": 22741653,
+      "delta_bytes": -2527,
+      "encode_ratio": 0.9752,
+      "decode_ratio": 1.0019,
+      "baseline_encode_median_s": 38.04242,
+      "candidate_encode_median_s": 39.011517,
+      "baseline_encode_runs_s": [
+        38.13725,
+        38.091162,
+        38.04242,
+        37.988852,
+        38.033855
+      ],
+      "candidate_encode_runs_s": [
+        39.094541,
+        39.236124,
+        38.949422,
+        39.011517,
+        38.981647
+      ],
+      "baseline_decode_median_s": 0.340368,
+      "candidate_decode_median_s": 0.339737,
+      "baseline_decode_runs_s": [
+        0.339745,
+        0.342282,
+        0.340368,
+        0.341325,
+        0.338629
+      ],
+      "candidate_decode_runs_s": [
+        0.341099,
+        0.336396,
+        0.339737,
+        0.343089,
+        0.338626
+      ]
+    },
+    {
+      "preset": "p3",
+      "baseline_bytes": 22576493,
+      "candidate_bytes": 22575770,
+      "delta_bytes": -723,
+      "encode_ratio": 1.1022,
+      "decode_ratio": 1.022,
+      "baseline_encode_median_s": 98.637394,
+      "candidate_encode_median_s": 89.491895,
+      "baseline_encode_runs_s": [
+        98.850096,
+        98.708124,
+        98.626088,
+        98.637394,
+        98.571021
+      ],
+      "candidate_encode_runs_s": [
+        89.586094,
+        89.53677,
+        89.476933,
+        89.468698,
+        89.491895
+      ],
+      "baseline_decode_median_s": 0.541613,
+      "candidate_decode_median_s": 0.52995,
+      "baseline_decode_runs_s": [
+        0.541598,
+        0.540366,
+        0.541653,
+        0.541613,
+        0.54284
+      ],
+      "candidate_decode_runs_s": [
+        0.53088,
+        0.531051,
+        0.528086,
+        0.52995,
+        0.527405
+      ]
+    },
+    {
+      "preset": "p4",
+      "baseline_bytes": 22558154,
+      "candidate_bytes": 22553157,
+      "delta_bytes": -4997,
+      "encode_ratio": 0.9603,
+      "decode_ratio": 1.0019,
+      "baseline_encode_median_s": 153.87944,
+      "candidate_encode_median_s": 160.247357,
+      "baseline_encode_runs_s": [
+        153.934038,
+        154.273259,
+        153.336102,
+        153.699807,
+        153.87944
+      ],
+      "candidate_encode_runs_s": [
+        160.239697,
+        160.50657,
+        159.970058,
+        160.388212,
+        160.247357
+      ],
+      "baseline_decode_median_s": 0.573744,
+      "candidate_decode_median_s": 0.572661,
+      "baseline_decode_runs_s": [
+        0.571625,
+        0.573744,
+        0.575761,
+        0.5755,
+        0.571705
+      ],
+      "candidate_decode_runs_s": [
+        0.574917,
+        0.570554,
+        0.574202,
+        0.571069,
+        0.572661
+      ]
+    },
+    {
+      "preset": "p4m",
+      "baseline_bytes": 22532516,
+      "candidate_bytes": 22531583,
+      "delta_bytes": -933,
+      "encode_ratio": 0.9921,
+      "decode_ratio": 0.9652,
+      "baseline_encode_median_s": 351.591414,
+      "candidate_encode_median_s": 354.383365,
+      "baseline_encode_runs_s": [
+        351.397873,
+        351.591414,
+        351.641466,
+        352.144749,
+        350.835426
+      ],
+      "candidate_encode_runs_s": [
+        354.148843,
+        355.658249,
+        354.383365,
+        354.580942,
+        354.022844
+      ],
+      "baseline_decode_median_s": 0.567407,
+      "candidate_decode_median_s": 0.587869,
+      "baseline_decode_runs_s": [
+        0.567407,
+        0.569907,
+        0.566907,
+        0.566152,
+        0.57239
+      ],
+      "candidate_decode_runs_s": [
+        0.589171,
+        0.585348,
+        0.582802,
+        0.587869,
+        0.589136
+      ]
+    }
+  ]
+}

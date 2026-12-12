@@ -7,10 +7,17 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-12
+
+> **Public Corpus v2, `-p2` Recovery, `3.03x` `-p3` Work Reduction, Monotonic Preset Ladder, 8-bit `11.025 kHz` Fix & Interleaved Timing Ratio Workflow:** Format (`TKX2`/`TKXC` v2.1), decoders, and TAK 2.3.3 compatibility mode are unchanged; `tests/conformance/stream_hashes.json` (`94/94`, `0` `platform_overrides` across all 7 CI targets) was regenerated once cleanly across the 39 synthetic conformance streams.
+
 ### Added
 - **Public Reproducible Corpus v2 (`tools/public_corpus_v2.json`, `docs/assets/benchmark_public_v2.json`, `.github/workflows/bench.yml`, `README.md`, `tools/check_docs.py`):**
   - Keeps the v1 corpus (`tools/public_corpus.json`, `docs/assets/benchmark_public.json`, README v1 table) untouched for continuity while adding 14 CC0 / Public Domain excerpts across rock, electronic, jazz, solo voice, speech, mono, 8-bit `11.025 kHz`, `5.1` surround (`channel_mask=0x3F`), `32-bit` IEEE float, and `24-bit` `192 kHz` (`20` tracks total, `380.0 s`, `93,840,000` B PCM / `90,000,000` B integer PCM).
   - Extends `tools/bench_public.py` for `.wav`/`.flac`, float32, and `channel_mask` inputs, `"unsupported"` cells for external tools that refuse an input (while requiring TAK-X to pass all 20 tracks bit-identically), README v2 table generation (`--update-readme-v2`), and `tools/check_docs.py` / `bench.yml` drift gating across both `v1` and `v2`.
+- **Interleaved Public Corpus timing ratio CI workflow (`.github/workflows/timing.yml`, `tools/bench_timing.py`, Item 10):**
+  - Compares candidate builds against the last release (`v2.5.1`) on Public Corpus v1 (`6` tracks, `50,904,000` B PCM, `-tn0`) across `p0..p4m` using AB/BA interleaved median-of-5 runs for both encoding and decoding, asserting deterministic byte counts and bit-exact WAV SHA-256 verification.
+  - Measured on PR #25 (`48980422938`, archived in `docs/assets/experiments/timing_260_vs_251_48980422938.json`, `>1.00x` = faster): encode ratios `1.01x` (`-p0`), `0.99x` (`-p1`), `0.98x` (`-p2`), `1.10x` (`-p3`), `0.96x` (`-p4`), `0.99x` (`-p4m`); decode ratios `1.01x`, `1.00x`, `1.00x`, `1.02x`, `1.00x`, `0.97x`.
 
 ### Changed
 - **Corpus v2 completion, licence-page audit & `bench.yml` coverage:**
@@ -282,7 +289,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.1...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.3.0...v2.4.0

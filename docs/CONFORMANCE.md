@@ -1,6 +1,6 @@
-# TAKX Audio Codec — 2.2.x–2.5.x Conformance & Hardening Ledger
+# TAKX Audio Codec — 2.2.x–2.6.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), and the 2.5.0 improvement programme (`V250-01`–`V250-05`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), and the 2.6.0 improvement programme (`V260-01`–`V260-06`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -29,11 +29,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.3.0 Determinism & Release Audit (`V230-01`–`V230-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.5.0 Improvement Programme (`V250-01`–`V250-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
-| 2.6.0 Improvement Programme (`V260-01`–`V260-05`) | 5 | 4 | 1 | 0 | 0 | 0 |
+| 2.6.0 Improvement Programme (`V260-01`–`V260-06`) | 6 | 5 | 1 | 0 | 0 | 0 |
 
 ---
 
-## 2.6.0 Improvement Programme (`V260-01`–`V260-05`)
+## 2.6.0 Improvement Programme (`V260-01`–`V260-06`)
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
@@ -41,7 +41,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | V260-02 | `-p2` regression recovery via zero-MAC `FastRans16` cost-table planning (`include/takx/takx_rans_encode.hpp`) | `verified` | `407dab3, 8a6d37b, 1882408` | Exp 7.1 (`48957384587`), Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): v1 `22,741,653` B (`-2,527` vs `2.5.1`, `-987` vs `2.4.0`), v2 `43,732,006` B (`-4,098` B), `1.0000x` MACs on both | `trials == 1` preserved (`rans_cost_table_single_winner_roundtrip`); `-p0`/`-p1` unchanged |
 | V260-03 | `-p3` `3.033x` work reduction vs `2.4.0` with `<= +0.02%` size delta at `-p3`/`-p4m` on v1 & v2 | `verified` | `407dab3, 8a6d37b, 1882408` | Exp 8.12 (`48959944775`), Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): v1 `-p3` `22,575,770` B (`-0.0032%`, `798.34B` MACs = `3.0332x`), `-p4m` `22,531,583` B (`-0.0041%`); v2 `-p3` `43,426,732` B (`-0.0495%`), `-p4m` `43,345,389` B (`-0.1756%`) | `32,768` `-p3` frames paired with `<= 16 kHz -> 8,192` and float `<= 24,576` caps plus NLMS/LPC pruning |
 | V260-04 | Monotonic preset ladder (`p0 >= p1 >= p2 >= p3 >= p4 >= p4m`), `bench.yml` ordering gate, and 8-bit `11.025 kHz` fix | `verified` | `407dab3, c4897cf, 8a6d37b, 1882408` | Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): `0/6` v1 & `0/20` v2 violations, `-p4m` MACs `0.9639x` v1 / `0.9557x` v2, Track 17 `73,209` B (`-1,401` vs Ref TAK); `--check-monotonic` fails `2.5.1` (`2` v1 / `11` v2 violations) & passes `2.6.0` (`0`/`0`) | Strictly encoder-side (`TKX2`/`TKXC` v2.1 unchanged); enforced in `bench.yml`, `bench_public.py`, and `check_docs.py` |
-| V260-05 | Public Corpus v1 interleaved median-of-5 encode/decode timing ratio CI job (`.github/workflows/timing.yml`, `tools/bench_timing.py`) | `implemented` | `feat/2.6.0-timing` | Local smoke (`bench_timing.py --smoke-wav` + `--render-table`, `check_docs.py` PASS); awaiting PR #25 `Public Corpus Timing Ratio` run (`v2.5.1` vs candidate) | AB/BA interleaved per preset (`p0..p4m`), verifies deterministic bytes & bit-exact WAV SHA-256, reports ratios only |
+| V260-05 | Public Corpus v1 interleaved median-of-5 encode/decode timing ratio CI job (`.github/workflows/timing.yml`, `tools/bench_timing.py`) | `verified` | `d60a014, 9ec7a32` | PR #25 (`22/22`: `48980422938` `Timing Ratio` `1/1` in `1h50m44s`, enc `1.01x`/`0.99x`/`0.98x`/`1.10x`/`0.96x`/`0.99x`, dec `1.01x`/`1.00x`/`1.00x`/`1.02x`/`1.00x`/`0.97x`, archived `docs/assets/experiments/timing_260_vs_251_48980422938.json`); `main` (`23/23`, `48991553180`–`48991553211`) | AB/BA interleaved per preset (`p0..p4m`), verifies deterministic bytes & bit-exact WAV SHA-256, reports ratios only |
+| V260-06 | Release `v2.6.0` under release gate, asset digest audit, and tagged benchmark/timing tables | `implemented` | `release/2.6.0` | `tools/check_docs.py --tag v2.6.0` PASS; awaits PR #26 merge, `main` push CI `23/23`, `v2.6.0` tag `Release` (`8/8`) + `bench.yml` (`2/2`) + `timing.yml` (`1/1`), and 6/6 `SHA256SUMS.txt` audit | Format `TKX2`/`TKXC` v2.1 & decoders unchanged; release notes include both corpus tables from tagged runs |
 
 ---
 
