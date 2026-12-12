@@ -212,6 +212,13 @@ def validate_manifest(doc: dict) -> None:
         else:
             if not t.get("category"):
                 raise ValueError(f"{tid}: v2 track missing category")
+            if t.get("category") != "Classical (v1)":
+                if not str(t.get("source_page_url", "")).startswith("https://"):
+                    raise ValueError(f"{tid}: source_page_url must be HTTPS")
+                if not isinstance(t.get("license_page_statement"), str) or not t["license_page_statement"].strip():
+                    raise ValueError(f"{tid}: missing license_page_statement")
+                if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(t.get("license_checked_date", ""))):
+                    raise ValueError(f"{tid}: invalid license_checked_date")
             if src_fmt not in ("flac", "wav"):
                 raise ValueError(f"{tid}: unsupported source_format {src_fmt!r}")
             if sfmt not in ("pcm", "float32") or ch not in (1, 2, 6) or sr <= 0:
