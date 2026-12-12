@@ -849,59 +849,6 @@ namespace takx {
                         best_kind = WinnerKind::Rans1Ctx;
                     }
                 }
-            } else if (preset == 2) {
-                int sh0 = 4, sh1 = 3;
-                rank_fast_ggd_shapes(abs_r.data(), len, sh0, sh1);
-                int best_sh = sh0;
-                int best_sidx = 2;
-                record_trial();
-                std::vector<uint8_t> best = encode_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nullptr);
-                if (sh1 != sh0) {
-                    record_trial();
-                    auto c1 = encode_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nullptr);
-                    if (c1.size() < best.size()) {
-                        best = std::move(c1);
-                        best_sh = sh1;
-                    }
-                }
-                auto try_seg = [&](int sidx) {
-                    if (len < kFastSegLengths[static_cast<size_t>(sidx)] * 2) return;
-                    record_trial();
-                    auto cand = encode_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nullptr);
-                    if (cand.size() < best.size()) {
-                        best = std::move(cand);
-                        best_sidx = sidx;
-                    }
-                };
-                try_seg(1);
-                try_seg(3);
-                if (len >= 1024) try_seg(0);
-
-                record_trial();
-                auto m1 = encode_fast_rans16(res, len, best_sidx, best_sh, 1u, abs_r.data(), nullptr);
-                if (m1.size() < best.size()) best = std::move(m1);
-
-                if (parent_res != nullptr) {
-                    record_trial();
-                    auto mp = encode_fast_rans16(res, len, best_sidx, best_sh, 2u, abs_r.data(), parent_res);
-                    if (mp.size() < best.size()) best = std::move(mp);
-                    if (best_sidx != 2) {
-                        record_trial();
-                        auto mp64 = encode_fast_rans16(res, len, 2, best_sh, 2u, abs_r.data(), parent_res);
-                        if (mp64.size() < best.size()) best = std::move(mp64);
-                    }
-                }
-
-                record_trial();
-                auto r1 = encode_rans_1ctx(res, len);
-                if (r1.size() < best.size()) best = std::move(r1);
-
-                if (len <= 256) {
-                    record_trial();
-                    std::vector<uint8_t> rice = encode_rice(res, len);
-                    if (!rice.empty() && rice.size() < best.size()) best = std::move(rice);
-                }
-                return best;
             } else {
                 int sh0 = 4, sh1 = 3;
                 rank_fast_ggd_shapes(abs_r.data(), len, sh0, sh1);
