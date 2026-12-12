@@ -806,7 +806,8 @@ namespace takx::detail {
     bool solve_linear_system(std::vector<double> A, std::vector<double> b, int n, std::vector<double> &x);
     bool cholesky_solve_spd(const std::vector<double> &A, const std::vector<double> &b, int n, std::vector<double> &x);
     bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);
-    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out);
+    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out,
+                              std::vector<double> *c_lag_pass1_out = nullptr);
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
                              int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);
@@ -898,6 +899,7 @@ namespace takx::detail {
             uint64_t res_hash = 0;
             std::vector<int64_t> lpc_res;
             double base_macs = 0.0;
+            bool allow_both_dirs = true;
             std::vector<HuberNlmsStage> stages;
             std::vector<int64_t> final_res;
             double added_macs = 0.0;
