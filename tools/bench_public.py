@@ -48,6 +48,7 @@ WORK_KEYS = (
     "rans_candidates",
 )
 ALLOWED_LICENSES = ("CC0-1.0", "Public Domain Mark 1.0", "Public Domain (PD-USGov-NASA)")
+TAKX_LADDER = ("takx_p0", "takx_p1", "takx_p2", "takx_p3", "takx_p4", "takx_p4m")
 KSDATAFORMAT_SUBTYPE_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 
@@ -886,15 +887,43 @@ def update_readme_section(
     return True
 
 
+def check_preset_monotonicity(doc: dict) -> list[str]:
+    """Return per-track violation descriptions if any higher TAK-X preset exceeds a lower one."""
+    row_map = {r["key"]: r for r in doc.get("rows", []) if "key" in r}
+    present = [k for k in TAKX_LADDER if k in row_map]
+    if len(present) < 2:
+        return []
+    pt_maps = {k: {p["id"]: p.get("bytes") for p in row_map[k].get("per_track", [])} for k in present}
+    violations: list[str] = []
+    for t in doc.get("tracks", []):
+        tid = t["id"]
+        for lo, hi in zip(present, present[1:]):
+            lo_b = pt_maps[lo].get(tid)
+            hi_b = pt_maps[hi].get(tid)
+            if lo_b is not None and hi_b is None:
+                violations.append(f"{tid}: {hi} unsupported while {lo} succeeded ({int(lo_b):,} B)")
+            elif lo_b is not None and hi_b is not None and int(hi_b) > int(lo_b):
+                violations.append(
+                    f"{tid}: {hi} ({int(hi_b):,} B) > {lo} ({int(lo_b):,} B) ({int(hi_b) - int(lo_b):+,} B)"
+                )
+    return violations
+
+
 def compare_benchmark_json(fresh_path: Path, committed_path: Path, subset: bool = False) -> int:
     fresh_bytes = fresh_path.read_bytes()
     committed_bytes = committed_path.read_bytes()
+    fresh_doc = json.loads(fresh_bytes.decode("utf-8"))
     if not subset and fresh_bytes == committed_bytes:
+        violations = check_preset_monotonicity(fresh_doc)
+        if violations:
+            print(f"FAIL [bench_public]: {len(violations)} preset monotonicity violation(s) in {fresh_path}:", file=sys.stderr)
+            for v in violations:
+                print(f"  - {v}", file=sys.stderr)
+            return 1
         sha = hashlib.sha256(fresh_bytes).hexdigest()
         print(f"PASS [bench_public]: {fresh_path} matches {committed_path} byte-for-byte (sha256={sha})")
         return 0
 
-    fresh_doc = json.loads(fresh_bytes.decode("utf-8"))
     committed_doc = json.loads(committed_bytes.decode("utf-8"))
     fresh_rows = {r["key"]: r for r in fresh_doc.get("rows", []) if "key" in r}
     committed_rows = {r["key"]: r for r in committed_doc.get("rows", []) if "key" in r}
@@ -990,7 +1019,23 @@ def main() -> int:
     ap.add_argument("--update-readme-v2", nargs=2, metavar=("JSON_PATH", "README_PATH"), help="Update README v2 table between markers")
     ap.add_argument("--compare", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Fail (exit 1) if fresh JSON differs byte-for-byte from committed JSON")
     ap.add_argument("--diff-subset", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Print before-and-after delta for a codec subset run without failing")
+    ap.add_argument("--check-monotonic", metavar="JSON_PATH", help="Verify per-track TAK-X preset ladder monotonicity (p0 >= p1 >= p2 >= p3 >= p4 >= p4m)")
     args = ap.parse_args()
+
+    if args.check_monotonic:
+        doc = json.loads(Path(args.check_monotonic).read_text(encoding="utf-8"))
+        present = [k for k in TAKX_LADDER if any(r.get("key") == k for r in doc.get("rows", []))]
+        violations = check_preset_monotonicity(doc)
+        if violations:
+            print(f"FAIL [bench_public]: {len(violations)} preset monotonicity violation(s) in {args.check_monotonic}:", file=sys.stderr)
+            for v in violations:
+                print(f"  - {v}", file=sys.stderr)
+            return 1
+        print(
+            f"PASS [bench_public]: TAK-X preset ladder monotonic across "
+            f"{len(doc.get('tracks', []))} tracks and {len(present)} presets"
+        )
+        return 0
 
     if args.compare:
         return compare_benchmark_json(Path(args.compare[0]), Path(args.compare[1]), subset=False)

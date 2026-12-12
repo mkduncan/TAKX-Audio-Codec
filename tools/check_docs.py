@@ -285,7 +285,7 @@ def check_public_benchmark(errors: list[str]) -> None:
         errors.append(f"Invalid JSON in docs/assets/benchmark_public.json: {exc}")
         return
 
-    from bench_public import load_manifest, render_table_markdown
+    from bench_public import check_preset_monotonicity, load_manifest, render_table_markdown
 
     _, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus.json")
     if doc.get("verified_bit_exact") is not True:
@@ -296,6 +296,8 @@ def check_public_benchmark(errors: list[str]) -> None:
         errors.append(
             "docs/assets/benchmark_public.json corpus_manifest_sha256 does not match tools/public_corpus.json"
         )
+    for v in check_preset_monotonicity(doc):
+        errors.append(f"docs/assets/benchmark_public.json monotonicity violation: {v}")
 
     expected_md = render_table_markdown(doc).replace("\r\n", "\n").strip()
     readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -337,7 +339,7 @@ def check_public_benchmark_v2(errors: list[str]) -> None:
         errors.append(f"Invalid JSON in docs/assets/benchmark_public_v2.json: {exc}")
         return
 
-    from bench_public import load_manifest, render_table_markdown
+    from bench_public import check_preset_monotonicity, load_manifest, render_table_markdown
 
     manifest_v2, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus_v2.json")
     n_tracks = len(manifest_v2.get("tracks", []))
@@ -353,6 +355,8 @@ def check_public_benchmark_v2(errors: list[str]) -> None:
         errors.append(
             "docs/assets/benchmark_public_v2.json corpus_manifest_sha256 does not match tools/public_corpus_v2.json"
         )
+    for v in check_preset_monotonicity(doc):
+        errors.append(f"docs/assets/benchmark_public_v2.json monotonicity violation: {v}")
 
     for r in doc.get("rows", []):
         key = r.get("key", "")

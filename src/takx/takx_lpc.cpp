@@ -2037,8 +2037,10 @@ namespace takx::detail {
 
     // Exact Covariance Cholesky + IRLS-L1 LPC Estimator (returns lag-order float taps c_lag[0..P-1]).
     // Unweighted stage uses exact O(N*P + P^2) shift-invariance; IRLS stage uses contiguous AVX2-friendly loops.
-    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out) {
+    bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out,
+                              std::vector<double> *c_lag_pass1_out) {
         c_lag_out.clear();
+        if (c_lag_pass1_out != nullptr) c_lag_pass1_out->clear();
         if (P <= 0 || len <= P + 16) return false;
         std::vector<double> xf(static_cast<size_t>(len));
         for (int i = 0; i < len; ++i) xf[static_cast<size_t>(i)] = static_cast<double>(x[i]);
@@ -2135,6 +2137,12 @@ namespace takx::detail {
                     (static_cast<uint64_t>(P) + static_cast<uint64_t>(P) * (static_cast<uint64_t>(P) + 3ULL) / 2ULL));
                 if (!cholesky_solve_spd(Gw, rw, P, sol_rev)) break;
                 a_rev = std::move(sol_rev);
+                if (it == 0 && c_lag_pass1_out != nullptr) {
+                    c_lag_pass1_out->resize(static_cast<size_t>(P));
+                    for (int j = 0; j < P; ++j) {
+                        (*c_lag_pass1_out)[static_cast<size_t>(j)] = a_rev[static_cast<size_t>(P - 1 - j)];
+                    }
+                }
             }
             for (int j = 0; j < P; ++j) sol[static_cast<size_t>(j)] = a_rev[static_cast<size_t>(P - 1 - j)];
         }
@@ -2214,6 +2222,7 @@ namespace takx::detail {
 
         double const p_gate =
             (max_polish_taps >= 20) ? std::max(8.0, 2.5 * probe.scale) : std::max(6.0, 1.5 * probe.scale);
+        double const sq_gate = (max_polish_taps == 8) ? std::max(4.0, 0.75 * probe.scale) : p_gate;
 
         if (max_polish_taps > 0 && passes > 0) {
             int const k_lim = std::min(P, max_polish_taps);
@@ -2227,7 +2236,8 @@ namespace takx::detail {
                 std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
-                int const tail_take = std::min<int>((max_polish_taps >= 20) ? 8 : 4, static_cast<int>(tail.size()));
+                int const tail_take = std::min<int>((max_polish_taps >= 20) ? 8 : ((max_polish_taps == 8) ? 2 : 4),
+                                                    static_cast<int>(tail.size()));
                 tail_taps.reserve(static_cast<size_t>(tail_take));
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }
@@ -2258,7 +2268,8 @@ namespace takx::detail {
                         no_imp_streak = 0;
                     } else {
                         ++no_imp_streak;
-                        if (m >= 4 && no_imp_streak >= ((max_polish_taps >= 20) ? 6 : 4)) break;
+                        int const streak_lim = (max_polish_taps >= 20) ? 6 : ((max_polish_taps == 8) ? 3 : 4);
+                        if (m >= 4 && no_imp_streak >= streak_lim) break;
                     }
                 }
                 for (int m : tail_taps) {
@@ -2290,7 +2301,8 @@ namespace takx::detail {
                 }
                 clamped_vals[j] = clamped;
                 if (clamped != saved[j]) {
-                    if (std::abs(saved[j] - clamped) > 4) {
+                    int const max_sq_delta = (max_polish_taps == 8) ? 2 : 4;
+                    if (std::abs(saved[j] - clamped) > max_sq_delta) {
                         big_delta = true;
                         break;
                     }
@@ -2299,7 +2311,7 @@ namespace takx::detail {
             }
             if (big_delta || touched_cnt == 0) continue;
             for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
-            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, p_gate)) {
+            if (!try_expand_parcor_levinson(q, grid_mode, pos == 0, exp_lpc, qbits) || !eval_cur_q(0.0, sq_gate)) {
                 for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
             }
         }

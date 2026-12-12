@@ -250,6 +250,9 @@ jobs:
             python3 tools/bench_public.py --render-table "${{ matrix.out_json }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify TAK-X preset ladder monotonicity
+        run: python3 tools/bench_public.py --check-monotonic "${{ matrix.out_json }}"
+
       - name: Verify fresh benchmark JSON matches committed JSON
         run: |
           CODECS="${{ inputs.codecs || 'all' }}"
