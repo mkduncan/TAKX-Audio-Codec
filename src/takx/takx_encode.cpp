@@ -344,8 +344,9 @@ namespace takx {
             if (cfg.enable_adaptive_frames && preset >= 1 && avail_samples >= 2048) {
                 bool const split_long_nonstationary =
                     (preset >= 4 && cfg.max_compression && base_frame_samples > 32768);
-                frame_n = choose_adaptive_frame_len(pending_pcm.data(), avail_samples, base_frame_samples, wav.format,
-                                                    wav.channels, wav.block_align, split_long_nonstationary);
+                frame_n =
+                    choose_adaptive_frame_len(pending_pcm.data(), avail_samples, base_frame_samples, wav.format,
+                                              wav.channels, wav.block_align, split_long_nonstationary, &enc_work_total);
             }
 
             size_t const frame_bytes = static_cast<size_t>(frame_n) * wav.block_align;

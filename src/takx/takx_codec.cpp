@@ -6,6 +6,7 @@
 #include "takx/simd_primitives.hpp"
 #include "takx/takx_rans.hpp"
 #include "takx_codec_internal.hpp"
+#include "takx_predictor_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1002,7 +1003,7 @@ namespace takx {
         // Content-adaptive transient boundary detector: returns frame length in [1024..avail].
         int choose_adaptive_frame_len(const uint8_t *raw_pcm, int avail_samples, int max_frame_samples,
                                       SampleFormat fmt, int channels, uint32_t block_align,
-                                      bool split_long_nonstationary) {
+                                      bool split_long_nonstationary, EncoderWorkCounter *work_out) {
             int const limit = std::min(avail_samples, max_frame_samples);
             if (limit <= 1536) return limit;
 
@@ -1083,7 +1084,7 @@ namespace takx {
                 }
 
                 std::vector<double> e_sorted = energies;
-                std::sort(e_sorted.begin(), e_sorted.end());
+                std::stable_sort(e_sorted.begin(), e_sorted.end());
                 double const p90_e = e_sorted[(e_sorted.size() * 9u) / 10u];
                 if (p90_e > 1e-5) {
                     std::vector<double> pref_max(static_cast<size_t>(n_blocks));
@@ -1102,14 +1103,14 @@ namespace takx {
 
                     int quiet_blocks = 0;
                     for (int b = 0; b < n_blocks; ++b) {
-                        if (energies[static_cast<size_t>(b)] < p90_e * 2e-3) ++quiet_blocks;
+                        if (energies[static_cast<size_t>(b)] < p90_e * 5e-3) ++quiet_blocks;
                     }
                     int valley_b = -1;
                     double min_valley_e = std::numeric_limits<double>::infinity();
-                    int const v_hi = std::min(68, n_blocks - 2);
-                    for (int b = 32; b <= v_hi; ++b) {
+                    int const v_hi = std::min(72, n_blocks - 2);
+                    for (int b = 24; b <= v_hi; ++b) {
                         double const eb = energies[static_cast<size_t>(b)];
-                        if (eb < p90_e * 2e-3 && pref_max[static_cast<size_t>(b) - size_t{1}] > p90_e * 0.1 &&
+                        if (eb < p90_e * 5e-3 && pref_max[static_cast<size_t>(b) - size_t{1}] > p90_e * 0.1 &&
                             suff_max[static_cast<size_t>(b) + size_t{1}] > p90_e * 0.1) {
                             if (eb < min_valley_e) {
                                 min_valley_e = eb;
@@ -1117,29 +1118,62 @@ namespace takx {
                             }
                         }
                     }
-                    if (quiet_blocks >= 4 && valley_b >= 32) {
+                    if (quiet_blocks >= 3 && valley_b >= 24) {
                         return valley_b * kSub;
                     }
 
                     int switches = 0;
                     for (int b = 1; b < n_blocks; ++b) {
-                        if (energies[static_cast<size_t>(b)] > p90_e * 1e-3 &&
-                            energies[static_cast<size_t>(b - 1)] > p90_e * 1e-3 &&
-                            std::abs(r1[static_cast<size_t>(b)] - r1[static_cast<size_t>(b - 1)]) > 0.35) {
+                        size_t const bi = static_cast<size_t>(b);
+                        if (energies[bi] > p90_e * 1e-3 && energies[bi - size_t{1}] > p90_e * 1e-3 &&
+                            std::abs(r1[bi] - r1[bi - size_t{1}]) > 0.30) {
                             ++switches;
                         }
                     }
-                    if (switches >= 10) {
+                    if (switches >= 7) {
                         int split_b = 64;
                         double min_split_e = std::numeric_limits<double>::infinity();
                         int const s_hi = std::min(64, n_blocks - 1);
-                        for (int b = 44; b <= s_hi; ++b) {
+                        for (int b = 40; b <= s_hi; ++b) {
                             if (energies[static_cast<size_t>(b)] < min_split_e) {
                                 min_split_e = energies[static_cast<size_t>(b)];
                                 split_b = b;
                             }
                         }
                         return split_b * kSub;
+                    }
+                }
+
+                if (fmt != SampleFormat::Float32 && fmt != SampleFormat::Float64 && channels >= 1 && channels <= 2) {
+                    int const mid = (limit / 2) & ~511;
+                    if (mid >= 16384 && limit - mid >= 16384) {
+                        takx::detail::ScopedEncWork ws(work_out);
+                        std::vector<std::vector<int64_t>> planar;
+                        unpack_pcm_int(raw_pcm, fmt, channels, limit, planar);
+                        auto est_window = [&](int start, int len) -> double {
+                            if (channels == 1) {
+                                return takx::detail::quick_channel_cost(planar[0].data() + start, len);
+                            }
+                            const int64_t *Lp = planar[0].data() + start;
+                            const int64_t *Rp = planar[1].data() + start;
+                            double const cL = takx::detail::quick_channel_cost(Lp, len);
+                            double const cR = takx::detail::quick_channel_cost(Rp, len);
+                            std::vector<int64_t> M(static_cast<size_t>(len));
+                            std::vector<int64_t> S(static_cast<size_t>(len));
+                            for (int i = 0; i < len; ++i) {
+                                int64_t const s = Lp[i] - Rp[i];
+                                S[static_cast<size_t>(i)] = s;
+                                M[static_cast<size_t>(i)] = Rp[i] + (s >> 1);
+                            }
+                            double const cM = takx::detail::quick_channel_cost(M.data(), len);
+                            double const cS = takx::detail::quick_channel_cost(S.data(), len);
+                            return std::min(cL + cR, cM + cS);
+                        };
+                        double const whole_bits = est_window(0, limit);
+                        double const split_bits = est_window(0, mid) + est_window(mid, limit - mid);
+                        if (split_bits + 1800.0 * static_cast<double>(channels) < whole_bits) {
+                            return mid;
+                        }
                     }
                 }
             }

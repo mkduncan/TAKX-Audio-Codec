@@ -143,7 +143,8 @@ namespace takx::codec_detail {
     void apply_correction_float64(std::span<const uint8_t> corr_payload, int channels, int n_samples,
                                   std::vector<std::vector<uint64_t>> &bits);
     int choose_adaptive_frame_len(const uint8_t *raw_pcm, int avail_samples, int max_frame_samples, SampleFormat fmt,
-                                  int channels, uint32_t block_align, bool split_long_nonstationary = false);
+                                  int channels, uint32_t block_align, bool split_long_nonstationary = false,
+                                  EncoderWorkCounter *work_out = nullptr);
     void apply_psycho_to_raw_chunk(takx::PsychoacousticProcessor &psycho, const std::vector<uint8_t> &orig_raw,
                                    SampleFormat fmt, int channels, int n_samples, std::vector<uint8_t> &lossy_raw_out);
 

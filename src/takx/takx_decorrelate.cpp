@@ -825,6 +825,7 @@ namespace takx::detail {
 
             std::vector<int64_t> diff_vec;
             bool try_diff = (!fast_screen && preset >= 1 && n_samples >= 64 && frame_diff <= 1u);
+            bool p4_allow_diff = true;
             if (try_diff) {
                 diff_vec.resize(static_cast<size_t>(n_samples));
                 diff_vec[0] = vec[0];
@@ -842,7 +843,10 @@ namespace takx::detail {
                 } else {
                     double const cv = quick_channel_cost(vec.data(), n_samples);
                     double const cd = quick_channel_cost(diff_vec.data(), n_samples);
-                    if (cd > cv * 1.03) try_diff = false;
+                    if (cd > cv * 1.03) {
+                        p4_allow_diff = false;
+                        if (!cfg.max_compression) try_diff = false;
+                    }
                 }
             }
 
@@ -984,7 +988,7 @@ namespace takx::detail {
                                          ch_specs[static_cast<size_t>(k)].is_diff, no_clamp,
                                          ch_specs[static_cast<size_t>(k)].sf_lens, false);
                 }
-                if (!evaluated_raw && cand_clamp.active && !best_raw_sf.empty()) {
+                if (!evaluated_raw && (cand_clamp.active || !p4_allow_diff) && !best_raw_sf.empty()) {
                     eval_channel_variant(vec, false, no_clamp, best_raw_sf, false);
                 }
             }
