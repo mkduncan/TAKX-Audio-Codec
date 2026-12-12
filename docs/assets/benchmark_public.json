@@ -194,358 +194,358 @@
       "codec": "TAK-X v2.1 `-p4m`",
       "key": "takx_p4m",
       "cli": "takc -e -x -p4m",
-      "bytes": 22532516,
-      "ratio_pct": 44.264726,
+      "bytes": 22531643,
+      "ratio_pct": 44.263011,
       "per_track": [
         {
           "id": "01_chopin_cello_sonata_scherzo_16b_44k",
-          "bytes": 1949957,
+          "bytes": 1949852,
           "work": {
             "macs": 421062352709,
             "lpc_macs": 135920313821,
             "polish_macs": 146355648384,
             "nlms_macs": 123713309696,
             "decorr_macs": 15073080808,
-            "candidates": 465607,
+            "candidates": 465823,
             "lpc_candidates": 267705,
             "polish_candidates": 180790,
             "nlms_candidates": 17024,
-            "rans_candidates": 88
+            "rans_candidates": 304
           }
         },
         {
           "id": "02_chopin_etude_op10_12_16b_48k",
-          "bytes": 1639964,
+          "bytes": 1639809,
           "work": {
-            "macs": 435521849982,
+            "macs": 435516344958,
             "lpc_macs": 140626954720,
             "polish_macs": 131290369280,
-            "nlms_macs": 151364570112,
+            "nlms_macs": 151359065088,
             "decorr_macs": 12239955870,
-            "candidates": 373116,
+            "candidates": 373386,
             "lpc_candidates": 217241,
             "polish_candidates": 135199,
             "nlms_candidates": 20566,
-            "rans_candidates": 110
+            "rans_candidates": 380
           }
         },
         {
           "id": "03_chopin_polonaise_op53_16b_44k",
-          "bytes": 1349845,
+          "bytes": 1349708,
           "work": {
-            "macs": 393648365255,
+            "macs": 393662127815,
             "lpc_macs": 125894795919,
             "polish_macs": 116060511880,
-            "nlms_macs": 143114095616,
+            "nlms_macs": 143127858176,
             "decorr_macs": 8578961840,
-            "candidates": 266654,
+            "candidates": 266886,
             "lpc_candidates": 153694,
             "polish_candidates": 94063,
             "nlms_candidates": 18784,
-            "rans_candidates": 113
+            "rans_candidates": 345
           }
         },
         {
           "id": "04_mozart_figaro_overture_24b_48k",
-          "bytes": 5496768,
+          "bytes": 5496724,
           "work": {
             "macs": 685999116535,
             "lpc_macs": 208242482329,
             "polish_macs": 277535612160,
             "nlms_macs": 182777644032,
             "decorr_macs": 17443378014,
-            "candidates": 641265,
+            "candidates": 641665,
             "lpc_candidates": 359196,
             "polish_candidates": 254805,
             "nlms_candidates": 27114,
-            "rans_candidates": 150
+            "rans_candidates": 550
           }
         },
         {
           "id": "05_beethoven_quartet_op18_6_24b_48k",
-          "bytes": 3968698,
+          "bytes": 3968546,
           "work": {
             "macs": 492794428817,
             "lpc_macs": 158787904232,
             "polish_macs": 156416873216,
             "nlms_macs": 166568389632,
             "decorr_macs": 11021261737,
-            "candidates": 393254,
+            "candidates": 393600,
             "lpc_candidates": 226940,
             "polish_candidates": 143201,
             "nlms_candidates": 22972,
-            "rans_candidates": 141
+            "rans_candidates": 487
           }
         },
         {
           "id": "06_bach_open_goldberg_var4_24b_96k",
-          "bytes": 8127284,
+          "bytes": 8127004,
           "work": {
-            "macs": 1069554818876,
+            "macs": 1069552066364,
             "lpc_macs": 286455039489,
             "polish_macs": 413517889792,
-            "nlms_macs": 343851829248,
+            "nlms_macs": 343849076736,
             "decorr_macs": 25730060347,
-            "candidates": 636911,
+            "candidates": 637643,
             "lpc_candidates": 380976,
             "polish_candidates": 210411,
             "nlms_candidates": 45276,
-            "rans_candidates": 248
+            "rans_candidates": 980
           }
         }
       ],
       "work": {
-        "macs": 3498580932174,
+        "macs": 3498586437198,
         "lpc_macs": 1055927490510,
         "polish_macs": 1241176904712,
-        "nlms_macs": 1111389838336,
+        "nlms_macs": 1111395343360,
         "decorr_macs": 90086698616,
-        "candidates": 2776807,
+        "candidates": 2779003,
         "lpc_candidates": 1605752,
         "polish_candidates": 1018469,
         "nlms_candidates": 151736,
-        "rans_candidates": 850
+        "rans_candidates": 3046
       },
-      "vs_ref_pp": -0.657624,
-      "vs_flac_pp": -1.762457
+      "vs_ref_pp": -0.659339,
+      "vs_flac_pp": -1.764172
     },
     {
       "codec": "TAK-X v2.1 `-p4`",
       "key": "takx_p4",
       "cli": "takc -e -x -p4",
-      "bytes": 22558154,
-      "ratio_pct": 44.315091,
+      "bytes": 22556947,
+      "ratio_pct": 44.31272,
       "per_track": [
         {
           "id": "01_chopin_cello_sonata_scherzo_16b_44k",
-          "bytes": 1949711,
+          "bytes": 1949457,
           "work": {
             "macs": 240082879095,
             "lpc_macs": 66671145790,
             "polish_macs": 50420726592,
             "nlms_macs": 112714010624,
             "decorr_macs": 10276996089,
-            "candidates": 251475,
+            "candidates": 251905,
             "lpc_candidates": 165139,
             "polish_candidates": 66000,
             "nlms_candidates": 20200,
-            "rans_candidates": 136
+            "rans_candidates": 566
           }
         },
         {
           "id": "02_chopin_etude_op10_12_16b_48k",
-          "bytes": 1642163,
+          "bytes": 1642003,
           "work": {
-            "macs": 241523117507,
+            "macs": 241512107459,
             "lpc_macs": 62924047255,
             "polish_macs": 39421383680,
-            "nlms_macs": 130060539904,
+            "nlms_macs": 130049529856,
             "decorr_macs": 9117146668,
-            "candidates": 205271,
+            "candidates": 205759,
             "lpc_candidates": 135930,
             "polish_candidates": 47544,
             "nlms_candidates": 21648,
-            "rans_candidates": 149
+            "rans_candidates": 637
           }
         },
         {
           "id": "03_chopin_polonaise_op53_16b_44k",
-          "bytes": 1361829,
+          "bytes": 1361687,
           "work": {
             "macs": 227999625613,
             "lpc_macs": 57240167790,
             "polish_macs": 36955501064,
             "nlms_macs": 126378242048,
             "decorr_macs": 7425714711,
-            "candidates": 163278,
+            "candidates": 163746,
             "lpc_candidates": 105769,
             "polish_candidates": 36553,
             "nlms_candidates": 20800,
-            "rans_candidates": 156
+            "rans_candidates": 624
           }
         },
         {
           "id": "04_mozart_figaro_overture_24b_48k",
-          "bytes": 5499496,
+          "bytes": 5499470,
           "work": {
-            "macs": 363056291658,
+            "macs": 363052621642,
             "lpc_macs": 97926487508,
             "polish_macs": 88650003200,
-            "nlms_macs": 161002761216,
+            "nlms_macs": 160999091200,
             "decorr_macs": 15477039734,
-            "candidates": 316596,
+            "candidates": 317262,
             "lpc_candidates": 206731,
             "polish_candidates": 81214,
             "nlms_candidates": 28440,
-            "rans_candidates": 211
+            "rans_candidates": 877
           }
         },
         {
           "id": "05_beethoven_quartet_op18_6_24b_48k",
-          "bytes": 3973704,
+          "bytes": 3973453,
           "work": {
             "macs": 283008230867,
             "lpc_macs": 77066445656,
             "polish_macs": 47977693184,
             "nlms_macs": 147743643648,
             "decorr_macs": 10220448379,
-            "candidates": 257085,
+            "candidates": 257689,
             "lpc_candidates": 170013,
             "polish_candidates": 62717,
             "nlms_candidates": 24156,
-            "rans_candidates": 199
+            "rans_candidates": 803
           }
         },
         {
           "id": "06_bach_open_goldberg_var4_24b_96k",
-          "bytes": 8131251,
+          "bytes": 8130877,
           "work": {
-            "macs": 592655959848,
+            "macs": 592660547368,
             "lpc_macs": 138666714605,
             "polish_macs": 128588739584,
-            "nlms_macs": 300990607360,
+            "nlms_macs": 300995194880,
             "decorr_macs": 24409898299,
-            "candidates": 351338,
+            "candidates": 352224,
             "lpc_candidates": 231646,
             "polish_candidates": 80455,
             "nlms_candidates": 38952,
-            "rans_candidates": 285
+            "rans_candidates": 1171
           }
         }
       ],
       "work": {
-        "macs": 1948326104588,
+        "macs": 1948316012044,
         "lpc_macs": 500495008604,
         "polish_macs": 392014047304,
-        "nlms_macs": 978889804800,
+        "nlms_macs": 978879712256,
         "decorr_macs": 76927243880,
-        "candidates": 1545043,
+        "candidates": 1548585,
         "lpc_candidates": 1015228,
         "polish_candidates": 374483,
         "nlms_candidates": 154196,
-        "rans_candidates": 1136
+        "rans_candidates": 4678
       },
-      "vs_ref_pp": -0.607259,
-      "vs_flac_pp": -1.712091
+      "vs_ref_pp": -0.60963,
+      "vs_flac_pp": -1.714463
     },
     {
       "codec": "TAK-X v2.1 `-p3`",
       "key": "takx_p3",
       "cli": "takc -e -x -p3",
-      "bytes": 22576493,
-      "ratio_pct": 44.351118,
+      "bytes": 22575770,
+      "ratio_pct": 44.349697,
       "per_track": [
         {
           "id": "01_chopin_cello_sonata_scherzo_16b_44k",
-          "bytes": 1951412,
+          "bytes": 1953683,
           "work": {
-            "macs": 143168009059,
-            "lpc_macs": 51989845312,
-            "polish_macs": 28977575176,
-            "nlms_macs": 55740370944,
-            "decorr_macs": 6460217627,
-            "candidates": 201363,
-            "lpc_candidates": 139327,
-            "polish_candidates": 46661,
-            "nlms_candidates": 15184,
-            "rans_candidates": 191
+            "macs": 103954901003,
+            "lpc_macs": 44882080033,
+            "polish_macs": 21734112352,
+            "nlms_macs": 31039067136,
+            "decorr_macs": 6299641482,
+            "candidates": 174475,
+            "lpc_candidates": 124819,
+            "polish_candidates": 40715,
+            "nlms_candidates": 8591,
+            "rans_candidates": 350
           }
         },
         {
           "id": "02_chopin_etude_op10_12_16b_48k",
-          "bytes": 1646073,
+          "bytes": 1645857,
           "work": {
-            "macs": 132053071843,
-            "lpc_macs": 44513699999,
-            "polish_macs": 21069315968,
-            "nlms_macs": 61693003776,
-            "decorr_macs": 4777052100,
-            "candidates": 149207,
-            "lpc_candidates": 100008,
-            "polish_candidates": 32549,
-            "nlms_candidates": 16448,
-            "rans_candidates": 202
+            "macs": 98786259652,
+            "lpc_macs": 40603412119,
+            "polish_macs": 16163449344,
+            "nlms_macs": 36460153856,
+            "decorr_macs": 5559244333,
+            "candidates": 126523,
+            "lpc_candidates": 91172,
+            "polish_candidates": 25641,
+            "nlms_candidates": 9414,
+            "rans_candidates": 296
           }
         },
         {
           "id": "03_chopin_polonaise_op53_16b_44k",
-          "bytes": 1360236,
+          "bytes": 1360607,
           "work": {
-            "macs": 121490575114,
-            "lpc_macs": 40918418736,
-            "polish_macs": 18845414864,
-            "nlms_macs": 57126008832,
-            "decorr_macs": 4600732682,
-            "candidates": 124782,
-            "lpc_candidates": 81362,
-            "polish_candidates": 27784,
-            "nlms_candidates": 15422,
-            "rans_candidates": 214
+            "macs": 88825204390,
+            "lpc_macs": 34881584719,
+            "polish_macs": 15022411040,
+            "nlms_macs": 34269297664,
+            "decorr_macs": 4651910967,
+            "candidates": 96220,
+            "lpc_candidates": 66166,
+            "polish_candidates": 20478,
+            "nlms_candidates": 9206,
+            "rans_candidates": 370
           }
         },
         {
           "id": "04_mozart_figaro_overture_24b_48k",
-          "bytes": 5502615,
+          "bytes": 5501250,
           "work": {
-            "macs": 215969641618,
-            "lpc_macs": 76980341915,
-            "polish_macs": 50876552960,
-            "nlms_macs": 79130139648,
-            "decorr_macs": 8982607095,
-            "candidates": 274430,
-            "lpc_candidates": 189748,
-            "polish_candidates": 61276,
-            "nlms_candidates": 23120,
-            "rans_candidates": 286
+            "macs": 158586250249,
+            "lpc_macs": 66636892543,
+            "polish_macs": 38282271232,
+            "nlms_macs": 44242357248,
+            "decorr_macs": 9424729226,
+            "candidates": 223410,
+            "lpc_candidates": 160735,
+            "polish_candidates": 49297,
+            "nlms_candidates": 12851,
+            "rans_candidates": 527
           }
         },
         {
           "id": "05_beethoven_quartet_op18_6_24b_48k",
-          "bytes": 3976053,
+          "bytes": 3976685,
           "work": {
-            "macs": 145860843132,
-            "lpc_macs": 53530657485,
-            "polish_macs": 21917751296,
-            "nlms_macs": 64302471168,
-            "decorr_macs": 6109963183,
-            "candidates": 189883,
-            "lpc_candidates": 127274,
-            "polish_candidates": 44729,
-            "nlms_candidates": 17624,
-            "rans_candidates": 256
+            "macs": 113754581264,
+            "lpc_macs": 47992767748,
+            "polish_macs": 18861017088,
+            "nlms_macs": 40609785856,
+            "decorr_macs": 6291010572,
+            "candidates": 160856,
+            "lpc_candidates": 114397,
+            "polish_candidates": 35023,
+            "nlms_candidates": 11015,
+            "rans_candidates": 421
           }
         },
         {
           "id": "06_bach_open_goldberg_var4_24b_96k",
-          "bytes": 8140104,
+          "bytes": 8137688,
           "work": {
-            "macs": 321767036957,
-            "lpc_macs": 106191285150,
-            "polish_macs": 57104412672,
-            "nlms_macs": 144427837440,
-            "decorr_macs": 14043501695,
-            "candidates": 287907,
-            "lpc_candidates": 199115,
-            "polish_candidates": 56736,
-            "nlms_candidates": 31670,
-            "rans_candidates": 386
+            "macs": 234434608002,
+            "lpc_macs": 92262603064,
+            "polish_macs": 48983416064,
+            "nlms_macs": 78284175360,
+            "decorr_macs": 14904413514,
+            "candidates": 238677,
+            "lpc_candidates": 171286,
+            "polish_candidates": 49399,
+            "nlms_candidates": 17233,
+            "rans_candidates": 759
           }
         }
       ],
       "work": {
-        "macs": 1080309177723,
-        "lpc_macs": 374124248597,
-        "polish_macs": 198791022936,
-        "nlms_macs": 462419831808,
-        "decorr_macs": 44974074382,
-        "candidates": 1227572,
-        "lpc_candidates": 836834,
-        "polish_candidates": 269735,
-        "nlms_candidates": 119468,
-        "rans_candidates": 1535
+        "macs": 798341804560,
+        "lpc_macs": 327259340226,
+        "polish_macs": 159046677120,
+        "nlms_macs": 264904837120,
+        "decorr_macs": 47130950094,
+        "candidates": 1020161,
+        "lpc_candidates": 728575,
+        "polish_candidates": 220553,
+        "nlms_candidates": 68310,
+        "rans_candidates": 2723
       },
-      "vs_ref_pp": -0.571232,
-      "vs_flac_pp": -1.676065
+      "vs_ref_pp": -0.572652,
+      "vs_flac_pp": -1.677485
     },
     {
       "codec": "TAKX (TAK 2.3.3 mode) `-p4m`",
@@ -586,120 +586,120 @@
       "codec": "TAK-X v2.1 `-p2`",
       "key": "takx_p2",
       "cli": "takc -e -x -p2",
-      "bytes": 22744180,
-      "ratio_pct": 44.680536,
+      "bytes": 22742160,
+      "ratio_pct": 44.676568,
       "per_track": [
         {
           "id": "01_chopin_cello_sonata_scherzo_16b_44k",
-          "bytes": 1979095,
+          "bytes": 1978762,
           "work": {
-            "macs": 43835824977,
-            "lpc_macs": 26425754213,
-            "polish_macs": 9487387512,
-            "nlms_macs": 4400683008,
-            "decorr_macs": 3522000244,
-            "candidates": 120490,
-            "lpc_candidates": 92532,
-            "polish_candidates": 23872,
-            "nlms_candidates": 3924,
+            "macs": 55859838575,
+            "lpc_macs": 30937685770,
+            "polish_macs": 17009687616,
+            "nlms_macs": 4387559424,
+            "decorr_macs": 3524905765,
+            "candidates": 149690,
+            "lpc_candidates": 119702,
+            "polish_candidates": 25918,
+            "nlms_candidates": 3908,
             "rans_candidates": 162
           }
         },
         {
           "id": "02_chopin_etude_op10_12_16b_48k",
-          "bytes": 1676390,
+          "bytes": 1676051,
           "work": {
-            "macs": 35156115884,
-            "lpc_macs": 21159562522,
-            "polish_macs": 7253625600,
-            "nlms_macs": 4540407808,
-            "decorr_macs": 2202519954,
-            "candidates": 90612,
-            "lpc_candidates": 65989,
-            "polish_candidates": 20231,
+            "macs": 53471291932,
+            "lpc_macs": 26587430004,
+            "polish_macs": 20112091648,
+            "nlms_macs": 4569309184,
+            "decorr_macs": 2202461096,
+            "candidates": 113023,
+            "lpc_candidates": 84269,
+            "polish_candidates": 24362,
             "nlms_candidates": 4216,
             "rans_candidates": 176
           }
         },
         {
           "id": "03_chopin_polonaise_op53_16b_44k",
-          "bytes": 1383033,
+          "bytes": 1382648,
           "work": {
-            "macs": 30754959114,
-            "lpc_macs": 19575932109,
-            "polish_macs": 6023537896,
-            "nlms_macs": 2976192512,
-            "decorr_macs": 2179296597,
-            "candidates": 78933,
-            "lpc_candidates": 59102,
-            "polish_candidates": 16903,
-            "nlms_candidates": 2766,
+            "macs": 49192817372,
+            "lpc_macs": 24980774745,
+            "polish_macs": 19069538288,
+            "nlms_macs": 2962348032,
+            "decorr_macs": 2180156307,
+            "candidates": 98717,
+            "lpc_candidates": 75681,
+            "polish_candidates": 20106,
+            "nlms_candidates": 2768,
             "rans_candidates": 162
           }
         },
         {
           "id": "04_mozart_figaro_overture_24b_48k",
-          "bytes": 5523996,
+          "bytes": 5524191,
           "work": {
-            "macs": 57312417337,
-            "lpc_macs": 34511039447,
-            "polish_macs": 12952991744,
-            "nlms_macs": 4978018304,
-            "decorr_macs": 4870367842,
-            "candidates": 145961,
-            "lpc_candidates": 117137,
-            "polish_candidates": 24124,
-            "nlms_candidates": 4524,
+            "macs": 70868815030,
+            "lpc_macs": 41038323902,
+            "polish_macs": 20012508416,
+            "nlms_macs": 4945967104,
+            "decorr_macs": 4872015608,
+            "candidates": 189029,
+            "lpc_candidates": 158346,
+            "polish_candidates": 26007,
+            "nlms_candidates": 4500,
             "rans_candidates": 176
           }
         },
         {
           "id": "05_beethoven_quartet_op18_6_24b_48k",
-          "bytes": 3998776,
+          "bytes": 3998347,
           "work": {
-            "macs": 37288846710,
-            "lpc_macs": 23874788843,
-            "polish_macs": 6743636480,
-            "nlms_macs": 3926300672,
-            "decorr_macs": 2744120715,
-            "candidates": 104416,
-            "lpc_candidates": 78229,
-            "polish_candidates": 22475,
+            "macs": 57334330687,
+            "lpc_macs": 29903024209,
+            "polish_macs": 20757673728,
+            "nlms_macs": 3931296768,
+            "decorr_macs": 2742335982,
+            "candidates": 129642,
+            "lpc_candidates": 97962,
+            "polish_candidates": 27968,
             "nlms_candidates": 3536,
             "rans_candidates": 176
           }
         },
         {
           "id": "06_bach_open_goldberg_var4_24b_96k",
-          "bytes": 8182890,
+          "bytes": 8182161,
           "work": {
-            "macs": 70820910335,
-            "lpc_macs": 45755637761,
-            "polish_macs": 10877989120,
-            "nlms_macs": 8735354880,
-            "decorr_macs": 5451928574,
-            "candidates": 149121,
-            "lpc_candidates": 114898,
-            "polish_candidates": 27295,
-            "nlms_candidates": 6646,
+            "macs": 105538300342,
+            "lpc_macs": 57223889467,
+            "polish_macs": 34069796736,
+            "nlms_macs": 8788766720,
+            "decorr_macs": 5455847419,
+            "candidates": 186801,
+            "lpc_candidates": 145845,
+            "polish_candidates": 33946,
+            "nlms_candidates": 6728,
             "rans_candidates": 282
           }
         }
       ],
       "work": {
-        "macs": 275169074357,
-        "lpc_macs": 171302714895,
-        "polish_macs": 53339168352,
-        "nlms_macs": 29556957184,
-        "decorr_macs": 20970233926,
-        "candidates": 689533,
-        "lpc_candidates": 527887,
-        "polish_candidates": 134900,
-        "nlms_candidates": 25612,
+        "macs": 392265393938,
+        "lpc_macs": 210671128097,
+        "polish_macs": 131031296432,
+        "nlms_macs": 29585247232,
+        "decorr_macs": 20977722177,
+        "candidates": 866902,
+        "lpc_candidates": 681805,
+        "polish_candidates": 158307,
+        "nlms_candidates": 25656,
         "rans_candidates": 1134
       },
-      "vs_ref_pp": -0.241814,
-      "vs_flac_pp": -1.346647
+      "vs_ref_pp": -0.245782,
+      "vs_flac_pp": -1.350615
     },
     {
       "codec": "Monkey's Audio 13.51 Insane (`-c5000`)",
