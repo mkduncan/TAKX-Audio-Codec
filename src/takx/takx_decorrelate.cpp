@@ -839,7 +839,7 @@ namespace takx::detail {
                 }
                 if (!safe) {
                     try_diff = false;
-                } else if (preset <= 3 && !cfg.max_compression) {
+                } else if (!cfg.max_compression) {
                     double const cv = quick_channel_cost(vec.data(), n_samples);
                     double const cd = quick_channel_cost(diff_vec.data(), n_samples);
                     if (cd > cv * 1.03) try_diff = false;
@@ -1426,6 +1426,8 @@ namespace takx::detail {
                     };
                     auto run_p4_mid = [&]() {
                         int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
+                        int8_t const sh_c =
+                            (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
                         std::vector<HuberNlmsStage> c2;
                         for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
                             for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{5u}}) {
@@ -1435,7 +1437,16 @@ namespace takx::detail {
                                 }
                             }
                         }
-                        (void)run_stage_search(c2);
+                        if (par_ptr != nullptr) {
+                            for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
+                                for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}}) {
+                                    c2.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
+                                }
+                            }
+                        }
+                        if (run_stage_search(c2) && kHuberIsCross[st_out.back().tap_code & 7u]) {
+                            used_cross = true;
+                        }
                     };
                     auto run_p4_long = [&]() {
                         int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
@@ -1463,7 +1474,7 @@ namespace takx::detail {
                         int8_t const sh_c =
                             (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
                         std::vector<HuberNlmsStage> c4;
-                        if (par_ptr != nullptr) {
+                        if (par_ptr != nullptr && !used_cross) {
                             for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
                                 for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{6u}}) {
                                     c4.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});

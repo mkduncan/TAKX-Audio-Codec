@@ -543,7 +543,20 @@ namespace takx::detail {
 
         std::vector<uint8_t> nd_fds = {0u};
         if (preset >= 2 && n_samples >= 64) nd_fds.push_back(1u);
-        if (channels == 1 && preset >= 3 && n_samples >= 128) nd_fds.push_back(2u);
+        bool added_mono_fd2 = false;
+        if (channels == 1 && preset >= 3 && n_samples >= 128) {
+            std::vector<std::vector<int64_t>> fd1_w, fd2_w;
+            if (apply_frame_diff_fwd(1u, fd1_w) && apply_frame_diff_fwd(2u, fd2_w)) {
+                double const c0 = quick_channel_cost(base_work[0].data(), n_samples);
+                double const c1 = quick_channel_cost(fd1_w[0].data(), n_samples);
+                double const c2 = quick_channel_cost(fd2_w[0].data(), n_samples);
+                double const tol = (preset >= 4 && cfg.max_compression) ? 1.04 : 1.005;
+                if (c1 <= c0 * 1.02 && c2 <= c1 * tol) {
+                    nd_fds.push_back(2u);
+                    added_mono_fd2 = true;
+                }
+            }
+        }
 
         std::vector<NdCand> nd_cands;
         for (uint8_t fd : nd_fds) {
@@ -562,8 +575,9 @@ namespace takx::detail {
                              [](const NdCand &a, const NdCand &b) { return a.screen_bytes < b.screen_bytes; });
         }
 
-        int const nd_eval =
-            (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(nd_cands.size())) : 1;
+        int const nd_eval = ((preset >= 4 && cfg.max_compression) || added_mono_fd2)
+                                ? std::min<int>(2, static_cast<int>(nd_cands.size()))
+                                : 1;
         std::vector<uint8_t> best_bytes;
         FrameStats best_stats{};
         for (int i = 0; i < nd_eval; ++i) {
