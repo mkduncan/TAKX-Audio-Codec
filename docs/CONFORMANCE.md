@@ -29,18 +29,19 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.3.0 Determinism & Release Audit (`V230-01`–`V230-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.5.0 Improvement Programme (`V250-01`–`V250-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
-| 2.6.0 Improvement Programme (`V260-01`–`V260-04`) | 4 | 1 | 3 | 0 | 0 | 0 |
+| 2.6.0 Improvement Programme (`V260-01`–`V260-05`) | 5 | 4 | 1 | 0 | 0 | 0 |
 
 ---
 
-## 2.6.0 Improvement Programme (`V260-01`–`V260-04`)
+## 2.6.0 Improvement Programme (`V260-01`–`V260-05`)
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | V260-01 | Corpus v2 completion, 14-page licence audit (`2026-12-12`), widened `bench.yml` triggers, and `2.5` fuzz/v2 citations | `verified` | `fdce0a2, f272d34` | `bench_public.py --manifest tools/public_corpus_v2.json --validate-manifest`, PR #23 (`23/23`, `48952668100`–`48952668122`), `main` push (`23/23`, `48955990368`–`48955990454`) | All 14 new source pages explicitly state CC0-1.0 / Public Domain Mark 1.0 / PD-USGov-NASA (`0` tracks replaced) |
-| V260-02 | `-p2` regression recovery via zero-MAC `FastRans16` cost-table planning (`include/takx/takx_rans_encode.hpp`) | `implemented` | `407dab3` | Exp 7.1 (`48957384587`) & Exp 9.4 (`48969783988`): v1 `22,741,653` B (`-2,527` vs `2.5.1`, `-987` vs `2.4.0`), v2 `43,732,006` B (`-4,098` B), `1.0000x` MACs on both; awaits PR #24 & `main` `23/23` | `trials == 1` preserved (`rans_cost_table_single_winner_roundtrip`); `-p0`/`-p1` unchanged |
-| V260-03 | `-p3` `3.033x` work reduction vs `2.4.0` with `<= +0.02%` size delta at `-p3`/`-p4m` on v1 & v2 | `implemented` | `407dab3` | Exp 8.12 (`48959944775`) & Exp 9.4 (`48969783988`): v1 `-p3` `22,575,770` B (`-0.0032%`, `798.34B` MACs = `3.0332x`), `-p4m` `22,531,583` B (`-0.0041%`); v2 `-p3` `43,426,732` B (`-0.0495%`), `-p4m` `43,345,389` B (`-0.1756%`); awaits PR #24 & `main` `23/23` | `32,768` `-p3` frames paired with `<= 16 kHz -> 8,192` and float `<= 24,576` caps plus NLMS/LPC pruning |
-| V260-04 | Monotonic preset ladder (`p0 >= p1 >= p2 >= p3 >= p4 >= p4m`), `bench.yml` ordering gate, and 8-bit `11.025 kHz` fix | `implemented` | `407dab3, c4897cf` | Exp 9.4 (`48969783988`): `0/6` v1 & `0/20` v2 violations, `-p4m` MACs `0.9639x` v1 / `0.9557x` v2, Track 17 `73,209` B (`-1,401` vs Ref TAK); `--check-monotonic` fails `2.5.1` (`2` v1 / `11` v2 violations) & passes `2.6.0` (`0`/`0`); awaits PR #24 & `main` `23/23` | Strictly encoder-side (`TKX2`/`TKXC` v2.1 unchanged); enforced in `bench.yml`, `bench_public.py`, and `check_docs.py` |
+| V260-02 | `-p2` regression recovery via zero-MAC `FastRans16` cost-table planning (`include/takx/takx_rans_encode.hpp`) | `verified` | `407dab3, 8a6d37b, 1882408` | Exp 7.1 (`48957384587`), Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): v1 `22,741,653` B (`-2,527` vs `2.5.1`, `-987` vs `2.4.0`), v2 `43,732,006` B (`-4,098` B), `1.0000x` MACs on both | `trials == 1` preserved (`rans_cost_table_single_winner_roundtrip`); `-p0`/`-p1` unchanged |
+| V260-03 | `-p3` `3.033x` work reduction vs `2.4.0` with `<= +0.02%` size delta at `-p3`/`-p4m` on v1 & v2 | `verified` | `407dab3, 8a6d37b, 1882408` | Exp 8.12 (`48959944775`), Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): v1 `-p3` `22,575,770` B (`-0.0032%`, `798.34B` MACs = `3.0332x`), `-p4m` `22,531,583` B (`-0.0041%`); v2 `-p3` `43,426,732` B (`-0.0495%`), `-p4m` `43,345,389` B (`-0.1756%`) | `32,768` `-p3` frames paired with `<= 16 kHz -> 8,192` and float `<= 24,576` caps plus NLMS/LPC pruning |
+| V260-04 | Monotonic preset ladder (`p0 >= p1 >= p2 >= p3 >= p4 >= p4m`), `bench.yml` ordering gate, and 8-bit `11.025 kHz` fix | `verified` | `407dab3, c4897cf, 8a6d37b, 1882408` | Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): `0/6` v1 & `0/20` v2 violations, `-p4m` MACs `0.9639x` v1 / `0.9557x` v2, Track 17 `73,209` B (`-1,401` vs Ref TAK); `--check-monotonic` fails `2.5.1` (`2` v1 / `11` v2 violations) & passes `2.6.0` (`0`/`0`) | Strictly encoder-side (`TKX2`/`TKXC` v2.1 unchanged); enforced in `bench.yml`, `bench_public.py`, and `check_docs.py` |
+| V260-05 | Public Corpus v1 interleaved median-of-5 encode/decode timing ratio CI job (`.github/workflows/timing.yml`, `tools/bench_timing.py`) | `implemented` | `feat/2.6.0-timing` | Local smoke (`bench_timing.py --smoke-wav` + `--render-table`, `check_docs.py` PASS); awaiting PR #25 `Public Corpus Timing Ratio` run (`v2.5.1` vs candidate) | AB/BA interleaved per preset (`p0..p4m`), verifies deterministic bytes & bit-exact WAV SHA-256, reports ratios only |
 
 ---
 
