@@ -1377,8 +1377,8 @@ namespace takx::detail {
                         run_p3_mid();
                         // Stage 3: Fast short tracker (16t/32t)
                         run_p3_short(false);
-                        // Stage 4: Cross-channel 64c fallback or fine 16t B=1 root polish
-                        run_p3_stage4();
+                        // Stage 4: Cross-channel 64c fallback or fine 16t B=1 root polish (primary plan only)
+                        if (allow_both_dirs) run_p3_stage4();
                     } else {
                         // Stage 1: Fast short tracker (16t B=4/8, 32t B=8)
                         run_p3_short(false);
@@ -1394,8 +1394,6 @@ namespace takx::detail {
                             }
                             (void)run_stage_search(c3);
                         }
-                        // Stage 4: Cross-channel 64c fallback or fine 16t B=1 root polish
-                        run_p3_stage4();
                     }
                 } else {
                     // preset == 4 / -p4m: Up to 4 stages with deep hyperparameter tuning.
