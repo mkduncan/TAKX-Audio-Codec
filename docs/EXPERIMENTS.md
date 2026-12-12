@@ -647,3 +647,16 @@ All candidate changes below were evaluated against shipped `v2.5.1` ([`benchmark
 | **Exp 9.4 (Shipped) — Remove 3rd stereo finalist (`14bf3ce`)** | `exp/item9-monotonic` `14bf3ce` -> PR #24 ([48969783988](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48969783988), [`benchmark_public.json`](assets/benchmark_public.json), [`benchmark_public_v2.json`](assets/benchmark_public_v2.json)) | **`0/6` violations**; `-p2` `22,741,653` B (`1.0000x`); `-p3` `22,575,770` B (`3.0332x` vs `2.4.0`); `-p4m` `22,531,583` B (`-0.0041%`, `3,372.20B` = **`0.9639x`**) | **`0/20` violations**; `-p2` `43,732,006` B (`1.0000x`); `-p3` `43,426,732` B (`-0.0495%`); `-p4m` `43,345,389` B (`-0.1756%`, `6,084.41B` = **`0.9557x`**); Track 17 `73,209` B | All Item 7, Item 8 & Item 9 thresholds on v1 & v2 | **Accepted** (all criteria pass) |
 
 **8-bit `11.025 kHz` Track 17 (`17_apollo11_small_step_8b_11k`) diagnosis:** Reference TAK `2.3.3` encodes `11.025 kHz` audio in ~250 ms (`2,756`-sample) frames, keeping LPC estimation local to each phonetic segment (`74,610` B / `33.84%`). In `v2.5.1`, TAK-X scaled frames only at `> 48 kHz`, so `11.025 kHz` `-p3`/`-p4`/`-p4m` received `24,576`/`32,768`/`49,152`-sample (`2.23–4.45 s`) frames; on such long spans of non-stationary 8-bit speech, `kMaxSubframes = 16` saturated (`1,536–3,072`-sample subframes) and bloated `-p4`/`-p4m` to `84,605` / `80,463` B. Capping `base_frame_samples = 8,192` (`743 ms`, up to 16 adaptive `512`-sample subframes) for `sample_rate <= 16,000 Hz` on `preset >= 3` is strictly encoder-side (`TKX2` format unchanged) and drops Track 17 `-p4m` to **`73,209` B (`33.20%`)**, beating Reference TAK by `-1,401` B (`0` monotonicity violations).
+
+### Item 10 — Public Corpus v1 Interleaved Timing Ratios (`2.6.0` candidate vs `v2.5.1`)
+
+Measured in `.github/workflows/timing.yml` run [`48980422938`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48980422938) (archived in [`docs/assets/experiments/timing_260_vs_251_48980422938.json`](assets/experiments/timing_260_vs_251_48980422938.json); `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs with bit-exact WAV SHA-256 verification; ratio = `v2.5.1_median / candidate_median`, `>1.00x` = candidate faster):
+
+| Preset | `v2.5.1` Size (B) | Candidate Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | `1.01x` | `1.01x` |
+| `-p1` | `22,983,885` | `22,983,885` | `0` | `0.99x` | `1.00x` |
+| `-p2` | `22,744,180` | `22,741,653` | `-2,527` | `0.98x` | `1.00x` |
+| `-p3` | `22,576,493` | `22,575,770` | `-723` | `1.10x` | `1.02x` |
+| `-p4` | `22,558,154` | `22,553,157` | `-4,997` | `0.96x` | `1.00x` |
+| `-p4m` | `22,532,516` | `22,531,583` | `-933` | `0.99x` | `0.97x` |
