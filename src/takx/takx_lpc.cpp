@@ -2159,8 +2159,7 @@ namespace takx::detail {
         ExpandedLpc exp_lpc;
         double const dsh_hdr_bits = (dshift > 0) ? 8.0 : 0.0;
 
-        LpcProbeLayout const probe =
-            (max_polish_taps == 10) ? LpcProbeLayout{} : make_lpc_probe_layout(sf_len, 8, max_polish_taps < 20);
+        LpcProbeLayout const probe = make_lpc_probe_layout(sf_len, 8, max_polish_taps < 20);
         std::vector<int64_t> probe_best;
         std::vector<int64_t> probe_tmp;
         double best_probe_bits = 0.0;
@@ -2259,9 +2258,7 @@ namespace takx::detail {
                         no_imp_streak = 0;
                     } else {
                         ++no_imp_streak;
-                        if (max_polish_taps != 10 && m >= 4 && no_imp_streak >= ((max_polish_taps >= 20) ? 6 : 4)) {
-                            break;
-                        }
+                        if (m >= 4 && no_imp_streak >= ((max_polish_taps >= 20) ? 6 : 4)) break;
                     }
                 }
                 for (int m : tail_taps) {
@@ -2293,7 +2290,7 @@ namespace takx::detail {
                 }
                 clamped_vals[j] = clamped;
                 if (clamped != saved[j]) {
-                    if (max_polish_taps != 10 && std::abs(saved[j] - clamped) > 4) {
+                    if (std::abs(saved[j] - clamped) > 4) {
                         big_delta = true;
                         break;
                     }
