@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+"""Interleaved median-of-N encode/decode speed ratio benchmark for TAKX Audio Codec.
+
+Measures wall-clock speed ratios between a baseline `takc` binary (e.g. the
+last release) and a candidate `takc` binary on Public Corpus v1 using AB/BA
+interleaved iterations per preset, verifying deterministic encoded sizes and
+bit-exact decoded WAV SHA-256 checksums.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_public import extract_wav_pcm, load_manifest, prepare_excerpts, sha256_file, validate_manifest
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_MANIFEST = ROOT / "tools" / "public_corpus.json"
+VALID_PRESETS = ("p0", "p1", "p2", "p3", "p4", "p4m")
+
+
+def get_takc_version(takc_bin: Path) -> str:
+    proc = subprocess.run([str(takc_bin), "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in proc.stdout.splitlines():
+        s = line.strip()
+        if s:
+            return s
+    return "unknown"
+
+
+def _run_side_encode(takc_bin: Path, tracks: list[dict], out_dir: Path, preset: str, threads: int) -> tuple[float, dict[str, int]]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    elapsed = 0.0
+    sizes: dict[str, int] = {}
+    out_paths: list[tuple[str, Path]] = []
+
+    for t in tracks:
+        tid = t["id"]
+        out_path = out_dir / f"{tid}.takx"
+        cmd = [
+            str(takc_bin),
+            "-e",
+            "-x",
+            f"-{preset}",
+            f"-tn{threads}",
+            "-overwrite",
+            "-q",
+            str(t["wav_path"]),
+            str(out_path),
+        ]
+        t0 = time.perf_counter()
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        elapsed += time.perf_counter() - t0
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout).decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"Encode failed ({takc_bin}, -{preset}, {tid}, rc={proc.returncode}): {err[:400]}")
+        out_paths.append((tid, out_path))
+
+    for tid, out_path in out_paths:
+        if not out_path.is_file():
+            raise RuntimeError(f"Missing encoded output: {out_path}")
+        sizes[tid] = out_path.stat().st_size
+
+    return elapsed, sizes
+
+
+def _run_side_decode(
+    takc_bin: Path,
+    tracks: list[dict],
+    enc_dir: Path,
+    dec_dir: Path,
+    threads: int,
+    verify_bitexact: bool,
+    remove_outputs: bool,
+) -> float:
+    dec_dir.mkdir(parents=True, exist_ok=True)
+    elapsed = 0.0
+    pairs: list[tuple[dict, Path]] = []
+
+    for t in tracks:
+        tid = t["id"]
+        in_path = enc_dir / f"{tid}.takx"
+        out_path = dec_dir / f"{tid}_dec.wav"
+        cmd = [str(takc_bin), "-d", f"-tn{threads}", "-overwrite", "-q", str(in_path), str(out_path)]
+        t0 = time.perf_counter()
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        elapsed += time.perf_counter() - t0
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout).decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"Decode failed ({takc_bin}, {tid}, rc={proc.returncode}): {err[:400]}")
+        pairs.append((t, out_path))
+
+    for t, out_path in pairs:
+        if not out_path.is_file():
+            raise RuntimeError(f"Missing decoded WAV: {out_path}")
+        if out_path.stat().st_size != int(t["excerpt_wav_bytes"]):
+            raise RuntimeError(
+                f"Decoded WAV byte count mismatch for {t['id']}: {out_path.stat().st_size} != {t['excerpt_wav_bytes']}"
+            )
+        if verify_bitexact:
+            if t.get("excerpt_wav_sha256"):
+                actual_sha = sha256_file(out_path)
+                if actual_sha != t["excerpt_wav_sha256"]:
+                    raise RuntimeError(
+                        f"BIT-EXACT WAV SHA-256 MISMATCH for {t['id']} ({takc_bin}): "
+                        f"{actual_sha} != {t['excerpt_wav_sha256']}"
+                    )
+            dsr, dch, dbps, dsfmt, dpcm = extract_wav_pcm(out_path)
+            if (dsr, dch, dbps, dsfmt) != (
+                int(t["sample_rate"]),
+                int(t["channels"]),
+                int(t["bits_per_sample"]),
+                t.get("sample_format", "pcm"),
+            ) or dpcm != t["pcm"]:
+                raise RuntimeError(f"BIT-EXACT PCM VERIFICATION FAILED for {t['id']} ({takc_bin})")
+        if remove_outputs:
+            out_path.unlink(missing_ok=True)
+
+    return elapsed
+
+
+def measure_preset(
+    preset: str,
+    tracks: list[dict],
+    base_takc: Path,
+    cand_takc: Path,
+    work_dir: Path,
+    runs: int,
+    threads: int,
+) -> dict:
+    pdir = work_dir / f"preset_{preset}"
+    base_enc_dir = pdir / "base_enc"
+    cand_enc_dir = pdir / "cand_enc"
+    scratch_enc = pdir / "scratch_enc"
+    scratch_dec = pdir / "scratch_dec"
+
+    enc_times: dict[str, list[float]] = {"baseline": [], "candidate": []}
+    expected_sizes: dict[str, dict[str, int]] = {}
+
+    for r in range(runs):
+        order = (
+            [("baseline", base_takc, base_enc_dir), ("candidate", cand_takc, cand_enc_dir)]
+            if (r % 2 == 0)
+            else [("candidate", cand_takc, cand_enc_dir), ("baseline", base_takc, base_enc_dir)]
+        )
+        for side, bin_path, keep_dir in order:
+            keep = r == 0 or not keep_dir.exists()
+            out_dir = keep_dir if keep else (scratch_enc / side)
+            dt, sizes = _run_side_encode(bin_path, tracks, out_dir, preset, threads)
+            enc_times[side].append(dt)
+            if side not in expected_sizes:
+                expected_sizes[side] = sizes
+            elif sizes != expected_sizes[side]:
+                raise RuntimeError(
+                    f"Non-deterministic encoded byte sizes for {side} -{preset} on run {r + 1}: "
+                    f"{sizes} != {expected_sizes[side]}"
+                )
+            if not keep:
+                shutil.rmtree(out_dir, ignore_errors=True)
+
+    # One un-timed warmup pass per side with full bit-exact WAV SHA-256 verification.
+    _run_side_decode(base_takc, tracks, base_enc_dir, scratch_dec / "warm_base", threads, True, True)
+    _run_side_decode(cand_takc, tracks, cand_enc_dir, scratch_dec / "warm_cand", threads, True, True)
+
+    dec_times: dict[str, list[float]] = {"baseline": [], "candidate": []}
+    for r in range(runs):
+        order = (
+            [("baseline", base_takc, base_enc_dir), ("candidate", cand_takc, cand_enc_dir)]
+            if (r % 2 == 0)
+            else [("candidate", cand_takc, cand_enc_dir), ("baseline", base_takc, base_enc_dir)]
+        )
+        verify_final = r == (runs - 1)
+        for side, bin_path, enc_dir in order:
+            dt = _run_side_decode(
+                bin_path,
+                tracks,
+                enc_dir,
+                scratch_dec / f"{side}_r{r}",
+                threads,
+                verify_final,
+                True,
+            )
+            dec_times[side].append(dt)
+
+    shutil.rmtree(pdir, ignore_errors=True)
+
+    base_bytes = sum(expected_sizes["baseline"].values())
+    cand_bytes = sum(expected_sizes["candidate"].values())
+    base_enc_med = statistics.median(enc_times["baseline"])
+    cand_enc_med = statistics.median(enc_times["candidate"])
+    base_dec_med = statistics.median(dec_times["baseline"])
+    cand_dec_med = statistics.median(dec_times["candidate"])
+    enc_ratio = (base_enc_med / cand_enc_med) if cand_enc_med > 0.0 else 0.0
+    dec_ratio = (base_dec_med / cand_dec_med) if cand_dec_med > 0.0 else 0.0
+
+    print(
+        f"[timing] -{preset}: enc_ratio={enc_ratio:.3f}x dec_ratio={dec_ratio:.3f}x "
+        f"bytes={base_bytes:,}->{cand_bytes:,} ({cand_bytes - base_bytes:+d} B)",
+        flush=True,
+    )
+
+    return {
+        "preset": preset,
+        "baseline_bytes": base_bytes,
+        "candidate_bytes": cand_bytes,
+        "delta_bytes": cand_bytes - base_bytes,
+        "encode_ratio": round(enc_ratio, 4),
+        "decode_ratio": round(dec_ratio, 4),
+        "baseline_encode_median_s": round(base_enc_med, 6),
+        "candidate_encode_median_s": round(cand_enc_med, 6),
+        "baseline_encode_runs_s": [round(x, 6) for x in enc_times["baseline"]],
+        "candidate_encode_runs_s": [round(x, 6) for x in enc_times["candidate"]],
+        "baseline_decode_median_s": round(base_dec_med, 6),
+        "candidate_decode_median_s": round(cand_dec_med, 6),
+        "baseline_decode_runs_s": [round(x, 6) for x in dec_times["baseline"]],
+        "candidate_decode_runs_s": [round(x, 6) for x in dec_times["candidate"]],
+    }
+
+
+def render_table_markdown(doc: dict) -> str:
+    base_label = doc["baseline"]["label"]
+    cand_label = doc["candidate"]["label"]
+    runs = int(doc["methodology"]["runs"])
+    threads = int(doc["methodology"]["threads"])
+    lines = [
+        f"| Preset | `{base_label}` Size (B) | `{cand_label}` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for r in doc["presets"]:
+        delta = int(r["delta_bytes"])
+        delta_s = "`0`" if delta == 0 else f"`{delta:+,}`"
+        lines.append(
+            f"| `-{r['preset']}` | `{int(r['baseline_bytes']):,}` | `{int(r['candidate_bytes']):,}` | "
+            f"{delta_s} | `{float(r['encode_ratio']):.2f}x` | `{float(r['decode_ratio']):.2f}x` |"
+        )
+    thr_desc = "-tn0 (auto)" if threads == 0 else f"-tn{threads}"
+    lines.append("")
+    lines.append(
+        f"> Measured in one CI job (`{doc['corpus']}`, `{int(doc['tracks'])}` tracks, "
+        f"`{int(doc['total_pcm_bytes']):,}` B PCM, `{thr_desc}`): AB/BA interleaved median of {runs} runs "
+        f"(ratio = `baseline_median / candidate_median`; `>1.00x` means `{cand_label}` is faster)."
+    )
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Measure AB/BA interleaved encode/decode speed ratios for TAK-X.")
+    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="Path to public corpus JSON manifest")
+    parser.add_argument("--cache-dir", default="bench_corpus_cache", help="Directory for cached source files")
+    parser.add_argument("--baseline-takc", help="Path to baseline takc binary")
+    parser.add_argument("--candidate-takc", help="Path to candidate takc binary")
+    parser.add_argument("--baseline-label", default="baseline", help="Display label for baseline binary")
+    parser.add_argument("--candidate-label", default="candidate", help="Display label for candidate binary")
+    parser.add_argument("--baseline-commit", default="", help="Git commit SHA of baseline binary")
+    parser.add_argument("--candidate-commit", default="", help="Git commit SHA of candidate binary")
+    parser.add_argument("--presets", default="p0,p1,p2,p3,p4,p4m", help="Comma-separated TAK-X presets")
+    parser.add_argument("--runs", type=int, default=5, help="Interleaved runs per side and preset (default: 5)")
+    parser.add_argument("--threads", type=int, default=0, help="Thread flag -tn# (default: 0 = auto)")
+    parser.add_argument("--smoke-wav", help="Optional single local WAV path for quick local smoke testing")
+    parser.add_argument("--json", help="Output JSON path")
+    parser.add_argument("--render-table", help="Render ratio-only Markdown table from timing JSON and exit")
+    args = parser.parse_args()
+
+    if args.render_table:
+        doc = json.loads(Path(args.render_table).read_text(encoding="utf-8"))
+        print(render_table_markdown(doc))
+        return 0
+
+    if not args.baseline_takc or not args.candidate_takc:
+        parser.error("--baseline-takc and --candidate-takc are required unless --render-table is set")
+    if args.runs < 1:
+        parser.error("--runs must be >= 1")
+    if args.threads < 0:
+        parser.error("--threads must be >= 0")
+
+    presets = [p.strip() for p in args.presets.split(",") if p.strip()]
+    if not presets or any(p not in VALID_PRESETS for p in presets):
+        raise ValueError(f"Invalid presets {presets!r}; expected subset of {VALID_PRESETS}")
+
+    base_takc = Path(args.baseline_takc).resolve()
+    cand_takc = Path(args.candidate_takc).resolve()
+    for p in (base_takc, cand_takc):
+        if not p.is_file():
+            raise FileNotFoundError(f"takc binary not found: {p}")
+
+    base_ver = get_takc_version(base_takc)
+    cand_ver = get_takc_version(cand_takc)
+    print(f"[timing] baseline={args.baseline_label} ({base_ver}) vs candidate={args.candidate_label} ({cand_ver})", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="takx_timing_") as td_s:
+        work_dir = Path(td_s)
+        if args.smoke_wav:
+            wav_path = Path(args.smoke_wav).resolve()
+            sr, ch, bps, sfmt, pcm = extract_wav_pcm(wav_path)
+            tracks = [
+                {
+                    "id": wav_path.stem,
+                    "sample_rate": sr,
+                    "channels": ch,
+                    "bits_per_sample": bps,
+                    "sample_format": sfmt,
+                    "duration_s": len(pcm) / float(sr * ch * (bps // 8)),
+                    "pcm_bytes": len(pcm),
+                    "excerpt_wav_bytes": wav_path.stat().st_size,
+                    "excerpt_wav_sha256": sha256_file(wav_path),
+                    "wav_path": wav_path,
+                    "pcm": pcm,
+                }
+            ]
+            corpus_name = "smoke_single_wav"
+            manifest_rel = wav_path.name
+            manifest_sha = sha256_file(wav_path)
+        else:
+            manifest_path = Path(args.manifest).resolve()
+            manifest, manifest_sha = load_manifest(manifest_path)
+            validate_manifest(manifest)
+            cache_dir = Path(args.cache_dir).resolve()
+            tracks = prepare_excerpts(manifest, cache_dir, work_dir, flac_bin=None)
+            corpus_name = "public_corpus_v1"
+            try:
+                manifest_rel = str(manifest_path.relative_to(ROOT)).replace("\\", "/")
+            except ValueError:
+                manifest_rel = str(manifest_path)
+
+        total_pcm = sum(int(t["pcm_bytes"]) for t in tracks)
+        total_dur = sum(float(t["duration_s"]) for t in tracks)
+        results = [
+            measure_preset(preset, tracks, base_takc, cand_takc, work_dir, args.runs, args.threads)
+            for preset in presets
+        ]
+
+    payload = {
+        "schema_version": 1,
+        "corpus": corpus_name,
+        "manifest": manifest_rel,
+        "manifest_sha256": manifest_sha,
+        "tracks": len(tracks),
+        "total_duration_s": round(total_dur, 3),
+        "total_pcm_bytes": total_pcm,
+        "baseline": {
+            "label": args.baseline_label,
+            "commit": args.baseline_commit,
+            "version": base_ver,
+        },
+        "candidate": {
+            "label": args.candidate_label,
+            "commit": args.candidate_commit,
+            "version": cand_ver,
+        },
+        "methodology": {
+            "interleaving": "AB/BA per iteration",
+            "runs": args.runs,
+            "decode_warmup_runs": 1,
+            "threads": args.threads,
+            "ratio_definition": "baseline_median_s / candidate_median_s (>1.00x means candidate is faster)",
+        },
+        "presets": results,
+    }
+
+    if args.json:
+        out_p = Path(args.json)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    print("", flush=True)
+    print(render_table_markdown(payload), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

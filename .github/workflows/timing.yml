@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+name: Public Corpus Timing Ratio
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: "Baseline git ref or tag (empty = latest reachable v* release tag)"
+        required: false
+        default: ""
+        type: string
+      runs:
+        description: "Interleaved runs per side and preset"
+        required: false
+        default: "5"
+        type: string
+      presets:
+        description: "Comma-separated presets to benchmark"
+        required: false
+        default: "p0,p1,p2,p3,p4,p4m"
+        type: string
+      threads:
+        description: "Thread count flag -tn# (0 = auto)"
+        required: false
+        default: "0"
+        type: string
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - "tools/bench_timing.py"
+      - ".github/workflows/timing.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  public-timing-ratio:
+    name: Public Corpus Timing Ratio (v1, ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install build and FFmpeg dependencies
+        run: bash tools/ci_apt_install.sh cmake ninja-build g++ python3 curl ffmpeg
+
+      - name: Resolve baseline and candidate refs
+        id: refs
+        run: |
+          set -euo pipefail
+          CANDIDATE_SHA=$(git rev-parse HEAD)
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            CANDIDATE_LABEL="${GITHUB_REF_NAME}"
+          else
+            CANDIDATE_LABEL="candidate-${CANDIDATE_SHA:0:7}"
+          fi
+
+          BASELINE_REF="${{ inputs.baseline_ref }}"
+          if [ -z "$BASELINE_REF" ]; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              BASELINE_REF=$(git tag --merged HEAD --list 'v*' --sort=-version:refname | grep -Fxv "${GITHUB_REF_NAME}" | head -n 1)
+            else
+              BASELINE_REF=$(git tag --merged HEAD --list 'v*' --sort=-version:refname | head -n 1)
+            fi
+          fi
+          if [ -z "$BASELINE_REF" ]; then
+            echo "ERROR: could not resolve baseline release tag" >&2
+            exit 1
+          fi
+          BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF}^{commit}")
+
+          echo "Baseline:  ${BASELINE_REF} (${BASELINE_SHA})"
+          echo "Candidate: ${CANDIDATE_LABEL} (${CANDIDATE_SHA})"
+          {
+            echo "baseline_ref=${BASELINE_REF}"
+            echo "baseline_sha=${BASELINE_SHA}"
+            echo "candidate_label=${CANDIDATE_LABEL}"
+            echo "candidate_sha=${CANDIDATE_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build candidate takc CLI
+        run: |
+          cmake -B build_candidate -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build_candidate --parallel --target takc
+          ./build_candidate/bin/takc --version
+
+      - name: Checkout baseline worktree and build baseline takc CLI
+        run: |
+          git worktree add --detach /tmp/takx_baseline_wt "${{ steps.refs.outputs.baseline_sha }}"
+          cmake -S /tmp/takx_baseline_wt -B /tmp/takx_baseline_build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build /tmp/takx_baseline_build --parallel --target takc
+          /tmp/takx_baseline_build/bin/takc --version
+
+      - name: Cache public corpus source FLACs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v1-${{ hashFiles('tools/public_corpus.json') }}
+
+      - name: Run interleaved median timing benchmark (Corpus v1)
+        run: |
+          RUNS="${{ inputs.runs || '5' }}"
+          PRESETS="${{ inputs.presets || 'p0,p1,p2,p3,p4,p4m' }}"
+          THREADS="${{ inputs.threads || '0' }}"
+          python3 -u tools/bench_timing.py \
+            --manifest tools/public_corpus.json \
+            --cache-dir bench_corpus_cache \
+            --baseline-takc /tmp/takx_baseline_build/bin/takc \
+            --candidate-takc ./build_candidate/bin/takc \
+            --baseline-label "${{ steps.refs.outputs.baseline_ref }}" \
+            --candidate-label "${{ steps.refs.outputs.candidate_label }}" \
+            --baseline-commit "${{ steps.refs.outputs.baseline_sha }}" \
+            --candidate-commit "${{ steps.refs.outputs.candidate_sha }}" \
+            --presets "${PRESETS}" \
+            --runs "${RUNS}" \
+            --threads "${THREADS}" \
+            --json timing_ratios.json
+
+      - name: Publish ratio summary
+        if: success()
+        run: |
+          {
+            echo "## Public Corpus Timing Ratio (${{ steps.refs.outputs.baseline_ref }} vs ${{ steps.refs.outputs.candidate_label }})"
+            echo ""
+            python3 tools/bench_timing.py --render-table timing_ratios.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload timing ratio JSON artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-corpus-timing-ratio-v1
+          retention-days: 14
+          path: timing_ratios.json
+          if-no-files-found: ignore

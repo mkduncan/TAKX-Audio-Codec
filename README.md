@@ -513,6 +513,7 @@ Measured in GitHub Actions CI on the `v2.5.0` release commit ([Build & Test run 
 └── tools/
     ├── benchmark.py            # Reproducible compression & decode throughput benchmark script
     ├── bench_public.py         # Public CC0/PDM CI benchmark runner & README table generator
+    ├── bench_timing.py         # AB/BA interleaved median-of-N encode/decode speed ratio runner
     ├── public_corpus.json      # Pinned CC0/PDM tracks, SHA-256s, and comparison tool manifests
     ├── bench_arm64_decode.py   # Hosted-runner ARM64 NEON-vs-scalar decode benchmark script
     ├── generate_chart.py       # Light/dark SVG & PNG benchmark chart generator
