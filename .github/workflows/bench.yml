@@ -10,6 +10,11 @@ on:
         required: false
         default: "all"
         type: string
+      corpus:
+        description: "Corpus version: all, v1, or v2"
+        required: false
+        default: "all"
+        type: string
   schedule:
     - cron: "0 4 * * 1"
   push:
@@ -22,7 +27,9 @@ on:
       - "include/takx/**"
       - "tools/bench_public.py"
       - "tools/public_corpus.json"
+      - "tools/public_corpus_v2.json"
       - "docs/assets/benchmark_public.json"
+      - "docs/assets/benchmark_public_v2.json"
       - ".github/workflows/bench.yml"
 
 permissions:
@@ -34,9 +41,22 @@ concurrency:
 
 jobs:
   public-benchmark:
-    name: Public Corpus Benchmark (ubuntu-24.04)
+    name: Public Corpus Benchmark (${{ matrix.corpus }}, ubuntu-24.04)
+    if: github.event_name != 'workflow_dispatch' || inputs.corpus == 'all' || inputs.corpus == matrix.corpus || inputs.corpus == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - corpus: v1
+            manifest: tools/public_corpus.json
+            committed: docs/assets/benchmark_public.json
+            out_json: benchmark_public.json
+          - corpus: v2
+            manifest: tools/public_corpus_v2.json
+            committed: docs/assets/benchmark_public_v2.json
+            out_json: benchmark_public_v2.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -59,7 +79,7 @@ jobs:
           fi
 
       - name: Validate public corpus manifest
-        run: python3 tools/bench_public.py --validate-manifest
+        run: python3 tools/bench_public.py --manifest "${{ matrix.manifest }}" --validate-manifest
 
       - name: Build takc CLI
         run: |
@@ -182,7 +202,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_corpus_cache
-          key: public-corpus-${{ hashFiles('tools/public_corpus.json') }}
+          key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
 
       - name: Run public corpus benchmark
         env:
@@ -191,7 +211,7 @@ jobs:
           CODECS="${{ inputs.codecs || 'all' }}"
           if [ "${{ steps.scope.outputs.need_tools }}" = "true" ]; then
             python3 tools/bench_public.py \
-              --manifest tools/public_corpus.json \
+              --manifest "${{ matrix.manifest }}" \
               --cache-dir bench_corpus_cache \
               --codecs "${CODECS}" \
               --takc ./build/bin/takc \
@@ -201,42 +221,42 @@ jobs:
               --wvunpack ./bench_tools/bin/wvunpack \
               --mac ./bench_tools/bin/mac \
               --halac ./bench_tools/halac/halac_sse2.exe \
-              --json benchmark_public.json
+              --json "${{ matrix.out_json }}"
           else
             python3 tools/bench_public.py \
-              --manifest tools/public_corpus.json \
+              --manifest "${{ matrix.manifest }}" \
               --cache-dir bench_corpus_cache \
               --codecs "${CODECS}" \
               --takc ./build/bin/takc \
-              --json benchmark_public.json
+              --json "${{ matrix.out_json }}"
           fi
 
       - name: Summarize benchmark JSON and SHA-256
         run: |
-          SHA=$(sha256sum benchmark_public.json | awk '{print $1}')
-          echo "benchmark_public.json sha256=$SHA"
+          SHA=$(sha256sum "${{ matrix.out_json }}" | awk '{print $1}')
+          echo "${{ matrix.out_json }} sha256=$SHA"
           {
-            echo "## Public Corpus Benchmark"
+            echo "## Public Corpus Benchmark (${{ matrix.corpus }})"
             echo ""
-            echo "Deterministic \`benchmark_public.json\` SHA-256: \`${SHA}\`"
+            echo "Deterministic \`${{ matrix.out_json }}\` SHA-256: \`${SHA}\`"
             echo ""
-            python3 tools/bench_public.py --render-table benchmark_public.json
+            python3 tools/bench_public.py --render-table "${{ matrix.out_json }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify fresh benchmark JSON matches committed docs/assets/benchmark_public.json
+      - name: Verify fresh benchmark JSON matches committed JSON
         run: |
           CODECS="${{ inputs.codecs || 'all' }}"
           if [ "$CODECS" = "all" ]; then
-            python3 tools/bench_public.py --compare benchmark_public.json docs/assets/benchmark_public.json
+            python3 tools/bench_public.py --compare "${{ matrix.out_json }}" "${{ matrix.committed }}"
           else
-            python3 tools/bench_public.py --diff-subset benchmark_public.json docs/assets/benchmark_public.json
+            python3 tools/bench_public.py --diff-subset "${{ matrix.out_json }}" "${{ matrix.committed }}"
           fi
 
       - name: Upload benchmark JSON artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: public-corpus-benchmark-json
+          name: public-corpus-benchmark-json-${{ matrix.corpus }}
           retention-days: 14
-          path: benchmark_public.json
+          path: ${{ matrix.out_json }}
           if-no-files-found: ignore

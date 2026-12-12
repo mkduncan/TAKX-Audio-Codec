@@ -47,7 +47,9 @@ WORK_KEYS = (
     "nlms_candidates",
     "rans_candidates",
 )
-ALLOWED_LICENSES = ("CC0-1.0", "Public Domain Mark 1.0")
+ALLOWED_LICENSES = ("CC0-1.0", "Public Domain Mark 1.0", "Public Domain (PD-USGov-NASA)")
+KSDATAFORMAT_SUBTYPE_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 
 
 def sha256_file(path: Path) -> str:
@@ -61,32 +63,66 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def canonical_wav_bytes(pcm: bytes, sr: int, ch: int, bps: int) -> bytes:
+def canonical_wav_bytes(
+    pcm: bytes,
+    sr: int,
+    ch: int,
+    bps: int,
+    sample_format: str = "pcm",
+    channel_mask: int = 0,
+) -> bytes:
     ba = ch * (bps // 8)
     br = sr * ba
     dlen = len(pcm)
     pad = b"\x00" if (dlen & 1) else b""
-    riff_sz = 4 + (8 + 16) + (8 + dlen + len(pad))
+    if ch <= 2:
+        wfmt = 3 if sample_format == "float32" else 1
+        riff_sz = 4 + (8 + 16) + (8 + dlen + len(pad))
+        hdr = struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF",
+            riff_sz,
+            b"WAVE",
+            b"fmt ",
+            16,
+            wfmt,
+            ch,
+            sr,
+            br,
+            ba,
+            bps,
+            b"data",
+            dlen,
+        )
+        return hdr + pcm + pad
+
+    mask = channel_mask or (0x3F if ch == 6 else 0)
+    subguid = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT if sample_format == "float32" else KSDATAFORMAT_SUBTYPE_PCM
+    riff_sz = 4 + (8 + 40) + (8 + dlen + len(pad))
     hdr = struct.pack(
-        "<4sI4s4sIHHIIHH4sI",
+        "<4sI4s4sIHHIIHHHHI16s4sI",
         b"RIFF",
         riff_sz,
         b"WAVE",
         b"fmt ",
-        16,
-        1,
+        40,
+        0xFFFE,
         ch,
         sr,
         br,
         ba,
         bps,
+        22,
+        bps,
+        mask,
+        subguid,
         b"data",
         dlen,
     )
     return hdr + pcm + pad
 
 
-def extract_wav_pcm(path: Path) -> tuple[int, int, int, bytes]:
+def extract_wav_pcm(path: Path) -> tuple[int, int, int, str, bytes]:
     raw = path.read_bytes()
     if len(raw) < 12 or raw[:4] not in (b"RIFF", b"RF64") or raw[8:12] != b"WAVE":
         raise ValueError(f"Invalid WAV container: {path}")
@@ -95,6 +131,7 @@ def extract_wav_pcm(path: Path) -> tuple[int, int, int, bytes]:
     channels = 0
     sr = 0
     bps = 0
+    sample_format = "pcm"
     pcm = b""
     found_data = False
     while pos + 8 <= len(raw):
@@ -104,7 +141,14 @@ def extract_wav_pcm(path: Path) -> tuple[int, int, int, bytes]:
         if cid == b"ds64" and csz >= 16:
             ds64_data_sz = struct.unpack_from("<Q", raw, pos + 8)[0]
         elif cid == b"fmt " and csz >= 16:
-            _ftag, channels, sr, _br, _ba, bps = struct.unpack_from("<HHIIHH", raw, pos)
+            ftag, channels, sr, _br, _ba, bps = struct.unpack_from("<HHIIHH", raw, pos)
+            if ftag == 3:
+                sample_format = "float32"
+            elif ftag == 0xFFFE and csz >= 40:
+                subtag = struct.unpack_from("<H", raw, pos + 24)[0]
+                sample_format = "float32" if subtag == 3 else "pcm"
+            else:
+                sample_format = "pcm"
         elif cid == b"data":
             actual_sz = ds64_data_sz if (csz == 0xFFFFFFFF and ds64_data_sz is not None) else csz
             if pos + actual_sz > len(raw):
@@ -115,7 +159,7 @@ def extract_wav_pcm(path: Path) -> tuple[int, int, int, bytes]:
         pos += csz + (csz & 1)
     if not found_data or channels == 0 or sr == 0 or bps == 0:
         raise ValueError(f"Incomplete WAV chunks in {path}")
-    return sr, channels, bps, pcm
+    return sr, channels, bps, sample_format, pcm
 
 
 def load_manifest(path: Path) -> tuple[dict, str]:
@@ -124,8 +168,9 @@ def load_manifest(path: Path) -> tuple[dict, str]:
 
 
 def validate_manifest(doc: dict) -> None:
-    if doc.get("schema_version") != 1:
-        raise ValueError("manifest schema_version must equal 1")
+    sv = doc.get("schema_version")
+    if sv not in (1, 2):
+        raise ValueError("manifest schema_version must equal 1 or 2")
     tracks = doc.get("tracks")
     if not isinstance(tracks, list) or not tracks:
         raise ValueError("manifest tracks must be a non-empty list")
@@ -151,6 +196,8 @@ def validate_manifest(doc: dict) -> None:
         sr = int(t["sample_rate"])
         ch = int(t["channels"])
         bps = int(t["bits_per_sample"])
+        sfmt = t.get("sample_format", "pcm")
+        src_fmt = t.get("source_format", "flac")
         dur_s = int(t["duration_s"])
         start_s = int(t["start_s"])
         start_fr = int(t["start_frame"])
@@ -158,8 +205,21 @@ def validate_manifest(doc: dict) -> None:
         pcm_b = int(t["pcm_bytes"])
         wav_b = int(t["excerpt_wav_bytes"])
 
-        if bps not in (16, 24) or ch < 1 or sr <= 0:
-            raise ValueError(f"{tid}: invalid format {sr}/{ch}/{bps}")
+        if sv == 1:
+            if bps not in (16, 24) or ch < 1 or sr <= 0:
+                raise ValueError(f"{tid}: invalid format {sr}/{ch}/{bps}")
+            hdr_len = 44
+        else:
+            if not t.get("category"):
+                raise ValueError(f"{tid}: v2 track missing category")
+            if src_fmt not in ("flac", "wav"):
+                raise ValueError(f"{tid}: unsupported source_format {src_fmt!r}")
+            if sfmt not in ("pcm", "float32") or ch not in (1, 2, 6) or sr <= 0:
+                raise ValueError(f"{tid}: invalid v2 format {sr}/{ch}/{bps}/{sfmt}")
+            if (sfmt == "float32" and bps != 32) or (sfmt == "pcm" and bps not in (8, 16, 24)):
+                raise ValueError(f"{tid}: incompatible sample_format {sfmt!r} and bps={bps}")
+            hdr_len = 68 if ch > 2 else 44
+
         if start_fr != start_s * sr:
             raise ValueError(f"{tid}: start_frame {start_fr} != start_s*sr ({start_s * sr})")
         if n_fr != dur_s * sr:
@@ -167,8 +227,8 @@ def validate_manifest(doc: dict) -> None:
         exp_pcm = n_fr * ch * (bps // 8)
         if pcm_b != exp_pcm:
             raise ValueError(f"{tid}: pcm_bytes {pcm_b} != {exp_pcm}")
-        if wav_b != pcm_b + 44:
-            raise ValueError(f"{tid}: excerpt_wav_bytes {wav_b} != {pcm_b + 44}")
+        if wav_b != pcm_b + hdr_len:
+            raise ValueError(f"{tid}: excerpt_wav_bytes {wav_b} != {pcm_b + hdr_len}")
 
         for key in ("source_sha256", "excerpt_wav_sha256"):
             val = str(t.get(key, ""))
@@ -236,22 +296,29 @@ def prepare_excerpts(manifest: dict, cache_dir: Path, work_dir: Path, flac_bin: 
     prepared: list[dict] = []
     for t in manifest["tracks"]:
         tid = t["id"]
-        src_flac = src_dir / f"{tid}.flac"
-        download_with_retry(t["source_url"], src_flac, t["source_sha256"])
+        src_fmt = t.get("source_format", "flac")
+        sfmt_exp = t.get("sample_format", "pcm")
+        ch_mask = int(t.get("channel_mask", 0))
+        src_file = src_dir / f"{tid}.{src_fmt}"
+        download_with_retry(t["source_url"], src_file, t["source_sha256"])
 
-        full_wav = work_dir / f"{tid}_full.wav"
-        if flac_bin:
-            run_checked([flac_bin, "-d", "-f", "-s", "-o", str(full_wav), str(src_flac)])
+        if src_fmt == "wav":
+            sr, ch, bps, sfmt, full_pcm = extract_wav_pcm(src_file)
         else:
-            pcm_codec = "pcm_s24le" if int(t["bits_per_sample"]) == 24 else "pcm_s16le"
-            run_checked(["ffmpeg", "-nostdin", "-y", "-v", "error", "-threads", "1", "-i", str(src_flac), "-c:a", pcm_codec, str(full_wav)])
+            full_wav = work_dir / f"{tid}_full.wav"
+            if flac_bin:
+                run_checked([flac_bin, "-d", "-f", "-s", "-o", str(full_wav), str(src_file)])
+            else:
+                pcm_codec = {8: "pcm_u8", 16: "pcm_s16le", 24: "pcm_s24le"}[int(t["bits_per_sample"])]
+                run_checked(["ffmpeg", "-nostdin", "-y", "-v", "error", "-threads", "1", "-i", str(src_file), "-c:a", pcm_codec, str(full_wav)])
 
-        sr, ch, bps, full_pcm = extract_wav_pcm(full_wav)
-        full_wav.unlink(missing_ok=True)
-        if (sr, ch, bps) != (int(t["sample_rate"]), int(t["channels"]), int(t["bits_per_sample"])):
+            sr, ch, bps, sfmt, full_pcm = extract_wav_pcm(full_wav)
+            full_wav.unlink(missing_ok=True)
+
+        if (sr, ch, bps, sfmt) != (int(t["sample_rate"]), int(t["channels"]), int(t["bits_per_sample"]), sfmt_exp):
             raise RuntimeError(
-                f"{tid}: decoded format {(sr, ch, bps)} != expected "
-                f"{(t['sample_rate'], t['channels'], t['bits_per_sample'])}"
+                f"{tid}: decoded format {(sr, ch, bps, sfmt)} != expected "
+                f"{(t['sample_rate'], t['channels'], t['bits_per_sample'], sfmt_exp)}"
             )
 
         frame_bytes = ch * (bps // 8)
@@ -265,7 +332,7 @@ def prepare_excerpts(manifest: dict, cache_dir: Path, work_dir: Path, flac_bin: 
         if len(pcm_slice) != int(t["pcm_bytes"]):
             raise RuntimeError(f"{tid}: slice bytes {len(pcm_slice)} != {t['pcm_bytes']}")
 
-        wav_bytes = canonical_wav_bytes(pcm_slice, sr, ch, bps)
+        wav_bytes = canonical_wav_bytes(pcm_slice, sr, ch, bps, sample_format=sfmt, channel_mask=ch_mask)
         wav_sha = hashlib.sha256(wav_bytes).hexdigest()
         if wav_sha != t["excerpt_wav_sha256"]:
             raise RuntimeError(
@@ -273,7 +340,7 @@ def prepare_excerpts(manifest: dict, cache_dir: Path, work_dir: Path, flac_bin: 
             )
         wav_path = wav_dir / f"{tid}.wav"
         wav_path.write_bytes(wav_bytes)
-        prepared.append({**t, "wav_path": wav_path, "pcm": pcm_slice})
+        prepared.append({**t, "sample_format": sfmt, "wav_path": wav_path, "pcm": pcm_slice})
     return prepared
 
 
@@ -469,33 +536,47 @@ def filter_specs(specs: list[dict], codec_arg: str) -> list[dict]:
     return selected
 
 
-def _run_track(spec: dict, cdir: Path, t: dict) -> tuple[int, dict, dict | None]:
+def _run_track(spec: dict, cdir: Path, t: dict, allow_unsupported: bool = False) -> tuple[int | None, dict, dict | None]:
     enc_path = cdir / f"{t['id']}{spec['ext']}"
     dec_path = cdir / f"{t['id']}_dec.wav"
-    cmd_e, env_e = spec["enc"](t["wav_path"], enc_path)
-    enc_out = run_checked(cmd_e, env_e)
-    cmd_d, env_d = spec["dec"](enc_path, dec_path)
-    run_checked(cmd_d, env_d)
+    try:
+        cmd_e, env_e = spec["enc"](t["wav_path"], enc_path)
+        enc_out = run_checked(cmd_e, env_e)
+        cmd_d, env_d = spec["dec"](enc_path, dec_path)
+        run_checked(cmd_d, env_d)
 
-    dsr, dch, dbps, dpcm = extract_wav_pcm(dec_path)
-    if (dsr, dch, dbps) != (int(t["sample_rate"]), int(t["channels"]), int(t["bits_per_sample"])):
-        raise RuntimeError(f"Format mismatch on decode for {spec['key']} / {t['id']}")
-    if dpcm != t["pcm"]:
-        raise RuntimeError(f"BIT-EXACT VERIFICATION FAILED for {spec['key']} / {t['id']}")
+        if not enc_path.is_file() or not dec_path.is_file():
+            raise RuntimeError(f"Missing output for {spec['key']} / {t['id']}")
+        dsr, dch, dbps, dsfmt, dpcm = extract_wav_pcm(dec_path)
+        if (dsr, dch, dbps, dsfmt) != (
+            int(t["sample_rate"]),
+            int(t["channels"]),
+            int(t["bits_per_sample"]),
+            t.get("sample_format", "pcm"),
+        ):
+            raise RuntimeError(f"Format mismatch on decode for {spec['key']} / {t['id']}")
+        if dpcm != t["pcm"]:
+            raise RuntimeError(f"BIT-EXACT VERIFICATION FAILED for {spec['key']} / {t['id']}")
 
-    sz = enc_path.stat().st_size
-    track_entry: dict = {"id": t["id"], "bytes": sz}
-    tw: dict[str, int] | None = None
-    m = WORK_RE.search(enc_out) if spec["key"].startswith("takx_") else None
-    if m:
-        tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups())}
-        track_entry["work"] = tw
-    enc_path.unlink(missing_ok=True)
-    dec_path.unlink(missing_ok=True)
-    return sz, track_entry, tw
+        sz = enc_path.stat().st_size
+        track_entry: dict = {"id": t["id"], "bytes": sz}
+        tw: dict[str, int] | None = None
+        m = WORK_RE.search(enc_out) if spec["key"].startswith("takx_") else None
+        if m:
+            tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups())}
+            track_entry["work"] = tw
+        return sz, track_entry, tw
+    except Exception:
+        if allow_unsupported and not spec["key"].startswith("takx_"):
+            return None, {"id": t["id"], "status": "unsupported", "bytes": None}, None
+        raise
+    finally:
+        enc_path.unlink(missing_ok=True)
+        dec_path.unlink(missing_ok=True)
 
 
 def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -> dict:
+    sv = int(manifest.get("schema_version", 1))
     specs = filter_specs(build_specs(args), args.codecs)
     if not specs:
         raise RuntimeError("No codecs selected or configured; pass --takc and/or comparison tool binaries.")
@@ -505,6 +586,7 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
         work_dir = Path(td_s)
         tracks = prepare_excerpts(manifest, cache_dir, work_dir, args.flac)
         total_pcm = sum(int(t["pcm_bytes"]) for t in tracks)
+        int_pcm = sum(int(t["pcm_bytes"]) for t in tracks if t.get("sample_format", "pcm") == "pcm")
         total_dur = sum(float(t["duration_s"]) for t in tracks)
 
         rows: list[dict] = []
@@ -516,15 +598,22 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
             per_track: list[dict] = []
             row_work: dict[str, int] = {k: 0 for k in WORK_KEYS}
             all_have_work = spec["key"].startswith("takx_")
+            allow_unsup = (sv == 2) and (not spec["key"].startswith("takx_"))
 
             if tracks and spec["tool_id"] in {"flac", "wavpack", "mac", "ofr"}:
                 with ThreadPoolExecutor(max_workers=min(len(tracks), os.cpu_count() or 1)) as ex:
-                    results = list(ex.map(lambda tr: _run_track(spec, cdir, tr), tracks))
+                    results = list(ex.map(lambda tr: _run_track(spec, cdir, tr, allow_unsup), tracks))
             else:
-                results = [_run_track(spec, cdir, tr) for tr in tracks]
+                results = [_run_track(spec, cdir, tr, allow_unsup) for tr in tracks]
 
+            supported_tracks = 0
+            all_supported = True
             for sz, track_entry, tw in results:
-                total_bytes += sz
+                if sz is not None:
+                    total_bytes += sz
+                    supported_tracks += 1
+                else:
+                    all_supported = False
                 if tw is not None:
                     for k, v in tw.items():
                         row_work[k] += v
@@ -532,36 +621,55 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
                     all_have_work = False
                 per_track.append(track_entry)
 
-            print(
-                f"[bench] {spec['key']}: {total_bytes} B ({100.0 * total_bytes / total_pcm:.2f}%)",
-                file=sys.stderr,
-                flush=True,
-            )
+            if sv == 1 or all_supported:
+                print(
+                    f"[bench] {spec['key']}: {total_bytes} B ({100.0 * total_bytes / total_pcm:.2f}%)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[bench] {spec['key']}: Unsupported ({supported_tracks}/{len(tracks)} tracks, {total_bytes} B partial)",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
             if spec["tool_id"]:
                 used_tools.add(spec["tool_id"])
-            row_entry: dict = {
-                "codec": spec["codec"],
-                "key": spec["key"],
-                "cli": spec["cli"],
-                "bytes": total_bytes,
-                "ratio_pct": round(100.0 * total_bytes / total_pcm, 6),
-                "per_track": per_track,
-            }
+
+            if sv == 1:
+                row_entry: dict = {
+                    "codec": spec["codec"],
+                    "key": spec["key"],
+                    "cli": spec["cli"],
+                    "bytes": total_bytes,
+                    "ratio_pct": round(100.0 * total_bytes / total_pcm, 6),
+                    "per_track": per_track,
+                }
+            else:
+                int_pairs = [
+                    (tr, pe)
+                    for tr, pe in zip(tracks, per_track)
+                    if tr.get("sample_format", "pcm") == "pcm"
+                ]
+                all_int_supported = bool(int_pairs) and all(pe.get("bytes") is not None for _tr, pe in int_pairs)
+                int_bytes = sum(int(pe["bytes"]) for _tr, pe in int_pairs) if all_int_supported else None
+                row_entry = {
+                    "codec": spec["codec"],
+                    "key": spec["key"],
+                    "cli": spec["cli"],
+                    "supported_tracks": supported_tracks,
+                    "total_tracks": len(tracks),
+                    "all_supported": all_supported,
+                    "bytes": total_bytes if all_supported else None,
+                    "ratio_pct": round(100.0 * total_bytes / total_pcm, 6) if all_supported else None,
+                    "int_bytes": int_bytes,
+                    "int_ratio_pct": round(100.0 * int_bytes / int_pcm, 6) if (all_int_supported and int_pcm > 0) else None,
+                    "per_track": per_track,
+                }
             if all_have_work and tracks:
                 row_entry["work"] = row_work
             rows.append(row_entry)
-
-    rows.sort(key=lambda r: (r["bytes"], r["key"]))
-    ref_bytes = next((r["bytes"] for r in rows if r["key"] == "ref_p4m"), None)
-    flac_bytes = next((r["bytes"] for r in rows if r["key"] == "flac_8"), None)
-    ref_pct = (100.0 * ref_bytes / total_pcm) if ref_bytes is not None else None
-    flac_pct = (100.0 * flac_bytes / total_pcm) if flac_bytes is not None else None
-
-    for r in rows:
-        pct = 100.0 * r["bytes"] / total_pcm
-        r["vs_ref_pp"] = round(pct - ref_pct, 6) if ref_pct is not None else None
-        r["vs_flac_pp"] = round(pct - flac_pct, 6) if flac_pct is not None else None
 
     comp_tools = {
         k: manifest["comparison_tools"][k]
@@ -573,23 +681,135 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
         for t in manifest["tracks"]
     ]
 
+    if sv == 1:
+        rows.sort(key=lambda r: (r["bytes"], r["key"]))
+        ref_bytes = next((r["bytes"] for r in rows if r["key"] == "ref_p4m"), None)
+        flac_bytes = next((r["bytes"] for r in rows if r["key"] == "flac_8"), None)
+        ref_pct = (100.0 * ref_bytes / total_pcm) if ref_bytes is not None else None
+        flac_pct = (100.0 * flac_bytes / total_pcm) if flac_bytes is not None else None
+
+        for r in rows:
+            pct = 100.0 * r["bytes"] / total_pcm
+            r["vs_ref_pp"] = round(pct - ref_pct, 6) if ref_pct is not None else None
+            r["vs_flac_pp"] = round(pct - flac_pct, 6) if flac_pct is not None else None
+
+        return {
+            "schema_version": 1,
+            "corpus_name": manifest["corpus_name"],
+            "corpus_manifest_sha256": manifest_sha,
+            "pcm_bytes": total_pcm,
+            "total_duration_s": round(total_dur, 6),
+            "tracks": manifest_tracks,
+            "comparison_tools": comp_tools,
+            "dropped_tools": manifest.get("dropped_tools", []),
+            "ref_tak_codec": "Reference TAK 2.3.3 -p4m" if ref_pct is not None else None,
+            "flac_codec": "FLAC 1.5.0 -8" if flac_pct is not None else None,
+            "verified_bit_exact": True,
+            "rows": rows,
+        }
+
+    rows.sort(
+        key=lambda r: (
+            0 if r["all_supported"] else 1,
+            int(r["bytes"]) if r["bytes"] is not None else 10**18,
+            int(r["int_bytes"]) if r["int_bytes"] is not None else 10**18,
+            r["key"],
+        )
+    )
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "corpus_name": manifest["corpus_name"],
         "corpus_manifest_sha256": manifest_sha,
         "pcm_bytes": total_pcm,
+        "int_pcm_bytes": int_pcm,
         "total_duration_s": round(total_dur, 6),
         "tracks": manifest_tracks,
         "comparison_tools": comp_tools,
         "dropped_tools": manifest.get("dropped_tools", []),
-        "ref_tak_codec": "Reference TAK 2.3.3 -p4m" if ref_pct is not None else None,
-        "flac_codec": "FLAC 1.5.0 -8" if flac_pct is not None else None,
         "verified_bit_exact": True,
         "rows": rows,
     }
 
 
+def render_v2_table_markdown(doc: dict) -> str:
+    cols = [
+        ("takx_p2", "TAK-X `-p2`"),
+        ("takx_p3", "TAK-X `-p3`"),
+        ("takx_p4m", "TAK-X `-p4m`"),
+        ("ref_p4m", "Ref TAK `-p4m`"),
+        ("flac_8", "FLAC `-8`"),
+        ("wavpack_hhx4", "WavPack `-hhx4`"),
+        ("mac_c5000", "MAC `-c5000`"),
+        ("halac_6", "HALAC `-6`"),
+    ]
+    row_map = {r["key"]: r for r in doc["rows"] if "key" in r}
+    active_cols = [(k, h) for k, h in cols if k in row_map]
+    tracks = doc["tracks"]
+
+    def format_summary(sub_tracks: list[dict]) -> str:
+        fmts: list[str] = []
+        for t in sub_tracks:
+            sfmt = t.get("sample_format", "pcm")
+            bps = int(t["bits_per_sample"])
+            ch = int(t["channels"])
+            sr = int(t["sample_rate"])
+            tag = "f32" if sfmt == "float32" else f"{bps}b"
+            sr_s = f"{sr // 1000:g}k" if sr % 1000 == 0 else f"{sr / 1000:.2g}k"
+            item = f"{tag}/{ch}ch/{sr_s}"
+            if item not in fmts:
+                fmts.append(item)
+        if len(fmts) <= 2:
+            return ", ".join(fmts)
+        return "Mixed (8/16/24b, 1/2/6ch)"
+
+    categories: list[tuple[str, list[dict]]] = []
+    seen_cats: dict[str, list[dict]] = {}
+    for t in tracks:
+        cat = str(t.get("category", t["id"]))
+        if cat not in seen_cats:
+            seen_cats[cat] = []
+            categories.append((cat, seen_cats[cat]))
+        seen_cats[cat].append(t)
+
+    header = "| Category | Tracks | PCM Bytes | " + " | ".join(h for _, h in active_cols) + " |"
+    align = "| :--- | ---: | ---: | " + " | ".join("---:" for _ in active_cols) + " |"
+    lines = [header, align]
+
+    def build_row(label: str, sub_tracks: list[dict], bold_label: bool = False) -> str:
+        sub_ids = {t["id"] for t in sub_tracks}
+        sub_pcm = sum(int(t["pcm_bytes"]) for t in sub_tracks)
+        vals: dict[str, int | None] = {}
+        for k, _ in active_cols:
+            pt = {p["id"]: p for p in row_map[k]["per_track"]}
+            bs = [pt[tid].get("bytes") for tid in sub_ids]
+            vals[k] = sum(int(b) for b in bs) if (bs and all(b is not None for b in bs)) else None
+        valid_vals = [v for v in vals.values() if v is not None]
+        best = min(valid_vals) if valid_vals else None
+        cells = []
+        for k, _ in active_cols:
+            v = vals[k]
+            if v is None:
+                cells.append("Unsupported")
+            else:
+                pct = 100.0 * v / sub_pcm
+                s = f"`{pct:.2f}%`"
+                if best is not None and v == best:
+                    s = f"**{s}**"
+                cells.append(s)
+        lbl = f"**{label}**" if bold_label else label
+        return f"| {lbl} | `{len(sub_tracks)}` ({format_summary(sub_tracks)}) | `{sub_pcm:,}` | " + " | ".join(cells) + " |"
+
+    for cat, sub in categories:
+        lines.append(build_row(cat, sub))
+    int_tracks = [t for t in tracks if t.get("sample_format", "pcm") == "pcm"]
+    lines.append(build_row("All Integer Tracks", int_tracks, bold_label=True))
+    lines.append(build_row("All v2 Tracks (incl. float32)", tracks, bold_label=True))
+    return "\n".join(lines) + "\n"
+
+
 def render_table_markdown(doc: dict) -> str:
+    if int(doc.get("schema_version", 1)) == 2:
+        return render_v2_table_markdown(doc)
     pcm_bytes = int(doc["pcm_bytes"])
     rows = doc["rows"]
     ref_row = next((r for r in rows if r["key"] == "ref_p4m"), None)
@@ -629,9 +849,12 @@ def render_table_markdown(doc: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def update_readme_section(readme_path: Path, table_md: str) -> bool:
-    start_marker = "<!-- PUBLIC_BENCH_TABLE_START -->"
-    end_marker = "<!-- PUBLIC_BENCH_TABLE_END -->"
+def update_readme_section(
+    readme_path: Path,
+    table_md: str,
+    start_marker: str = "<!-- PUBLIC_BENCH_TABLE_START -->",
+    end_marker: str = "<!-- PUBLIC_BENCH_TABLE_END -->",
+) -> bool:
     txt = readme_path.read_text(encoding="utf-8")
     i0 = txt.find(start_marker)
     i1 = txt.find(end_marker)
@@ -669,15 +892,27 @@ def compare_benchmark_json(fresh_path: Path, committed_path: Path, subset: bool 
         old_r = committed_rows.get(key)
         new_r = fresh_rows.get(key)
         if old_r is None:
-            print(f"  + {key}: new={int(new_r['bytes']):,} B", file=out_stream)
+            nb = new_r.get("bytes")
+            ns = f"{int(nb):,} B" if nb is not None else f"Unsupported ({new_r.get('supported_tracks', 0)}/{new_r.get('total_tracks', 0)})"
+            print(f"  + {key}: new={ns}", file=out_stream)
             continue
         if new_r is None:
-            print(f"  - {key}: missing (was {int(old_r['bytes']):,} B)", file=out_stream)
+            ob = old_r.get("bytes")
+            os_ = f"{int(ob):,} B" if ob is not None else f"Unsupported ({old_r.get('supported_tracks', 0)}/{old_r.get('total_tracks', 0)})"
+            print(f"  - {key}: missing (was {os_})", file=out_stream)
             continue
-        old_b = int(old_r["bytes"])
-        new_b = int(new_r["bytes"])
-        delta_b = new_b - old_b
-        line = f"  ~ {key}: {old_b:,} -> {new_b:,} B ({delta_b:+,} B)"
+        old_b = old_r.get("bytes")
+        new_b = new_r.get("bytes")
+        if old_b is not None and new_b is not None:
+            old_bi, new_bi = int(old_b), int(new_b)
+            delta_b = new_bi - old_bi
+            line = f"  ~ {key}: {old_bi:,} -> {new_bi:,} B ({delta_b:+,} B)"
+        else:
+            old_int = old_r.get("int_bytes")
+            new_int = new_r.get("int_bytes")
+            old_sup = f"{old_r.get('supported_tracks', '?')}/{old_r.get('total_tracks', '?')}"
+            new_sup = f"{new_r.get('supported_tracks', '?')}/{new_r.get('total_tracks', '?')}"
+            line = f"  ~ {key}: supported {old_sup} -> {new_sup}, int_bytes {old_int} -> {new_int}"
         old_w = (old_r.get("work") or {}).get("macs")
         new_w = (new_r.get("work") or {}).get("macs")
         if old_w is not None and new_w is not None:
@@ -731,7 +966,8 @@ def main() -> int:
     ap.add_argument("--halac", help="Path to HALAC CLI executable")
     ap.add_argument("--json", help="Write deterministic benchmark JSON to path")
     ap.add_argument("--render-table", help="Render Markdown table from existing benchmark JSON")
-    ap.add_argument("--update-readme", nargs=2, metavar=("JSON_PATH", "README_PATH"), help="Update README table between markers")
+    ap.add_argument("--update-readme", nargs=2, metavar=("JSON_PATH", "README_PATH"), help="Update README v1 table between markers")
+    ap.add_argument("--update-readme-v2", nargs=2, metavar=("JSON_PATH", "README_PATH"), help="Update README v2 table between markers")
     ap.add_argument("--compare", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Fail (exit 1) if fresh JSON differs byte-for-byte from committed JSON")
     ap.add_argument("--diff-subset", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Print before-and-after delta for a codec subset run without failing")
     args = ap.parse_args()
@@ -752,6 +988,18 @@ def main() -> int:
         doc = json.loads(json_p.read_text(encoding="utf-8"))
         changed = update_readme_section(readme_p, render_table_markdown(doc))
         print(f"README updated: {changed}")
+        return 0
+
+    if args.update_readme_v2:
+        json_p, readme_p = Path(args.update_readme_v2[0]), Path(args.update_readme_v2[1])
+        doc = json.loads(json_p.read_text(encoding="utf-8"))
+        changed = update_readme_section(
+            readme_p,
+            render_v2_table_markdown(doc),
+            "<!-- PUBLIC_BENCH_V2_TABLE_START -->",
+            "<!-- PUBLIC_BENCH_V2_TABLE_END -->",
+        )
+        print(f"README v2 updated: {changed}")
         return 0
 
     manifest_path = Path(args.manifest).resolve()
