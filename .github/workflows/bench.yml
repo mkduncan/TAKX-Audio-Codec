@@ -42,21 +42,19 @@ concurrency:
 jobs:
   public-benchmark:
     name: Public Corpus Benchmark (${{ matrix.corpus }}, ubuntu-24.04)
-    if: github.event_name != 'workflow_dispatch' || inputs.corpus == 'all' || inputs.corpus == matrix.corpus || inputs.corpus == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - corpus: v1
-            manifest: tools/public_corpus.json
-            committed: docs/assets/benchmark_public.json
-            out_json: benchmark_public.json
-          - corpus: v2
-            manifest: tools/public_corpus_v2.json
-            committed: docs/assets/benchmark_public_v2.json
-            out_json: benchmark_public_v2.json
+        include: >-
+          ${{
+            (github.event_name != 'workflow_dispatch' || inputs.corpus == 'all' || inputs.corpus == '')
+              && fromJson('[{"corpus":"v1","manifest":"tools/public_corpus.json","committed":"docs/assets/benchmark_public.json","out_json":"benchmark_public.json"},{"corpus":"v2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2.json"}]')
+            || (inputs.corpus == 'v1'
+              && fromJson('[{"corpus":"v1","manifest":"tools/public_corpus.json","committed":"docs/assets/benchmark_public.json","out_json":"benchmark_public.json"}]')
+              || fromJson('[{"corpus":"v2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2.json"}]'))
+          }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
