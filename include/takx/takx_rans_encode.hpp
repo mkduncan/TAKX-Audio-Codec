@@ -937,6 +937,20 @@ namespace takx {
                             segm_cache[static_cast<size_t>(best_sidx)] = best_fast.seg_m;
                         }
                     }
+                    if (best_sh != orig_sh) {
+                        int const win_sidx = best_sidx;
+                        for (int sidx : {0, 1, 2, 3}) {
+                            if (sidx == win_sidx || reuse_for(sidx) == nullptr) continue;
+                            FastRans16Plan cs = plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt,
+                                                                 nullptr, reuse_for(sidx));
+                            record_fast(cs);
+                            if (cs.est_q6 < best_q6) {
+                                best_q6 = cs.est_q6;
+                                best_fast = std::move(cs);
+                                best_sidx = sidx;
+                            }
+                        }
+                    }
                 }
 
                 // Causal volatility modulation (mod=1)
@@ -950,7 +964,7 @@ namespace takx {
                         best_fast = std::move(m1);
                     }
                     if (preset >= 3) {
-                        for (int sh_nb : {best_sh + 1, best_sh - 1}) {
+                        for (int sh_nb : {best_sh + 1, best_sh + 2, best_sh - 1}) {
                             if (sh_nb < 0 || sh_nb > 7 || sh_nb == best_sh) continue;
                             FastRans16Plan m1_nb = plan_fast_rans16(res, len, best_sidx, sh_nb, 1u, abs_r.data(),
                                                                     nz_cnt, nullptr, reuse_for(best_sidx));
@@ -1014,7 +1028,7 @@ namespace takx {
                         best_fast = std::move(mp);
                     }
                     if (preset >= 3) {
-                        for (int sh_nb : {best_sh + 1, best_sh - 1}) {
+                        for (int sh_nb : {best_sh + 1, best_sh + 2, best_sh - 1}) {
                             if (sh_nb < 0 || sh_nb > 7 || sh_nb == best_sh) continue;
                             FastRans16Plan mp_nb = plan_fast_rans16(res, len, best_sidx, sh_nb, 2u, abs_r.data(),
                                                                     nz_cnt, parent_res, reuse_for(best_sidx));
@@ -1079,7 +1093,7 @@ namespace takx {
                                      });
                     std::vector<uint8_t> best_out;
                     int encoded_fast = 0;
-                    for (size_t idx = 0; idx < top_plans.size() && encoded_fast < 4; ++idx) {
+                    for (size_t idx = 0; idx < top_plans.size() && encoded_fast < 5; ++idx) {
                         const auto &p = top_plans[idx].second;
                         bool dup = false;
                         for (size_t prev = 0; prev < idx; ++prev) {

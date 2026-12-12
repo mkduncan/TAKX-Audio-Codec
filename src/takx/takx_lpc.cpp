@@ -2230,7 +2230,7 @@ namespace takx::detail {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
                 int const tail_take =
-                    std::min<int>((max_polish_taps >= 20) ? 8 : ((max_polish_taps == 8) ? 2 : 4),
+                    std::min<int>((max_polish_taps >= 20) ? 8 : ((max_polish_taps == 8) ? 3 : 4),
                                  static_cast<int>(tail.size()));
                 tail_taps.reserve(static_cast<size_t>(tail_take));
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
@@ -2297,7 +2297,7 @@ namespace takx::detail {
                 }
                 clamped_vals[j] = clamped;
                 if (clamped != saved[j]) {
-                    int const max_sq_delta = (max_polish_taps == 8) ? 2 : 4;
+                    int const max_sq_delta = (max_polish_taps == 8) ? 3 : 4;
                     if (max_polish_taps != 10 && std::abs(saved[j] - clamped) > max_sq_delta) {
                         big_delta = true;
                         break;

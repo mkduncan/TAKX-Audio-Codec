@@ -266,7 +266,7 @@ namespace takx::detail {
         std::vector<LpcShortCand> shortlist;
         size_t cand_seq = 0;
         size_t const kTopFinal =
-            fast_screen ? size_t{2} : ((preset >= 4) ? size_t{12} : ((preset == 3) ? size_t{4} : size_t{6}));
+            fast_screen ? size_t{2} : ((preset >= 4) ? size_t{12} : ((preset == 3) ? size_t{5} : size_t{6}));
         auto record_shortlist = [&](bool is_direct, const std::vector<int32_t> &coeff, uint8_t grid, int qbits, int dsh,
                                     double probe_j) {
             for (auto &sc : shortlist) {
@@ -645,7 +645,7 @@ namespace takx::detail {
             best_grid = 0u;
             best_dshift = 0;
             best_j = sf_res_bits(best_e1.data()) + 8.0;
-            double const shortlist_gate = ((preset >= 4) ? 128.0 : ((preset == 3) ? 48.0 : 64.0)) * probe.scale;
+            double const shortlist_gate = ((preset >= 4) ? 128.0 : ((preset == 3) ? 56.0 : 64.0)) * probe.scale;
             for (size_t si = 0; si < shortlist.size(); ++si) {
                 if (si >= 2u && shortlist[si].probe_j > shortlist[0].probe_j + shortlist_gate) break;
                 const auto &sc = shortlist[si];
