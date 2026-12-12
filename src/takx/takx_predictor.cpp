@@ -404,16 +404,6 @@ namespace takx::detail {
                     }
                 }
             }
-            if (preset >= 4 && cfg.max_compression && !top_cands.empty()) {
-                size_t const max_sb = top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 500u) + size_t{16};
-                for (size_t i = 0; i < top_cands.size(); ++i) {
-                    if (std::find(final_indices.begin(), final_indices.end(), i) != final_indices.end()) continue;
-                    if (top_cands[i].screen_bytes <= max_sb) {
-                        final_indices.push_back(i);
-                    }
-                    break;
-                }
-            }
 
             std::vector<uint8_t> best_bytes;
             FrameStats best_stats{};
