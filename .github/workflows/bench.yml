@@ -15,6 +15,15 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - "src/takx/**"
+      - "include/takx/**"
+      - "tools/bench_public.py"
+      - "tools/public_corpus.json"
+      - "docs/assets/benchmark_public.json"
+      - ".github/workflows/bench.yml"
 
 permissions:
   contents: read
@@ -214,9 +223,20 @@ jobs:
             python3 tools/bench_public.py --render-table benchmark_public.json
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify fresh benchmark JSON matches committed docs/assets/benchmark_public.json
+        run: |
+          CODECS="${{ inputs.codecs || 'all' }}"
+          if [ "$CODECS" = "all" ]; then
+            python3 tools/bench_public.py --compare benchmark_public.json docs/assets/benchmark_public.json
+          else
+            python3 tools/bench_public.py --diff-subset benchmark_public.json docs/assets/benchmark_public.json
+          fi
+
       - name: Upload benchmark JSON artifact
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-corpus-benchmark-json
           retention-days: 14
           path: benchmark_public.json
+          if-no-files-found: ignore

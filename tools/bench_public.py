@@ -14,6 +14,7 @@ and renders or updates Markdown tables.
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -643,6 +644,77 @@ def update_readme_section(readme_path: Path, table_md: str) -> bool:
     return True
 
 
+def compare_benchmark_json(fresh_path: Path, committed_path: Path, subset: bool = False) -> int:
+    fresh_bytes = fresh_path.read_bytes()
+    committed_bytes = committed_path.read_bytes()
+    if not subset and fresh_bytes == committed_bytes:
+        sha = hashlib.sha256(fresh_bytes).hexdigest()
+        print(f"PASS [bench_public]: {fresh_path} matches {committed_path} byte-for-byte (sha256={sha})")
+        return 0
+
+    fresh_doc = json.loads(fresh_bytes.decode("utf-8"))
+    committed_doc = json.loads(committed_bytes.decode("utf-8"))
+    fresh_rows = {r["key"]: r for r in fresh_doc.get("rows", []) if "key" in r}
+    committed_rows = {r["key"]: r for r in committed_doc.get("rows", []) if "key" in r}
+
+    if subset:
+        keys = sorted(fresh_rows.keys())
+        print(f"SUBSET DIFF [bench_public]: {fresh_path} vs {committed_path} ({len(keys)} codec key(s))")
+    else:
+        keys = sorted(set(fresh_rows.keys()) | set(committed_rows.keys()))
+        print(f"FAIL [bench_public]: {fresh_path} differs from {committed_path}", file=sys.stderr)
+
+    out_stream = sys.stdout if subset else sys.stderr
+    for key in keys:
+        old_r = committed_rows.get(key)
+        new_r = fresh_rows.get(key)
+        if old_r is None:
+            print(f"  + {key}: new={int(new_r['bytes']):,} B", file=out_stream)
+            continue
+        if new_r is None:
+            print(f"  - {key}: missing (was {int(old_r['bytes']):,} B)", file=out_stream)
+            continue
+        old_b = int(old_r["bytes"])
+        new_b = int(new_r["bytes"])
+        delta_b = new_b - old_b
+        line = f"  ~ {key}: {old_b:,} -> {new_b:,} B ({delta_b:+,} B)"
+        old_w = (old_r.get("work") or {}).get("macs")
+        new_w = (new_r.get("work") or {}).get("macs")
+        if old_w is not None and new_w is not None:
+            old_wi, new_wi = int(old_w), int(new_w)
+            delta_w = new_wi - old_wi
+            ratio_w = (old_wi / new_wi) if new_wi > 0 else 0.0
+            line += f" | MACs: {old_wi:,} -> {new_wi:,} ({delta_w:+,}, {ratio_w:.3f}x)"
+        elif (old_b != new_b) or (old_r != new_r):
+            line += " (metadata/track diff)"
+        else:
+            line += " (unchanged)"
+        print(line, file=out_stream)
+
+    if subset:
+        return 0
+
+    diff_lines = list(difflib.unified_diff(
+        committed_bytes.decode("utf-8", errors="replace").splitlines(),
+        fresh_bytes.decode("utf-8", errors="replace").splitlines(),
+        fromfile=str(committed_path),
+        tofile=str(fresh_path),
+        lineterm="",
+    ))
+    for dl in diff_lines[:80]:
+        print(dl, file=sys.stderr)
+    if len(diff_lines) > 80:
+        print(f"... ({len(diff_lines) - 80} more diff lines truncated)", file=sys.stderr)
+
+    print(
+        "\nAction: commit the updated docs/assets/benchmark_public.json, update README.md via "
+        "`python3 tools/bench_public.py --update-readme docs/assets/benchmark_public.json README.md`, "
+        "and include a before-and-after byte/work summary line in the PR description.",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run deterministic public-corpus lossless audio benchmark.")
     ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="Path to public_corpus.json")
@@ -660,7 +732,15 @@ def main() -> int:
     ap.add_argument("--json", help="Write deterministic benchmark JSON to path")
     ap.add_argument("--render-table", help="Render Markdown table from existing benchmark JSON")
     ap.add_argument("--update-readme", nargs=2, metavar=("JSON_PATH", "README_PATH"), help="Update README table between markers")
+    ap.add_argument("--compare", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Fail (exit 1) if fresh JSON differs byte-for-byte from committed JSON")
+    ap.add_argument("--diff-subset", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Print before-and-after delta for a codec subset run without failing")
     args = ap.parse_args()
+
+    if args.compare:
+        return compare_benchmark_json(Path(args.compare[0]), Path(args.compare[1]), subset=False)
+
+    if args.diff_subset:
+        return compare_benchmark_json(Path(args.diff_subset[0]), Path(args.diff_subset[1]), subset=True)
 
     if args.render_table:
         doc = json.loads(Path(args.render_table).read_text(encoding="utf-8"))
