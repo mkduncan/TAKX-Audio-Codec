@@ -9,7 +9,7 @@ Thank you for your interest in contributing to **TAKX Audio Codec**.
 3. **Preserve the license layout.** Every source file carries an `SPDX-License-Identifier` header (`MIT` or `LGPL-2.1-or-later`). Never strip SPDX headers or relabel LGPL-2.1-or-later files derived from `Snesnopic/takdecomp` or FFmpeg.
 4. **Keep documentation synchronized with code.** Never estimate benchmark or test counts; run `tools/benchmark.py` and the test suites and paste measured output.
 5. **Do not weaken tests or CI.** Fix root causes rather than skipping tests or removing CI jobs.
-6. **Public benchmark drift gate.** Pull requests touching `src/takx/**` or `include/takx/**` run `.github/workflows/bench.yml`, which fails if the fresh output differs from `docs/assets/benchmark_public.json`. Any PR that intentionally changes compressed sizes or encoder work must commit the updated JSON, update `README.md` via `python3 tools/bench_public.py --update-readme docs/assets/benchmark_public.json README.md`, and include a before-and-after comparison line in the PR description.
+6. **Public benchmark drift gate.** Pull requests touching `src/takx/**` or `include/takx/**` run `.github/workflows/bench.yml`, which fails if fresh output drifts from `docs/assets/benchmark_public.json` (v1) or `docs/assets/benchmark_public_v2.json` (v2). Any PR that intentionally changes compressed sizes or encoder work must commit the updated JSONs, update `README.md` via `python3 tools/bench_public.py --update-readme docs/assets/benchmark_public.json README.md` and `python3 tools/bench_public.py --update-readme-v2 docs/assets/benchmark_public_v2.json README.md`, and include a before-and-after comparison line in the PR description.
 
 ## Building Locally
 

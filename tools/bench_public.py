@@ -746,6 +746,9 @@ def render_v2_table_markdown(doc: dict) -> str:
     active_cols = [(k, h) for k, h in cols if k in row_map]
     tracks = doc["tracks"]
 
+    def fmt_sr(sr: int) -> str:
+        return f"{sr // 1000}k" if sr % 1000 == 0 else f"{sr / 1000:g}k"
+
     def format_summary(sub_tracks: list[dict]) -> str:
         fmts: list[str] = []
         for t in sub_tracks:
@@ -754,13 +757,22 @@ def render_v2_table_markdown(doc: dict) -> str:
             ch = int(t["channels"])
             sr = int(t["sample_rate"])
             tag = "f32" if sfmt == "float32" else f"{bps}b"
-            sr_s = f"{sr // 1000:g}k" if sr % 1000 == 0 else f"{sr / 1000:.2g}k"
-            item = f"{tag}/{ch}ch/{sr_s}"
+            item = f"{tag}/{ch}ch/{fmt_sr(sr)}"
             if item not in fmts:
                 fmts.append(item)
         if len(fmts) <= 2:
             return ", ".join(fmts)
-        return "Mixed (8/16/24b, 1/2/6ch)"
+        int_bits = sorted({int(t["bits_per_sample"]) for t in sub_tracks if t.get("sample_format", "pcm") == "pcm"})
+        has_float32 = any(t.get("sample_format", "pcm") == "float32" for t in sub_tracks)
+        depth_parts = ["/".join(str(b) for b in int_bits) + "b"] if int_bits else []
+        if has_float32:
+            depth_parts.append("f32")
+        depth_s = "+".join(depth_parts)
+        chs = sorted({int(t["channels"]) for t in sub_tracks})
+        ch_s = "/".join(str(c) for c in chs) + "ch"
+        srs = sorted({int(t["sample_rate"]) for t in sub_tracks})
+        sr_s = fmt_sr(srs[0]) if srs[0] == srs[-1] else f"{fmt_sr(srs[0])}-{fmt_sr(srs[-1])}"
+        return f"{depth_s}, {ch_s}, {sr_s}"
 
     categories: list[tuple[str, list[dict]]] = []
     seen_cats: dict[str, list[dict]] = {}
@@ -941,9 +953,10 @@ def compare_benchmark_json(fresh_path: Path, committed_path: Path, subset: bool 
     if len(diff_lines) > 80:
         print(f"... ({len(diff_lines) - 80} more diff lines truncated)", file=sys.stderr)
 
+    update_flag = "--update-readme-v2" if int(committed_doc.get("schema_version", 1)) == 2 else "--update-readme"
     print(
-        "\nAction: commit the updated docs/assets/benchmark_public.json, update README.md via "
-        "`python3 tools/bench_public.py --update-readme docs/assets/benchmark_public.json README.md`, "
+        f"\nAction: commit the updated {committed_path}, update README.md via "
+        f"`python3 tools/bench_public.py {update_flag} {committed_path} README.md`, "
         "and include a before-and-after byte/work summary line in the PR description.",
         file=sys.stderr,
     )

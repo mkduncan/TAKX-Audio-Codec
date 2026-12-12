@@ -326,6 +326,61 @@ def check_public_benchmark(errors: list[str]) -> None:
     )
 
 
+def check_public_benchmark_v2(errors: list[str]) -> None:
+    json_path = ROOT / "docs" / "assets" / "benchmark_public_v2.json"
+    if not json_path.is_file():
+        errors.append("Missing docs/assets/benchmark_public_v2.json")
+        return
+    try:
+        doc = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid JSON in docs/assets/benchmark_public_v2.json: {exc}")
+        return
+
+    from bench_public import load_manifest, render_table_markdown
+
+    manifest_v2, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus_v2.json")
+    n_tracks = len(manifest_v2.get("tracks", []))
+    if int(doc.get("schema_version", -1)) != 2:
+        errors.append(f"docs/assets/benchmark_public_v2.json schema_version ({doc.get('schema_version')}) != 2")
+    if doc.get("verified_bit_exact") is not True:
+        errors.append("docs/assets/benchmark_public_v2.json missing verified_bit_exact=true")
+    if int(doc.get("pcm_bytes", -1)) != 93_840_000:
+        errors.append(f"docs/assets/benchmark_public_v2.json pcm_bytes ({doc.get('pcm_bytes')}) != 93840000")
+    if int(doc.get("int_pcm_bytes", -1)) != 90_000_000:
+        errors.append(f"docs/assets/benchmark_public_v2.json int_pcm_bytes ({doc.get('int_pcm_bytes')}) != 90000000")
+    if doc.get("corpus_manifest_sha256") != manifest_sha:
+        errors.append(
+            "docs/assets/benchmark_public_v2.json corpus_manifest_sha256 does not match tools/public_corpus_v2.json"
+        )
+
+    for r in doc.get("rows", []):
+        key = r.get("key", "")
+        if key.startswith("takx_"):
+            if r.get("all_supported") is not True or int(r.get("supported_tracks", -1)) != n_tracks:
+                errors.append(
+                    f"docs/assets/benchmark_public_v2.json {key} must support all {n_tracks} tracks "
+                    f"(got {r.get('supported_tracks')}/{r.get('total_tracks')})"
+                )
+
+    expected_md = render_table_markdown(doc).replace("\r\n", "\n").strip()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    start_marker = "<!-- PUBLIC_BENCH_V2_TABLE_START -->"
+    end_marker = "<!-- PUBLIC_BENCH_V2_TABLE_END -->"
+    i0 = readme.find(start_marker)
+    i1 = readme.find(end_marker)
+    if i0 < 0 or i1 < 0 or i1 < i0:
+        errors.append(f"README.md missing {start_marker} / {end_marker} markers for public v2 benchmark table")
+        return
+
+    actual_md = readme[i0 + len(start_marker) : i1].strip()
+    if actual_md != expected_md:
+        errors.append(
+            "README.md public corpus v2 benchmark table differs from docs/assets/benchmark_public_v2.json; "
+            "run `python tools/bench_public.py --update-readme-v2 docs/assets/benchmark_public_v2.json README.md`"
+        )
+
+
 def check_spdx(errors: list[str]) -> None:
     scan_roots = ["include", "src", "tests", "tools", "examples", "cmake"]
     exts = {".hpp", ".cpp", ".py", ".sh", ".in"}
@@ -648,6 +703,7 @@ def main() -> int:
     ver = check_versions(args.tag, errors)
     check_benchmarks(errors)
     check_public_benchmark(errors)
+    check_public_benchmark_v2(errors)
     check_coverage(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
@@ -663,6 +719,11 @@ def main() -> int:
     run_subcheck(
         [sys.executable, "tools/bench_public.py", "--validate-manifest"],
         "bench_public --validate-manifest",
+        errors,
+    )
+    run_subcheck(
+        [sys.executable, "tools/bench_public.py", "--manifest", "tools/public_corpus_v2.json", "--validate-manifest"],
+        "bench_public_v2 --validate-manifest",
         errors,
     )
 

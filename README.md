@@ -79,6 +79,52 @@ The table below is measured reproducibly on GitHub Actions (`ubuntu-24.04`) by [
 
 </details>
 
+### Public Reproducible Corpus v2 (CI, 20 CC0/PDM Excerpts, `93,840,000` B PCM)
+
+Measured on GitHub Actions (`ubuntu-24.04`) by [`.github/workflows/bench.yml`](.github/workflows/bench.yml) and [`tools/bench_public.py`](tools/bench_public.py) using [`tools/public_corpus_v2.json`](tools/public_corpus_v2.json) (`docs/assets/benchmark_public_v2.json`, SHA-256 `d43f854902660f84ebfd7b93a6264090211df11a0a3ea14875350a751692b8ae`, CI run [`48917121346`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48917121346)). Corpus v2 keeps all six v1 excerpts (`Classical (v1)`) unchanged and adds 14 CC0/Public Domain excerpts spanning rock, electronic, jazz, solo voice, speech, mono, 8-bit `11.025 kHz`, `5.1` surround, `32-bit` IEEE float, and `24-bit` `192 kHz` (`380.0 s`, `93,840,000` B total PCM / `90,000,000` B integer PCM). `Unsupported` indicates a tool could not encode or bit-identically decode an input (`Reference TAK 2.3.3` and `FLAC 1.5.0` do not support `32-bit` IEEE float; `Monkey's Audio`, `WavPack`, and `HALAC` support all 20 tracks). Full results for all 18 codec presets (including TAK-X `-p0`, `-p1`, `-p4`, TAK 2.3.3 compat mode, `MAC -c4000`, `WavPack -hh`, `FLAC -8pe`, and `HALAC -0`) are stored in [`docs/assets/benchmark_public_v2.json`](docs/assets/benchmark_public_v2.json). Both `.github/workflows/bench.yml` and [`tools/check_docs.py`](tools/check_docs.py) fail on drift, and no hosted-runner wall-clock times are reported.
+
+<!-- PUBLIC_BENCH_V2_TABLE_START -->
+| Category | Tracks | PCM Bytes | TAK-X `-p2` | TAK-X `-p3` | TAK-X `-p4m` | Ref TAK `-p4m` | FLAC `-8` | WavPack `-hhx4` | MAC `-c5000` | HALAC `-6` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Classical (v1) | `6` (16/24b, 2ch, 44.1k-96k) | `50,904,000` | `44.68%` | `44.35%` | **`44.26%`** | `44.92%` | `46.03%` | `45.92%` | `44.83%` | `45.37%` |
+| Rock | `2` (16b/2ch/44.1k, 24b/2ch/44.1k) | `6,615,000` | `53.04%` | `52.64%` | **`52.64%`** | `53.19%` | `56.49%` | `55.77%` | `55.79%` | `53.82%` |
+| Electronic | `2` (16b/2ch/44.1k, 24b/2ch/48k) | `6,966,000` | `52.14%` | `51.65%` | **`51.57%`** | `55.07%` | `55.16%` | `54.19%` | `53.42%` | `52.90%` |
+| Jazz | `2` (16b/2ch/44.1k, 24b/2ch/48k) | `6,966,000` | `45.28%` | `44.97%` | **`44.80%`** | `45.60%` | `48.04%` | `48.79%` | `45.97%` | `46.57%` |
+| Solo Voice | `1` (16b/1ch/44.1k) | `1,323,000` | `53.04%` | `52.74%` | **`52.69%`** | `53.07%` | `55.17%` | `54.74%` | `52.94%` | `54.11%` |
+| Speech | `2` (16b/1ch/22.05k, 24b/2ch/44.1k) | `4,630,500` | `49.29%` | **`48.82%`** | `49.05%` | `49.97%` | `56.77%` | `55.92%` | `55.16%` | `50.10%` |
+| Mono (Jazz/Vocal) | `1` (16b/1ch/44.1k) | `1,323,000` | `44.29%` | `44.05%` | **`43.94%`** | `44.35%` | `45.33%` | `45.31%` | `44.04%` | `45.18%` |
+| 8-bit PCM | `1` (8b/1ch/11.025k) | `220,500` | `34.90%` | `34.05%` | `36.49%` | **`33.84%`** | `38.07%` | `39.51%` | `45.41%` | `36.15%` |
+| 5.1 Surround | `1` (16b/6ch/44.1k) | `5,292,000` | `49.31%` | `48.79%` | **`48.67%`** | `49.79%` | `51.68%` | `51.90%` | `51.62%` | `50.54%` |
+| 32-bit Float | `1` (f32/2ch/48k) | `3,840,000` | `52.37%` | **`52.31%`** | `52.65%` | Unsupported | Unsupported | `53.13%` | `79.96%` | `63.32%` |
+| 192 kHz Hi-Res | `1` (24b/1ch/192k) | `5,760,000` | **`42.18%`** | `42.56%` | `42.81%` | `42.37%` | `42.90%` | `43.54%` | `55.52%` | `42.56%` |
+| **All Integer Tracks** | `19` (8/16/24b, 1/2/6ch, 11.025k-192k) | `90,000,000` | `46.36%` | `46.04%` | **`46.00%`** | `46.83%` | `48.45%` | `48.33%` | `48.11%` | `47.13%` |
+| **All v2 Tracks (incl. float32)** | `20` (8/16/24b+f32, 1/2/6ch, 11.025k-192k) | `93,840,000` | `46.61%` | `46.30%` | **`46.27%`** | Unsupported | Unsupported | `48.52%` | `49.42%` | `47.80%` |
+<!-- PUBLIC_BENCH_V2_TABLE_END -->
+
+<details>
+<summary><strong>Public Corpus v2 Additional Manifest (14 New CC0 / Public Domain Excerpts; Tracks 01–06 Shared with v1 = 20 Tracks, 380.00 s, 93,840,000 B PCM)</strong></summary>
+
+Tracks `01`–`06` are the exact v1 excerpts listed in the v1 manifest above; every source URL and SHA-256 checksum is pinned in [`tools/public_corpus_v2.json`](tools/public_corpus_v2.json).
+
+| ID | Category | Work | Source & Licence | Window | Format | PCM Bytes |
+| :--- | :--- | :--- | :--- | :---: | :--- | ---: |
+| `07_pat_foley_band_rock_16b_44k` | Rock | Pat Foley Band: Track 1 (Live at NH Hempfest 2016) | Archive.org `PatFoleyBand2016-08-26.tcca-flac16` (`CC0-1.0`) | `30–45 s` | Int16, 2 ch, 44.1 kHz | `2,646,000` |
+| `08_streakin_healys_rock_24b_44k` | Rock | The Streakin' Healys: Struggle in Life (Live at Plew's Brews) | Archive.org `SH2011-12-10.plews.flac` (`CC0-1.0`) | `20–35 s` | Int24, 2 ch, 44.1 kHz | `3,969,000` |
+| `09_togos_mau5tek_electronic_16b_44k` | Electronic | TOGoS: Mau5tek 1801 (version 'cm') | Archive.org `TOGoS-Mau5tek_1801-cm` (`CC0-1.0`) | `30–45 s` | Int16, 2 ch, 44.1 kHz | `2,646,000` |
+| `10_autocad_our_skies_electronic_24b_48k` | Electronic | AutoCad (mystified): Our Skies 2 | Archive.org `AutoCad_Logarithm` (`PDM-1.0`) | `30–45 s` | Int24, 2 ch, 48.0 kHz | `4,320,000` |
+| `11_duo_de_saxos_jazz_16b_44k` | Jazz | Pelayo F. Arrizabalaga & Agusti Martinez: Duo de saxos 03 | Archive.org `hr067` (`CC0-1.0`) | `20–35 s` | Int16, 2 ch, 44.1 kHz | `2,646,000` |
+| `12_thomas_park_jazz_funk_24b_48k` | Jazz | Thomas Park: 20 Jazz Funk Hits — Winter a2 | Archive.org `20JazzFunkHits` (`PDM-1.0`) | `30–45 s` | Int24, 2 ch, 48.0 kHz | `4,320,000` |
+| `13_courtney_odom_solo_voice_16b_44k` | Solo Voice | Courtney Odom: A Word to No One (120 bpm, solo a cappella) | Archive.org `femaleacapellavocals` (`CC0-1.0`) | `15–30 s` | Int16, 1 ch, 44.1 kHz | `1,323,000` |
+| `14_morgan_23rd_psalm_1919_speech_16b_22k` | Speech | Rev. William H. Morgan: Recital of the 23rd Psalm (1919) | Archive.org `RecitalOfThe23rdPsalmFrom1919` (`PDM-1.0`) | `10–25 s` | Int16, 1 ch, 22.05 kHz | `661,500` |
+| `15_proverbs2_speech_24b_44k` | Speech | Proverbs Bible Reading: Proverbs Chapter 2 | Archive.org `ProverbsBibleReading` (`CC0-1.0`) | `15–30 s` | Int24, 2 ch, 44.1 kHz | `3,969,000` |
+| `16_edith_wilson_birmingham_blues_mono_16b_44k` | Mono (Jazz/Vocal) | Edith Wilson & The Original Jazz Hounds: Birmingham Blues (1922) | Archive.org `birmingham-blues` (`CC0-1.0`) | `15–30 s` | Int16, 1 ch, 44.1 kHz | `1,323,000` |
+| `17_apollo11_small_step_8b_11k` | 8-bit PCM | Apollo 11: Neil Armstrong 'One Small Step' (NASA, 1969) | Wikimedia Commons (`PD-USGov-NASA`) | `1–21 s` | Int8, 1 ch, 11.025 kHz | `220,500` |
+| `18_loschoperationen_pensassent_51_16b_44k` | 5.1 Surround | Loschoperationen: Pensassent (5.1 Surround) | Archive.org `balsamowachmy_5.1` (`CC0-1.0`) | `20–30 s` | Int16, 6 ch, 44.1 kHz | `5,292,000` |
+| `19_amsterdam_tram_float32_48k` | 32-bit Float | Amsterdam Field Recordings: Tram With Bell and Pulling Away | Archive.org `AmsterdamFieldRecordings` (`CC0-1.0`) | `2–12 s` | Float32, 2 ch, 48.0 kHz | `3,840,000` |
+| `20_aristotle_winds_192k_24b` | 192 kHz Hi-Res | Aristotle: The Situations and Names of Winds (LibriVox) | Archive.org `ventorumsitus` (`PDM-1.0`) | `15–25 s` | Int24, 1 ch, 192.0 kHz | `5,760,000` |
+
+</details>
+
 ---
 
 ### Legacy Laptop Benchmark Tables (`takc 2.1.0` / `takc 2.2.1`, Provisional Laptop Measurements)
