@@ -233,7 +233,7 @@ namespace takx {
                 ? 8192
                 : ((preset == 1)
                        ? 12288
-                       : ((preset == 2) ? 16384 : ((preset == 3) ? 24576 : (cfg.max_compression ? 49152 : 32768))));
+                       : ((preset == 2) ? 16384 : ((preset == 3) ? 32768 : (cfg.max_compression ? 49152 : 32768))));
         if (wav.sample_rate > 96000u)
             base_frame_samples = std::min(65536, (base_frame_samples * 3) / 2);
         else if (wav.sample_rate > 48000u)

@@ -979,7 +979,7 @@ namespace takx::detail {
 
             // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames.
             if (!fast_screen && cfg.enable_nlms && preset >= 2 && n_samples >= 2048 &&
-                pl.macs > ((preset >= 4) ? 36.0 : 48.0)) {
+                pl.macs > (preset >= 3 ? 36.0 : 48.0)) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
                 sp.all_zero = false;
                 sp.extra_wb = pl.extra_wb;
@@ -1093,8 +1093,7 @@ namespace takx::detail {
 
             auto run_cascade = [&](bool long_to_short, std::vector<HuberNlmsStage> &st_out,
                                    std::vector<int64_t> &buf_out, double &macs_out, size_t &ggd_out,
-                                   bool skip_stl_long = false, size_t *stage1_gain_out = nullptr,
-                                   size_t stl_long_ggd_limit = SIZE_MAX) {
+                                   bool skip_stl_long = false, size_t *stage1_gain_out = nullptr) {
                 st_out.clear();
                 buf_out = base_res;
                 macs_out = 0.0;
@@ -1157,7 +1156,10 @@ namespace takx::detail {
                         for (size_t i = 0; i < m; ++i) active[i] = i;
 
                         auto rank_active = [&](int end_pos) {
-                            int const warm = std::min(end_pos / 4, 128);
+                            int max_t = 0;
+                            for (size_t idx : active) max_t = std::max(max_t, kHuberTaps[elig[idx].tap_code & 7u]);
+                            int const warm_cap = (preset == 3 && max_t >= 256) ? 512 : 128;
+                            int const warm = std::min(end_pos / 4, warm_cap);
                             int const eval_len = end_pos - warm;
                             std::vector<std::pair<double, size_t>> scores;
                             scores.reserve(active.size());
@@ -1188,41 +1190,22 @@ namespace takx::detail {
                         }
                         {
                             auto scores = rank_active(p1);
-                            size_t const n_keep = (active.size() + size_t{1}) / size_t{2};
+                            size_t const n_keep =
+                                (preset == 3 && active.size() >= size_t{6})
+                                    ? std::max<size_t>(size_t{2}, active.size() / size_t{3})
+                                    : ((active.size() + size_t{1}) / size_t{2});
                             active.resize(n_keep);
                             for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
                         }
                         for (size_t idx : active) outs[idx].resize(static_cast<size_t>(n_samples));
 
-                        int tail_start = p1;
-                        if (preset == 3 && m >= 4u && n_samples >= 1024 && active.size() >= 2u) {
-                            int const p2 = std::max(p1 + 64, (n_samples / 4) & ~7);
-                            uint64_t const mid_len = static_cast<uint64_t>(p2 - p1);
-                            for (size_t idx : active) {
-                                const auto &st = elig[idx];
-                                int const T = kHuberTaps[st.tap_code & 7u];
-                                const auto &re = get_reg(st);
-                                add_nlms_macs(2ULL * static_cast<uint64_t>(T) * mid_len);
-                                run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), p1, p2,
-                                                            n_samples, st, states[idx]);
-                            }
-                            auto scores2 = rank_active(p2);
-                            active.clear();
-                            active.push_back(scores2[0].second);
-                            active.push_back(scores2[1].second);
-                            if (scores2.size() >= 3u && scores2[2].first <= scores2[0].first + 4.0) {
-                                active.push_back(scores2[2].second);
-                            }
-                            tail_start = p2;
-                        }
-
-                        uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(tail_start);
+                        uint64_t const rem_samples = static_cast<uint64_t>(n_samples) - static_cast<uint64_t>(p1);
                         for (size_t idx : active) {
                             const auto &st = elig[idx];
                             int const T = kHuberTaps[st.tap_code & 7u];
                             const auto &re = get_reg(st);
                             add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
-                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), tail_start,
+                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), p1,
                                                         n_samples, n_samples, st, states[idx]);
                             double const pen_bits =
                                 24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
@@ -1386,8 +1369,7 @@ namespace takx::detail {
                             int8_t const sh_c =
                                 (par_ptr != nullptr) ? choose_huber_shift_s(buf_out.data(), n_samples, par_ptr) : sh;
                             std::vector<HuberNlmsStage> c3;
-                            bool const run_s3_256 = (!skip_stl_long) && (ggd_out <= stl_long_ggd_limit);
-                            if (run_s3_256) {
+                            if (!skip_stl_long) {
                                 for (uint8_t mc : {uint8_t{1u}, uint8_t{3u}}) {
                                     c3.push_back({4u, mc, 1u, false, sh, 4u, 5u});
                                     c3.push_back({4u, mc, 1u, true, sh, 4u, 5u});
@@ -1480,15 +1462,13 @@ namespace takx::detail {
 
             if (preset == 3) {
                 size_t s1_gain = 0;
-                run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain,
-                            SIZE_MAX);
+                run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain);
                 if (allow_both_dirs) {
                     std::vector<HuberNlmsStage> stl_stages;
                     std::vector<int64_t> stl_out;
                     double stl_macs = 0.0;
                     size_t stl_ggd = 0;
-                    run_cascade(false, stl_stages, stl_out, stl_macs, stl_ggd, s1_gain == 0u, nullptr,
-                                final_ggd_bytes_out + size_t{192});
+                    run_cascade(false, stl_stages, stl_out, stl_macs, stl_ggd, s1_gain == 0u, nullptr);
                     if (cascade_cost_bytes(stl_stages, stl_ggd) <
                         cascade_cost_bytes(stages_out, final_ggd_bytes_out)) {
                         stages_out = std::move(stl_stages);
