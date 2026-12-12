@@ -5,8 +5,8 @@
 
 #define TAKX_VERSION_MAJOR 2
 #define TAKX_VERSION_MINOR 5
-#define TAKX_VERSION_PATCH 0
-#define TAKX_VERSION_STRING "2.5.0"
+#define TAKX_VERSION_PATCH 1
+#define TAKX_VERSION_STRING "2.5.1"
 #define TAKX_FORMAT_VERSION_STRING "v2.1"
 
 namespace takx {
