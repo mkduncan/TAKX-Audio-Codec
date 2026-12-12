@@ -7,7 +7,19 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-- **Record corrections & archived evidence:** Corrected hosted-runner ARM64 decode speedups across `2.4.0` docs and release notes to quote the tagged `v2.4.0` commit (`2.37x` s16 / `2.14x` s24 on `48745916637`) and name all three measured runs; stated the shipped `2.5.0` vs `2.4.0` threshold misses (`-p3` work `2.242x < 3.0x`; `-p4m` size `-0.0946%` vs `0.10%`) and `-p2` regression (`+1,540` B); clarified `2.5.0` decoder (`--recover`) and seed-replay fuzz wording; recorded failed/cancelled CI runs on `3028380` and `838d64b`; updated `docs/assets/coverage_summary.json` and `README.md` coverage to `v2.5.0` (`48835022299`); archived expiring CI work-counter and oracle artifacts under `docs/assets/experiments/`.
+## [2.5.1] - 2026-12-12
+
+> **Maintenance Release — Corrected Records, Live `2.5.0` Fuzzing Verification, Hardened CI `apt` Installs & Benchmark Drift Gate:** No codec, bitstream (`TKX2`/`TKXC` v2.1), decoder, or encoder changes; `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides) and `docs/assets/benchmark_public.json` (`9a49327d...`) are byte-identical to `2.5.0`.
+
+### Fixed (Records & Evidence)
+- Corrected hosted-runner ARM64 decode speedups across `2.4.0` release notes, `CHANGELOG.md`, `docs/EXPERIMENTS.md`, and `docs/CONFORMANCE.md` (`V240-04`) to quote the tagged `v2.4.0` (`dcdb0a9`) run `48745916637` (`2.37x` s16 / `2.14x` s24) and name all three runs (`48737845953` `3.02x`/`2.64x`, `48745916637` `2.37x`/`2.14x`, `48835022299` `2.40x`/`2.17x`), with dated corrections on both `v2.4.0` and `v2.5.0` GitHub Release notes.
+- Stated shipped `2.5.0` vs `2.4.0` threshold misses (`-p3` work `2.242x < 3.0x`; `-p4m` size `-0.0946%` vs `0.10%`) and `-p2` growth (`+1,540` B, `22,742,640 -> 22,744,180` B); corrected `docs/EXPERIMENTS.md` Item 9.1 `-p2` baseline (`22,742,640` B), `2bc0aa6` stalled-`apt` cause (`1,136 s`), and `2.5.0` decoder/fuzz phrasing.
+- Added failed/cancelled `docs/VERIFICATION.md` ledger rows for `3028380` (`48818557975`, `48818557982`) and `838d64b` (`48823874629`, `48823874688`), updated `README.md` & `docs/assets/coverage_summary.json` to `v2.5.0` (`48835022299`, `90.17%` lines, `95.32%` functions, `87.63%` regions, `78.28%` branches), and archived five expiring CI experiment JSONs under `docs/assets/experiments/`.
+
+### Verification, Fuzzing & CI Hardening
+- Executed live libFuzzer fuzzing on `2.5.0` (`48882358202`: `1,834,874` runs, `0` crashes) and updated `.github/workflows/fuzz.yml` to enable `-print_coverage=1` and verify `--recover` / `SeekTable` resync branch coverage in `src/takx/takx_decode.cpp` via `llvm-cov`; authoritative `main` run `48894522336` completed `1,905,830` runs (`120 s`/target, `0` crashes) with positive hits on all four recovery landmarks (`1.76k`/`14`/`65`/`4`).
+- Added shared `tools/ci_apt_install.sh` (retries, timeouts, IPv4, `--no-install-recommends`, preinstalled-package skip) across all six workflows (`apt` steps reduced to `0–59 s`) and restored `build-and-test` (`30` min) and `tak233-encoder-matrix` (`25` min) timeouts after three consecutive post-hardening runs (`48897366484`/`48897366392`, `48900329347`/`48900329355`, `48902624955`/`48902624851`) finished within `15.40` and `11.92` min.
+- Added `tools/bench_public.py --compare` drift gate and `pull_request` trigger on `src/takx/**` and `include/takx/**` in `.github/workflows/bench.yml` (verified matching `9a49327d...` in `48902624979`).
 
 ## [2.5.0] - 2026-12-11
 
@@ -252,7 +264,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.1...HEAD
+[2.5.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.2.2...v2.3.0
