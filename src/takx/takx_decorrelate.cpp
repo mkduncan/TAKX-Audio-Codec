@@ -1143,7 +1143,7 @@ namespace takx::detail {
                         return entry;
                     };
 
-                    if (elig.size() >= 3u && n_samples >= 512) {
+                    if (preset != 2 && elig.size() >= 3u && n_samples >= 512) {
                         // Exact causal prefix racing: race on [0, p1), skip initial cold-start warmup for scoring,
                         // keep upper half of candidates, and continue survivors without restarting.
                         int const p1 = std::max(64, (n_samples / 8) & ~7);
