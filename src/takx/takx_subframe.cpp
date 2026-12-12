@@ -135,8 +135,8 @@ namespace takx::detail {
                             pruned.push_back(o);
                         } else {
                             double const e_o = std::max(1e-6, E_b0[static_cast<size_t>(o)]);
-                            double const mdl =
-                                static_cast<double>(len) * 0.5 * takx::det::det_log2(e_o) + 5.0 * static_cast<double>(o);
+                            double const mdl = static_cast<double>(len) * 0.5 * takx::det::det_log2(e_o) +
+                                               5.0 * static_cast<double>(o);
                             hi_ords.push_back({mdl, o});
                         }
                     }
@@ -379,7 +379,8 @@ namespace takx::detail {
                 return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
             });
             if (n_primary < families.size()) {
-                int const keep_sec = (preset >= 4 && cfg.max_compression) ? 7 : ((preset >= 4) ? 5 : ((preset == 3) ? 3 : 4));
+                int const keep_sec =
+                    (preset >= 4 && cfg.max_compression) ? 7 : ((preset >= 4) ? 5 : ((preset == 3) ? 3 : 4));
                 int const n_take = std::min<int>(keep_sec, static_cast<int>(ord_scores.size()));
                 for (int k = 0; k < n_take; ++k) {
                     int const o = ord_scores[static_cast<size_t>(k)].second;

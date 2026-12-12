@@ -456,7 +456,8 @@ namespace takx {
                     scaled_pe.resize(static_cast<size_t>(len));
                     for (int i = 0; i < len; ++i) {
                         scaled_pe[static_cast<size_t>(i)] =
-                            (fast_parent_env_q4_at(parent_res, len, i) * static_cast<uint64_t>(plan.par_gain) + 32ULL) >>
+                            (fast_parent_env_q4_at(parent_res, len, i) * static_cast<uint64_t>(plan.par_gain) +
+                             32ULL) >>
                             6;
                     }
                 }
@@ -495,8 +496,8 @@ namespace takx {
                             int kb = 0, li = 0;
                             fast_mode_to_kb_lut(m, kb, li);
                             const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
-                            cost = (static_cast<uint64_t>(s1) - static_cast<uint64_t>(s0)) *
-                                   static_cast<uint64_t>(kb) * 64ULL;
+                            cost = (static_cast<uint64_t>(s1) - static_cast<uint64_t>(s0)) * static_cast<uint64_t>(kb) *
+                                   64ULL;
                             for (int i = s0; i < s1; ++i) {
                                 uint64_t const q = abs_r[i] >> kb;
                                 if (q < 16ULL) {
@@ -1000,7 +1001,8 @@ namespace takx {
                         if (const auto *base_sm = reuse_for(best_sidx)) {
                             std::vector<uint8_t> seg_m1(base_sm->size());
                             for (size_t i = 0; i < base_sm->size(); ++i) {
-                                seg_m1[i] = ((*base_sm)[i] > 0u) ? static_cast<uint8_t>((*base_sm)[i] - 1u) : uint8_t{0};
+                                seg_m1[i] =
+                                    ((*base_sm)[i] > 0u) ? static_cast<uint8_t>((*base_sm)[i] - 1u) : uint8_t{0};
                             }
                             for (int sh_nb : {best_sh, best_sh + 1, best_sh + 2}) {
                                 if (sh_nb < 0 || sh_nb > 7) continue;
@@ -1053,9 +1055,9 @@ namespace takx {
 
                 // Cross-channel parent envelope modulation (mod=2)
                 if (parent_res != nullptr) {
-                    FastRans16Plan mp = plan_fast_rans16(res, len, best_sidx, best_sh, 2u, abs_r.data(), nz_cnt,
-                                                         parent_res, (preset >= 3) ? nullptr : reuse_for(best_sidx),
-                                                         wide_dp);
+                    FastRans16Plan mp =
+                        plan_fast_rans16(res, len, best_sidx, best_sh, 2u, abs_r.data(), nz_cnt, parent_res,
+                                         (preset >= 3) ? nullptr : reuse_for(best_sidx), wide_dp);
                     get_segm(best_sidx, &mp);
                     if (preset >= 3) {
                         for (int sh_nb : {best_sh + 1, best_sh + 2, best_sh - 1}) {

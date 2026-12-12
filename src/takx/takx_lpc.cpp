@@ -2229,9 +2229,8 @@ namespace takx::detail {
                 std::stable_sort(tail.begin(), tail.end(), [](const auto &a, const auto &b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
                 });
-                int const tail_take =
-                    std::min<int>((max_polish_taps >= 20) ? 8 : ((max_polish_taps == 8) ? 2 : 4),
-                                 static_cast<int>(tail.size()));
+                int const tail_take = std::min<int>((max_polish_taps >= 20) ? 8 : ((max_polish_taps == 8) ? 2 : 4),
+                                                    static_cast<int>(tail.size()));
                 tail_taps.reserve(static_cast<size_t>(tail_take));
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }

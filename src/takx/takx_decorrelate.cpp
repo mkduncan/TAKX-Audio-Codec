@@ -1037,7 +1037,8 @@ namespace takx::detail {
             (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
             int const p_ch = ch_order[0];
             int const c_ch = ch_order[1];
-            int const post_taps = (preset >= 4 && cfg.max_compression) ? 31 : ((preset >= 4) ? 23 : ((preset == 3) ? 15 : 9));
+            int const post_taps =
+                (preset >= 4 && cfg.max_compression) ? 31 : ((preset >= 4) ? 23 : ((preset == 3) ? 15 : 9));
             int const max_d = (preset >= 3) ? kMaxDecorrDelay : 8;
             size_t const base_bytes =
                 rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
@@ -1203,7 +1204,8 @@ namespace takx::detail {
                                 (preset == 3 && active.size() >= size_t{6})
                                     ? ((max_t >= 256)
                                            ? std::max<size_t>(size_t{2}, active.size() / size_t{3})
-                                           : std::max<size_t>(size_t{3}, (active.size() + size_t{1}) / size_t{2} - size_t{1}))
+                                           : std::max<size_t>(size_t{3},
+                                                              (active.size() + size_t{1}) / size_t{2} - size_t{1}))
                                     : ((active.size() + size_t{1}) / size_t{2});
                             active.resize(n_keep);
                             for (size_t r = 0; r < n_keep; ++r) active[r] = scores[r].second;
@@ -1216,8 +1218,8 @@ namespace takx::detail {
                             int const T = kHuberTaps[st.tap_code & 7u];
                             const auto &re = get_reg(st);
                             add_nlms_macs(2ULL * static_cast<uint64_t>(T) * rem_samples);
-                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), p1,
-                                                        n_samples, n_samples, st, states[idx]);
+                            run_huber_nlms_encode_range(buf_out.data(), re.reg.data(), outs[idx].data(), p1, n_samples,
+                                                        n_samples, st, states[idx]);
                             double const pen_bits =
                                 24.0 + lam * static_cast<double>(T) * (static_cast<double>(n_samples) / 1024.0);
                             double const eb = rans::estimate_residual_bits(outs[idx].data(), n_samples) + pen_bits;
@@ -1598,16 +1600,16 @@ namespace takx::detail {
                 if (preset >= 3 && cfg.decode_complexity_lambda <= 0.0 &&
                     std::abs(static_cast<int64_t>(c_sp) - static_cast<int64_t>(c_pl)) <= 64LL) {
                     EncoderWorkCounter *ew = active_enc_work_slot();
-                    size_t const ex_sp =
-                        rans::encode_residuals(sp.final_residuals.data(), n_samples, preset, par_final,
-                                               ew ? &ew->rans_candidates : nullptr, ew ? &ew->rans_eval_samples : nullptr)
-                            .size() +
-                        sp_hdr;
-                    size_t const ex_pl =
-                        rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
-                                               ew ? &ew->rans_candidates : nullptr, ew ? &ew->rans_eval_samples : nullptr)
-                            .size() +
-                        pl_hdr;
+                    size_t const ex_sp = rans::encode_residuals(sp.final_residuals.data(), n_samples, preset, par_final,
+                                                                ew ? &ew->rans_candidates : nullptr,
+                                                                ew ? &ew->rans_eval_samples : nullptr)
+                                             .size() +
+                                         sp_hdr;
+                    size_t const ex_pl = rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
+                                                                ew ? &ew->rans_candidates : nullptr,
+                                                                ew ? &ew->rans_eval_samples : nullptr)
+                                             .size() +
+                                         pl_hdr;
                     take_sp = (ex_sp < ex_pl);
                 }
                 if (take_sp) {
