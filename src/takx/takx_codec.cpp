@@ -1001,7 +1001,8 @@ namespace takx {
 
         // Content-adaptive transient boundary detector: returns frame length in [1024..avail].
         int choose_adaptive_frame_len(const uint8_t *raw_pcm, int avail_samples, int max_frame_samples,
-                                      SampleFormat fmt, int channels, uint32_t block_align) {
+                                      SampleFormat fmt, int channels, uint32_t block_align,
+                                      bool split_long_nonstationary) {
             int const limit = std::min(avail_samples, max_frame_samples);
             if (limit <= 1536) return limit;
 
@@ -1009,41 +1010,49 @@ namespace takx {
             int const n_blocks = limit / kSub;
             if (n_blocks < 3) return limit;
 
+            auto decode_ch0 = [&](const uint8_t *sp) -> double {
+                if (fmt == SampleFormat::Int16) {
+                    return static_cast<double>(static_cast<int16_t>(read_u16(sp))) / 32768.0;
+                }
+                if (fmt == SampleFormat::Int24) {
+                    uint32_t u = static_cast<uint32_t>(sp[0]) | (static_cast<uint32_t>(sp[1]) << 8) |
+                                 (static_cast<uint32_t>(sp[2]) << 16);
+                    if ((u & 0x800000u) != 0u) u |= 0xFF000000u;
+                    return static_cast<double>(static_cast<int32_t>(u)) / 8388608.0;
+                }
+                if (fmt == SampleFormat::Int32) {
+                    return static_cast<double>(static_cast<int32_t>(read_u32(sp))) / 2147483648.0;
+                }
+                if (fmt == SampleFormat::Int8) {
+                    return (static_cast<double>(sp[0]) - 128.0) / 128.0;
+                }
+                if (fmt == SampleFormat::Float32) {
+                    float const f = std::bit_cast<float>(read_u32(sp));
+                    return std::isfinite(f) ? static_cast<double>(f) : 0.0;
+                }
+                double const d = std::bit_cast<double>(read_u64(sp));
+                return std::isfinite(d) ? d : 0.0;
+            };
+
             auto block_energy = [&](int b) -> double {
                 int const s0 = b * kSub;
                 double e = 0.0;
                 const uint8_t *p = raw_pcm + static_cast<size_t>(s0) * block_align;
                 int const step = 4;
                 for (int i = 0; i < kSub; i += step) {
-                    const uint8_t *sp = p + static_cast<size_t>(i) * block_align;
-                    double v = 0.0;
-                    if (fmt == SampleFormat::Int16) {
-                        v = static_cast<double>(static_cast<int16_t>(read_u16(sp))) / 32768.0;
-                    } else if (fmt == SampleFormat::Int24) {
-                        uint32_t u = static_cast<uint32_t>(sp[0]) | (static_cast<uint32_t>(sp[1]) << 8) |
-                                     (static_cast<uint32_t>(sp[2]) << 16);
-                        if ((u & 0x800000u) != 0u) u |= 0xFF000000u;
-                        v = static_cast<double>(static_cast<int32_t>(u)) / 8388608.0;
-                    } else if (fmt == SampleFormat::Int32) {
-                        v = static_cast<double>(static_cast<int32_t>(read_u32(sp))) / 2147483648.0;
-                    } else if (fmt == SampleFormat::Int8) {
-                        v = (static_cast<double>(sp[0]) - 128.0) / 128.0;
-                    } else if (fmt == SampleFormat::Float32) {
-                        float const f = std::bit_cast<float>(read_u32(sp));
-                        v = std::isfinite(f) ? static_cast<double>(f) : 0.0;
-                    } else {
-                        double const d = std::bit_cast<double>(read_u64(sp));
-                        v = std::isfinite(d) ? d : 0.0;
-                    }
+                    double const v = decode_ch0(p + static_cast<size_t>(i) * block_align);
                     e += v * v;
                 }
                 (void)channels;
                 return e / (static_cast<double>(kSub) / static_cast<double>(step));
             };
 
+            std::vector<double> energies(static_cast<size_t>(n_blocks));
             double prev_e = block_energy(0);
+            energies[0] = prev_e;
             for (int b = 1; b < n_blocks; ++b) {
                 double const cur_e = block_energy(b);
+                energies[static_cast<size_t>(b)] = cur_e;
                 if (b >= 12) { // split outer frame only on true digital-silence <-> blast transitions; internal DP
                                // subframes handle musical transients.
                     double const hi = std::max(cur_e, prev_e);
@@ -1053,6 +1062,86 @@ namespace takx {
                     }
                 }
                 prev_e = cur_e;
+            }
+
+            if (split_long_nonstationary && limit > 32768 && n_blocks > 64) {
+                std::vector<double> r1(static_cast<size_t>(n_blocks), 0.0);
+                for (int b = 0; b < n_blocks; ++b) {
+                    const uint8_t *p = raw_pcm + static_cast<size_t>(b * kSub) * block_align;
+                    double cross = 0.0;
+                    double p0 = 0.0;
+                    double p1 = 0.0;
+                    for (int i = 1; i < kSub; i += 4) {
+                        double const x0 = decode_ch0(p + static_cast<size_t>(i - 1) * block_align);
+                        double const x1 = decode_ch0(p + static_cast<size_t>(i) * block_align);
+                        cross += x0 * x1;
+                        p0 += x0 * x0;
+                        p1 += x1 * x1;
+                    }
+                    double const denom = std::sqrt(p0 * p1);
+                    r1[static_cast<size_t>(b)] = (denom > 1e-12) ? (cross / denom) : 0.0;
+                }
+
+                std::vector<double> e_sorted = energies;
+                std::sort(e_sorted.begin(), e_sorted.end());
+                double const p90_e = e_sorted[(e_sorted.size() * 9u) / 10u];
+                if (p90_e > 1e-5) {
+                    std::vector<double> pref_max(static_cast<size_t>(n_blocks));
+                    std::vector<double> suff_max(static_cast<size_t>(n_blocks));
+                    pref_max[0] = energies[0];
+                    for (int b = 1; b < n_blocks; ++b) {
+                        pref_max[static_cast<size_t>(b)] =
+                            std::max(pref_max[static_cast<size_t>(b) - size_t{1}], energies[static_cast<size_t>(b)]);
+                    }
+                    suff_max[static_cast<size_t>(n_blocks) - size_t{1}] =
+                        energies[static_cast<size_t>(n_blocks) - size_t{1}];
+                    for (int b = n_blocks - 2; b >= 0; --b) {
+                        suff_max[static_cast<size_t>(b)] =
+                            std::max(suff_max[static_cast<size_t>(b) + size_t{1}], energies[static_cast<size_t>(b)]);
+                    }
+
+                    int quiet_blocks = 0;
+                    for (int b = 0; b < n_blocks; ++b) {
+                        if (energies[static_cast<size_t>(b)] < p90_e * 2e-3) ++quiet_blocks;
+                    }
+                    int valley_b = -1;
+                    double min_valley_e = std::numeric_limits<double>::infinity();
+                    int const v_hi = std::min(68, n_blocks - 2);
+                    for (int b = 32; b <= v_hi; ++b) {
+                        double const eb = energies[static_cast<size_t>(b)];
+                        if (eb < p90_e * 2e-3 && pref_max[static_cast<size_t>(b) - size_t{1}] > p90_e * 0.1 &&
+                            suff_max[static_cast<size_t>(b) + size_t{1}] > p90_e * 0.1) {
+                            if (eb < min_valley_e) {
+                                min_valley_e = eb;
+                                valley_b = b;
+                            }
+                        }
+                    }
+                    if (quiet_blocks >= 4 && valley_b >= 32) {
+                        return valley_b * kSub;
+                    }
+
+                    int switches = 0;
+                    for (int b = 1; b < n_blocks; ++b) {
+                        if (energies[static_cast<size_t>(b)] > p90_e * 1e-3 &&
+                            energies[static_cast<size_t>(b - 1)] > p90_e * 1e-3 &&
+                            std::abs(r1[static_cast<size_t>(b)] - r1[static_cast<size_t>(b - 1)]) > 0.35) {
+                            ++switches;
+                        }
+                    }
+                    if (switches >= 10) {
+                        int split_b = 64;
+                        double min_split_e = std::numeric_limits<double>::infinity();
+                        int const s_hi = std::min(64, n_blocks - 1);
+                        for (int b = 44; b <= s_hi; ++b) {
+                            if (energies[static_cast<size_t>(b)] < min_split_e) {
+                                min_split_e = energies[static_cast<size_t>(b)];
+                                split_b = b;
+                            }
+                        }
+                        return split_b * kSub;
+                    }
+                }
             }
             return limit;
         }

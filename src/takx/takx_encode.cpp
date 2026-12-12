@@ -228,13 +228,15 @@ namespace takx {
         }
 
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int base_frame_samples = (preset == 0) ? 8192 : ((preset == 1) ? 12288 : ((preset == 2) ? 16384 : 32768));
+        int base_frame_samples =
+            (preset == 0) ? 8192
+                          : ((preset == 1) ? 12288 : ((preset == 2) ? 16384 : (cfg.max_compression ? 49152 : 32768)));
         if (wav.sample_rate > 96000u)
             base_frame_samples = (preset >= 3) ? 24576 : std::min(65536, (base_frame_samples * 3) / 2);
         else if (wav.sample_rate > 48000u)
             base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
         else if (preset >= 3 && wav.sample_rate <= 16000u)
-            base_frame_samples = std::max(4096, base_frame_samples / 4);
+            base_frame_samples = 8192;
         if (preset >= 3 && (wav.format == SampleFormat::Float32 || wav.format == SampleFormat::Float64))
             base_frame_samples = std::min(base_frame_samples, 24576);
 
@@ -340,8 +342,10 @@ namespace takx {
 
             int frame_n = std::min(avail_samples, base_frame_samples);
             if (cfg.enable_adaptive_frames && preset >= 1 && avail_samples >= 2048) {
+                bool const split_long_nonstationary =
+                    (preset >= 4 && cfg.max_compression && base_frame_samples > 32768);
                 frame_n = choose_adaptive_frame_len(pending_pcm.data(), avail_samples, base_frame_samples, wav.format,
-                                                    wav.channels, wav.block_align);
+                                                    wav.channels, wav.block_align, split_long_nonstationary);
             }
 
             size_t const frame_bytes = static_cast<size_t>(frame_n) * wav.block_align;

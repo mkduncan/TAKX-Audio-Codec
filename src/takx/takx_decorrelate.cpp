@@ -839,7 +839,7 @@ namespace takx::detail {
                 }
                 if (!safe) {
                     try_diff = false;
-                } else if (!cfg.max_compression) {
+                } else {
                     double const cv = quick_channel_cost(vec.data(), n_samples);
                     double const cd = quick_channel_cost(diff_vec.data(), n_samples);
                     if (cd > cv * 1.03) try_diff = false;
@@ -950,6 +950,13 @@ namespace takx::detail {
             }
 
             RangeClamp const no_clamp{};
+            std::vector<int> best_raw_sf;
+            for (const auto &cs : ch_specs) {
+                if (!cs.is_diff) {
+                    best_raw_sf = cs.sf_lens;
+                    break;
+                }
+            }
             if (fast_screen) {
                 for (const auto &cs : ch_specs) {
                     eval_channel_variant(*cs.sig, cs.is_diff, no_clamp, cs.sf_lens, true);
@@ -962,19 +969,30 @@ namespace takx::detail {
                 }
                 std::stable_sort(ch_specs.begin(), ch_specs.end(),
                                  [](const ChCandSpec &a, const ChCandSpec &b) { return a.sc_cost < b.sc_cost; });
+                for (const auto &cs : ch_specs) {
+                    if (!cs.is_diff) {
+                        best_raw_sf = cs.sf_lens;
+                        break;
+                    }
+                }
                 int const n_deep =
                     (preset >= 4 && cfg.max_compression) ? std::min<int>(2, static_cast<int>(ch_specs.size())) : 1;
+                bool evaluated_raw = false;
                 for (int k = 0; k < n_deep; ++k) {
+                    if (!ch_specs[static_cast<size_t>(k)].is_diff) evaluated_raw = true;
                     eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig,
                                          ch_specs[static_cast<size_t>(k)].is_diff, no_clamp,
                                          ch_specs[static_cast<size_t>(k)].sf_lens, false);
                 }
+                if (!evaluated_raw && cand_clamp.active && !best_raw_sf.empty()) {
+                    eval_channel_variant(vec, false, no_clamp, best_raw_sf, false);
+                }
             }
 
             // If channel is strictly hard-clipped, test RangeClamp on the winning non-diff subframe plan.
-            if (!fast_screen && cand_clamp.active && !pl.pre_diff) {
-                std::vector<int> const win_sf = pl.sf_lens;
-                eval_channel_variant(vec, false, cand_clamp, win_sf, false);
+            if (!fast_screen && !pl.pre_diff) best_raw_sf = pl.sf_lens;
+            if (!fast_screen && cand_clamp.active && !best_raw_sf.empty()) {
+                eval_channel_variant(vec, false, cand_clamp, best_raw_sf, false);
             }
 
             // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames.
@@ -1037,30 +1055,55 @@ namespace takx::detail {
             (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
             int const p_ch = ch_order[0];
             int const c_ch = ch_order[1];
-            int const post_taps =
-                (preset >= 4 && cfg.max_compression) ? 31 : ((preset >= 4) ? 23 : ((preset == 3) ? 15 : 9));
+            std::vector<int> post_taps_list;
+            if (preset >= 4 && cfg.max_compression) {
+                post_taps_list = {23, 31};
+            } else if (preset >= 4) {
+                post_taps_list = {23};
+            } else if (preset == 3) {
+                post_taps_list = {15};
+            } else {
+                post_taps_list = {9};
+            }
             int const max_d = (preset >= 3) ? kMaxDecorrDelay : 8;
             size_t const base_bytes =
                 rans::quick_ggd_bytes(plans[static_cast<size_t>(c_ch)].lpc_residuals.data(), n_samples);
-            size_t const fir_hdr_bytes = static_cast<size_t>(4 + post_taps * 2) +
-                                         static_cast<size_t>(std::llround(std::max(0.0, cfg.decode_complexity_lambda) *
-                                                                          static_cast<double>(post_taps) *
-                                                                          (static_cast<double>(n_samples) / 8192.0)));
-            DecorrEdge cand_e;
-            cand_e.parent = static_cast<uint8_t>(p_ch);
-            cand_e.child = static_cast<uint8_t>(c_ch);
-            std::vector<int64_t> cand_r;
-            if (fit_cross_channel_fir(plans[static_cast<size_t>(p_ch)].lpc_residuals,
-                                      plans[static_cast<size_t>(c_ch)].lpc_residuals, max_d, post_taps, cand_e, cand_r,
-                                      false)) {
-                size_t const new_bytes = rans::quick_ggd_bytes(cand_r.data(), n_samples);
-                if (new_bytes + fir_hdr_bytes + 2u < base_bytes) {
-                    has_post_fir = true;
-                    post_edge = cand_e;
-                    plans[static_cast<size_t>(c_ch)].lpc_residuals = std::move(cand_r);
-                    used_delay_fir = true;
-                    decorr_macs += static_cast<double>(post_edge.n_taps) / 2.0;
+            WhitenedPair wp_post;
+            if (post_taps_list.size() > 1u) {
+                prewhiten_stereo_pair(plans[static_cast<size_t>(p_ch)].lpc_residuals,
+                                      plans[static_cast<size_t>(c_ch)].lpc_residuals, wp_post);
+            }
+            size_t best_post_cost = base_bytes;
+            DecorrEdge best_post_edge;
+            std::vector<int64_t> best_post_r;
+            for (int const post_taps : post_taps_list) {
+                size_t const fir_hdr_bytes =
+                    static_cast<size_t>(4 + post_taps * 2) +
+                    static_cast<size_t>(
+                        std::llround(std::max(0.0, cfg.decode_complexity_lambda) * static_cast<double>(post_taps) *
+                                     (static_cast<double>(n_samples) / 8192.0)));
+                DecorrEdge cand_e;
+                cand_e.parent = static_cast<uint8_t>(p_ch);
+                cand_e.child = static_cast<uint8_t>(c_ch);
+                std::vector<int64_t> cand_r;
+                if (fit_cross_channel_fir(plans[static_cast<size_t>(p_ch)].lpc_residuals,
+                                          plans[static_cast<size_t>(c_ch)].lpc_residuals, max_d, post_taps, cand_e,
+                                          cand_r, false, post_taps_list.size() > 1u ? &wp_post : nullptr)) {
+                    size_t const new_bytes = rans::quick_ggd_bytes(cand_r.data(), n_samples);
+                    size_t const cand_cost = new_bytes + fir_hdr_bytes;
+                    if (cand_cost + 2u < base_bytes && (!has_post_fir || cand_cost < best_post_cost)) {
+                        has_post_fir = true;
+                        best_post_cost = cand_cost;
+                        best_post_edge = cand_e;
+                        best_post_r = std::move(cand_r);
+                    }
                 }
+            }
+            if (has_post_fir) {
+                post_edge = best_post_edge;
+                plans[static_cast<size_t>(c_ch)].lpc_residuals = std::move(best_post_r);
+                used_delay_fir = true;
+                decorr_macs += static_cast<double>(post_edge.n_taps) / 2.0;
             }
         }
 
@@ -1417,9 +1460,6 @@ namespace takx::detail {
                             for (uint8_t mc : {uint8_t{3u}, uint8_t{5u}, uint8_t{6u}}) {
                                 c1.push_back({tc, mc, 0u, false, sh, 4u, 4u});
                                 c1.push_back({tc, mc, 1u, false, sh, 4u, 4u});
-                                if (cfg.max_compression) {
-                                    c1.push_back({tc, mc, 0u, false, sh, 2u, 3u});
-                                }
                             }
                         }
                         (void)run_stage_search(c1);
@@ -1432,9 +1472,6 @@ namespace takx::detail {
                         for (uint8_t tc : {uint8_t{2u}, uint8_t{3u}}) {
                             for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{5u}}) {
                                 c2.push_back({tc, mc, 1u, false, sh, 4u, 4u});
-                                if (cfg.max_compression && tc == 2u) {
-                                    c2.push_back({tc, mc, 0u, false, sh, 3u, 4u});
-                                }
                             }
                         }
                         if (par_ptr != nullptr) {
@@ -1478,9 +1515,6 @@ namespace takx::detail {
                             for (uint8_t tc : {uint8_t{6u}, uint8_t{7u}}) {
                                 for (uint8_t mc : {uint8_t{2u}, uint8_t{4u}, uint8_t{6u}}) {
                                     c4.push_back({tc, mc, 1u, false, sh_c, 4u, 4u});
-                                    if (cfg.max_compression) {
-                                        c4.push_back({tc, mc, 0u, false, sh_c, 4u, 4u});
-                                    }
                                 }
                             }
                         } else {

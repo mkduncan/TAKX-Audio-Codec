@@ -231,8 +231,9 @@ namespace takx::detail {
         };
         std::vector<LpcShortCand> shortlist;
         size_t cand_seq = 0;
-        size_t const kTopFinal =
-            fast_screen ? size_t{2} : ((preset >= 4) ? size_t{12} : ((preset == 3) ? size_t{4} : size_t{6}));
+        size_t const kTopFinal = fast_screen ? size_t{2}
+                                             : ((preset >= 4) ? (cfg.max_compression ? size_t{16} : size_t{12})
+                                                              : ((preset == 3) ? size_t{4} : size_t{6}));
         auto record_shortlist = [&](bool is_direct, const std::vector<int32_t> &coeff, uint8_t grid, int qbits, int dsh,
                                     double probe_j) {
             for (auto &sc : shortlist) {
@@ -483,17 +484,16 @@ namespace takx::detail {
                     add_co(12);
                 }
                 int const irls_passes = (preset >= 4 && cfg.max_compression) ? 2 : 1;
-                std::vector<double> c_lag, k_vec;
-                for (int co : cov_orders) {
-                    if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag)) continue;
+                std::vector<double> c_lag, c_lag_p1, k_vec;
+                auto eval_cov_c_lag = [&](int co, const std::vector<double> &cl) {
                     std::vector<int32_t> c_q15(static_cast<size_t>(co));
                     for (int j = 0; j < co; ++j) {
-                        long long const v = std::llround(c_lag[static_cast<size_t>(j)] * 32768.0);
+                        long long const v = std::llround(cl[static_cast<size_t>(j)] * 32768.0);
                         c_q15[static_cast<size_t>(j)] = static_cast<int32_t>(std::clamp(v, -524287LL, 524287LL));
                     }
                     try_direct_q15(c_q15, 0);
 
-                    if (direct_to_parcor(c_lag, k_vec)) {
+                    if (direct_to_parcor(cl, k_vec)) {
                         for (uint8_t gm : {uint8_t{0u}, uint8_t{1u}}) {
                             std::vector<int32_t> q_cov(static_cast<size_t>(co));
                             for (int m = 0; m < co; ++m)
@@ -508,6 +508,16 @@ namespace takx::detail {
                             try_parcor(q_cov3, 3u, 15, 0);
                         }
                     }
+                };
+                for (int co : cov_orders) {
+                    if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag,
+                                              (irls_passes == 2) ? &c_lag_p1 : nullptr)) {
+                        continue;
+                    }
+                    if (irls_passes == 2 && !c_lag_p1.empty()) {
+                        eval_cov_c_lag(co, c_lag_p1);
+                    }
+                    eval_cov_c_lag(co, c_lag);
                 }
             }
         }

@@ -63,9 +63,8 @@ namespace takx::detail {
             if (preset >= 1 && n_samples >= 64) fd_list.push_back(1u);
             if (preset >= 2 && n_samples >= 128) fd_list.push_back(2u);
 
-            int const per_fd_keep =
-                (preset == 0) ? 1 : ((preset == 1) ? 2 : ((preset <= 3) ? 3 : (cfg.max_compression ? 4 : 3)));
-            int const max_per_mode = (preset >= 4 && cfg.max_compression) ? 2 : 1;
+            int const per_fd_keep = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3);
+            int const max_per_mode = 1;
 
             std::vector<StereoCand> top_cands;
             double best_fd0_base = std::numeric_limits<double>::infinity();
@@ -112,7 +111,7 @@ namespace takx::detail {
                     double const tol = (preset >= 3) ? 1.07 : 1.035;
                     if (fd_base > best_fd0_base * tol) continue;
                 } else if (fd == 2u) {
-                    double const tol = (preset >= 4 && cfg.max_compression) ? 1.04 : 1.005;
+                    double const tol = 1.005;
                     if (best_fd1_base > best_fd0_base * 1.02 || fd_base > best_fd1_base * tol) continue;
                 }
 
@@ -405,6 +404,16 @@ namespace takx::detail {
                     }
                 }
             }
+            if (preset >= 4 && cfg.max_compression && !top_cands.empty()) {
+                size_t const max_sb = top_cands[0].screen_bytes + (top_cands[0].screen_bytes / 64u) + size_t{64};
+                for (size_t i = 0; i < top_cands.size(); ++i) {
+                    if (std::find(final_indices.begin(), final_indices.end(), i) != final_indices.end()) continue;
+                    if (top_cands[i].screen_bytes <= max_sb) {
+                        final_indices.push_back(i);
+                    }
+                    break;
+                }
+            }
 
             std::vector<uint8_t> best_bytes;
             FrameStats best_stats{};
@@ -550,7 +559,7 @@ namespace takx::detail {
                 double const c0 = quick_channel_cost(base_work[0].data(), n_samples);
                 double const c1 = quick_channel_cost(fd1_w[0].data(), n_samples);
                 double const c2 = quick_channel_cost(fd2_w[0].data(), n_samples);
-                double const tol = (preset >= 4 && cfg.max_compression) ? 1.04 : 1.005;
+                double const tol = 1.005;
                 if (c1 <= c0 * 1.02 && c2 <= c1 * tol) {
                     nd_fds.push_back(2u);
                     added_mono_fd2 = true;
