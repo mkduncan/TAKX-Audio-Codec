@@ -898,6 +898,7 @@ namespace takx::detail {
             uint64_t res_hash = 0;
             std::vector<int64_t> lpc_res;
             double base_macs = 0.0;
+            bool allow_both_dirs = true;
             std::vector<HuberNlmsStage> stages;
             std::vector<int64_t> final_res;
             double added_macs = 0.0;
