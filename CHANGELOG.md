@@ -17,7 +17,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
   - Extends `tools/bench_public.py` for `.wav`/`.flac`, float32, and `channel_mask` inputs, `"unsupported"` cells for external tools that refuse an input (while requiring TAK-X to pass all 20 tracks bit-identically), README v2 table generation (`--update-readme-v2`), and `tools/check_docs.py` / `bench.yml` drift gating across both `v1` and `v2`.
 - **Interleaved Public Corpus timing ratio CI workflow (`.github/workflows/timing.yml`, `tools/bench_timing.py`, Item 10):**
   - Compares candidate builds against the last release (`v2.5.1`) on Public Corpus v1 (`6` tracks, `50,904,000` B PCM, `-tn0`) across `p0..p4m` using AB/BA interleaved median-of-5 runs for both encoding and decoding, asserting deterministic byte counts and bit-exact WAV SHA-256 verification.
-  - Measured on PR #25 (`48980422938`, archived in `docs/assets/experiments/timing_260_vs_251_48980422938.json`, `>1.00x` = faster): encode ratios `1.01x` (`-p0`), `0.99x` (`-p1`), `0.98x` (`-p2`), `1.10x` (`-p3`), `0.96x` (`-p4`), `0.99x` (`-p4m`); decode ratios `1.01x`, `1.00x`, `1.00x`, `1.02x`, `1.00x`, `0.97x`.
+  - Measured on tagged `v2.6.0` (`b887f07`, run `49004866483`, archived in `docs/assets/experiments/timing_v260_vs_v251_49004866483.json`, `>1.00x` = `v2.6.0` faster): encode ratios `1.02x` (`-p0`), `0.97x` (`-p1`), `0.96x` (`-p2`), `1.09x` (`-p3`), `0.95x` (`-p4`), `0.98x` (`-p4m`); decode ratios `1.01x`, `1.01x`, `1.00x`, `1.02x`, `1.00x`, `0.97x` (PR #25 run `48980422938` archived in `timing_260_vs_251_48980422938.json`).
 
 ### Changed
 - **Corpus v2 completion, licence-page audit & `bench.yml` coverage:**

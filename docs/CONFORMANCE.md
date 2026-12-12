@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.5.0 Verified — 0 Open, 0 Implemented)
+## Summary Totals (2.6.0 Verified — 0 Open, 0 Implemented)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -29,7 +29,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.3.0 Determinism & Release Audit (`V230-01`–`V230-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.5.0 Improvement Programme (`V250-01`–`V250-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
-| 2.6.0 Improvement Programme (`V260-01`–`V260-06`) | 6 | 5 | 1 | 0 | 0 | 0 |
+| 2.6.0 Improvement Programme (`V260-01`–`V260-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
 
 ---
 
@@ -42,7 +42,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | V260-03 | `-p3` `3.033x` work reduction vs `2.4.0` with `<= +0.02%` size delta at `-p3`/`-p4m` on v1 & v2 | `verified` | `407dab3, 8a6d37b, 1882408` | Exp 8.12 (`48959944775`), Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): v1 `-p3` `22,575,770` B (`-0.0032%`, `798.34B` MACs = `3.0332x`), `-p4m` `22,531,583` B (`-0.0041%`); v2 `-p3` `43,426,732` B (`-0.0495%`), `-p4m` `43,345,389` B (`-0.1756%`) | `32,768` `-p3` frames paired with `<= 16 kHz -> 8,192` and float `<= 24,576` caps plus NLMS/LPC pruning |
 | V260-04 | Monotonic preset ladder (`p0 >= p1 >= p2 >= p3 >= p4 >= p4m`), `bench.yml` ordering gate, and 8-bit `11.025 kHz` fix | `verified` | `407dab3, c4897cf, 8a6d37b, 1882408` | Exp 9.4 (`48969783988`), PR #24 (`23/23`, `48972192363`–`48972192444`), `main` (`23/23`, `48975401249`–`48975401314`): `0/6` v1 & `0/20` v2 violations, `-p4m` MACs `0.9639x` v1 / `0.9557x` v2, Track 17 `73,209` B (`-1,401` vs Ref TAK); `--check-monotonic` fails `2.5.1` (`2` v1 / `11` v2 violations) & passes `2.6.0` (`0`/`0`) | Strictly encoder-side (`TKX2`/`TKXC` v2.1 unchanged); enforced in `bench.yml`, `bench_public.py`, and `check_docs.py` |
 | V260-05 | Public Corpus v1 interleaved median-of-5 encode/decode timing ratio CI job (`.github/workflows/timing.yml`, `tools/bench_timing.py`) | `verified` | `d60a014, 9ec7a32` | PR #25 (`22/22`: `48980422938` `Timing Ratio` `1/1` in `1h50m44s`, enc `1.01x`/`0.99x`/`0.98x`/`1.10x`/`0.96x`/`0.99x`, dec `1.01x`/`1.00x`/`1.00x`/`1.02x`/`1.00x`/`0.97x`, archived `docs/assets/experiments/timing_260_vs_251_48980422938.json`); `main` (`23/23`, `48991553180`–`48991553211`) | AB/BA interleaved per preset (`p0..p4m`), verifies deterministic bytes & bit-exact WAV SHA-256, reports ratios only |
-| V260-06 | Release `v2.6.0` under release gate, asset digest audit, and tagged benchmark/timing tables | `implemented` | `release/2.6.0` | `tools/check_docs.py --tag v2.6.0` PASS; awaits PR #26 merge, `main` push CI `23/23`, `v2.6.0` tag `Release` (`8/8`) + `bench.yml` (`2/2`) + `timing.yml` (`1/1`), and 6/6 `SHA256SUMS.txt` audit | Format `TKX2`/`TKXC` v2.1 & decoders unchanged; release notes include both corpus tables from tagged runs |
+| V260-06 | Release `v2.6.0` under release gate, asset digest audit, and tagged benchmark/timing tables | `verified` | `e926438, b887f07` | PR #26 (`23/23`, `48996233730`–`48996233890`), `main` release gate (`23/23`, `49000131809`–`49000131935`), tagged `Release` `49004866369` (`8/8`, `6/6` `SHA256SUMS.txt` match + SLSA), tagged `bench.yml` `49004866365` (`2/2`, `e3124b98...` + `07db3e07...`), tagged `timing.yml` `49004866483` (`1/1`, `timing_v260_vs_v251_49004866483.json`) | Format `TKX2`/`TKXC` v2.1 & decoders unchanged; release notes include both tagged corpus tables, tagged timing ratios, grown presets/tracks, and where TAK-X loses |
 
 ---
 

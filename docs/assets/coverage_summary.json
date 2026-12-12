@@ -1,8 +1,8 @@
 {
   "title": "Source-Based Code Coverage (Linux Clang llvm-cov)",
   "version": "2.6.0",
-  "commit": "1882408ce3fa63d50b14d56bba3cc6816ec75a27",
-  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48975401263",
+  "commit": "b887f07101df71651a725a0c618c222b71b77e0a",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49000131812",
   "date": "2026-12-12",
   "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
   "suites": "13/13 CTest suites (cpp_unit_tests, library_example, conformance_vectors, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io})",
@@ -14,7 +14,7 @@
       "license": "MIT",
       "files": 24,
       "lines": {
-        "covered": 16580,
+        "covered": 16585,
         "count": 17374
       },
       "functions": {
@@ -22,11 +22,11 @@
         "count": 470
       },
       "regions": {
-        "covered": 9490,
+        "covered": 9495,
         "count": 10252
       },
       "branches": {
-        "covered": 6534,
+        "covered": 6545,
         "count": 7590
       }
     },
@@ -44,11 +44,11 @@
         "count": 262
       },
       "regions": {
-        "covered": 4884,
+        "covered": 4882,
         "count": 5538
       },
       "branches": {
-        "covered": 3380,
+        "covered": 3402,
         "count": 4228
       }
     },
@@ -92,7 +92,7 @@
         "count": 2438
       },
       "branches": {
-        "covered": 1203,
+        "covered": 1208,
         "count": 1962
       }
     }
@@ -100,7 +100,7 @@
   "totals": {
     "files": 59,
     "lines": {
-      "covered": 29645,
+      "covered": 29650,
       "count": 32958
     },
     "functions": {
@@ -108,11 +108,11 @@
       "count": 902
     },
     "regions": {
-      "covered": 19128,
+      "covered": 19131,
       "count": 21873
     },
     "branches": {
-      "covered": 13067,
+      "covered": 13105,
       "count": 16752
     }
   }
