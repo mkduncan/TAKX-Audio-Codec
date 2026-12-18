@@ -36,6 +36,8 @@ jobs:
             seeds: "tests/fuzz/corpus/tak tests/fixtures/ref tests/data/decorrelation"
           - target: fuzz_io_containers
             seeds: "tests/fuzz/corpus/io tests/fixtures/wavs tests/conformance/invalid"
+          - target: fuzz_takx_encode
+            seeds: "tests/fuzz/corpus/takx_encode"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

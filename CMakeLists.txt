@@ -240,7 +240,8 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_headers_and_seek.cpp
             tests/unit/test_security_hardening.cpp
             tests/unit/test_correctness_and_simd.cpp
-            tests/unit/test_conformance_rules_and_kat.cpp)
+            tests/unit/test_conformance_rules_and_kat.cpp
+            tests/unit/test_encoder_v260.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
@@ -249,7 +250,7 @@ if(TAKX_BUILD_TESTS)
         add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
         set_tests_properties(cpp_unit_tests PROPERTIES TIMEOUT 60)
 
-        # Standalone corpus replay executables for all 4 fuzz targets (portable across GCC/Clang/MSVC)
+        # Standalone corpus replay executables for all 5 fuzz targets (portable across GCC/Clang/MSVC)
         function(takx_add_fuzz_replay name src link_targets)
             add_executable(${name} tests/fuzz/fuzz_replay_main.cpp ${src})
             takx_apply_target_options(${name})
@@ -263,6 +264,7 @@ if(TAKX_BUILD_TESTS)
         takx_add_fuzz_replay(takx_fuzz_replay_takxc tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
         takx_add_fuzz_replay(takx_fuzz_replay_tak tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
         takx_add_fuzz_replay(takx_fuzz_replay_io tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
+        takx_add_fuzz_replay(takx_fuzz_replay_takx_encode tests/fuzz/fuzz_takx_encode.cpp "takx::takx_core")
 
         add_test(NAME fuzz_corpus_replay_takx
                  COMMAND takx_fuzz_replay_takx
@@ -285,6 +287,9 @@ if(TAKX_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/io
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wavs
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+        add_test(NAME fuzz_corpus_replay_takx_encode
+                 COMMAND takx_fuzz_replay_takx_encode
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx_encode)
 
         if(TAKX_BUILD_FUZZERS)
             function(takx_add_libfuzzer name src link_targets)
@@ -302,6 +307,7 @@ if(TAKX_BUILD_TESTS)
             takx_add_libfuzzer(fuzz_takxc_decode tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
             takx_add_libfuzzer(fuzz_tak_decode tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
             takx_add_libfuzzer(fuzz_io_containers tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
+            takx_add_libfuzzer(fuzz_takx_encode tests/fuzz/fuzz_takx_encode.cpp "takx::takx_core")
         endif()
 
         if(TAKX_BUILD_EXAMPLES)
