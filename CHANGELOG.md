@@ -7,6 +7,11 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Changed (Encoder Performance & Work Counter — Byte-Identical to `2.6.0`)
+- Added `rans_plan_calls` and `rans_plan_ops` (plus `total_work_ops()`) to `EncoderWorkCounter` (`include/takx/takx_codec.hpp`), wired via `ScopedEncWork` / `ScopedPlanWork` across `plan_fast_rans16`, `quick_ggd_bytes`, `rank_fast_ggd_shapes`, `estimate_rans_1ctx_q6`, `estimate_rice_q6`, and float-frame residual encoding, printed in `takc` (`| plan: <ops> ops (<calls> calls)`), and parsed in `tools/bench_public.py`.
+- Added bit-identical `FastRans16` `kb`-histogram caching (`mod=0` Viterbi DP), `FastRansHist24` multi-shape histogram scoring (`mod=0`/`1`/`2`), cached `par_gain`/`scaled_pe`, and `thread_local` scratch buffers in `include/takx/takx_rans_encode.hpp`.
+- Added bit-identical `lpc_fwd_i32_avx2` and `lpc_fwd_i32_neon` forward LPC kernels and non-FMA `irls_eval_err_f64` / `irls_accum_gram_f64` AVX2 & NEON kernels (`src/takx/takx_lpc.cpp`, reused in `src/takx/takx_decorrelate.cpp`), plus `run_huber_nlms_encode_range` ARM64 NEON kernels (`src/takx/takx_nlms.cpp`), all guarded by scalar parity tests in `tests/unit/test_correctness_and_simd.cpp` (`cpp_unit_tests` `53 -> 54`). Format (`TKX2`/`TKXC` v2.1), `stream_hashes.json` (`94/94`), and compressed bytes across both public corpora are unchanged from `2.6.0`.
+
 ### Added (Testing & Fuzzing)
 - Added `tests/unit/test_encoder_v260.cpp` with three dedicated unit tests guarding `2.6.0` encoder changes (`encoder_v260_p2_rans_planning_recovery`, `encoder_v260_preset_carryover_and_nesting`, and `encoder_v260_8bit_low_sr_frame_cap_and_roundtrip`), increasing `cpp_unit_tests` from `50` to `53` checks.
 - Added a fifth libFuzzer target `fuzz_takx_encode` (`tests/fuzz/fuzz_takx_encode.cpp`) selecting `1`–`6` channels, `Int8`/`16`/`24`/`32` or `Float32`, sample rate, preset (`-p0`..`-p4m`), and samples, verifying bit-exact decode roundtrip and 1- vs 4-thread byte-identical encoding; committed 13 deterministic seeds under `tests/fuzz/corpus/takx_encode/` replayed in `ci.yml` (`fuzz_corpus_replay_takx_encode`) and wired the target into `.github/workflows/fuzz.yml`.
