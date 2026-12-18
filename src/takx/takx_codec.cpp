@@ -1171,7 +1171,7 @@ namespace takx {
                         };
                         double const whole_bits = est_window(0, limit);
                         double const split_bits = est_window(0, mid) + est_window(mid, limit - mid);
-                        if (split_bits + 3000.0 * static_cast<double>(channels) < whole_bits) {
+                        if (split_bits + 2000.0 * static_cast<double>(channels) < whole_bits) {
                             return mid;
                         }
                     }
