@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.7.0 Complete; 2.8.0 C11 API Verified — 1 Implemented Pending `v2.8.0` Tag/Release)
+## Summary Totals (2.7.0 Complete; 2.8.0 Programme In Progress — 3 Verified, 2 Implemented, 4 Open)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -31,18 +31,23 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.5.0 Improvement Programme (`V250-01`–`V250-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
 | 2.6.0 Improvement Programme (`V260-01`–`V260-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
 | 2.7.0 Testing, Speed-Up & Release Gate (`V270-01`–`V270-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
-| 2.8.0 C11 Interface Programme (`V280-01`–`V280-04`) | 4 | 3 | 1 | 0 | 0 | 0 |
+| 2.8.0 C11 Interface & Verification Programme (`V280-01`–`V280-09`) | 9 | 3 | 2 | 0 | 0 | 4 |
 
 ---
 
-## 2.8.0 C11 Interface Programme (`V280-01`–`V280-04`)
+## 2.8.0 C11 Interface & Verification Programme (`V280-01`–`V280-09`)
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | V280-01 | Plain C11 API (`include/takx/takx.h`, `src/takx/takx_c.cpp`, `TAKX_C_API_VERSION` `1.0.0`) built into MIT targets with optional shared library (`TAKX_BUILD_SHARED`) and `pkg-config` (`takx.pc`) | `verified` | `f4c26d8`, `825f919` | PR #43 `f4c26d8` CI (`23/23`: `50344188202` att 2, `50344188078`, `50344188150`, `50344188280`) and `main` `825f919` (`23/23`, `0` reruns: `50355920008`, `50355919999`, `50355919886`, `50355919871`) across all 7 targets + Linux/macOS/Windows consumer jobs; pass-1 `249965d` UBSan enum failure (`50340521292` `155291562506`) proves fixed `: int` underlying type under `#ifdef __cplusplus` | Callback-based streaming decode/seek/encode, info/length/tags, return-code errors only; MIT-only `--component takx_mit` |
-| V280-02 | C11 example `examples/takx_to_wav.c`, `c_api_self_test`, and `c_api_cli_parity` (`263` checks) matching CLI PCM & encoded bytes across all 7 targets | `verified` | `f4c26d8`, `825f919` | PR #43 `f4c26d8` CI (`23/23`: `50344188202` att 2, `50344188078`, `50344188150`, `50344188280`) and `main` `825f919` (`23/23`: `50355920008`–`50355919871`) across all 7 targets + ASan+UBSan | Compiled as strict C11 in CI; covers all 35 committed `.takx` vectors, 96 invalid fixtures (incl. `v2_1_1/invalid`), and 57 encoded pairs |
+| V280-02 | C11 example `examples/takx_to_wav.c`, `c_api_self_test`, and `c_api_cli_parity` (`263` checks) matching CLI PCM & encoded bytes across all 7 targets | `verified` | `f4c26d8`, `825f919` | PR #43 `f4c26d8` CI (`23/23`: `50344188202` att 2, `50344188078`, `50344188150`, `50344188280`) and `main` `825f919` (`23/23`: `50355920008`–`50355919871`) across all 7 targets + ASan+UBSan | Compiled as strict C11 in CI; covers all 35 committed `.takx` vectors, 96 invalid fixtures (incl. `v2_1_1/invalid`), and 57 encoded pairs at `-p0`..`-p2` (`-p3`..`-p4m` tracked in `V280-08`) |
 | V280-03 | Sixth libFuzzer target `fuzz_takx_c_decode` decoding through `takx.h` (replay in CI + clean 600 s live run on PR head) | `verified` | `f4c26d8`, `825f919` | `fuzz.yml` `50344178448` (`6/6`, job `155304357430`: `1,945,918` runs in `601 s`, `3,237 exec/s`, `cov: 5121`, `ft: 16016`, `rss: 478Mb`, `0` crashes) + deterministic replay `fuzz_corpus_replay_takx_c` (`163` inputs) in `50344188202` & `main` `50355920008` | Preceded by `50340517123` (`5,042,264` runs, `0` crashes) on pass 1 `249965d` |
 | V280-04 | Release `v2.8.0` under release gate, tag runs & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Release-prep branch `chore/release-2.8.0` (PR #44); pending `main` merge, tag `v2.8.0`, and digest audit | Format (`TKX2`/`TKXC` v2.1) and output bytes unchanged from `2.7.0` |
+| V280-05 | `2.7.0` fuzz-scope release-note correction, `README.md`/`CHANGELOG.md` citation fixes & `release.yml` bare-run-ID checker (`tools/verify_release_notes.py`) | `implemented` | PR #45 | Pending `release.yml` dry-run planted-citation fail/pass proof & PR #45 CI | Dated correction appended to `v2.7.0` notes; bare IDs checked in notes, README, changelog & ledger; self-test `20/20` |
+| V280-06 | Root-cause investigation of `fuzz_takx_encode` `-timeout=180` / `-rss_limit_mb=3072` / `-O2` limits (restore `-timeout=10` / `-rss_limit_mb=2048` & measure) | `open` | pending | Pending Item 2 PR & 30-min run | Fix defects with regression seeds; justify any raised limit with measured evidence in ledger |
+| V280-07 | Stereo/wide multi-frame encoder fuzzing (`>= 100` multi-frame inputs with `>= 2` ch at every preset `-p0`..`-p4m`, per-preset/per-channel summary) | `open` | pending | Pending Item 3 PR & 30-min tag-commit run | 0 crashes, 0 mismatches |
+| V280-08 | C-API encode parity at `-p3`, `-p4`, and `-p4m` on all 7 targets + extended `fuzz_takx_c_decode` (encode + decode, clean 10-min run) | `open` | pending | Pending Item 4 PR | Extends `V280-02` (`-p0`..`-p2`) and `V280-03` (decode-only) |
+| V280-09 | Release archives bundle `takx.h`, MIT library, relocatable `takx.pc`, and `examples/takx_to_wav.c` buildable with `pkg-config` | `open` | pending | Pending Item 5 `release.yml` dry-run & `v2.8.0` tag | Smoke-tested from extracted archive in CI |
 
 ---
 

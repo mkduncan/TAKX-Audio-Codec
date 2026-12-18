@@ -4,8 +4,9 @@
 # - Pushing a `v*` tag verifies the four-workflow push gate (`Build & Test`,
 #   `TAK 2.3.3 Reference Compatibility`, `CodeQL`, and `Public Corpus Benchmark` on
 #   `main`/`master`) plus `Public Corpus Timing Ratio`, required non-expired artifacts
-#   (`llvm-cov-report` and `public-corpus-timing-ratio-v1`), and every cited run ID in
-#   `CHANGELOG.md` and `README.md`, then builds and smoke-tests all 6 release archives,
+#   (`llvm-cov-report` and `public-corpus-timing-ratio-v1`), and every cited run ID
+#   (URL or bare ID) in `RELEASE_NOTES.md`, `CHANGELOG.md`, `README.md`, and
+#   `docs/VERIFICATION.md`, then builds and smoke-tests all 6 release archives,
 #   generates SLSA build-provenance attestations, and publishes the GitHub Release
 #   (failing rather than omitting any missing figure).
 # - `workflow_dispatch` runs a non-publishing dry-run (version check + gate self-test
@@ -26,6 +27,11 @@ on:
         type: boolean
       expect_gate_fail:
         description: "Dry-run only: assert the live release gate rejects TARGET_SHA (missing runs/artifacts)"
+        required: false
+        default: false
+        type: boolean
+      cited_only:
+        description: "Dry-run only: run the cited-run checker (--mode cited) without requiring push-gate runs on TARGET_SHA"
         required: false
         default: false
         type: boolean
@@ -50,6 +56,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Fetch pull request head refs for historical cited-run tree checks
+        run: git fetch --no-tags --quiet origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
+
       - name: Check version, changelog, benchmark math, and tag match
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -68,30 +77,35 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TARGET_SHA: ${{ github.sha }}
           EXPECT_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.expect_gate_fail }}
+          CITED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.cited_only }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
             python3 tools/verify_release_notes.py --mode gate --repo "$GH_REPO" --sha "$TARGET_SHA" --tag "$TAG"
           else
             VER=$(python3 -c 'import re,pathlib; print(re.search(r"TAKX_VERSION_STRING \"([^\"]+)\"", pathlib.Path("include/takx/version.hpp").read_text()).group(1))')
+            MODE="gate"
+            if [ "$CITED_ONLY" = "true" ]; then MODE="cited"; fi
             set +e
-            python3 tools/verify_release_notes.py --mode gate --repo "$GH_REPO" --sha "$TARGET_SHA" --tag "v${VER}"
+            python3 tools/verify_release_notes.py --mode "$MODE" --repo "$GH_REPO" --sha "$TARGET_SHA" --tag "v${VER}"
             RC=$?
             set -e
             if [ "$EXPECT_FAIL" = "true" ]; then
               if [ "$RC" -eq 0 ]; then
-                echo "ERROR: dry-run expected gate failure on ${TARGET_SHA}, but it passed" >&2
+                echo "ERROR: dry-run expected ${MODE} failure on ${TARGET_SHA}, but it passed" >&2
                 exit 1
               fi
-              echo "PASS: dry-run confirmed gate rejected ${TARGET_SHA} (exit ${RC})"
+              echo "PASS: dry-run confirmed ${MODE} rejected ${TARGET_SHA} (exit ${RC})"
             elif [ "$RC" -ne 0 ]; then
-              echo "ERROR: dry-run gate failed on ${TARGET_SHA} (exit ${RC})" >&2
+              echo "ERROR: dry-run ${MODE} failed on ${TARGET_SHA} (exit ${RC})" >&2
               exit "$RC"
-            else
+            elif [ "$MODE" = "gate" ]; then
               python3 tools/verify_release_notes.py --mode generate --repo "$GH_REPO" --sha "$TARGET_SHA" --tag "v${VER}" \
                 --release-run-url "${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}" \
                 --release-run-id "${GITHUB_RUN_ID}" --out /tmp/dry_run_RELEASE_NOTES.md
               echo "PASS: dry-run generated /tmp/dry_run_RELEASE_NOTES.md ($(wc -c < /tmp/dry_run_RELEASE_NOTES.md) bytes)"
+            else
+              echo "PASS: dry-run cited-run check passed on ${TARGET_SHA}"
             fi
           fi
 
