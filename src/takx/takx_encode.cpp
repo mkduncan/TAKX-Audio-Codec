@@ -29,6 +29,22 @@ namespace takx {
 
     using namespace codec_detail;
 
+    namespace codec_detail {
+        int compute_base_frame_samples(int preset, bool max_compression, uint32_t sample_rate,
+                                       SampleFormat fmt) noexcept {
+            int const p = std::clamp(preset, 0, 4);
+            int base = (p == 0) ? 8192 : ((p == 1) ? 12288 : ((p == 2) ? 16384 : (max_compression ? 49152 : 32768)));
+            if (sample_rate > 96000u)
+                base = (p >= 3) ? 24576 : std::min(65536, (base * 3) / 2);
+            else if (sample_rate > 48000u)
+                base = std::min(49152, (base * 5) / 4);
+            else if (p >= 3 && sample_rate <= 16000u)
+                base = 8192;
+            if (p >= 3 && (fmt == SampleFormat::Float32 || fmt == SampleFormat::Float64)) base = std::min(base, 24576);
+            return base;
+        }
+    } // namespace codec_detail
+
     TakxEncodeResult TakxCodec::encode_file(const std::string &wav_path, const std::string &takx_path,
                                             const TakxConfig &cfg) {
         std::vector<char> in_io_buf(size_t{512} * 1024u);
@@ -228,17 +244,8 @@ namespace takx {
         }
 
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int base_frame_samples =
-            (preset == 0) ? 8192
-                          : ((preset == 1) ? 12288 : ((preset == 2) ? 16384 : (cfg.max_compression ? 49152 : 32768)));
-        if (wav.sample_rate > 96000u)
-            base_frame_samples = (preset >= 3) ? 24576 : std::min(65536, (base_frame_samples * 3) / 2);
-        else if (wav.sample_rate > 48000u)
-            base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
-        else if (preset >= 3 && wav.sample_rate <= 16000u)
-            base_frame_samples = 8192;
-        if (preset >= 3 && (wav.format == SampleFormat::Float32 || wav.format == SampleFormat::Float64))
-            base_frame_samples = std::min(base_frame_samples, 24576);
+        int const base_frame_samples =
+            compute_base_frame_samples(preset, cfg.max_compression, wav.sample_rate, wav.format);
 
         int num_threads = cfg.threads;
         if (num_threads <= 0) {
