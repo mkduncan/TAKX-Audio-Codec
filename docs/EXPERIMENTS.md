@@ -700,3 +700,16 @@ Every compressed byte count, per-track entry, and existing 10 `work` keys matche
 | `-p3` | `22,575,770` | `798,341,804,560` | `8,264,549,595` (`55,208`) | `43,426,732` | `15,009,415,950` (`108,099`) |
 | `-p4` | `22,553,157` | `1,918,984,873,462` | `14,121,725,273` (`91,402`) | `43,386,224` | `24,048,208,289` (`168,276`) |
 | `-p4m` | `22,531,583` | `3,372,196,893,476` | `13,289,623,993` (`76,249`) | `43,345,389` | `24,326,643,185` (`154,847`) |
+
+### Public Corpus v1 Interleaved Timing Ratios (`bbee2de` vs `v2.6.0`, Pre-Tag)
+
+Measured in `.github/workflows/timing.yml` (manual run [`50230310864`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50230310864) on PR #40 codec commit `bbee2de`, archived in [`docs/assets/experiments/timing_270_vs_260_50230310864.json`](assets/experiments/timing_270_vs_260_50230310864.json); `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs with bit-exact WAV SHA-256 verification; ratio = `v2.6.0_median / candidate_median`, `>1.00x` = faster). Note: the authoritative release timing ratios for `v2.7.0` come from the tagged commit's own `timing.yml` run.
+
+| Preset | `v2.6.0` Size (B) | `bbee2de` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio | Acceptance Bar |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | **`1.28x`** | `0.99x` | `>= 0.98x` (PASS) |
+| `-p1` | `22,983,885` | `22,983,885` | `0` | **`1.18x`** | `1.00x` | `>= 0.98x` (PASS) |
+| `-p2` | `22,741,653` | `22,741,653` | `0` | **`1.48x`** | `1.04x` | `>= 0.98x` (PASS) |
+| `-p3` | `22,575,770` | `22,575,770` | `0` | **`1.57x`** | `1.03x` | `>= 1.25x` (PASS) |
+| `-p4` | `22,553,157` | `22,553,157` | `0` | **`1.61x`** | `1.03x` | `>= 1.25x` (PASS) |
+| `-p4m` | `22,531,583` | `22,531,583` | `0` | **`1.95x`** | `1.04x` | `>= 1.25x` (PASS) |
