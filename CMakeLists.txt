@@ -396,6 +396,7 @@ if(TAKX_BUILD_TESTS)
         add_test(NAME fuzz_corpus_replay_takx_c
                  COMMAND takx_fuzz_replay_takx_c
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx_c
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid

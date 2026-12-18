@@ -133,8 +133,9 @@ def main() -> int:
                 raise AssertionError(f"C decoder crashed (signal {-p.returncode}) on {vec.name}")
             rejected_invalid += 1
 
-        # 3. Encode every committed WAV fixture (both -wm0 raw PCM and -wm1 with head/tail, and --unknown-len)
-        #    and every decoded conformance vector (-wm0 at -p0/-p2) and assert encoded bytes equal `takc` CLI.
+        # 3. Encode every committed WAV fixture across every preset (-p0..-p4m) plus -p2e/-p2m on
+        #    loud_st/my_s16_44_st (guarding max_compression -> extra_search), -wm1 with head/tail,
+        #    and --unknown-len, asserting encoded bytes equal `takc` CLI.
         checked_enc = 0
         for idx, wav in enumerate(wav_streams):
             c_fmt, ch, sr, mask, head, pcm, tail = parse_wav(wav)
@@ -145,14 +146,26 @@ def main() -> int:
             head_p.write_bytes(head)
             tail_p.write_bytes(tail)
 
-            presets = [("p0", "0", "0"), ("p2", "2", "0")]
-            if idx == 0:
-                presets.append(("p1", "1", "0"))
-            for pflag, pnum, pmax in presets:
+            # (cli_flag, preset_num, max_comp, extra_flag, threads)
+            presets: list[tuple[str, str, str, bool, str]] = [
+                ("p0", "0", "0", False, "1"),
+                ("p1", "1", "0", False, "1"),
+                ("p2", "2", "0", False, "1"),
+                ("p3", "3", "0", False, "0"),
+                ("p4", "4", "0", False, "0"),
+                ("p4m", "4", "1", False, "0"),
+            ]
+            if wav.name in ("loud_st.wav", "my_s16_44_st.wav"):
+                presets.append(("p2e", "2", "0", True, "0"))
+                presets.append(("p2m", "2", "1", False, "0"))
+            for pflag, pnum, pmax, extra, th in presets:
                 cli_wm0 = tmp / f"cli_w_{idx}_{pflag}_wm0.takx"
                 c_wm0 = tmp / f"c_w_{idx}_{pflag}_wm0.takx"
-                run_ok([takc, "-e", "-x", f"-{pflag}", "-wm0", "-tn1", "-overwrite", str(wav), str(cli_wm0)])
-                run_ok([c_test, "--encode", str(pcm_p), str(c_wm0), str(c_fmt), str(ch), str(sr), str(mask), pnum, pmax, "1"])
+                run_ok([takc, "-e", "-x", f"-{pflag}", "-wm0", f"-tn{th}", "-overwrite", str(wav), str(cli_wm0)])
+                cmd = [c_test, "--encode", str(pcm_p), str(c_wm0), str(c_fmt), str(ch), str(sr), str(mask), pnum, pmax, th]
+                if extra:
+                    cmd.append("--extra")
+                run_ok(cmd)
                 if c_wm0.read_bytes() != cli_wm0.read_bytes():
                     raise AssertionError(f"Encoded bytes mismatch (-wm0 -{pflag}) on {wav.name}")
                 checked_enc += 1
@@ -171,7 +184,9 @@ def main() -> int:
                 raise AssertionError(f"Encoded bytes mismatch (-wm1 -p0) on {wav.name}")
             checked_enc += 1
 
-        # 4. Re-encode every decoded conformance vector with C API vs `takc -e -x -p0 -wm0`.
+        # 4. Re-encode every decoded conformance vector with C API vs `takc -e -x -p0 -wm0`, plus
+        #    -p3 and -p4m parity on compact non-Int16/float conformance vectors when present.
+        checked_hi_vec_fmts: set[int] = set()
         for idx, vec in enumerate(takx_streams):
             cli_wav = tmp / f"cli_{idx}.wav"
             c_fmt, ch, sr, mask, _, pcm, _ = parse_wav(cli_wav)
@@ -183,6 +198,16 @@ def main() -> int:
             if c_out.read_bytes() != cli_out.read_bytes():
                 raise AssertionError(f"Encoded bytes mismatch (-wm0 -p0) on decoded {vec.name}")
             checked_enc += 1
+            if c_fmt in (0, 3, 4, 5) and c_fmt not in checked_hi_vec_fmts and len(pcm) <= 65536 and len(pcm) > 0:
+                checked_hi_vec_fmts.add(c_fmt)
+                for pflag, pnum, pmax in [("p3", "3", "0"), ("p4", "4", "0"), ("p4m", "4", "1")]:
+                    cli_h = tmp / f"cli_vh_{idx}_{pflag}.takx"
+                    c_h = tmp / f"c_vh_{idx}_{pflag}.takx"
+                    run_ok([takc, "-e", "-x", f"-{pflag}", "-wm0", "-tn0", "-overwrite", str(cli_wav), str(cli_h)])
+                    run_ok([c_test, "--encode", str(pcm_p), str(c_h), str(c_fmt), str(ch), str(sr), str(mask), pnum, pmax, "0"])
+                    if c_h.read_bytes() != cli_h.read_bytes():
+                        raise AssertionError(f"Encoded bytes mismatch (-wm0 -{pflag}) on decoded {vec.name}")
+                    checked_enc += 1
 
     total_checks = 1 + len(takx_streams) * 3 + min(len(takx_streams), 4 if ex_bin else 0) + rejected_invalid + checked_enc
     print(
