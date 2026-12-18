@@ -682,7 +682,7 @@ Manual run of temporary `.github/workflows/profile.yml` ([`50224093562`](https:/
 
 **Targeted bit-identical changes (all guarded by scalar parity tests and `stream_hashes.json` `94/94`):**
 1. **`apply_expanded_lpc_fwd_at` (`26%–71%` on 24-bit):** added `lpc_fwd_i32_avx2` (16-output even/odd `vmovdqu` + `vpsrlq` exact 32×32→64 `vpmuldq` with fused `max_ab`/narrowing pass) and `lpc_fwd_i32_neon` (`vmlal_s32`/`vmlal_high_s32`).
-2. **`try_expand_parcor_levinson` (`13%–24%` on 16-bit, `4.5%–8.6%` on 24-bit):** added an exact `int64_t` fast path whenever `|a[j]| <= 2^45` (tracked conservatively with exact recomputation and `Int128` fallback before `kLevinsonSafetyLimit = 2^48`) plus `Km == 0` skip and removal of the unused `2 KB` zero-fill of `a`.
+2. **`try_expand_parcor_levinson` (`13%–24%` on 16-bit, `4.5%–8.6%` on 24-bit):** added an exact `int64_t` fast path whenever `|a[j]| <= 2^45` (tracked conservatively with exact recomputation and `Int128` fallback before `kLevinsonSafetyLimit = 2^48`) plus a `Km == 0` skip.
 3. **`compute_cov_irls_lpc` & `fit_cross_channel_fir` IRLS (`4.9%–12.0%` on `-p4m`):** added non-FMA AVX2 & NEON `irls_eval_err_f64` and `irls_accum_gram_f64` preserving exact IEEE-754 summation order.
 4. **`compute_autocorr_fft` (`3.0%–9.4%`):** precomputed `bitrev` and contiguous per-stage twiddles, moved `re`/`im`/`P` to `thread_local` scratch, and added non-FMA AVX2/NEON radix-2 butterfly stages.
 5. **`plan_fast_rans16` (`3.4%–8.8%`) & work counter:** added `FastRans16` `kb`-histogram caching (`mod=0`), `FastRansHist24` multi-shape scoring (`mod=0`/`1`/`2`), cached `par_gain`/`scaled_pe`, and `thread_local` scratch; added `rans_plan_calls` / `rans_plan_ops` to `EncoderWorkCounter`.

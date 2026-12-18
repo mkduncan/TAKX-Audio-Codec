@@ -291,7 +291,7 @@ namespace takx::detail {
             return true;
         };
 
-        std::array<int64_t, kMaxLpcOrder> a; // Q20; indices [0..m-1] are written before step m reads them.
+        std::array<int64_t, kMaxLpcOrder> a{}; // Q20
         constexpr int64_t kFastMaxA = (1LL << 45);
         int64_t max_bound = 0;
         for (int m = 0; m < P; ++m) {
