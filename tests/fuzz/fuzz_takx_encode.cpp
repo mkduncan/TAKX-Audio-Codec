@@ -129,7 +129,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (prefer_low_sr) {
         if (p_sel >= 3) {
             sample_rate = kLowSampleRates[(data[1] & 0x0Fu) % 5u];
-        } else if (p_sel == 2) {
+        } else {
             sample_rate = kStdSampleRates[(data[1] & 0x0Fu) % 10u];
         }
     }
@@ -141,11 +141,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     // Budget total sample*channel count per preset so 1-ch and 2-ch inputs cross >= 2 frames on every
     // preset (-p0..-p4m) without exceeding libFuzzer's per-input timeout under ASan+UBSan:
     //   -p0 (8192):  up to 65536 total samples
-    //   -p1 (12288): up to 49152 total samples
+    //   -p1 (12288): up to 76800 total samples
     //   -p2 (16384 at sr <= 48 kHz): up to 34816 total samples
     //   -p3/-p4/-p4m (8192 at sr <= 16 kHz): up to 17408 total samples (1-ch: 17408 = 3 frames; 2-ch: 8704 = 2 frames)
     static constexpr std::array<size_t, 6> kMaxTotalSamples = {
-        65536u, 49152u, 34816u, 17408u, 17408u, 17408u,
+        65536u, 76800u, 34816u, 17408u, 17408u, 17408u,
     };
     static constexpr std::array<size_t, 6> kShortSingleCap = {
         4096u, 2048u, 2048u, 1024u, 1024u, 1024u,
