@@ -101,25 +101,33 @@ jobs:
           dur = max(60, int(os.environ.get("DUR") or "120"))
           # Four concurrent preset-balanced lanes across the 4-vCPU runner, each with an isolated
           # corpus copy (-reload=0) so workers never waste CPU re-executing each other's slow units
-          # and libFuzzer's entropic scheduler cannot starve any preset.
-          # p2..p4m lanes seed from their compact stereo+mono seed_mf_<preset>_* files so libFuzzer
-          # does not spend most of its budget mutating the 17 KB single-frame raw-literal seeds
-          # (single-frame paths remain reachable via byte mutations on data[3], and all 25 seeds
-          # run in p0, p1, and the unpinned raw_all slice).
+          # and libFuzzer's entropic scheduler cannot starve any preset (or let a single 2ch stereo
+          # seed monopolize a lane via extra decorrelation edges). p2, p4, and p4m split into
+          # dedicated mono and stereo multi-frame slices so both channel topologies are fuzzed;
+          # all 13 generic single-frame seeds run in p0 and p1 (plus single-frame mutations of data[3]
+          # in every lane).
+          # Each task tuple: (tag, preset_idx, seed_prefix_or_none, include_generic, budget_secs).
           if dur >= 600:
+              t_p4m_mb = max(120, dur * 5 // 9)           # 1000 s at 1800
+              t_p4m_st = max(60, dur - t_p4m_mb)          # 800 s at 1800
               t_p0 = max(60, dur // 18)                   # 100 s at 1800
               t_p1 = max(60, dur * 5 // 36)               # 250 s at 1800
-              t_raw = max(60, dur // 18)                  # 100 s at 1800
-              t_p4 = max(120, dur - t_p0 - t_p1 - t_raw)  # 1350 s at 1800
-              t_p2 = max(120, dur * 7 // 18)              # 700 s at 1800
-              t_p3 = max(120, dur * 7 // 18)              # 700 s at 1800
-              t_p4mc = max(60, dur - t_p2 - t_p3)         # 400 s at 1800
+              t_p4_m = max(120, dur * 7 // 12)            # 1050 s at 1800
+              t_p4_st = max(60, dur - t_p0 - t_p1 - t_p4_m)  # 400 s at 1800
+              t_p2_m = max(120, dur * 5 // 12)            # 750 s at 1800
+              t_p2_st = max(60, dur * 7 // 36)            # 350 s at 1800
+              t_p3 = max(120, dur - t_p2_m - t_p2_st)     # 700 s at 1800
               lanes = [
-                  [("p4m_a", 5, "p4m", dur, True)],
-                  [("p4m_b", 5, "p4m", dur, True)],
-                  [("p0", 0, "p0", t_p0, False), ("p1", 1, "p1", t_p1, False),
-                   ("raw_all", -1, "all", t_raw, False), ("p4", 4, "p4", t_p4, True)],
-                  [("p2", 2, "p2", t_p2, True), ("p3", 3, "p3", t_p3, True), ("p4m_c", 5, "p4m", t_p4mc, True)],
+                  [("p4m_mono_a", 5, "seed_mf_p4m_s16_1ch_", False, dur)],
+                  [("p4m_mono_b", 5, "seed_mf_p4m_s16_1ch_", False, t_p4m_mb),
+                   ("p4m_stereo", 5, "seed_mf_p4m_s16_2ch_", False, t_p4m_st)],
+                  [("p0", 0, "seed_mf_p0_", True, t_p0),
+                   ("p1", 1, "seed_mf_p1_", True, t_p1),
+                   ("p4_mono", 4, "seed_mf_p4_s16_1ch_", False, t_p4_m),
+                   ("p4_stereo", 4, "seed_mf_p4_s32_2ch_", False, t_p4_st)],
+                  [("p2_mono", 2, "seed_mf_p2_s16_1ch_", False, t_p2_m),
+                   ("p2_stereo", 2, "seed_mf_p2_s16_2ch_", False, t_p2_st),
+                   ("p3", 3, "seed_mf_p3_", False, t_p3)],
               ]
           else:
               t_p0 = max(15, dur // 6)
@@ -128,29 +136,35 @@ jobs:
               t_p2 = max(15, dur // 2)
               t_p3 = max(15, dur - t_p2)
               lanes = [
-                  [("p4m_a", 5, "p4m", dur, True)],
-                  [("p4m_b", 5, "p4m", dur, True)],
-                  [("p0", 0, "p0", t_p0, False), ("p1", 1, "p1", t_p1, False), ("p4", 4, "p4", t_p4, True)],
-                  [("p2", 2, "p2", t_p2, True), ("p3", 3, "p3", t_p3, True)],
+                  [("p4m_mono_a", 5, "seed_mf_p4m_s16_1ch_", False, dur)],
+                  [("p4m_stereo", 5, "seed_mf_p4m_s16_2ch_", False, dur)],
+                  [("p0", 0, "seed_mf_p0_", True, t_p0),
+                   ("p1", 1, "seed_mf_p1_", True, t_p1),
+                   ("p4_mono", 4, "seed_mf_p4_s16_1ch_", False, t_p4)],
+                  [("p2_mono", 2, "seed_mf_p2_s16_1ch_", False, t_p2),
+                   ("p3", 3, "seed_mf_p3_", False, t_p3)],
               ]
 
           seed_src = pathlib.Path("fuzz_corpus")
           all_seeds = sorted(p for p in seed_src.iterdir() if p.is_file())
           work_root = pathlib.Path("fuzz_work")
           work_root.mkdir(parents=True, exist_ok=True)
+          p_names = ("p0", "p1", "p2", "p3", "p4", "p4m")
 
           def run_lane(lane_idx, tasks):
               results = []
-              for tag, p_idx, p_name, secs, mf_only in tasks:
+              for tag, p_idx, mf_prefix, include_generic, secs in tasks:
+                  p_name = p_names[p_idx] if p_idx >= 0 else "all"
                   cdir = work_root / tag / "corpus"
                   cdir.mkdir(parents=True, exist_ok=True)
                   for sp in all_seeds:
-                      if mf_only:
-                          if not sp.name.startswith(f"seed_mf_{p_name}_"):
-                              continue
-                      elif p_name != "all" and sp.name.startswith("seed_mf_") and not sp.name.startswith(f"seed_mf_{p_name}_"):
-                          continue
-                      shutil.copy2(sp, cdir / sp.name)
+                      if sp.name.startswith("seed_mf_"):
+                          if mf_prefix is None or sp.name.startswith(mf_prefix):
+                              shutil.copy2(sp, cdir / sp.name)
+                      elif include_generic:
+                          shutil.copy2(sp, cdir / sp.name)
+                  if not any(cdir.iterdir()):
+                      raise RuntimeError(f"Empty seed corpus for worker {tag} (prefix={mf_prefix})")
                   log_path = pathlib.Path(f"fuzz-{tag}.log")
                   env = dict(os.environ)
                   if p_idx >= 0:
