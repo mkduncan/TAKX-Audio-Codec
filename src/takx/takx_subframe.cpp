@@ -1082,7 +1082,7 @@ namespace takx::detail {
         };
 
         // Fixed per-split header + rANS overhead (160 bits); per-tap PARCOR cost is charged in interval_cost.
-        constexpr double kRealisticPenalty = 160.0;
+        constexpr double kRealisticPenalty = 140.0;
         int best_k = 1;
         double best_total = dp[1][static_cast<size_t>(M)];
         for (int k = 2; k <= Kmax; ++k) {
