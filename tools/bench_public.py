@@ -34,6 +34,7 @@ HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 WORK_RE = re.compile(
     r"Encode work: (\d+) MACs \(lpc=(\d+), polish=(\d+), nlms=(\d+), decorr=(\d+)\) \| "
     r"candidates: (\d+) \(lpc=(\d+), polish=(\d+), nlms=(\d+), rans=(\d+)\)"
+    r"(?: \| plan: (\d+) ops \((\d+) calls\))?"
 )
 WORK_KEYS = (
     "macs",
@@ -46,6 +47,8 @@ WORK_KEYS = (
     "polish_candidates",
     "nlms_candidates",
     "rans_candidates",
+    "rans_plan_ops",
+    "rans_plan_calls",
 )
 ALLOWED_LICENSES = ("CC0-1.0", "Public Domain Mark 1.0", "Public Domain (PD-USGov-NASA)")
 TAKX_LADDER = ("takx_p0", "takx_p1", "takx_p2", "takx_p3", "takx_p4", "takx_p4m")
@@ -571,7 +574,7 @@ def _run_track(spec: dict, cdir: Path, t: dict, allow_unsupported: bool = False)
         tw: dict[str, int] | None = None
         m = WORK_RE.search(enc_out) if spec["key"].startswith("takx_") else None
         if m:
-            tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups())}
+            tw = {k: int(v) for k, v in zip(WORK_KEYS, m.groups()) if v is not None}
             track_entry["work"] = tw
         return sz, track_entry, tw
     except Exception:
