@@ -57,6 +57,7 @@ jobs:
               "Build & Test",
               "TAK 2.3.3 Reference Compatibility",
               "CodeQL",
+              "Public Corpus Benchmark",
           ]
           out = subprocess.check_output(
               ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100"],
@@ -65,7 +66,10 @@ jobs:
           runs = json.loads(out).get("workflow_runs", [])
           missing = []
           for wf in required:
-              matching = [r for r in runs if r.get("name") == wf]
+              matching = [
+                  r for r in runs
+                  if r.get("name") == wf and (wf != "Public Corpus Benchmark" or r.get("head_branch") in ("main", "master"))
+              ]
               matching.sort(key=lambda r: (r.get("created_at", ""), int(r.get("id", 0))), reverse=True)
               latest = matching[0] if matching else None
               ok = (
@@ -240,18 +244,71 @@ jobs:
           if m and m.group(1).strip():
               body = m.group(1).strip()
               ci_lines = []
+              cov_run_id = None
+              timing_run_id = None
               out = subprocess.check_output(
                   ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100"],
                   text=True,
               )
               wf_runs = json.loads(out).get("workflow_runs", [])
-              for wf in ("Build & Test", "TAK 2.3.3 Reference Compatibility", "CodeQL", "Public Corpus Benchmark"):
+              for wf in (
+                  "Build & Test",
+                  "TAK 2.3.3 Reference Compatibility",
+                  "CodeQL",
+                  "Public Corpus Benchmark",
+                  "Public Corpus Timing Ratio",
+              ):
                   matching = [r for r in wf_runs if r.get("name") == wf and r.get("status") == "completed" and r.get("conclusion") == "success"]
                   matching.sort(key=lambda r: (r.get("created_at", ""), int(r.get("id", 0))), reverse=True)
                   if matching:
-                      ci_lines.append(f"- **{wf}**: {matching[0]['html_url']}")
+                      top = matching[0]
+                      ci_lines.append(f"- **{wf}**: {top['html_url']}")
+                      if wf == "Build & Test":
+                          cov_run_id = top["id"]
+                      elif wf == "Public Corpus Timing Ratio":
+                          timing_run_id = top["id"]
               body += "\n\n---\n\n**Verified CI Runs (`" + sha[:7] + "`):**\n" + "\n".join(ci_lines)
               body += "\n- **Release**: " + run_url
+              if cov_run_id is not None:
+                  cov_dir = pathlib.Path("/tmp/rel_cov")
+                  cov_dir.mkdir(parents=True, exist_ok=True)
+                  rc = subprocess.run(
+                      ["gh", "run", "download", str(cov_run_id), "--repo", repo, "--name", "llvm-cov-report", "--dir", str(cov_dir)],
+                      capture_output=True, text=True,
+                  )
+                  cov_json = next(cov_dir.rglob("coverage_summary.json"), None)
+                  if rc.returncode == 0 and cov_json is not None and cov_json.is_file():
+                      tots = json.loads(cov_json.read_text(encoding="utf-8"))["data"][0]["totals"]
+                      body += (
+                          f"\n\n**Tagged-Commit Coverage (`Build & Test` run `{cov_run_id}`, Linux Clang `llvm-cov`):** "
+                          f"lines `{tots['lines']['percent']:.2f}%` (`{tots['lines']['covered']:,}/{tots['lines']['count']:,}`), "
+                          f"functions `{tots['functions']['percent']:.2f}%` (`{tots['functions']['covered']:,}/{tots['functions']['count']:,}`), "
+                          f"regions `{tots['regions']['percent']:.2f}%` (`{tots['regions']['covered']:,}/{tots['regions']['count']:,}`), "
+                          f"branches `{tots['branches']['percent']:.2f}%` (`{tots['branches']['covered']:,}/{tots['branches']['count']:,}`)."
+                      )
+              if timing_run_id is not None:
+                  t_dir = pathlib.Path("/tmp/rel_timing")
+                  t_dir.mkdir(parents=True, exist_ok=True)
+                  rc = subprocess.run(
+                      ["gh", "run", "download", str(timing_run_id), "--repo", repo, "--name", "public-corpus-timing-ratio-v1", "--dir", str(t_dir)],
+                      capture_output=True, text=True,
+                  )
+                  t_json = next(t_dir.rglob("timing_ratios.json"), None)
+                  if rc.returncode == 0 and t_json is not None and t_json.is_file():
+                      td = json.loads(t_json.read_text(encoding="utf-8"))
+                      bl = td.get("baseline", {}).get("label", "baseline")
+                      n_runs = td.get("methodology", {}).get("runs", 5)
+                      rows = [
+                          f"\n\n**Tagged-Commit Timing Ratios (`Public Corpus Timing Ratio` run `{timing_run_id}`, Corpus v1, AB/BA median of {n_runs}, `>1.00x` = faster than `{bl}`):**\n",
+                          "| Preset | Baseline (B) | Candidate (B) | Delta (B) | Encode Ratio | Decode Ratio |",
+                          "| :--- | ---: | ---: | ---: | ---: | ---: |",
+                      ]
+                      for p in td.get("presets", []):
+                          rows.append(
+                              f"| `-{p['preset']}` | `{p['baseline_bytes']:,}` | `{p['candidate_bytes']:,}` | "
+                              f"`{p['delta_bytes']:+,}` | `{p['encode_ratio']:.2f}x` | `{p['decode_ratio']:.2f}x` |"
+                          )
+                      body += "\n".join(rows)
               body += "\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions for the statically linked `takc` binary are published in this repository at tag `" + tag + "` (see `NOTICE` and `LICENSE-LGPL-2.1`).\n"
               pathlib.Path("dist/RELEASE_NOTES.md").write_text(body, encoding="utf-8")
               print(f"Extracted CHANGELOG.md section for {ver}")
