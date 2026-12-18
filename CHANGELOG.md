@@ -7,6 +7,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-18
+
+> **C11 Interface (`include/takx/takx.h`, API v1.0.0), Optional Shared Library & `pkg-config`:** Format (`TKX2`/`TKXC` v2.1), decoders, encoders, `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides across all 7 CI targets), TAK 2.3.3 compatibility mode, and all compressed byte counts across both public corpora (v1 `50,904,000` B PCM, v2 `93,840,000` B PCM) are **unchanged from `2.7.0`**. Tagged-commit coverage and interleaved timing ratios are appended automatically by `.github/workflows/release.yml` from the tagged commit's passing CI runs.
+
 ### Added (C11 Interface — Format & Output Bytes Unchanged)
 - Added a plain C11 public API in `include/takx/takx.h` (implemented in `src/takx/takx_c.cpp`, own semantic version `TAKX_C_API_VERSION` `1.0.0`, independent of codec release version): callback-based streaming decode (`takx_read_fn` + optional `takx_seek_fn`), metadata/length/MD5/UTF-8 tag inspection, interleaved PCM decoding, sample-accurate seeking, and callback-based lossless encoding (with optional `wave_head`/`wave_tail` and tag writing). All errors are returned as `takx_status` codes; no C++ type or exception crosses the ABI boundary.
 - Compiled into the MIT `takx::takx_core` target and added an optional shared library (`-DTAKX_BUILD_SHARED=ON`, `takx::takx` / `libtakx` with hidden default visibility except `TAKX_API`) plus `pkg-config` (`cmake/takx.pc.in` -> `takx.pc`) installed under the MIT `--component takx_mit` component.
@@ -317,7 +321,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.1...v2.6.0
 [2.5.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.5.0...v2.5.1
