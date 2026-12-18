@@ -688,7 +688,7 @@ Manual run of temporary `.github/workflows/profile.yml` ([`50224093562`](https:/
 5. **`plan_fast_rans16` (`3.4%–8.8%`) & work counter:** added `FastRans16` `kb`-histogram caching (`mod=0`), `FastRansHist24` multi-shape scoring (`mod=0`/`1`/`2`), cached `par_gain`/`scaled_pe`, and `thread_local` scratch; added `rans_plan_calls` / `rans_plan_ops` to `EncoderWorkCounter`.
 6. **ARM64 encode Huber-NLMS:** added `run_huber_nlms_encode_range` NEON kernels (`vqrdmulhq_s16`).
 
-### Deterministic `rans_plan_ops` / `rans_plan_calls` Baseline (`50230315064`, `bbee2de`)
+### Deterministic `rans_plan_ops` / `rans_plan_calls` Baseline (`50252071632`, `77184c5`)
 
 Every compressed byte count, per-track entry, and existing 10 `work` keys matched `v2.6.0` (`49004866365`) exactly after stripping the two new fields (v1 `f7fc4966...`, v2 `c6bef1d0...`). Because `macs` and `rans_plan_ops` measure different operation units (multiply-accumulates vs entropy-planning histogram/DP steps) and SIMD/kernel speedups reduce wall-clock time at unchanged operation counts, counted operations are **not** quoted as wall-clock speedup; public speed claims use only `.github/workflows/timing.yml` median-of-5 ratios.
 
@@ -713,3 +713,16 @@ Measured in `.github/workflows/timing.yml` (manual run [`50230310864`](https://g
 | `-p3` | `22,575,770` | `22,575,770` | `0` | **`1.57x`** | `1.03x` | `>= 1.25x` (PASS) |
 | `-p4` | `22,553,157` | `22,553,157` | `0` | **`1.61x`** | `1.03x` | `>= 1.25x` (PASS) |
 | `-p4m` | `22,531,583` | `22,531,583` | `0` | **`1.95x`** | `1.04x` | `>= 1.25x` (PASS) |
+
+### Public Corpus v1 Interleaved Timing Ratios (`77184c5` vs `v2.6.0`, `main`)
+
+Measured in `.github/workflows/timing.yml` (manual run [`50252074636`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50252074636) on `main` `77184c5`, archived in [`docs/assets/experiments/timing_v270_vs_v260_50252074636.json`](assets/experiments/timing_v270_vs_v260_50252074636.json); `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs with bit-exact WAV SHA-256 verification; ratio = `v2.6.0_median / candidate_median`, `>1.00x` = faster):
+
+| Preset | `v2.6.0` Size (B) | `77184c5` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | **`1.29x`** | `0.98x` |
+| `-p1` | `22,983,885` | `22,983,885` | `0` | **`1.18x`** | `1.01x` |
+| `-p2` | `22,741,653` | `22,741,653` | `0` | **`1.47x`** | `1.03x` |
+| `-p3` | `22,575,770` | `22,575,770` | `0` | **`1.56x`** | `1.02x` |
+| `-p4` | `22,553,157` | `22,553,157` | `0` | **`1.61x`** | `1.03x` |
+| `-p4m` | `22,531,583` | `22,531,583` | `0` | **`1.95x`** | `1.03x` |

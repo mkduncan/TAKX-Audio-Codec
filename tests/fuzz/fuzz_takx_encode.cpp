@@ -109,31 +109,46 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         96000u, 176400u, 192000u, 384000u, 1u,     768000u, 12000u, 24000u,
     };
     static constexpr std::array<uint32_t, 5> kLowSampleRates = {8000u, 11025u, 12000u, 16000u, 1u};
+    static constexpr std::array<uint32_t, 10> kStdSampleRates = {
+        8000u, 11025u, 12000u, 16000u, 22050u, 24000u, 32000u, 44100u, 48000u, 1u,
+    };
 
-    uint16_t const channels = static_cast<uint16_t>(1u + ((data[0] & 0x0Fu) % 6u));
     takx::SampleFormat const fmt = kFormats[(data[0] >> 4) % 5u];
     int const p_sel = static_cast<int>(data[2] % 6u);
     bool const adaptive_frames = (data[1] & 0x10u) == 0u;
     bool const write_md5 = (data[3] & 0x01u) == 0u;
     bool const write_seek = (data[3] & 0x02u) == 0u;
-    bool const expand_mode = (data[3] & 0x04u) != 0u;
-    bool const prefer_low_sr = (data[3] & 0x08u) != 0u;
+    bool const expand_mode = (data[3] & 0x0Cu) != 0u;
+    bool const prefer_low_sr = (data[3] & 0x30u) != 0u;
+    bool const expand_multich = (data[3] & 0xC0u) == 0xC0u;
 
-    uint32_t const sample_rate =
-        (prefer_low_sr && p_sel >= 3) ? kLowSampleRates[(data[1] & 0x0Fu) % 5u] : kSampleRates[data[1] & 0x0Fu];
+    uint16_t channels = static_cast<uint16_t>(1u + ((data[0] & 0x0Fu) % 6u));
+    if (expand_mode && p_sel >= 2 && !expand_multich) channels = 1u;
+
+    uint32_t sample_rate = kSampleRates[data[1] & 0x0Fu];
+    if (prefer_low_sr) {
+        if (p_sel >= 3) {
+            sample_rate = kLowSampleRates[(data[1] & 0x0Fu) % 5u];
+        } else if (p_sel == 2) {
+            sample_rate = kStdSampleRates[(data[1] & 0x0Fu) % 10u];
+        }
+    }
 
     uint32_t const bps = static_cast<uint32_t>(takx::format_bits_per_sample(fmt));
     size_t const block_align = static_cast<size_t>(channels) * (bps / 8u);
     size_t const base_frame = expected_base_frame_samples(p_sel, sample_rate, fmt);
 
     // Budget total sample*channel count per preset so 1-ch and 2-ch inputs cross >= 2 frames on every
-    // preset (-p0..-p4m) without exceeding libFuzzer's per-input timeout under ASan+UBSan -O1:
+    // preset (-p0..-p4m) without exceeding libFuzzer's per-input timeout under ASan+UBSan:
     //   -p0 (8192):  up to 65536 total samples
     //   -p1 (12288): up to 49152 total samples
-    //   -p2 (16384): up to 34816 total samples
+    //   -p2 (16384 at sr <= 48 kHz): up to 34816 total samples
     //   -p3/-p4/-p4m (8192 at sr <= 16 kHz): up to 17408 total samples (1-ch: 17408 = 3 frames; 2-ch: 8704 = 2 frames)
     static constexpr std::array<size_t, 6> kMaxTotalSamples = {
         65536u, 49152u, 34816u, 17408u, 17408u, 17408u,
+    };
+    static constexpr std::array<size_t, 6> kShortSingleCap = {
+        4096u, 2048u, 2048u, 1024u, 1024u, 1024u,
     };
     size_t const max_frames = std::max<size_t>(1u, kMaxTotalSamples[static_cast<size_t>(p_sel)] / channels);
 
@@ -146,9 +161,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (expand_mode && size >= 6u && payload_len > 0u) {
         // Deterministically expand a compact fuzzer payload past base_frame (with distinct variation
         // across successive frames) so libFuzzer stays fast mutating small inputs while exercising
-        // multi-frame 1-vs-4-thread parallelism at every preset.
-        size_t const extra = size_t{1} + static_cast<size_t>(data[4]) * size_t{4};
-        n_frames = std::min(max_frames, base_frame + extra);
+        // multi-frame 1-vs-4-thread parallelism at every preset. When (preset, sr, channels) cannot
+        // cross base_frame within max_frames, keep the expanded single-frame input lean instead of
+        // burning seconds on a huge single-frame encode.
+        if (base_frame >= max_frames) {
+            n_frames =
+                std::min(max_frames, std::max<size_t>(1u, kShortSingleCap[static_cast<size_t>(p_sel)] / channels));
+        } else {
+            size_t const extra = size_t{1} + static_cast<size_t>(data[4] & 0x3Fu) * size_t{4};
+            n_frames = std::min(max_frames, base_frame + extra);
+        }
         size_t const pcm_bytes = n_frames * block_align;
         expanded_pcm.resize(pcm_bytes);
         uint8_t const step = data[5];

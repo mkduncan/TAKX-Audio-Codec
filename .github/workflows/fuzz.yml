@@ -93,7 +93,8 @@ jobs:
           done
           EXTRA_FLAGS="-timeout=10"
           if [ "${{ matrix.target }}" = "fuzz_takx_encode" ]; then
-            EXTRA_FLAGS="-timeout=30 -max_len=131072"
+            rm -f fuzz-*.log
+            EXTRA_FLAGS="-timeout=30 -max_len=131072 -jobs=2 -workers=2"
           fi
           ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
             -max_total_time="$DUR" $EXTRA_FLAGS -rss_limit_mb=2048 \
@@ -108,19 +109,37 @@ jobs:
           python3 - <<'PY'
           import os, pathlib, re, sys
           min_mf = int(os.environ.get("MIN_MF") or "0")
-          log = pathlib.Path("fuzz_run.log").read_text(encoding="utf-8", errors="replace")
-          m = re.search(r"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY\s+total_inputs=(\d+)(.*)", log)
-          if not m:
-              print("ERROR: missing FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY line in fuzz_run.log", file=sys.stderr)
+          crash_dir = pathlib.Path("fuzz_crashes")
+          if crash_dir.is_dir():
+              crashes = sorted(p.name for p in crash_dir.iterdir() if p.name.startswith(("crash-", "timeout-", "oom-", "leak-")))
+              if crashes:
+                  print(f"ERROR: crash/timeout/oom artifacts present: {crashes}", file=sys.stderr)
+                  sys.exit(1)
+          worker_logs = sorted(pathlib.Path(".").glob("fuzz-*.log"))
+          if len(worker_logs) != 2:
+              print(f"ERROR: expected 2 worker logs (fuzz-0.log, fuzz-1.log), found {[p.name for p in worker_logs]}", file=sys.stderr)
               sys.exit(1)
-          print(m.group(0).strip())
-          pairs = {k: int(a) for k, a, _ in re.findall(r"\b(p[0-4]m?)=(\d+)/(\d+)", m.group(2))}
-          bad = []
-          for p in ("p0", "p1", "p2", "p3", "p4", "p4m"):
-              if p not in pairs:
-                  bad.append(f"{p}=missing")
-              elif pairs[p] < min_mf:
-                  bad.append(f"{p}={pairs[p]} < {min_mf}")
+          logs = worker_logs
+          presets = ("p0", "p1", "p2", "p3", "p4", "p4m")
+          sum_mf = {p: 0 for p in presets}
+          sum_tot = {p: 0 for p in presets}
+          grand_tot = 0
+          for lp in logs:
+              text = lp.read_text(encoding="utf-8", errors="replace")
+              done = re.search(r"#\d+\s+DONE\s+.*", text)
+              m = re.search(r"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY\s+total_inputs=(\d+)(.*)", text)
+              if not done or not m:
+                  print(f"ERROR: {lp} missing DONE or FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY", file=sys.stderr)
+                  sys.exit(1)
+              print(f"[{lp.name}] {done.group(0).strip()}")
+              print(f"[{lp.name}] {m.group(0).strip()}")
+              grand_tot += int(m.group(1))
+              for k, a, b in re.findall(r"\b(p[0-4]m?)=(\d+)/(\d+)", m.group(2)):
+                  sum_mf[k] += int(a)
+                  sum_tot[k] += int(b)
+          parts = " ".join(f"{p}={sum_mf[p]}/{sum_tot[p]}" for p in presets)
+          print(f"FUZZ_TAKX_ENCODE_MULTIFRAME_COMBINED workers={len(logs)} total_inputs={grand_tot} {parts}")
+          bad = [f"{p}={sum_mf[p]} < {min_mf}" for p in presets if sum_mf[p] < min_mf]
           if bad:
               print(f"ERROR: multi-frame floor ({min_mf}) not met: {', '.join(bad)}", file=sys.stderr)
               sys.exit(1)
@@ -185,7 +204,9 @@ jobs:
         with:
           name: fuzz-log-${{ matrix.target }}
           retention-days: 14
-          path: fuzz_run.log
+          path: |
+            fuzz_run.log
+            fuzz-*.log
           if-no-files-found: ignore
 
       - name: Upload crash artifacts on failure
