@@ -81,6 +81,34 @@ jobs:
             -DENABLE_SANITIZERS=ON -DTAKX_BUILD_FUZZERS=ON -DTAKX_WERROR=ON
           cmake --build build_fuzz --target ${{ matrix.target }} --parallel
 
+      - name: Measure per-seed timing and RSS (isolated, no worker contention)
+        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_encode'
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, time
+          seeds = sorted(pathlib.Path("tests/fuzz/corpus/takx_encode").iterdir())
+          print(f"=== Isolated per-seed timings (-O2 ASan+UBSan+fuzzer-no-link, {len(seeds)} seeds) ===")
+          results = []
+          for sp in seeds:
+              t0 = time.monotonic()
+              p = subprocess.run(
+                  ["./build_fuzz/bin/fuzz_takx_encode", "-runs=1", "-timeout=120", "-rss_limit_mb=2048", str(sp)],
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+              )
+              dt = time.monotonic() - t0
+              rss_m = re.findall(r"rss:\s*(\d+Mb)", p.stdout)
+              rss = rss_m[-1] if rss_m else "?"
+              print(f"  {sp.name:36s} ({sp.stat().st_size:5d} B): rc={p.returncode} wall={dt:6.2f}s rss={rss}", flush=True)
+              results.append((dt, sp))
+          results.sort(reverse=True)
+          print("=== Top 5 slowest seeds (-O2) ===")
+          for dt, sp in results[:5]:
+              print(f"  {dt:6.2f}s  {sp.name}")
+          PY
+
       - name: Run libFuzzer
         if: steps.filter.outputs.run == 'true'
         env:
@@ -177,9 +205,10 @@ jobs:
                       "./build_fuzz/bin/fuzz_takx_encode",
                       str(cdir),
                       f"-max_total_time={secs}",
-                      "-timeout=180",
+                      "-timeout=10",
                       "-max_len=131072",
-                      "-rss_limit_mb=3072",
+                      "-rss_limit_mb=2048",
+                      "-print_final_stats=1",
                       "-reload=0",
                       "-print_coverage=1",
                       f"-artifact_prefix=fuzz_crashes/{tag}-",
