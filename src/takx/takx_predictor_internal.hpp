@@ -44,15 +44,27 @@ namespace takx::detail {
 
     class ScopedEncWork {
       public:
-        explicit ScopedEncWork(EncoderWorkCounter *w) noexcept : prev_(active_enc_work_slot()) {
+        explicit ScopedEncWork(EncoderWorkCounter *w) noexcept
+            : prev_(active_enc_work_slot()), prev_rans_(rans::active_plan_work_slot()) {
             active_enc_work_slot() = w;
+            if (w != nullptr) {
+                rans_slot_ = {&w->rans_plan_calls, &w->rans_plan_ops};
+                rans::active_plan_work_slot() = &rans_slot_;
+            } else {
+                rans::active_plan_work_slot() = nullptr;
+            }
         }
-        ~ScopedEncWork() noexcept { active_enc_work_slot() = prev_; }
+        ~ScopedEncWork() noexcept {
+            rans::active_plan_work_slot() = prev_rans_;
+            active_enc_work_slot() = prev_;
+        }
         ScopedEncWork(const ScopedEncWork &) = delete;
         ScopedEncWork &operator=(const ScopedEncWork &) = delete;
 
       private:
         EncoderWorkCounter *prev_;
+        rans::PlanWorkSlot *prev_rans_;
+        rans::PlanWorkSlot rans_slot_{};
     };
 
     inline void count_lpc_search_macs(uint64_t m) noexcept {
@@ -808,6 +820,10 @@ namespace takx::detail {
     bool direct_to_parcor(const std::vector<double> &c_lag, std::vector<double> &k_out);
     bool compute_cov_irls_lpc(const int64_t *x, int len, int P, int irls_iters, std::vector<double> &c_lag_out,
                               std::vector<double> *c_lag_pass1_out = nullptr);
+    double irls_eval_err_f64(const double *x_base, const double *y_base, double y_scale, int n_rows, int step, int P,
+                             const double *a_rev, double *err_out, int &cnt_out) noexcept;
+    void irls_accum_gram_f64(const double *x_base, const double *y_base, double y_scale, const double *err, int n_rows,
+                             int step, int P, double eps, double *Gw, double *rw) noexcept;
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
                              int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);

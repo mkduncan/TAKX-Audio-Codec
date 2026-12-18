@@ -210,7 +210,9 @@
             "lpc_candidates": 309272,
             "polish_candidates": 183660,
             "nlms_candidates": 15658,
-            "rans_candidates": 400
+            "rans_candidates": 400,
+            "rans_plan_ops": 1389122987,
+            "rans_plan_calls": 8005
           }
         },
         {
@@ -226,7 +228,9 @@
             "lpc_candidates": 249387,
             "polish_candidates": 131161,
             "nlms_candidates": 21628,
-            "rans_candidates": 596
+            "rans_candidates": 596,
+            "rans_plan_ops": 1727869841,
+            "rans_plan_calls": 11573
           }
         },
         {
@@ -242,7 +246,9 @@
             "lpc_candidates": 188264,
             "polish_candidates": 105101,
             "nlms_candidates": 15212,
-            "rans_candidates": 396
+            "rans_candidates": 396,
+            "rans_plan_ops": 1474389349,
+            "rans_plan_calls": 7943
           }
         },
         {
@@ -258,7 +264,9 @@
             "lpc_candidates": 394549,
             "polish_candidates": 249077,
             "nlms_candidates": 23130,
-            "rans_candidates": 625
+            "rans_candidates": 625,
+            "rans_plan_ops": 2331962781,
+            "rans_plan_calls": 12918
           }
         },
         {
@@ -274,7 +282,9 @@
             "lpc_candidates": 282953,
             "polish_candidates": 147400,
             "nlms_candidates": 21818,
-            "rans_candidates": 683
+            "rans_candidates": 683,
+            "rans_plan_ops": 2163896129,
+            "rans_plan_calls": 13680
           }
         },
         {
@@ -290,7 +300,9 @@
             "lpc_candidates": 420507,
             "polish_candidates": 205271,
             "nlms_candidates": 38392,
-            "rans_candidates": 1155
+            "rans_candidates": 1155,
+            "rans_plan_ops": 4202382906,
+            "rans_plan_calls": 22130
           }
         }
       ],
@@ -304,7 +316,9 @@
         "lpc_candidates": 1844932,
         "polish_candidates": 1021670,
         "nlms_candidates": 135838,
-        "rans_candidates": 3855
+        "rans_candidates": 3855,
+        "rans_plan_ops": 13289623993,
+        "rans_plan_calls": 76249
       },
       "vs_ref_pp": -0.659457,
       "vs_flac_pp": -1.76429
@@ -329,7 +343,9 @@
             "lpc_candidates": 165890,
             "polish_candidates": 65689,
             "nlms_candidates": 20952,
-            "rans_candidates": 578
+            "rans_candidates": 578,
+            "rans_plan_ops": 1586396932,
+            "rans_plan_calls": 11301
           }
         },
         {
@@ -345,7 +361,9 @@
             "lpc_candidates": 118906,
             "polish_candidates": 42911,
             "nlms_candidates": 22784,
-            "rans_candidates": 649
+            "rans_candidates": 649,
+            "rans_plan_ops": 1789271651,
+            "rans_plan_calls": 12412
           }
         },
         {
@@ -361,7 +379,9 @@
             "lpc_candidates": 87477,
             "polish_candidates": 34141,
             "nlms_candidates": 21292,
-            "rans_candidates": 610
+            "rans_candidates": 610,
+            "rans_plan_ops": 1663373090,
+            "rans_plan_calls": 11728
           }
         },
         {
@@ -377,7 +397,9 @@
             "lpc_candidates": 206731,
             "polish_candidates": 81214,
             "nlms_candidates": 30256,
-            "rans_candidates": 889
+            "rans_candidates": 889,
+            "rans_plan_ops": 2592612906,
+            "rans_plan_calls": 17641
           }
         },
         {
@@ -393,7 +415,9 @@
             "lpc_candidates": 152322,
             "polish_candidates": 59908,
             "nlms_candidates": 25204,
-            "rans_candidates": 781
+            "rans_candidates": 781,
+            "rans_plan_ops": 2255036879,
+            "rans_plan_calls": 15258
           }
         },
         {
@@ -409,7 +433,9 @@
             "lpc_candidates": 223974,
             "polish_candidates": 79224,
             "nlms_candidates": 41032,
-            "rans_candidates": 1198
+            "rans_candidates": 1198,
+            "rans_plan_ops": 4235033815,
+            "rans_plan_calls": 23062
           }
         }
       ],
@@ -423,7 +449,9 @@
         "lpc_candidates": 955300,
         "polish_candidates": 363087,
         "nlms_candidates": 161520,
-        "rans_candidates": 4705
+        "rans_candidates": 4705,
+        "rans_plan_ops": 14121725273,
+        "rans_plan_calls": 91402
       },
       "vs_ref_pp": -0.617075,
       "vs_flac_pp": -1.721908
@@ -448,7 +476,9 @@
             "lpc_candidates": 124819,
             "polish_candidates": 40715,
             "nlms_candidates": 8591,
-            "rans_candidates": 350
+            "rans_candidates": 350,
+            "rans_plan_ops": 967603090,
+            "rans_plan_calls": 7099
           }
         },
         {
@@ -464,7 +494,9 @@
             "lpc_candidates": 91172,
             "polish_candidates": 25641,
             "nlms_candidates": 9414,
-            "rans_candidates": 296
+            "rans_candidates": 296,
+            "rans_plan_ops": 837988852,
+            "rans_plan_calls": 6306
           }
         },
         {
@@ -480,7 +512,9 @@
             "lpc_candidates": 66166,
             "polish_candidates": 20478,
             "nlms_candidates": 9206,
-            "rans_candidates": 370
+            "rans_candidates": 370,
+            "rans_plan_ops": 1003863160,
+            "rans_plan_calls": 7350
           }
         },
         {
@@ -496,7 +530,9 @@
             "lpc_candidates": 160735,
             "polish_candidates": 49297,
             "nlms_candidates": 12851,
-            "rans_candidates": 527
+            "rans_candidates": 527,
+            "rans_plan_ops": 1549380381,
+            "rans_plan_calls": 10837
           }
         },
         {
@@ -512,7 +548,9 @@
             "lpc_candidates": 114397,
             "polish_candidates": 35023,
             "nlms_candidates": 11015,
-            "rans_candidates": 421
+            "rans_candidates": 421,
+            "rans_plan_ops": 1236702250,
+            "rans_plan_calls": 8800
           }
         },
         {
@@ -528,7 +566,9 @@
             "lpc_candidates": 171286,
             "polish_candidates": 49399,
             "nlms_candidates": 17233,
-            "rans_candidates": 759
+            "rans_candidates": 759,
+            "rans_plan_ops": 2669011862,
+            "rans_plan_calls": 14816
           }
         }
       ],
@@ -542,7 +582,9 @@
         "lpc_candidates": 728575,
         "polish_candidates": 220553,
         "nlms_candidates": 68310,
-        "rans_candidates": 2723
+        "rans_candidates": 2723,
+        "rans_plan_ops": 8264549595,
+        "rans_plan_calls": 55208
       },
       "vs_ref_pp": -0.572652,
       "vs_flac_pp": -1.677485
@@ -602,7 +644,9 @@
             "lpc_candidates": 92532,
             "polish_candidates": 23872,
             "nlms_candidates": 3924,
-            "rans_candidates": 162
+            "rans_candidates": 162,
+            "rans_plan_ops": 241744732,
+            "rans_plan_calls": 3839
           }
         },
         {
@@ -618,7 +662,9 @@
             "lpc_candidates": 65989,
             "polish_candidates": 20231,
             "nlms_candidates": 4216,
-            "rans_candidates": 176
+            "rans_candidates": 176,
+            "rans_plan_ops": 252913431,
+            "rans_plan_calls": 3945
           }
         },
         {
@@ -634,7 +680,9 @@
             "lpc_candidates": 59102,
             "polish_candidates": 16903,
             "nlms_candidates": 2766,
-            "rans_candidates": 162
+            "rans_candidates": 162,
+            "rans_plan_ops": 225639629,
+            "rans_plan_calls": 3332
           }
         },
         {
@@ -650,7 +698,9 @@
             "lpc_candidates": 117137,
             "polish_candidates": 24124,
             "nlms_candidates": 4524,
-            "rans_candidates": 176
+            "rans_candidates": 176,
+            "rans_plan_ops": 279044712,
+            "rans_plan_calls": 4431
           }
         },
         {
@@ -666,7 +716,9 @@
             "lpc_candidates": 78229,
             "polish_candidates": 22475,
             "nlms_candidates": 3536,
-            "rans_candidates": 176
+            "rans_candidates": 176,
+            "rans_plan_ops": 269692604,
+            "rans_plan_calls": 4044
           }
         },
         {
@@ -682,7 +734,9 @@
             "lpc_candidates": 114898,
             "polish_candidates": 27295,
             "nlms_candidates": 6646,
-            "rans_candidates": 282
+            "rans_candidates": 282,
+            "rans_plan_ops": 527828511,
+            "rans_plan_calls": 6321
           }
         }
       ],
@@ -696,7 +750,9 @@
         "lpc_candidates": 527887,
         "polish_candidates": 134900,
         "nlms_candidates": 25612,
-        "rans_candidates": 1134
+        "rans_candidates": 1134,
+        "rans_plan_ops": 1796863619,
+        "rans_plan_calls": 25912
       },
       "vs_ref_pp": -0.246778,
       "vs_flac_pp": -1.351611
@@ -861,7 +917,9 @@
             "lpc_candidates": 51870,
             "polish_candidates": 2817,
             "nlms_candidates": 648,
-            "rans_candidates": 216
+            "rans_candidates": 216,
+            "rans_plan_ops": 32531832,
+            "rans_plan_calls": 1079
           }
         },
         {
@@ -877,7 +935,9 @@
             "lpc_candidates": 35717,
             "polish_candidates": 2242,
             "nlms_candidates": 708,
-            "rans_candidates": 236
+            "rans_candidates": 236,
+            "rans_plan_ops": 34157356,
+            "rans_plan_calls": 1102
           }
         },
         {
@@ -893,7 +953,9 @@
             "lpc_candidates": 33305,
             "polish_candidates": 2313,
             "nlms_candidates": 648,
-            "rans_candidates": 216
+            "rans_candidates": 216,
+            "rans_plan_ops": 31292512,
+            "rans_plan_calls": 1022
           }
         },
         {
@@ -909,7 +971,9 @@
             "lpc_candidates": 65479,
             "polish_candidates": 2522,
             "nlms_candidates": 708,
-            "rans_candidates": 236
+            "rans_candidates": 236,
+            "rans_plan_ops": 36536052,
+            "rans_plan_calls": 1266
           }
         },
         {
@@ -925,7 +989,9 @@
             "lpc_candidates": 38779,
             "polish_candidates": 2314,
             "nlms_candidates": 708,
-            "rans_candidates": 236
+            "rans_candidates": 236,
+            "rans_plan_ops": 35828340,
+            "rans_plan_calls": 1224
           }
         },
         {
@@ -941,7 +1007,9 @@
             "lpc_candidates": 61719,
             "polish_candidates": 3739,
             "nlms_candidates": 1128,
-            "rans_candidates": 376
+            "rans_candidates": 376,
+            "rans_plan_ops": 66705864,
+            "rans_plan_calls": 1789
           }
         }
       ],
@@ -955,7 +1023,9 @@
         "lpc_candidates": 286869,
         "polish_candidates": 15947,
         "nlms_candidates": 4548,
-        "rans_candidates": 1516
+        "rans_candidates": 1516,
+        "rans_plan_ops": 237051956,
+        "rans_plan_calls": 7482
       },
       "vs_ref_pp": 0.229082,
       "vs_flac_pp": -0.87575
@@ -1225,7 +1295,9 @@
             "lpc_candidates": 3172,
             "polish_candidates": 0,
             "nlms_candidates": 0,
-            "rans_candidates": 324
+            "rans_candidates": 324,
+            "rans_plan_ops": 15790412,
+            "rans_plan_calls": 648
           }
         },
         {
@@ -1241,7 +1313,9 @@
             "lpc_candidates": 3348,
             "polish_candidates": 0,
             "nlms_candidates": 0,
-            "rans_candidates": 352
+            "rans_candidates": 352,
+            "rans_plan_ops": 17186088,
+            "rans_plan_calls": 704
           }
         },
         {
@@ -1257,7 +1331,9 @@
             "lpc_candidates": 3051,
             "polish_candidates": 0,
             "nlms_candidates": 0,
-            "rans_candidates": 324
+            "rans_candidates": 324,
+            "rans_plan_ops": 15789772,
+            "rans_plan_calls": 648
           }
         },
         {
@@ -1273,7 +1349,9 @@
             "lpc_candidates": 3735,
             "polish_candidates": 0,
             "nlms_candidates": 0,
-            "rans_candidates": 352
+            "rans_candidates": 352,
+            "rans_plan_ops": 17186088,
+            "rans_plan_calls": 704
           }
         },
         {
@@ -1289,7 +1367,9 @@
             "lpc_candidates": 3420,
             "polish_candidates": 0,
             "nlms_candidates": 0,
-            "rans_candidates": 352
+            "rans_candidates": 352,
+            "rans_plan_ops": 17186088,
+            "rans_plan_calls": 704
           }
         },
         {
@@ -1305,7 +1385,9 @@
             "lpc_candidates": 5117,
             "polish_candidates": 0,
             "nlms_candidates": 0,
-            "rans_candidates": 564
+            "rans_candidates": 564,
+            "rans_plan_ops": 33711516,
+            "rans_plan_calls": 1128
           }
         }
       ],
@@ -1319,7 +1401,9 @@
         "lpc_candidates": 21843,
         "polish_candidates": 0,
         "nlms_candidates": 0,
-        "rans_candidates": 2268
+        "rans_candidates": 2268,
+        "rans_plan_ops": 116849964,
+        "rans_plan_calls": 4536
       },
       "vs_ref_pp": 8.504045,
       "vs_flac_pp": 7.399212

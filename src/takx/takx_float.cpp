@@ -159,6 +159,11 @@ namespace takx::detail {
         rans::push_u32_le(out, static_cast<uint32_t>(int_payload.size()));
         out.insert(out.end(), int_payload.begin(), int_payload.end());
 
+        rans::PlanWorkSlot flt_plan_slot{};
+        if (stats_out != nullptr) {
+            flt_plan_slot = {&stats_out->enc_work.rans_plan_calls, &stats_out->enc_work.rans_plan_ops};
+        }
+        rans::ScopedPlanWork const flt_plan_guard(stats_out != nullptr ? &flt_plan_slot : nullptr);
         for (int ch = 0; ch < channels; ++ch) {
             const auto &lay = best_layers[static_cast<size_t>(ch)];
             out.push_back(lay.mant_tz);
@@ -346,6 +351,11 @@ namespace takx::detail {
         rans::push_u32_le(out, static_cast<uint32_t>(int_payload.size()));
         out.insert(out.end(), int_payload.begin(), int_payload.end());
 
+        rans::PlanWorkSlot flt_plan_slot{};
+        if (stats_out != nullptr) {
+            flt_plan_slot = {&stats_out->enc_work.rans_plan_calls, &stats_out->enc_work.rans_plan_ops};
+        }
+        rans::ScopedPlanWork const flt_plan_guard(stats_out != nullptr ? &flt_plan_slot : nullptr);
         for (int ch = 0; ch < channels; ++ch) {
             const auto &lay = layers[static_cast<size_t>(ch)];
             out.push_back(lay.mant_tz);

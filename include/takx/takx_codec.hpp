@@ -122,10 +122,13 @@ namespace takx {
         uint64_t nlms_candidates = 0;          // Huber-NLMS candidate runs (full or prefix)
         uint64_t rans_candidates = 0;          // Full residual-coder trial encodes (FastRans16 / Rans1Ctx / Rice)
         uint64_t rans_eval_samples = 0;        // Total residual samples encoded across residual trial encodes
+        uint64_t rans_plan_calls = 0; // Residual planner/estimator invocations (plan_fast_rans16 / quick_ggd / etc.)
+        uint64_t rans_plan_ops = 0;   // Deterministic planning sample/histogram/DP evaluation operations
 
         [[nodiscard]] constexpr uint64_t total_macs() const noexcept {
             return lpc_search_macs + parcor_polish_macs + nlms_macs + decorr_macs;
         }
+        [[nodiscard]] constexpr uint64_t total_work_ops() const noexcept { return total_macs() + rans_plan_ops; }
         [[nodiscard]] constexpr uint64_t total_candidates() const noexcept {
             return lpc_candidates + parcor_polish_candidates + nlms_candidates + rans_candidates;
         }
@@ -139,6 +142,8 @@ namespace takx {
             nlms_candidates += o.nlms_candidates;
             rans_candidates += o.rans_candidates;
             rans_eval_samples += o.rans_eval_samples;
+            rans_plan_calls += o.rans_plan_calls;
+            rans_plan_ops += o.rans_plan_ops;
             return *this;
         }
         [[nodiscard]] constexpr bool operator==(const EncoderWorkCounter &) const noexcept = default;
