@@ -1,8 +1,8 @@
 {
   "title": "Source-Based Code Coverage (Linux Clang llvm-cov)",
   "version": "2.7.0",
-  "commit": "77184c5e4b7722920ca558c784136b39b956d12f",
-  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50252071577",
+  "commit": "559883b43a9074840e28813f12437ab796718bb6",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50317972889",
   "date": "2026-12-18",
   "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
   "suites": "14/14 CTest suites (cpp_unit_tests, library_example, conformance_vectors, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io,takx_encode})",
@@ -12,21 +12,21 @@
       "component": "takx_core",
       "paths": "include/takx/, src/takx/",
       "license": "MIT",
-      "files": 24,
+      "files": 23,
       "lines": {
-        "covered": 17123,
-        "count": 17886
+        "covered": 17131,
+        "count": 17885
       },
       "functions": {
         "covered": 466,
-        "count": 486
+        "count": 485
       },
       "regions": {
-        "covered": 9786,
-        "count": 10521
+        "covered": 9785,
+        "count": 10520
       },
       "branches": {
-        "covered": 6739,
+        "covered": 6751,
         "count": 7780
       }
     },
@@ -48,7 +48,7 @@
         "count": 5538
       },
       "branches": {
-        "covered": 3371,
+        "covered": 3407,
         "count": 4228
       }
     },
@@ -92,27 +92,27 @@
         "count": 2438
       },
       "branches": {
-        "covered": 1206,
+        "covered": 1208,
         "count": 1962
       }
     }
   ],
   "totals": {
-    "files": 59,
+    "files": 58,
     "lines": {
-      "covered": 30188,
-      "count": 33471
+      "covered": 30196,
+      "count": 33470
     },
     "functions": {
       "covered": 874,
-      "count": 918
+      "count": 917
     },
     "regions": {
-      "covered": 19422,
-      "count": 22142
+      "covered": 19421,
+      "count": 22141
     },
     "branches": {
-      "covered": 13266,
+      "covered": 13316,
       "count": 16942
     }
   }
