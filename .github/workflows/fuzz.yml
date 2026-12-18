@@ -102,19 +102,24 @@ jobs:
           # Four concurrent preset-balanced lanes across the 4-vCPU runner, each with an isolated
           # corpus copy (-reload=0) so workers never waste CPU re-executing each other's slow units
           # and libFuzzer's entropic scheduler cannot starve any preset.
+          # p2..p4m lanes seed from their compact stereo+mono seed_mf_<preset>_* files so libFuzzer
+          # does not spend most of its budget mutating the 17 KB single-frame raw-literal seeds
+          # (single-frame paths remain reachable via byte mutations on data[3], and all 25 seeds
+          # run in p0, p1, and the unpinned raw_all slice).
           if dur >= 600:
-              t_p0 = max(60, dur * 1 // 9)       # 200 s at 1800
-              t_p1 = max(60, dur * 5 // 36)      # 250 s at 1800
-              t_p4 = max(120, dur * 19 // 36)    # 950 s at 1800
-              t_p4mc = max(60, dur - t_p0 - t_p1 - t_p4)  # 400 s at 1800
-              t_p2 = max(120, dur * 7 // 18)     # 700 s at 1800
-              t_p3 = max(120, dur * 7 // 18)     # 700 s at 1800
-              t_p4md = max(60, dur - t_p2 - t_p3)         # 400 s at 1800
+              t_p0 = max(60, dur // 18)                   # 100 s at 1800
+              t_p1 = max(60, dur * 5 // 36)               # 250 s at 1800
+              t_raw = max(60, dur // 18)                  # 100 s at 1800
+              t_p4 = max(120, dur - t_p0 - t_p1 - t_raw)  # 1350 s at 1800
+              t_p2 = max(120, dur * 7 // 18)              # 700 s at 1800
+              t_p3 = max(120, dur * 7 // 18)              # 700 s at 1800
+              t_p4mc = max(60, dur - t_p2 - t_p3)         # 400 s at 1800
               lanes = [
-                  [("p4m_a", 5, "p4m", dur)],
-                  [("p4m_b", 5, "p4m", dur)],
-                  [("p0", 0, "p0", t_p0), ("p1", 1, "p1", t_p1), ("p4", 4, "p4", t_p4), ("p4m_c", 5, "p4m", t_p4mc)],
-                  [("p2", 2, "p2", t_p2), ("p3", 3, "p3", t_p3), ("p4m_d", 5, "p4m", t_p4md)],
+                  [("p4m_a", 5, "p4m", dur, True)],
+                  [("p4m_b", 5, "p4m", dur, True)],
+                  [("p0", 0, "p0", t_p0, False), ("p1", 1, "p1", t_p1, False),
+                   ("raw_all", -1, "all", t_raw, False), ("p4", 4, "p4", t_p4, True)],
+                  [("p2", 2, "p2", t_p2, True), ("p3", 3, "p3", t_p3, True), ("p4m_c", 5, "p4m", t_p4mc, True)],
               ]
           else:
               t_p0 = max(15, dur // 6)
@@ -123,10 +128,10 @@ jobs:
               t_p2 = max(15, dur // 2)
               t_p3 = max(15, dur - t_p2)
               lanes = [
-                  [("p4m_a", 5, "p4m", dur)],
-                  [("p4m_b", 5, "p4m", dur)],
-                  [("p0", 0, "p0", t_p0), ("p1", 1, "p1", t_p1), ("p4", 4, "p4", t_p4)],
-                  [("p2", 2, "p2", t_p2), ("p3", 3, "p3", t_p3)],
+                  [("p4m_a", 5, "p4m", dur, True)],
+                  [("p4m_b", 5, "p4m", dur, True)],
+                  [("p0", 0, "p0", t_p0, False), ("p1", 1, "p1", t_p1, False), ("p4", 4, "p4", t_p4, True)],
+                  [("p2", 2, "p2", t_p2, True), ("p3", 3, "p3", t_p3, True)],
               ]
 
           seed_src = pathlib.Path("fuzz_corpus")
@@ -136,16 +141,22 @@ jobs:
 
           def run_lane(lane_idx, tasks):
               results = []
-              for tag, p_idx, p_name, secs in tasks:
+              for tag, p_idx, p_name, secs, mf_only in tasks:
                   cdir = work_root / tag / "corpus"
                   cdir.mkdir(parents=True, exist_ok=True)
                   for sp in all_seeds:
-                      if sp.name.startswith("seed_mf_") and not sp.name.startswith(f"seed_mf_{p_name}_"):
+                      if mf_only:
+                          if not sp.name.startswith(f"seed_mf_{p_name}_"):
+                              continue
+                      elif p_name != "all" and sp.name.startswith("seed_mf_") and not sp.name.startswith(f"seed_mf_{p_name}_"):
                           continue
                       shutil.copy2(sp, cdir / sp.name)
                   log_path = pathlib.Path(f"fuzz-{tag}.log")
                   env = dict(os.environ)
-                  env["TAKX_FUZZ_PRESET"] = str(p_idx)
+                  if p_idx >= 0:
+                      env["TAKX_FUZZ_PRESET"] = str(p_idx)
+                  else:
+                      env.pop("TAKX_FUZZ_PRESET", None)
                   cmd = [
                       "./build_fuzz/bin/fuzz_takx_encode",
                       str(cdir),
@@ -166,7 +177,7 @@ jobs:
                   results.append((tag, proc.returncode, str(log_path)))
               return results
 
-          expected_logs = [f"fuzz-{tag}.log" for lane in lanes for tag, _, _, _ in lane]
+          expected_logs = [f"fuzz-{tag}.log" for lane in lanes for tag, _, _, _, _ in lane]
           (work_root / "expected_logs.txt").write_text("\n".join(expected_logs) + "\n", encoding="utf-8")
 
           failures = []
