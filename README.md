@@ -63,7 +63,7 @@ The table below is measured reproducibly on GitHub Actions (`ubuntu-24.04`) by [
 
 > **Comparison tool scope & excluded codecs:**
 > - **MPEG-4 ALS RM23:** Dropped — ISO/IEC 14496-5 reference software grants copyright only for hardware or software products claiming conformance to the MPEG-4 Audio standards (`"Copyright is not released for non MPEG-4 Audio conforming products"`).
-> - **OptimFROG 5.100:** Dropped — `losslessaudio.org/License.php` states `"Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page"`, and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (see [`docs/VERIFICATION.md`](docs/VERIFICATION.md), Decision 10). Optional `--ofr` support remains in `tools/bench_public.py` for local manual downloads.
+> - **OptimFROG 5.100:** Dropped — `losslessaudio.org/License.php` states `"Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page"`, and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (`CI run 48754039459`; planted gate test). Optional `--ofr` support remains in `tools/bench_public.py` for local manual downloads.
 
 <details>
 <summary><strong>Public Corpus Manifest (6 × 30.00 s CC0 / Public Domain Mark 1.0 excerpts = 180.00 s, 50,904,000 B PCM)</strong></summary>
