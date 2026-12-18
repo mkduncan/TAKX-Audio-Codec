@@ -687,3 +687,16 @@ Manual run of temporary `.github/workflows/profile.yml` ([`50224093562`](https:/
 4. **`compute_autocorr_fft` (`3.0%–9.4%`):** precomputed `bitrev` and contiguous per-stage twiddles, moved `re`/`im`/`P` to `thread_local` scratch, and added non-FMA AVX2/NEON radix-2 butterfly stages.
 5. **`plan_fast_rans16` (`3.4%–8.8%`) & work counter:** added `FastRans16` `kb`-histogram caching (`mod=0`), `FastRansHist24` multi-shape scoring (`mod=0`/`1`/`2`), cached `par_gain`/`scaled_pe`, and `thread_local` scratch; added `rans_plan_calls` / `rans_plan_ops` to `EncoderWorkCounter`.
 6. **ARM64 encode Huber-NLMS:** added `run_huber_nlms_encode_range` NEON kernels (`vqrdmulhq_s16`).
+
+### Deterministic `rans_plan_ops` / `rans_plan_calls` Baseline (`50230315064`, `bbee2de`)
+
+Every compressed byte count, per-track entry, and existing 10 `work` keys matched `v2.6.0` (`49004866365`) exactly after stripping the two new fields (v1 `f7fc4966...`, v2 `c6bef1d0...`). Because `macs` and `rans_plan_ops` measure different operation units (multiply-accumulates vs entropy-planning histogram/DP steps) and SIMD/kernel speedups reduce wall-clock time at unchanged operation counts, counted operations are **not** quoted as wall-clock speedup; public speed claims use only `.github/workflows/timing.yml` median-of-5 ratios.
+
+| Preset | v1 Bytes | v1 MACs | v1 `rans_plan_ops` (`calls`) | v2 Bytes | v2 `rans_plan_ops` (`calls`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `4,234,244,544` | `116,849,964` (`4,536`) | `51,132,461` | `216,282,597` (`8,518`) |
+| `-p1` | `22,983,885` | `52,675,267,179` | `237,051,956` (`7,482`) | `44,374,478` | `442,719,519` (`14,244`) |
+| `-p2` | `22,741,653` | `275,169,074,357` | `1,796,863,619` (`25,912`) | `43,732,006` | `3,310,959,748` (`48,595`) |
+| `-p3` | `22,575,770` | `798,341,804,560` | `8,264,549,595` (`55,208`) | `43,426,732` | `15,009,415,950` (`108,099`) |
+| `-p4` | `22,553,157` | `1,918,984,873,462` | `14,121,725,273` (`91,402`) | `43,386,224` | `24,048,208,289` (`168,276`) |
+| `-p4m` | `22,531,583` | `3,372,196,893,476` | `13,289,623,993` (`76,249`) | `43,345,389` | `24,326,643,185` (`154,847`) |
