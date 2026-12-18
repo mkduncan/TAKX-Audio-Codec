@@ -11,6 +11,14 @@ on:
         description: 'Fuzzing duration per target (seconds)'
         required: false
         default: '120'
+      target_filter:
+        description: 'Target name to run, or "all" for every target'
+        required: false
+        default: 'all'
+      min_multiframe_per_preset:
+        description: 'Minimum multi-frame (>=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor)'
+        required: false
+        default: '0'
 
 permissions:
   contents: read
@@ -23,7 +31,7 @@ jobs:
   libfuzzer:
     name: libFuzzer (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -39,9 +47,21 @@ jobs:
           - target: fuzz_takx_encode
             seeds: "tests/fuzz/corpus/takx_encode"
     steps:
+      - name: Check target filter
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.target_filter || 'all' }}" = "all" ] || [ "${{ inputs.target_filter }}" = "${{ matrix.target }}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping ${{ matrix.target }} (target_filter=${{ inputs.target_filter }})"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.filter.outputs.run == 'true'
 
       - name: Install Clang, LLVM, and CMake
+        if: steps.filter.outputs.run == 'true'
         run: |
           if [ "${{ matrix.target }}" = "fuzz_takx_decode" ]; then
             bash tools/ci_apt_install.sh cmake clang ninja-build llvm
@@ -50,6 +70,7 @@ jobs:
           fi
 
       - name: Build libFuzzer target
+        if: steps.filter.outputs.run == 'true'
         env:
           CC: clang
           CXX: clang++
@@ -59,23 +80,197 @@ jobs:
           cmake --build build_fuzz --target ${{ matrix.target }} --parallel
 
       - name: Run libFuzzer
+        if: steps.filter.outputs.run == 'true'
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
           DUR: ${{ github.event.inputs.duration_seconds || '120' }}
         run: |
           set -o pipefail
+          rm -rf fuzz_corpus fuzz_crashes fuzz_work fuzz-*.log fuzz_run.log
           mkdir -p fuzz_corpus fuzz_crashes
           for d in ${{ matrix.seeds }}; do
             cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
           done
-          ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
-            -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
-            -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
-            2>&1 | tee fuzz_run.log
+          echo "Runner CPUs: $(nproc), Memory:"
+          free -h
+          if [ "${{ matrix.target }}" = "fuzz_takx_encode" ]; then
+            python3 - <<'PY'
+          import concurrent.futures, os, pathlib, shutil, subprocess, sys, time
+
+          dur = max(60, int(os.environ.get("DUR") or "120"))
+          # Four concurrent preset-balanced lanes across the 4-vCPU runner, each with an isolated
+          # corpus copy (-reload=0) so workers never waste CPU re-executing each other's slow units
+          # and libFuzzer's entropic scheduler cannot starve any preset (or let a single 2ch stereo
+          # seed monopolize a lane via extra decorrelation edges). p2, p4, and p4m split into
+          # dedicated mono and stereo multi-frame slices so both channel topologies are fuzzed;
+          # all 13 generic single-frame seeds run in p0 and p1 (plus single-frame mutations of data[3]
+          # in every lane).
+          # Each task tuple: (tag, preset_idx, seed_prefix_or_none, include_generic, budget_secs).
+          if dur >= 600:
+              t_p4m_mb = max(120, dur * 5 // 9)           # 1000 s at 1800
+              t_p4m_st = max(60, dur - t_p4m_mb)          # 800 s at 1800
+              t_p0 = max(60, dur // 18)                   # 100 s at 1800
+              t_p1 = max(60, dur * 5 // 36)               # 250 s at 1800
+              t_p4_m = max(120, dur * 7 // 12)            # 1050 s at 1800
+              t_p4_st = max(60, dur - t_p0 - t_p1 - t_p4_m)  # 400 s at 1800
+              t_p2_m = max(120, dur * 5 // 12)            # 750 s at 1800
+              t_p2_st = max(60, dur * 7 // 36)            # 350 s at 1800
+              t_p3 = max(120, dur - t_p2_m - t_p2_st)     # 700 s at 1800
+              lanes = [
+                  [("p4m_mono_a", 5, "seed_mf_p4m_s16_1ch_", False, dur)],
+                  [("p4m_mono_b", 5, "seed_mf_p4m_s16_1ch_", False, t_p4m_mb),
+                   ("p4m_stereo", 5, "seed_mf_p4m_s16_2ch_", False, t_p4m_st)],
+                  [("p0", 0, "seed_mf_p0_", True, t_p0),
+                   ("p1", 1, "seed_mf_p1_", True, t_p1),
+                   ("p4_mono", 4, "seed_mf_p4_s16_1ch_", False, t_p4_m),
+                   ("p4_stereo", 4, "seed_mf_p4_s32_2ch_", False, t_p4_st)],
+                  [("p2_mono", 2, "seed_mf_p2_s16_1ch_", False, t_p2_m),
+                   ("p2_stereo", 2, "seed_mf_p2_s16_2ch_", False, t_p2_st),
+                   ("p3", 3, "seed_mf_p3_", False, t_p3)],
+              ]
+          else:
+              t_p0 = max(15, dur // 6)
+              t_p1 = max(15, dur // 4)
+              t_p4 = max(15, dur - t_p0 - t_p1)
+              t_p2 = max(15, dur // 2)
+              t_p3 = max(15, dur - t_p2)
+              lanes = [
+                  [("p4m_mono_a", 5, "seed_mf_p4m_s16_1ch_", False, dur)],
+                  [("p4m_stereo", 5, "seed_mf_p4m_s16_2ch_", False, dur)],
+                  [("p0", 0, "seed_mf_p0_", True, t_p0),
+                   ("p1", 1, "seed_mf_p1_", True, t_p1),
+                   ("p4_mono", 4, "seed_mf_p4_s16_1ch_", False, t_p4)],
+                  [("p2_mono", 2, "seed_mf_p2_s16_1ch_", False, t_p2),
+                   ("p3", 3, "seed_mf_p3_", False, t_p3)],
+              ]
+
+          seed_src = pathlib.Path("fuzz_corpus")
+          all_seeds = sorted(p for p in seed_src.iterdir() if p.is_file())
+          work_root = pathlib.Path("fuzz_work")
+          work_root.mkdir(parents=True, exist_ok=True)
+          p_names = ("p0", "p1", "p2", "p3", "p4", "p4m")
+
+          def run_lane(lane_idx, tasks):
+              results = []
+              for tag, p_idx, mf_prefix, include_generic, secs in tasks:
+                  p_name = p_names[p_idx] if p_idx >= 0 else "all"
+                  cdir = work_root / tag / "corpus"
+                  cdir.mkdir(parents=True, exist_ok=True)
+                  for sp in all_seeds:
+                      if sp.name.startswith("seed_mf_"):
+                          if mf_prefix is None or sp.name.startswith(mf_prefix):
+                              shutil.copy2(sp, cdir / sp.name)
+                      elif include_generic:
+                          shutil.copy2(sp, cdir / sp.name)
+                  if not any(cdir.iterdir()):
+                      raise RuntimeError(f"Empty seed corpus for worker {tag} (prefix={mf_prefix})")
+                  log_path = pathlib.Path(f"fuzz-{tag}.log")
+                  env = dict(os.environ)
+                  if p_idx >= 0:
+                      env["TAKX_FUZZ_PRESET"] = str(p_idx)
+                  else:
+                      env.pop("TAKX_FUZZ_PRESET", None)
+                  cmd = [
+                      "./build_fuzz/bin/fuzz_takx_encode",
+                      str(cdir),
+                      f"-max_total_time={secs}",
+                      "-timeout=180",
+                      "-max_len=131072",
+                      "-rss_limit_mb=3072",
+                      "-reload=0",
+                      "-print_coverage=1",
+                      f"-artifact_prefix=fuzz_crashes/{tag}-",
+                  ]
+                  t0 = time.monotonic()
+                  print(f"[lane {lane_idx}] START {tag} (preset={p_name}, budget={secs}s)", flush=True)
+                  with log_path.open("wb") as lf:
+                      proc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env)
+                  dt = time.monotonic() - t0
+                  print(f"[lane {lane_idx}] END {tag} rc={proc.returncode} elapsed={dt:.1f}s", flush=True)
+                  results.append((tag, proc.returncode, str(log_path)))
+              return results
+
+          expected_logs = [f"fuzz-{tag}.log" for lane in lanes for tag, _, _, _, _ in lane]
+          (work_root / "expected_logs.txt").write_text("\n".join(expected_logs) + "\n", encoding="utf-8")
+
+          failures = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=len(lanes)) as ex:
+              futs = [ex.submit(run_lane, i, lane) for i, lane in enumerate(lanes)]
+              for fut in concurrent.futures.as_completed(futs):
+                  for tag, rc, lp in fut.result():
+                      if rc != 0:
+                          failures.append((tag, rc, lp))
+
+          if failures:
+              for tag, rc, lp in failures:
+                  print(f"ERROR: worker {tag} exited with code {rc} (see {lp})", file=sys.stderr)
+                  tail = pathlib.Path(lp).read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+                  print("\n".join(tail), file=sys.stderr)
+              sys.exit(1)
+          print(f"All {len(expected_logs)} fuzz_takx_encode preset workers exited cleanly (rc=0).")
+          PY
+          else
+            ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
+              -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
+              -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
+              2>&1 | tee fuzz_run.log
+          fi
+
+      - name: Verify fuzz_takx_encode multi-frame counts per preset
+        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_encode'
+        env:
+          MIN_MF: ${{ github.event.inputs.min_multiframe_per_preset || '0' }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+          min_mf = int(os.environ.get("MIN_MF") or "0")
+          crash_dir = pathlib.Path("fuzz_crashes")
+          if crash_dir.is_dir():
+              crashes = sorted(
+                  p.name for p in crash_dir.iterdir()
+                  if any(k in p.name for k in ("crash-", "timeout-", "oom-", "leak-"))
+              )
+              if crashes:
+                  print(f"ERROR: crash/timeout/oom artifacts present: {crashes}", file=sys.stderr)
+                  sys.exit(1)
+          exp_file = pathlib.Path("fuzz_work/expected_logs.txt")
+          if not exp_file.is_file():
+              print("ERROR: missing fuzz_work/expected_logs.txt", file=sys.stderr)
+              sys.exit(1)
+          logs = [pathlib.Path(ln.strip()) for ln in exp_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+          missing = [str(lp) for lp in logs if not lp.is_file()]
+          if missing:
+              print(f"ERROR: missing worker logs: {missing}", file=sys.stderr)
+              sys.exit(1)
+          presets = ("p0", "p1", "p2", "p3", "p4", "p4m")
+          sum_mf = {p: 0 for p in presets}
+          sum_tot = {p: 0 for p in presets}
+          grand_tot = 0
+          for lp in logs:
+              text = lp.read_text(encoding="utf-8", errors="replace")
+              done = re.search(r"#\d+\s+DONE\s+.*", text)
+              m = re.search(r"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY\s+total_inputs=(\d+)(.*)", text)
+              if not done or not m:
+                  print(f"ERROR: {lp} missing DONE or FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY", file=sys.stderr)
+                  sys.exit(1)
+              print(f"[{lp.name}] {done.group(0).strip()}")
+              print(f"[{lp.name}] {m.group(0).strip()}")
+              grand_tot += int(m.group(1))
+              for k, a, b in re.findall(r"\b(p[0-4]m?)=(\d+)/(\d+)", m.group(2)):
+                  sum_mf[k] += int(a)
+                  sum_tot[k] += int(b)
+          parts = " ".join(f"{p}={sum_mf[p]}/{sum_tot[p]}" for p in presets)
+          print(f"FUZZ_TAKX_ENCODE_MULTIFRAME_COMBINED workers={len(logs)} total_inputs={grand_tot} {parts}")
+          bad = [f"{p}={sum_mf[p]} < {min_mf}" for p in presets if sum_mf[p] < min_mf]
+          if bad:
+              print(f"ERROR: multi-frame floor ({min_mf}) not met: {', '.join(bad)}", file=sys.stderr)
+              sys.exit(1)
+          print(f"PASS: all 6 presets reached >= {min_mf} multi-frame inputs.")
+          PY
 
       - name: Verify fuzz_takx_decode recovery branch coverage (llvm-cov)
-        if: matrix.target == 'fuzz_takx_decode'
+        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_decode'
         env:
           CC: clang
           CXX: clang++
@@ -126,8 +321,19 @@ jobs:
               sys.exit(1)
           PY
 
+      - name: Upload fuzz log summary
+        if: always() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-log-${{ matrix.target }}
+          retention-days: 14
+          path: |
+            fuzz_run.log
+            fuzz-*.log
+          if-no-files-found: ignore
+
       - name: Upload crash artifacts on failure
-        if: failure()
+        if: failure() && steps.filter.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes-${{ matrix.target }}

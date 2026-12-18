@@ -1,6 +1,6 @@
-# TAKX Audio Codec — 2.2.x–2.6.x Conformance & Hardening Ledger
+# TAKX Audio Codec — 2.2.x–2.7.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), and the 2.6.0 improvement programme (`V260-01`–`V260-06`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), and the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.6.0 Verified — 0 Open, 0 Implemented)
+## Summary Totals (2.7.0 In Progress — 0 Open, 1 Implemented Pending Tag Release)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -30,6 +30,20 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.4.0 AArch64 NEON Decode & Parity (`V240-01`–`V240-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.5.0 Improvement Programme (`V250-01`–`V250-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
 | 2.6.0 Improvement Programme (`V260-01`–`V260-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
+| 2.7.0 Testing, Speed-Up & Release Gate (`V270-01`–`V270-06`) | 6 | 5 | 1 | 0 | 0 | 0 |
+
+---
+
+## 2.7.0 Testing, Speed-Up & Release Gate (`V270-01`–`V270-06`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V270-01 | `2.6.0` record correction, dated release-note correction, branch cleanup (`main`-only), and scheduled `2.6.0` fuzz run | `verified` | `f8a5f86, e55d19e` | PR #36 (`21/21`, `50207700504`–`50207700522`), PR #37 (`21/21`, `50210029101`–`50210029228`), `main` (`23/23`, `50218914242`–`50218914335`), scheduled fuzz `49147996280` (`4/4`, `1,094,415` runs in `121 s`/target, `0` crashes) | Appended `### Correction (2026-12-18)` to `v2.6.0` release notes; grouped `github/codeql-action*` in `.github/dependabot.yml`; all 9 stale branches disposed in `docs/VERIFICATION.md` |
+| V270-02 | Dedicated unit tests for `2.6.0` encoder changes (`tests/unit/test_encoder_v260.cpp`) | `verified` | `c0b5f4d` | CI revert proof `ca34a2b` (`50219073975` job `154881929964`, `PASS=50, FAIL=3, TOTAL=53` under ASan+UBSan); PR #39 (`23/23`, `50219529714`–`50219529882`), `main` (`23/23`, `50224077840`–`50224078095`) | Guards `-p2` rANS planning recovery, preset carry-over/nesting, and 8-bit `<= 16 kHz` frame cap; `V260-02` updated |
+| V270-03 | Encoder libFuzzer target `fuzz_takx_encode` reaching multi-frame (`>= 2` frames) inputs at every preset (`-p0`..`-p4m`) under 1-vs-4-thread comparison | `verified` | `c0b5f4d, 18fd30e` | Post-speed-up 30-min (`1800 s`) 4-lane manual run `50301762150` on `18fd30e` (`5/5`, 10 workers all `rc=0`, `0` crashes, `0` mismatches, `0` timeouts, `6,104` inputs / `1,921` multi-frame: `p0=740/3580`, `p1=317/1637`, `p2=261/270`, `p3=205/211`, `p4=240/245`, `p4m=158/161` — every preset `>= 100`); pre-speed-up 600 s run `50224091230` (`c0b5f4d`, `5/5`, `4,622` encode runs, `0` crashes) | Counts actual `kChunkAudioFrame` chunks on wire bytes and prints `FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY`; 25 committed seeds replayed in `ci.yml`; re-run on the exact `v2.7.0` tagged commit before tagging |
+| V270-04 | rANS planning work counter (`rans_plan_ops`/`rans_plan_calls`) & bit-identical encoder speed-up (AVX2/NEON `lpc_fwd_i32`, IRLS, FFT, NEON Huber-NLMS encode range, exact `int64_t` Levinson, `FastRans16` histogram caching) | `verified` | `6414073, 77184c5` | PR #40 (`23/23`, `50234890478`–`50234890623`), `main` (`23/23`, `50241786544`–`50241786851`), `77184c5` (`23/23`, `50252071470`–`50252071632`); `lpc_fwd_i32_and_irls_and_nlms_encode_range_simd_parity` across all 7 CI targets (`54/54` unit, `94/94` stream hashes); `timing.yml` `50252074636` on `77184c5` (enc `1.29x`/`1.18x`/`1.47x`/`1.56x`/`1.61x`/`1.95x`, dec `0.98x`–`1.03x`, `0` B delta) and pre-tag `50230310864` on `bbee2de` (enc `1.28x`/`1.18x`/`1.48x`/`1.57x`/`1.61x`/`1.95x`, dec `0.99x`–`1.04x`, `0` B delta) | Guided by `gprof` profile `50224093562` (`docs/assets/experiments/profile_260_gprof_50224093562.txt`); `benchmark_public*.json` (`f7fc4966...` v1, `c6bef1d0...` v2) match `v2.6.0` on every byte count and existing work key; unused `total_work_ops()` removed |
+| V270-05 | README `### Historical measurements` ordering & strict `release.yml` 4-workflow, missing-figure, and cited-run verifier (`tools/verify_release_notes.py`) | `verified` | `77184c5, b621c2c` | `tools/check_docs.py --tag v2.7.0`; `release.yml` dry-run `50263689992` on `b621c2c` (`12/12` `verify_release_notes.py --mode self-test` PASS + live gate rejection verified exit `1`) | Fails rather than omitting missing coverage/timing figures; verifies every cited run ID succeeded on a commit whose tree matches the described ref |
+| V270-06 | Release `v2.7.0` under release gate, tag runs & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Pending `v2.7.0` tag push, `Release` workflow (`8/8`), and digest audit | Format (`TKX2`/`TKXC` v2.1) and output bytes unchanged from `2.6.0`; notes quote tagged commit's own runs |
 
 ---
 
