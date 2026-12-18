@@ -1327,6 +1327,50 @@ TEST_CASE("lpc_fwd_i32_and_irls_and_nlms_encode_range_simd_parity") {
             CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
         }
     }
+
+    // 4. compute_autocorr_fft SIMD vs scalar 0-ULP bit-exact parity (both direct and FFT paths).
+    for (int const len : {16, 65, 512, 2048, 8193}) {
+        int const max_lag = std::min(252, len - 1);
+        std::vector<double> x(static_cast<size_t>(len), 0.0);
+        uint32_t rng = 0x27040000u + static_cast<uint32_t>(len) * 17u;
+        for (double &v : x) {
+            rng = rng * 1664525u + 1013904223u;
+            v = static_cast<double>(static_cast<int32_t>(rng) >> 9);
+        }
+        std::vector<double> rs(static_cast<size_t>(max_lag) + 1u, 0.0);
+        std::vector<double> rc(static_cast<size_t>(max_lag) + 1u, 0.0);
+        {
+            ScopedTakxSimd const g(false);
+            compute_autocorr_fft(x.data(), len, max_lag, rs.data());
+        }
+        {
+            ScopedTakxSimd const g(true);
+            compute_autocorr_fft(x.data(), len, max_lag, rc.data());
+        }
+        for (size_t i = 0; i < rs.size(); ++i) {
+            CHECK_EQ(std::bit_cast<uint64_t>(rs[i]), std::bit_cast<uint64_t>(rc[i]));
+        }
+    }
+
+    // 5. try_expand_parcor_levinson fast int64 vs Int128 fallback (including alternating max-|K| growth & overflow).
+    {
+        std::vector<int32_t> q_zero(32, 0);
+        q_zero[0] = 200;
+        q_zero[15] = -50;
+        ExpandedLpc e1{};
+        CHECK(try_expand_parcor_levinson(q_zero, 1u, true, e1, 15));
+        CHECK_EQ(e1.order, 16);
+
+        // Alternating extreme reflection coefficients force |a[j]| past 2^45 into Int128 fallback and then 2^48 reject.
+        std::vector<int32_t> q_ext(64, 0);
+        for (int m = 0; m < 64; ++m) {
+            int32_t const lim = parcor_code_limit(m, 2u);
+            q_ext[static_cast<size_t>(m)] = ((m & 1) == 0) ? -lim : lim;
+        }
+        ExpandedLpc e2{};
+        CHECK(!try_expand_parcor_levinson(q_ext, 2u, false, e2, 15));
+        CHECK_EQ(e2.order, 0);
+    }
 }
 
 TEST_CASE("huber_nlms_resumable_prefix_bit_identical") {
