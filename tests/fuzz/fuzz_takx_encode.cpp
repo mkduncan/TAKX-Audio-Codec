@@ -49,6 +49,23 @@ namespace {
         std::call_once(once, []() { std::atexit(print_stats_atexit); });
     }
 
+    int fixed_preset_from_env() noexcept {
+        static const int val = []() noexcept -> int {
+#ifdef _MSC_VER
+            char buf[8]{};
+            size_t len = 0;
+            if (getenv_s(&len, buf, sizeof(buf), "TAKX_FUZZ_PRESET") != 0 || len != 2u) return -1;
+            char const c = buf[0];
+#else
+            const char *env = std::getenv("TAKX_FUZZ_PRESET");
+            if (env == nullptr || env[0] == '\0' || env[1] != '\0') return -1;
+            char const c = env[0];
+#endif
+            return (c >= '0' && c <= '5') ? static_cast<int>(c - '0') : -1;
+        }();
+        return val;
+    }
+
     // Matches takx_encode.cpp base_frame_samples selection so the fuzzer knows how many sample
     // frames cross the first frame boundary for each (preset, sample_rate, format).
     size_t expected_base_frame_samples(int p_sel, uint32_t sample_rate, takx::SampleFormat fmt) noexcept {
@@ -114,7 +131,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     };
 
     takx::SampleFormat const fmt = kFormats[(data[0] >> 4) % 5u];
-    int const p_sel = static_cast<int>(data[2] % 6u);
+    int const forced_preset = fixed_preset_from_env();
+    int const p_sel = (forced_preset >= 0) ? forced_preset : static_cast<int>(data[2] % 6u);
     bool const adaptive_frames = (data[1] & 0x10u) == 0u;
     bool const write_md5 = (data[3] & 0x01u) == 0u;
     bool const write_seek = (data[3] & 0x02u) == 0u;

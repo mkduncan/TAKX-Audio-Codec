@@ -87,25 +87,110 @@ jobs:
           DUR: ${{ github.event.inputs.duration_seconds || '120' }}
         run: |
           set -o pipefail
+          rm -rf fuzz_corpus fuzz_crashes fuzz_work fuzz-*.log fuzz_run.log
           mkdir -p fuzz_corpus fuzz_crashes
           for d in ${{ matrix.seeds }}; do
             cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
           done
           echo "Runner CPUs: $(nproc), Memory:"
           free -h
-          EXTRA_FLAGS="-timeout=10 -rss_limit_mb=2048"
           if [ "${{ matrix.target }}" = "fuzz_takx_encode" ]; then
-            rm -f fuzz-*.log
-            NWORKERS=$(nproc)
-            if [ "$NWORKERS" -gt 4 ]; then NWORKERS=4; fi
-            if [ "$NWORKERS" -lt 1 ]; then NWORKERS=1; fi
-            echo "Running fuzz_takx_encode with ${NWORKERS} parallel workers"
-            EXTRA_FLAGS="-timeout=180 -max_len=131072 -rss_limit_mb=3072 -jobs=${NWORKERS} -workers=${NWORKERS}"
+            python3 - <<'PY'
+          import concurrent.futures, os, pathlib, shutil, subprocess, sys, time
+
+          dur = max(60, int(os.environ.get("DUR") or "120"))
+          # Four concurrent preset-balanced lanes across the 4-vCPU runner, each with an isolated
+          # corpus copy (-reload=0) so workers never waste CPU re-executing each other's slow units
+          # and libFuzzer's entropic scheduler cannot starve any preset.
+          if dur >= 600:
+              t_p0 = max(60, dur * 1 // 9)       # 200 s at 1800
+              t_p1 = max(60, dur * 5 // 36)      # 250 s at 1800
+              t_p4 = max(120, dur * 19 // 36)    # 950 s at 1800
+              t_p4mc = max(60, dur - t_p0 - t_p1 - t_p4)  # 400 s at 1800
+              t_p2 = max(120, dur * 7 // 18)     # 700 s at 1800
+              t_p3 = max(120, dur * 7 // 18)     # 700 s at 1800
+              t_p4md = max(60, dur - t_p2 - t_p3)         # 400 s at 1800
+              lanes = [
+                  [("p4m_a", 5, "p4m", dur)],
+                  [("p4m_b", 5, "p4m", dur)],
+                  [("p0", 0, "p0", t_p0), ("p1", 1, "p1", t_p1), ("p4", 4, "p4", t_p4), ("p4m_c", 5, "p4m", t_p4mc)],
+                  [("p2", 2, "p2", t_p2), ("p3", 3, "p3", t_p3), ("p4m_d", 5, "p4m", t_p4md)],
+              ]
+          else:
+              t_p0 = max(15, dur // 6)
+              t_p1 = max(15, dur // 4)
+              t_p4 = max(15, dur - t_p0 - t_p1)
+              t_p2 = max(15, dur // 2)
+              t_p3 = max(15, dur - t_p2)
+              lanes = [
+                  [("p4m_a", 5, "p4m", dur)],
+                  [("p4m_b", 5, "p4m", dur)],
+                  [("p0", 0, "p0", t_p0), ("p1", 1, "p1", t_p1), ("p4", 4, "p4", t_p4)],
+                  [("p2", 2, "p2", t_p2), ("p3", 3, "p3", t_p3)],
+              ]
+
+          seed_src = pathlib.Path("fuzz_corpus")
+          all_seeds = sorted(p for p in seed_src.iterdir() if p.is_file())
+          work_root = pathlib.Path("fuzz_work")
+          work_root.mkdir(parents=True, exist_ok=True)
+
+          def run_lane(lane_idx, tasks):
+              results = []
+              for tag, p_idx, p_name, secs in tasks:
+                  cdir = work_root / tag / "corpus"
+                  cdir.mkdir(parents=True, exist_ok=True)
+                  for sp in all_seeds:
+                      if sp.name.startswith("seed_mf_") and not sp.name.startswith(f"seed_mf_{p_name}_"):
+                          continue
+                      shutil.copy2(sp, cdir / sp.name)
+                  log_path = pathlib.Path(f"fuzz-{tag}.log")
+                  env = dict(os.environ)
+                  env["TAKX_FUZZ_PRESET"] = str(p_idx)
+                  cmd = [
+                      "./build_fuzz/bin/fuzz_takx_encode",
+                      str(cdir),
+                      f"-max_total_time={secs}",
+                      "-timeout=180",
+                      "-max_len=131072",
+                      "-rss_limit_mb=3072",
+                      "-reload=0",
+                      "-print_coverage=1",
+                      f"-artifact_prefix=fuzz_crashes/{tag}-",
+                  ]
+                  t0 = time.monotonic()
+                  print(f"[lane {lane_idx}] START {tag} (preset={p_name}, budget={secs}s)", flush=True)
+                  with log_path.open("wb") as lf:
+                      proc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env)
+                  dt = time.monotonic() - t0
+                  print(f"[lane {lane_idx}] END {tag} rc={proc.returncode} elapsed={dt:.1f}s", flush=True)
+                  results.append((tag, proc.returncode, str(log_path)))
+              return results
+
+          expected_logs = [f"fuzz-{tag}.log" for lane in lanes for tag, _, _, _ in lane]
+          (work_root / "expected_logs.txt").write_text("\n".join(expected_logs) + "\n", encoding="utf-8")
+
+          failures = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=len(lanes)) as ex:
+              futs = [ex.submit(run_lane, i, lane) for i, lane in enumerate(lanes)]
+              for fut in concurrent.futures.as_completed(futs):
+                  for tag, rc, lp in fut.result():
+                      if rc != 0:
+                          failures.append((tag, rc, lp))
+
+          if failures:
+              for tag, rc, lp in failures:
+                  print(f"ERROR: worker {tag} exited with code {rc} (see {lp})", file=sys.stderr)
+                  tail = pathlib.Path(lp).read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+                  print("\n".join(tail), file=sys.stderr)
+              sys.exit(1)
+          print(f"All {len(expected_logs)} fuzz_takx_encode preset workers exited cleanly (rc=0).")
+          PY
+          else
+            ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
+              -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
+              -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
+              2>&1 | tee fuzz_run.log
           fi
-          ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
-            -max_total_time="$DUR" $EXTRA_FLAGS \
-            -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
-            2>&1 | tee fuzz_run.log
 
       - name: Verify fuzz_takx_encode multi-frame counts per preset
         if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_encode'
@@ -115,18 +200,24 @@ jobs:
           python3 - <<'PY'
           import os, pathlib, re, sys
           min_mf = int(os.environ.get("MIN_MF") or "0")
-          expected_workers = max(1, min(4, os.cpu_count() or 1))
           crash_dir = pathlib.Path("fuzz_crashes")
           if crash_dir.is_dir():
-              crashes = sorted(p.name for p in crash_dir.iterdir() if p.name.startswith(("crash-", "timeout-", "oom-", "leak-")))
+              crashes = sorted(
+                  p.name for p in crash_dir.iterdir()
+                  if any(k in p.name for k in ("crash-", "timeout-", "oom-", "leak-"))
+              )
               if crashes:
                   print(f"ERROR: crash/timeout/oom artifacts present: {crashes}", file=sys.stderr)
                   sys.exit(1)
-          worker_logs = sorted(pathlib.Path(".").glob("fuzz-*.log"))
-          if len(worker_logs) != expected_workers:
-              print(f"ERROR: expected {expected_workers} worker logs, found {[p.name for p in worker_logs]}", file=sys.stderr)
+          exp_file = pathlib.Path("fuzz_work/expected_logs.txt")
+          if not exp_file.is_file():
+              print("ERROR: missing fuzz_work/expected_logs.txt", file=sys.stderr)
               sys.exit(1)
-          logs = worker_logs
+          logs = [pathlib.Path(ln.strip()) for ln in exp_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+          missing = [str(lp) for lp in logs if not lp.is_file()]
+          if missing:
+              print(f"ERROR: missing worker logs: {missing}", file=sys.stderr)
+              sys.exit(1)
           presets = ("p0", "p1", "p2", "p3", "p4", "p4m")
           sum_mf = {p: 0 for p in presets}
           sum_tot = {p: 0 for p in presets}
