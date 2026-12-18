@@ -660,3 +660,30 @@ Measured in `.github/workflows/timing.yml` on tagged `v2.6.0` (`b887f07`, run [`
 | `-p3` | `22,576,493` | `22,575,770` | `-723` | `1.09x` | `1.02x` |
 | `-p4` | `22,558,154` | `22,553,157` | `-4,997` | `0.95x` | `1.00x` |
 | `-p4m` | `22,532,516` | `22,531,583` | `-933` | `0.98x` | `0.97x` |
+
+---
+
+## Improvement Programme (`2.7.0`: Bit-Identical Encoder Speedup & Planning Work Counter)
+
+### Encoder Profile of `v2.6.0` (`c0b5f4d`, `-p3` & `-p4m`)
+
+Manual run of temporary `.github/workflows/profile.yml` ([`50224093562`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50224093562), job `154898332689`, `ubuntu-24.04`, kernel `7.0.0-1018-aws`, GCC; archived in [`docs/assets/experiments/profile_260_gprof_50224093562.txt`](assets/experiments/profile_260_gprof_50224093562.txt)). Because `perf_event_paranoid=4` blocked `perf record -e cpu-clock` both without and with `sudo`, the workflow automatically fell back to GCC `gprof` (`-pg -O3`, single-threaded `-tn1`) on `10 s` excerpts of three Corpus v1 tracks (`01_chopin` 16-bit/44.1 kHz, `04_mozart` 24-bit/48 kHz, `06_bach` 24-bit/96 kHz). Relative self-time hotspots (in `gprof`'s call graph, entries labeled `apply_correction_float32` on PCM tracks are called exclusively from `rans::encode_residuals` and invoke `modulate_fast_mode` / `fast_parent_env_q4_at`, attributing `rans::plan_fast_rans16`):
+
+| Track / Preset | #1 Self-Time | #2 Self-Time | #3 Self-Time | #4 Self-Time |
+| :--- | :--- | :--- | :--- | :--- |
+| `01_chopin` (`16b/44k`) `-p3` | `try_expand_parcor_levinson` (`13.32%`) | `lpc_fwd_i16_avx2` (`10.78%`) | `burg_update_d_avx2` (`9.43%`) | `compute_autocorr_fft` (`9.43%`) |
+| `04_mozart` (`24b/48k`) `-p3` | `apply_expanded_lpc_fwd_at` (`56.22%`) | `burg_update_d_avx2` (`6.25%`) | `compute_autocorr_fft` (`5.79%`) | `fit_cross_channel_fir` (`4.67%`) |
+| `06_bach` (`24b/96k`) `-p3` | `apply_expanded_lpc_fwd_at` (`25.99%`) | `plan_fast_rans16`* (`8.83%`) | `compute_autocorr_fft` (`8.49%`) | `burg_update_d_avx2` (`7.70%`) |
+| `01_chopin` (`16b/44k`) `-p4m` | `try_expand_parcor_levinson` (`24.10%`) | `lpc_fwd_i16_avx2` (`16.07%`) | `compute_cov_irls_lpc` (`11.95%`) | `burg_update_d_avx2` (`8.08%`) |
+| `04_mozart` (`24b/48k`) `-p4m` | `apply_expanded_lpc_fwd_at` (`71.20%`) | `try_expand_parcor_levinson` (`6.25%`) | `compute_cov_irls_lpc` (`4.94%`) | `burg_update_d_avx2` (`3.45%`) |
+| `06_bach` (`24b/96k`) `-p4m` | `apply_expanded_lpc_fwd_at` (`43.98%`) | `compute_cov_irls_lpc` (`8.86%`) | `try_expand_parcor_levinson` (`8.58%`) | `lpc_fwd_i16_avx2` (`5.92%`) |
+
+*`apply_correction_float32` label in `gprof` flat output; verified via call graph as `rans::plan_fast_rans16` (`7.04%` on `01_chopin -p3`, `4.52%` on `04_mozart -p3`, `3.96%` on `06_bach -p4m`).
+
+**Targeted bit-identical changes (all guarded by scalar parity tests and `stream_hashes.json` `94/94`):**
+1. **`apply_expanded_lpc_fwd_at` (`26%–71%` on 24-bit):** added `lpc_fwd_i32_avx2` (16-output even/odd `vmovdqu` + `vpsrlq` exact 32×32→64 `vpmuldq` with fused `max_ab`/narrowing pass) and `lpc_fwd_i32_neon` (`vmlal_s32`/`vmlal_high_s32`).
+2. **`try_expand_parcor_levinson` (`13%–24%` on 16-bit, `4.5%–8.6%` on 24-bit):** added an exact `int64_t` fast path whenever `|a[j]| <= 2^45` (tracked conservatively with exact recomputation and `Int128` fallback before `kLevinsonSafetyLimit = 2^48`) plus `Km == 0` skip and removal of the unused `2 KB` zero-fill of `a`.
+3. **`compute_cov_irls_lpc` & `fit_cross_channel_fir` IRLS (`4.9%–12.0%` on `-p4m`):** added non-FMA AVX2 & NEON `irls_eval_err_f64` and `irls_accum_gram_f64` preserving exact IEEE-754 summation order.
+4. **`compute_autocorr_fft` (`3.0%–9.4%`):** precomputed `bitrev` and contiguous per-stage twiddles, moved `re`/`im`/`P` to `thread_local` scratch, and added non-FMA AVX2/NEON radix-2 butterfly stages.
+5. **`plan_fast_rans16` (`3.4%–8.8%`) & work counter:** added `FastRans16` `kb`-histogram caching (`mod=0`), `FastRansHist24` multi-shape scoring (`mod=0`/`1`/`2`), cached `par_gain`/`scaled_pe`, and `thread_local` scratch; added `rans_plan_calls` / `rans_plan_ops` to `EncoderWorkCounter`.
+6. **ARM64 encode Huber-NLMS:** added `run_huber_nlms_encode_range` NEON kernels (`vqrdmulhq_s16`).
