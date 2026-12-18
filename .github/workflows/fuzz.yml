@@ -81,7 +81,7 @@ jobs:
             -DENABLE_SANITIZERS=ON -DTAKX_BUILD_FUZZERS=ON -DTAKX_WERROR=ON
           cmake --build build_fuzz --target ${{ matrix.target }} --parallel
 
-      - name: Measure Release vs -O1 vs -O2 ASan+UBSan+fuzzer-no-link on slow seeds
+      - name: Measure true -O1 vs -O2 ASan+UBSan+fuzzer-no-link on slow seeds
         if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_encode'
         env:
           CC: clang
@@ -89,66 +89,36 @@ jobs:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: |
-          # Build Release (no sanitizers) replay and -O1 ASan+UBSan+fuzzer-no-link for apples-to-apples comparison
-          cmake -B build_rel -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=OFF -DTAKX_WERROR=ON
-          cmake --build build_rel --target takx_fuzz_replay_takx_encode --parallel
-          cmake -B build_o1 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_SANITIZERS=ON -DTAKX_BUILD_FUZZERS=ON -DTAKX_WERROR=ON -DCMAKE_CXX_FLAGS="-O1"
-          cmake --build build_o1 --target fuzz_takx_encode --parallel
+          rm -rf /tmp/wt_o1 /tmp/build_o1
+          git worktree add --detach /tmp/wt_o1 HEAD
+          sed -i 's/-fno-omit-frame-pointer -O2 -g/-fno-omit-frame-pointer -O1 -g/' /tmp/wt_o1/CMakeLists.txt
+          grep -n "fno-omit-frame-pointer" /tmp/wt_o1/CMakeLists.txt
+          cmake -S /tmp/wt_o1 -B /tmp/build_o1 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_SANITIZERS=ON -DTAKX_BUILD_FUZZERS=ON -DTAKX_WERROR=ON
+          cmake --build /tmp/build_o1 --target fuzz_takx_encode --parallel
           python3 - <<'PY'
-          import pathlib, resource, subprocess, tempfile, time
+          import pathlib, subprocess, time
           seeds = [
-              "seed_mf_p2_s16_1ch_16k.bin",
               "seed_mf_p2_s16_2ch_16k.bin",
-              "seed_mf_p3_s16_1ch_8k.bin",
-              "seed_mf_p4_s16_1ch_8k.bin",
               "seed_mf_p4_s32_2ch_12k.bin",
               "seed_mf_p4m_s16_1ch_8k.bin",
               "seed_mf_p4m_s16_2ch_8k.bin",
           ]
-          # Also synthesize 2ch p4m probes for u8, s24, s32, f32 from seed_mf_p4m_s16_2ch_8k.bin
-          base_bytes = bytearray(pathlib.Path("tests/fuzz/corpus/takx_encode/seed_mf_p4m_s16_2ch_8k.bin").read_bytes())
-          td = tempfile.TemporaryDirectory()
-          extra = []
-          for fidx, fname in [(0,"u8"),(2,"s24"),(3,"s32"),(4,"f32")]:
-              b = bytearray(base_bytes)
-              b[0] = (fidx << 4) | 1  # 2ch
-              p = pathlib.Path(td.name, f"synth_p4m_{fname}_2ch_8k.bin")
-              p.write_bytes(bytes(b))
-              extra.append(p)
-          # Also synthesize p3 s16 2ch and p4 s16 2ch
-          for psel, pname in [(3,"p3"),(4,"p4")]:
-              b = bytearray(base_bytes)
-              b[0] = (1 << 4) | 1  # s16 2ch
-              b[2] = psel
-              p = pathlib.Path(td.name, f"synth_{pname}_s16_2ch_8k.bin")
-              p.write_bytes(bytes(b))
-              extra.append(p)
-
-          def time_one(cmd):
+          def run_one(bin_p, sp):
               t0 = time.monotonic()
-              p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-              return p.returncode, time.monotonic() - t0, p.stdout
-
-          print(f"{'seed':32s} {'Rel(s)':>8s} {'O2_san(s)':>10s} {'O1_san(s)':>10s} {'O2/Rel':>7s} {'O1/O2':>7s} {'rss_O2':>8s}")
+              p = subprocess.run([bin_p, "-runs=1", "-timeout=300", "-rss_limit_mb=2048", "-print_final_stats=1", str(sp)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+              dt = time.monotonic() - t0
+              rss = "?"
+              for ln in p.stdout.splitlines():
+                  if "peak_rss_mb" in ln: rss = ln.split(":")[-1].strip() + "MB"
+              return p.returncode, dt, rss
+          print(f"{'seed':30s} {'O2(s)':>8s} {'O1(s)':>8s} {'O1/O2':>7s} {'rss_O2':>8s} {'rss_O1':>8s}")
           for name in seeds:
               sp = pathlib.Path("tests/fuzz/corpus/takx_encode", name)
-              rc_r, dt_r, _ = time_one(["./build_rel/bin/takx_fuzz_replay_takx_encode", str(sp)])
-              rc_2, dt_2, out_2 = time_one(["./build_fuzz/bin/fuzz_takx_encode", "-runs=1", "-timeout=240", "-rss_limit_mb=2048", "-print_final_stats=1", str(sp)])
-              rc_1, dt_1, _ = time_one(["./build_o1/bin/fuzz_takx_encode", "-runs=1", "-timeout=240", "-rss_limit_mb=2048", str(sp)])
-              rss = "?"
-              for ln in out_2.splitlines():
-                  if "peak_rss_mb" in ln: rss = ln.split(":")[-1].strip() + "MB"
-              print(f"{name:32s} {dt_r:8.2f} {dt_2:10.2f} {dt_1:10.2f} {dt_2/max(dt_r,1e-3):6.1f}x {dt_1/max(dt_2,1e-3):6.2f}x {rss:>8s}  (rc={rc_r},{rc_2},{rc_1})", flush=True)
-          print("=== Synthetic 2ch probes (-O2 ASan+UBSan+fuzzer-no-link) ===")
-          for sp in extra:
-              rc_r, dt_r, _ = time_one(["./build_rel/bin/takx_fuzz_replay_takx_encode", str(sp)])
-              rc_2, dt_2, out_2 = time_one(["./build_fuzz/bin/fuzz_takx_encode", "-runs=1", "-timeout=240", "-rss_limit_mb=2048", "-print_final_stats=1", str(sp)])
-              rss = "?"
-              for ln in out_2.splitlines():
-                  if "peak_rss_mb" in ln: rss = ln.split(":")[-1].strip() + "MB"
-              print(f"{sp.name:32s} {dt_r:8.2f} {dt_2:10.2f} {'-':>10s} {dt_2/max(dt_r,1e-3):6.1f}x {'-':>7s} {rss:>8s}  (rc={rc_r},{rc_2})", flush=True)
-          # Exit 0 from diagnostic and skip full fuzz loop by exiting if DUR<=60
+              rc2, dt2, r2 = run_one("./build_fuzz/bin/fuzz_takx_encode", sp)
+              rc1, dt1, r1 = run_one("/tmp/build_o1/bin/fuzz_takx_encode", sp)
+              print(f"{name:30s} {dt2:8.2f} {dt1:8.2f} {dt1/max(dt2,1e-3):6.2f}x {r2:>8s} {r1:>8s} (rc={rc2},{rc1})", flush=True)
           PY
+          git worktree remove --force /tmp/wt_o1
 
       - name: Run libFuzzer
         if: steps.filter.outputs.run == 'true'
