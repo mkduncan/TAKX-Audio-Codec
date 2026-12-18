@@ -145,6 +145,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-13 | `805546b` (`PR #28`) | `Build & Test` ([49178308678](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178308678)), `Ref Compat` ([49178308662](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178308662)), `CodeQL` ([49178308720](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178308720)) | `20/21` | **FAIL (`CodeQL`)**: Dependabot bumped only `codeql-action/init` (`4.39.6` vs `analyze` `4.39.5`); closed, superseded by PR #36 |
 | 2026-12-13 | `4531e68` (`PR #29`) | `Build & Test` ([49178315786](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178315786)), `Ref Compat` ([49178315784](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178315784)), `CodeQL` ([49178315813](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178315813)) | `20/21` | **FAIL (`CodeQL`)**: Dependabot bumped only `codeql-action/analyze` (`4.39.6` vs `init` `4.39.5`); closed, superseded by PR #36 |
 | 2026-12-14 | `7544181` (`main`) | `Public Corpus Benchmark` `scheduled` ([49383684603](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49383684603)), `CodeQL` `scheduled` ([49394806964](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49394806964)) | `3/3` | Weekly `schedule` runs on `main` (`2/2` + `1/1`, `0` reruns) |
+| 2026-12-18 | `e90704d` (`PR #36`) | `Build & Test` ([50207700513](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50207700513)), `Ref Compat` ([50207700522](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50207700522)), `CodeQL` ([50207700504](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50207700504)) | `21/21` | Combined `github/codeql-action` `4.39.6` bump + Dependabot grouping (`16/16` + `4/4` + `1/1`, `0` reruns); superseded PRs #28 and #29 |
 
 ---
 
@@ -165,6 +166,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `fix/p2-regression` | `4b3f464123b9` | [#35](https://github.com/mkduncan/TAKX-Audio-Codec/pull/35) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Item 7 (neg) (`bench_item7_neg_48930579047.json` archived; commits retained at `refs/pull/35/head`), then deleted. |
 | `dependabot/github_actions/github/codeql-action/init-4.39.6` | `805546b65c87` | [#28](https://github.com/mkduncan/TAKX-Audio-Codec/pull/28) (closed) | Closed unmerged (CodeQL version mismatch `49178308720`), superseded by PR #36, then deleted. |
 | `dependabot/github_actions/github/codeql-action/analyze-4.39.6` | `4531e68bff2e` | [#29](https://github.com/mkduncan/TAKX-Audio-Codec/pull/29) (closed) | Closed unmerged (CodeQL version mismatch `49178315813`), superseded by PR #36, then deleted. |
+| `chore/codeql-action-4.39.6` | `e90704d21737` | [#36](https://github.com/mkduncan/TAKX-Audio-Codec/pull/36) (merged -> `f8a5f86`) | Merged (`21/21` green) and deleted; left `origin` holding `main` only. |
 
 ---
 
