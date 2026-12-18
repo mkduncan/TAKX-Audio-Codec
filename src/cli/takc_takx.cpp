@@ -222,7 +222,8 @@ namespace takc_cli {
                           << " (lpc=" << res.enc_work.lpc_candidates
                           << ", polish=" << res.enc_work.parcor_polish_candidates
                           << ", nlms=" << res.enc_work.nlms_candidates << ", rans=" << res.enc_work.rans_candidates
-                          << ")\n";
+                          << ") | plan: " << res.enc_work.rans_plan_ops << " ops (" << res.enc_work.rans_plan_calls
+                          << " calls)\n";
                 if (res.lossy) {
                     std::cout << "  Psychoacoustic (-lossy" << xcfg.lossy_quality << "): avg shift "
                               << std::setprecision(2) << res.avg_shift_bits << " b/s, SNR " << std::setprecision(1)

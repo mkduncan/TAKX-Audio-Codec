@@ -2215,6 +2215,304 @@ namespace takx::detail {
                 break;
             }
         }
+#elif TAK_ARM_NEON
+        template <bool FastShift>
+        void run_huber_nlms_encode_range_neon_16_b1(const int64_t *__restrict in_sig, const int16_t *__restrict reg,
+                                                    int64_t *__restrict out_sig, int start_i, int end_i,
+                                                    const HuberNlmsStage &st, HuberNlmsState &state) {
+            constexpr int T = 16;
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            int const fast_rsh = 15 - shift_s;
+            int64_t const fast_rbias = (fast_rsh > 0) ? (1LL << (fast_rsh - 1)) : 0LL;
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+            bool const leak = st.leak;
+
+            int16x8_t vw0 = vld1q_s16(state.w);
+            int16x8_t vw1 = vld1q_s16(state.w + 8);
+            int16x8_t const vmin_w = vdupq_n_s16(-16384);
+            int16x8_t const vmax_w = vdupq_n_s16(16384);
+            uint64_t E = state.E;
+            uint64_t err_ema = state.err_ema;
+
+            for (int i = start_i; i < end_i; ++i) {
+                int16x8_t const vx0 = vld1q_s16(reg + i);
+                int16x8_t const vx1 = vld1q_s16(reg + i + 8);
+                int32x4_t acc = vmlal_high_s16(vmull_s16(vget_low_s16(vw0), vget_low_s16(vx0)), vw0, vx0);
+                acc = vmlal_high_s16(vmlal_s16(acc, vget_low_s16(vw1), vget_low_s16(vx1)), vw1, vx1);
+                int64_t const dot = static_cast<int64_t>(vaddvq_s32(acc));
+                int64_t const pred = FastShift ? ((dot + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(dot, shift_s);
+                int64_t const r_val = in_sig[i] - pred;
+                out_sig[i] = r_val;
+
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_mul =
+                    mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int64_t const r_s =
+                    FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL) : scale_err_bi(r_val, shift_s);
+                int64_t r_clip = r_s;
+                if (huber_q2 > 0) {
+                    int64_t const thresh =
+                        std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6));
+                    r_clip = std::clamp(r_s, -thresh, thresh);
+                    err_ema = ((err_ema * 31ULL) + (static_cast<uint64_t>(r_s < 0 ? -r_s : r_s) << 4) + 16ULL) >> 5;
+                }
+                int16_t const gk = static_cast<int16_t>(std::clamp<int64_t>((r_clip * inv_mul) >> bw, -4096LL, 4096LL));
+                int64_t const x_out = reg[i];
+                int64_t const x_in = reg[i + T];
+                E = E + static_cast<uint64_t>(x_in * x_in) - static_cast<uint64_t>(x_out * x_out);
+                if (leak || gk != 0) {
+                    if (leak) {
+                        vw0 = vsubq_s16(vw0, vshrq_n_s16(vw0, 10));
+                        vw1 = vsubq_s16(vw1, vshrq_n_s16(vw1, 10));
+                    }
+                    int16x8_t const vg = vdupq_n_s16(gk);
+                    vw0 = vminq_s16(vmaxq_s16(vqaddq_s16(vw0, vqrdmulhq_s16(vx0, vg)), vmin_w), vmax_w);
+                    vw1 = vminq_s16(vmaxq_s16(vqaddq_s16(vw1, vqrdmulhq_s16(vx1, vg)), vmin_w), vmax_w);
+                }
+            }
+            vst1q_s16(state.w, vw0);
+            vst1q_s16(state.w + 8, vw1);
+            state.E = E;
+            state.err_ema = err_ema;
+        }
+
+        template <int T, int B, bool FastShift>
+        void run_huber_nlms_encode_range_neon_core(const int64_t *__restrict in_sig, const int16_t *__restrict reg,
+                                                   int64_t *__restrict out_sig, int start_i, int end_i, int total_len,
+                                                   const HuberNlmsStage &st, HuberNlmsState &state) {
+            int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
+            int const shift_s = static_cast<int>(st.shift_s);
+            int const fast_rsh = 15 - shift_s;
+            int64_t const fast_rbias = (fast_rsh > 0) ? (1LL << (fast_rsh - 1)) : 0LL;
+            uint64_t const reg_eps = 16ULL << (st.init_reg_code & 0x0Fu);
+            int const huber_q2 = (st.huber_code == 0u) ? 0 : (6 + 2 * static_cast<int>(st.huber_code - 1u));
+            bool const leak = st.leak;
+
+            int16_t *__restrict w = state.w;
+            int16x8_t const vmin_w = vdupq_n_s16(-16384);
+            int16x8_t const vmax_w = vdupq_n_s16(16384);
+            uint64_t E = state.E;
+            uint64_t err_ema = state.err_ema;
+
+            int i = start_i;
+            for (; i + B <= end_i; i += B) {
+                int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+                const int16_t *__restrict r0 = reg + i;
+                if constexpr (B == 8) {
+                    int64x2_t s0 = vdupq_n_s64(0), s1 = vdupq_n_s64(0), s2 = vdupq_n_s64(0), s3 = vdupq_n_s64(0);
+                    int64x2_t s4 = vdupq_n_s64(0), s5 = vdupq_n_s64(0), s6 = vdupq_n_s64(0), s7 = vdupq_n_s64(0);
+                    for (int c = 0; c < T; c += 32) {
+                        constexpr int chunk = (T < 32) ? T : 32;
+                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                        int32x4_t a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0), a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
+                        for (int j = c; j < c + chunk; j += 8) {
+                            int16x8_t const vw = vld1q_s16(w + j);
+                            int16x4_t const vw_lo = vget_low_s16(vw);
+                            int16x8_t const vx0 = vld1q_s16(r0 + j);
+                            int16x8_t const vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                            int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                            int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                            int16x8_t const vx4 = vextq_s16(vx0, vx8, 4);
+                            int16x8_t const vx5 = vextq_s16(vx0, vx8, 5);
+                            int16x8_t const vx6 = vextq_s16(vx0, vx8, 6);
+                            int16x8_t const vx7 = vextq_s16(vx0, vx8, 7);
+                            a0 = vmlal_high_s16(vmlal_s16(a0, vw_lo, vget_low_s16(vx0)), vw, vx0);
+                            a1 = vmlal_high_s16(vmlal_s16(a1, vw_lo, vget_low_s16(vx1)), vw, vx1);
+                            a2 = vmlal_high_s16(vmlal_s16(a2, vw_lo, vget_low_s16(vx2)), vw, vx2);
+                            a3 = vmlal_high_s16(vmlal_s16(a3, vw_lo, vget_low_s16(vx3)), vw, vx3);
+                            a4 = vmlal_high_s16(vmlal_s16(a4, vw_lo, vget_low_s16(vx4)), vw, vx4);
+                            a5 = vmlal_high_s16(vmlal_s16(a5, vw_lo, vget_low_s16(vx5)), vw, vx5);
+                            a6 = vmlal_high_s16(vmlal_s16(a6, vw_lo, vget_low_s16(vx6)), vw, vx6);
+                            a7 = vmlal_high_s16(vmlal_s16(a7, vw_lo, vget_low_s16(vx7)), vw, vx7);
+                        }
+                        s0 = vpadalq_s32(s0, a0);
+                        s1 = vpadalq_s32(s1, a1);
+                        s2 = vpadalq_s32(s2, a2);
+                        s3 = vpadalq_s32(s3, a3);
+                        s4 = vpadalq_s32(s4, a4);
+                        s5 = vpadalq_s32(s5, a5);
+                        s6 = vpadalq_s32(s6, a6);
+                        s7 = vpadalq_s32(s7, a7);
+                    }
+                    p0 = vaddvq_s64(s0);
+                    p1 = vaddvq_s64(s1);
+                    p2 = vaddvq_s64(s2);
+                    p3 = vaddvq_s64(s3);
+                    p4 = vaddvq_s64(s4);
+                    p5 = vaddvq_s64(s5);
+                    p6 = vaddvq_s64(s6);
+                    p7 = vaddvq_s64(s7);
+                } else {
+                    int64x2_t s0 = vdupq_n_s64(0), s1 = vdupq_n_s64(0), s2 = vdupq_n_s64(0), s3 = vdupq_n_s64(0);
+                    for (int c = 0; c < T; c += 32) {
+                        constexpr int chunk = (T < 32) ? T : 32;
+                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                        for (int j = c; j < c + chunk; j += 8) {
+                            int16x8_t const vw = vld1q_s16(w + j);
+                            int16x4_t const vw_lo = vget_low_s16(vw);
+                            int16x8_t const vx0 = vld1q_s16(r0 + j);
+                            int16x8_t const vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const vx1 = vextq_s16(vx0, vx8, 1);
+                            int16x8_t const vx2 = vextq_s16(vx0, vx8, 2);
+                            int16x8_t const vx3 = vextq_s16(vx0, vx8, 3);
+                            a0 = vmlal_high_s16(vmlal_s16(a0, vw_lo, vget_low_s16(vx0)), vw, vx0);
+                            a1 = vmlal_high_s16(vmlal_s16(a1, vw_lo, vget_low_s16(vx1)), vw, vx1);
+                            a2 = vmlal_high_s16(vmlal_s16(a2, vw_lo, vget_low_s16(vx2)), vw, vx2);
+                            a3 = vmlal_high_s16(vmlal_s16(a3, vw_lo, vget_low_s16(vx3)), vw, vx3);
+                        }
+                        s0 = vpadalq_s32(s0, a0);
+                        s1 = vpadalq_s32(s1, a1);
+                        s2 = vpadalq_s32(s2, a2);
+                        s3 = vpadalq_s32(s3, a3);
+                    }
+                    p0 = vaddvq_s64(s0);
+                    p1 = vaddvq_s64(s1);
+                    p2 = vaddvq_s64(s2);
+                    p3 = vaddvq_s64(s3);
+                }
+
+                uint64_t const E_blk = (E >> 6) + reg_eps;
+                int const bw = static_cast<int>(std::bit_width(E_blk));
+                int64_t const inv_mul =
+                    mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                int64_t const thresh =
+                    (huber_q2 > 0)
+                        ? std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
+                        : 65535LL;
+                int16_t g_blk[B]{};
+                int any_nz = 0;
+                uint64_t abs_sum = 0ULL;
+                auto step_k = [&](int k, int64_t pk) noexcept {
+                    int64_t const pred = FastShift ? ((pk + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(pk, shift_s);
+                    int64_t const r_val = in_sig[i + k] - pred;
+                    out_sig[i + k] = r_val;
+                    int64_t const r_s = FastShift ? std::clamp<int64_t>(r_val >> shift_s, -65535LL, 65535LL)
+                                                  : scale_err_bi(r_val, shift_s);
+                    abs_sum += static_cast<uint64_t>(r_s < 0 ? -r_s : r_s);
+                    int64_t const r_clip = std::clamp(r_s, -thresh, thresh);
+                    int16_t const gk =
+                        static_cast<int16_t>(std::clamp<int64_t>((r_clip * inv_mul) >> bw, -4096LL, 4096LL));
+                    g_blk[k] = gk;
+                    any_nz |= gk;
+                };
+                if constexpr (B == 8) {
+                    step_k(0, p0);
+                    step_k(1, p1);
+                    step_k(2, p2);
+                    step_k(3, p3);
+                    step_k(4, p4);
+                    step_k(5, p5);
+                    step_k(6, p6);
+                    step_k(7, p7);
+                    int16x8_t const v_in = vld1q_s16(reg + i + T);
+                    int16x8_t const v_out = vld1q_s16(r0);
+                    int32x4_t const sq_in =
+                        vmlal_high_s16(vmull_s16(vget_low_s16(v_in), vget_low_s16(v_in)), v_in, v_in);
+                    int32x4_t const sq_out =
+                        vmlal_high_s16(vmull_s16(vget_low_s16(v_out), vget_low_s16(v_out)), v_out, v_out);
+                    int64_t const ed = vaddvq_s64(vsubq_s64(vpaddlq_s32(sq_in), vpaddlq_s32(sq_out)));
+                    E = static_cast<uint64_t>(static_cast<int64_t>(E) + ed);
+                    if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
+                } else {
+                    step_k(0, p0);
+                    step_k(1, p1);
+                    step_k(2, p2);
+                    step_k(3, p3);
+                    for (int k = 0; k < 4; ++k) {
+                        int64_t const xi = reg[i + T + k], xo = r0[k];
+                        E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+                    }
+                    if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
+                }
+                if (leak || any_nz != 0) {
+                    if constexpr (B == 8) {
+                        int16x8_t const vg0 = vdupq_n_s16(g_blk[0]), vg1 = vdupq_n_s16(g_blk[1]);
+                        int16x8_t const vg2 = vdupq_n_s16(g_blk[2]), vg3 = vdupq_n_s16(g_blk[3]);
+                        int16x8_t const vg4 = vdupq_n_s16(g_blk[4]), vg5 = vdupq_n_s16(g_blk[5]);
+                        int16x8_t const vg6 = vdupq_n_s16(g_blk[6]), vg7 = vdupq_n_s16(g_blk[7]);
+                        for (int j = 0; j < T; j += 8) {
+                            int16x8_t vw = vld1q_s16(w + j);
+                            if (leak) vw = vsubq_s16(vw, vshrq_n_s16(vw, 10));
+                            int16x8_t const vx0 = vld1q_s16(r0 + j), vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const d01 =
+                                vaddq_s16(vqrdmulhq_s16(vx0, vg0), vqrdmulhq_s16(vextq_s16(vx0, vx8, 1), vg1));
+                            int16x8_t const d23 = vaddq_s16(vqrdmulhq_s16(vextq_s16(vx0, vx8, 2), vg2),
+                                                            vqrdmulhq_s16(vextq_s16(vx0, vx8, 3), vg3));
+                            int16x8_t const d45 = vaddq_s16(vqrdmulhq_s16(vextq_s16(vx0, vx8, 4), vg4),
+                                                            vqrdmulhq_s16(vextq_s16(vx0, vx8, 5), vg5));
+                            int16x8_t const d67 = vaddq_s16(vqrdmulhq_s16(vextq_s16(vx0, vx8, 6), vg6),
+                                                            vqrdmulhq_s16(vextq_s16(vx0, vx8, 7), vg7));
+                            int16x8_t const dw = vaddq_s16(vaddq_s16(d01, d23), vaddq_s16(d45, d67));
+                            vw = vminq_s16(vmaxq_s16(vqaddq_s16(vw, dw), vmin_w), vmax_w);
+                            vst1q_s16(w + j, vw);
+                        }
+                    } else {
+                        int16x8_t const vg0 = vdupq_n_s16(g_blk[0]), vg1 = vdupq_n_s16(g_blk[1]);
+                        int16x8_t const vg2 = vdupq_n_s16(g_blk[2]), vg3 = vdupq_n_s16(g_blk[3]);
+                        for (int j = 0; j < T; j += 8) {
+                            int16x8_t vw = vld1q_s16(w + j);
+                            if (leak) vw = vsubq_s16(vw, vshrq_n_s16(vw, 10));
+                            int16x8_t const vx0 = vld1q_s16(r0 + j), vx8 = vld1q_s16(r0 + j + 8);
+                            int16x8_t const d01 =
+                                vaddq_s16(vqrdmulhq_s16(vx0, vg0), vqrdmulhq_s16(vextq_s16(vx0, vx8, 1), vg1));
+                            int16x8_t const d23 = vaddq_s16(vqrdmulhq_s16(vextq_s16(vx0, vx8, 2), vg2),
+                                                            vqrdmulhq_s16(vextq_s16(vx0, vx8, 3), vg3));
+                            int16x8_t const dw = vaddq_s16(d01, d23);
+                            vw = vminq_s16(vmaxq_s16(vqaddq_s16(vw, dw), vmin_w), vmax_w);
+                            vst1q_s16(w + j, vw);
+                        }
+                    }
+                }
+            }
+            if (i < end_i && end_i == total_len) {
+                for (int k = 0; k < end_i - i; ++k) {
+                    const int16_t *rk = reg + (i + k);
+                    int64_t dot = 0;
+                    for (int j = 0; j < T; ++j) dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                    out_sig[i + k] = in_sig[i + k] - scale_pred_q15_bi(dot, shift_s);
+                }
+            }
+            state.E = E;
+            state.err_ema = err_ema;
+        }
+
+        template <int B, bool FastShift>
+        void dispatch_huber_encode_taps_neon(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
+                                             int end_i, int total_len, const HuberNlmsStage &st,
+                                             HuberNlmsState &state) {
+            switch (st.tap_code & 7u) {
+            case 0u:
+                run_huber_nlms_encode_range_neon_core<16, B, FastShift>(in_sig, reg, out_sig, start_i, end_i, total_len,
+                                                                        st, state);
+                break;
+            case 1u:
+            case 6u:
+                run_huber_nlms_encode_range_neon_core<32, B, FastShift>(in_sig, reg, out_sig, start_i, end_i, total_len,
+                                                                        st, state);
+                break;
+            case 2u:
+            case 7u:
+                run_huber_nlms_encode_range_neon_core<64, B, FastShift>(in_sig, reg, out_sig, start_i, end_i, total_len,
+                                                                        st, state);
+                break;
+            case 3u:
+                run_huber_nlms_encode_range_neon_core<128, B, FastShift>(in_sig, reg, out_sig, start_i, end_i,
+                                                                         total_len, st, state);
+                break;
+            case 4u:
+                run_huber_nlms_encode_range_neon_core<256, B, FastShift>(in_sig, reg, out_sig, start_i, end_i,
+                                                                         total_len, st, state);
+                break;
+            default:
+                run_huber_nlms_encode_range_neon_core<512, B, FastShift>(in_sig, reg, out_sig, start_i, end_i,
+                                                                         total_len, st, state);
+                break;
+            }
+        }
 #endif
     } // namespace
 
@@ -2248,6 +2546,36 @@ namespace takx::detail {
                                                               state);
             }
             return;
+        }
+#elif TAK_ARM_NEON
+        if (!takx::simd::simd_disabled()) {
+            int const B = huber_stage_block_size(st);
+            bool const fast_shift = (st.shift_s >= 0 && st.shift_s < 15);
+            if (B == 1) {
+                if ((st.tap_code & 7u) == 0u) {
+                    if (fast_shift)
+                        run_huber_nlms_encode_range_neon_16_b1<true>(in_sig, reg, out_sig, start_i, end_i, st, state);
+                    else
+                        run_huber_nlms_encode_range_neon_16_b1<false>(in_sig, reg, out_sig, start_i, end_i, st, state);
+                    return;
+                }
+            } else if (B == 4) {
+                if (fast_shift)
+                    dispatch_huber_encode_taps_neon<4, true>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                             state);
+                else
+                    dispatch_huber_encode_taps_neon<4, false>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                              state);
+                return;
+            } else {
+                if (fast_shift)
+                    dispatch_huber_encode_taps_neon<8, true>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                             state);
+                else
+                    dispatch_huber_encode_taps_neon<8, false>(in_sig, reg, out_sig, start_i, end_i, total_len, st,
+                                                              state);
+                return;
+            }
         }
 #endif
         run_huber_nlms_encode_range_scalar(in_sig, reg, out_sig, start_i, end_i, total_len, st, state);

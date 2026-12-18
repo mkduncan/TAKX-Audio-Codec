@@ -604,32 +604,17 @@ namespace takx::detail {
         // 1-step IRLS L1 refinement.
         {
             int const irls_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
-            std::vector<double> err(static_cast<size_t>(hi - lo), 0.0);
-            double sum_abs = 0.0;
+            int const n_rows_irls = hi - lo;
+            std::vector<double> err(static_cast<size_t>(n_rows_irls), 0.0);
             int cnt_e = 0;
-            for (int i = lo; i < hi; i += irls_step) {
-                const double *pv = pw.data() + (i - best_d - half_w);
-                double pred = 0.0;
-                for (int t = 0; t < n_taps; ++t) pred += sol[static_cast<size_t>(t)] * pv[t];
-                double const e = std::abs(sign_mul * cw[static_cast<size_t>(i)] - pred);
-                err[static_cast<size_t>(i - lo)] = e;
-                sum_abs += e;
-                cnt_e++;
-            }
+            const double *p_base = pw.data() + (lo - best_d - half_w);
+            double const sum_abs = irls_eval_err_f64(p_base, cw.data() + lo, sign_mul, n_rows_irls, irls_step, n_taps,
+                                                     sol.data(), err.data(), cnt_e);
             double const eps = std::max(1.0, 0.25 * (sum_abs / static_cast<double>(std::max(1, cnt_e))));
             std::vector<double> Gw(static_cast<size_t>(n_taps * n_taps), 0.0);
             std::vector<double> rw(static_cast<size_t>(n_taps), 0.0);
-            for (int i = lo; i < hi; i += irls_step) {
-                double const wi = 1.0 / (eps + err[static_cast<size_t>(i - lo)]);
-                double const wy = wi * sign_mul * cw[static_cast<size_t>(i)];
-                const double *pv = pw.data() + (i - best_d - half_w);
-                for (int r = 0; r < n_taps; ++r) {
-                    double const wvr = wi * pv[r];
-                    rw[static_cast<size_t>(r)] += wy * pv[r];
-                    double *Gr = Gw.data() + static_cast<size_t>(r * n_taps);
-                    for (int c = r; c < n_taps; ++c) Gr[c] += wvr * pv[c];
-                }
-            }
+            irls_accum_gram_f64(p_base, cw.data() + lo, sign_mul, err.data(), n_rows_irls, irls_step, n_taps, eps,
+                                Gw.data(), rw.data());
             double tr_w = 0.0;
             for (int r = 0; r < n_taps; ++r) {
                 for (int c = 0; c < r; ++c)
