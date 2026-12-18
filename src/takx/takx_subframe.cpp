@@ -1000,6 +1000,14 @@ namespace takx::detail {
             if (r[0] <= 1e-6) return 8.0;
             r[0] *= 1.0001;
             double E = r[0];
+            // Charge per-tap quantized PARCOR cost (MDL/AIC) without libm calls inside the loop so
+            // short subframes do not over-fit up to kDpOrd free taps when comparing against longer ones.
+            constexpr double kBitsPerTap = 10.0;
+            double const step_pen = 1.0 + (2.0 * kBitsPerTap * 0.6931471805599453) / static_cast<double>(len);
+            double pen_scale = 1.0;
+            double best_score = E;
+            double best_E = E;
+            int best_m = 0;
             std::array<double, kDpOrd + 1> ar{}, ar_prev{};
             for (int m = 1; m <= kDpOrd; ++m) {
                 double acc = r[static_cast<size_t>(m)];
@@ -1013,10 +1021,17 @@ namespace takx::detail {
                         ar_prev[static_cast<size_t>(j)] + k * ar_prev[static_cast<size_t>(m - j)];
                 ar_prev = ar;
                 E *= (1.0 - k * k);
+                pen_scale *= step_pen;
+                double const score = E * pen_scale;
+                if (score < best_score) {
+                    best_score = score;
+                    best_E = E;
+                    best_m = m;
+                }
             }
-            double const var = std::max(0.25, E / static_cast<double>(len));
+            double const var = std::max(0.25, best_E / static_cast<double>(len));
             double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
-            return static_cast<double>(len) * bps;
+            return static_cast<double>(len) * bps + kBitsPerTap * static_cast<double>(best_m);
         };
 
         std::vector<double> cost_mat(static_cast<size_t>(M * (M + 1)), 1e30);
@@ -1066,8 +1081,8 @@ namespace takx::detail {
             return lens;
         };
 
-        // Realistic high-order PARCOR header + length overhead is ~320 bits (~40 bytes) per split.
-        constexpr double kRealisticPenalty = 320.0;
+        // Fixed per-split header + rANS overhead (160 bits); per-tap PARCOR cost is charged in interval_cost.
+        constexpr double kRealisticPenalty = 160.0;
         int best_k = 1;
         double best_total = dp[1][static_cast<size_t>(M)];
         for (int k = 2; k <= Kmax; ++k) {
