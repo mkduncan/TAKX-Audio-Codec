@@ -20,7 +20,7 @@ on:
         required: false
         default: '0'
       min_stereo_multiframe_per_preset:
-        description: 'Minimum stereo/wide (>=2 ch, >=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor; >0 shards across 5 runners)'
+        description: 'Minimum stereo/wide (>=2 ch, >=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor; >0 shards across 7 runners)'
         required: false
         default: '0'
 
@@ -79,7 +79,15 @@ jobs:
               if target == "fuzz_takx_encode":
                   has_encode = True
                   if min_stereo > 0:
-                      for shard, n_logs in (("p0p1p2", 6), ("p3", 4), ("p4", 4), ("p4m_a", 4), ("p4m_b", 4)):
+                      for shard, n_logs in (
+                          ("p0p1p2", 6),
+                          ("p3", 4),
+                          ("p4_a", 4),
+                          ("p4_b", 4),
+                          ("p4m_a", 4),
+                          ("p4m_b", 4),
+                          ("p4m_c", 4),
+                      ):
                           include.append({
                               "target": target,
                               "shard": shard,
@@ -152,7 +160,7 @@ jobs:
           for d in ${{ matrix.seeds }}; do
             cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
           done
-          echo "Runner CPUs: $(nproc), Memory:"
+          echo "Runner CPUs: $(nproc), $(lscpu 2>/dev/null | grep -m1 'Model name' || echo 'CPU: unknown'), Memory:"
           free -h
           if [ "${{ matrix.target }}" = "fuzz_takx_encode" ]; then
             python3 - <<'PY'
@@ -166,13 +174,15 @@ jobs:
           # units and libFuzzer's entropic scheduler cannot starve any preset.
           #
           # Limits (see docs/VERIFICATION.md for measured justification):
-          # - -rss_limit_mb=2048 is retained for all 6 fuzz targets (measured peak RSS <= 542 MB).
-          # - -timeout=180 applies ONLY to fuzz_takx_encode (other 5 targets keep -timeout=10):
+          # - -O1 sanitizer builds are restored for all fuzz targets (run 50374309540: 0.97x-1.02x vs -O2).
+          # - -rss_limit_mb=2048 is restored for all 6 fuzz targets (measured peak RSS <= 542 MB).
+          # - -timeout=240 applies ONLY to fuzz_takx_encode (other 5 targets keep -timeout=10):
           #   fuzz_takx_encode intentionally expands inputs past base_frame_samples (8192 at p4m)
           #   and runs two full encodes (t=1 + t=4) plus decode verification. Same-runner
           #   ASan+UBSan+fuzzer-no-link instrumentation adds 35.2x-48.5x overhead over Release
-          #   (1.76 s -> 85.22 s isolated on -p4m Int32 2ch); 180 s gives ~2.1x margin for
-          #   4-worker contention without hiding hangs.
+          #   (1.76 s -> 85.22 s isolated on -p4m Int32 2ch, run 50371865644), and ubuntu-24.04
+          #   runner SKU variance reached 1.72x (42.10 s -> 72.57 s on -p4m Int16 2ch, run 50374309540,
+          #   scaling Int32 2ch to ~147 s isolated); 240 s gives ~1.6x contention margin without hiding hangs.
           #
           # Task tuple: (tag, preset_idx, seed_prefixes_tuple, include_generic, budget_secs, rng_seed)
           if shard == "p0p1p2":
@@ -195,12 +205,19 @@ jobs:
                   [("p3_st_3", 3, ("seed_mf_p3_s16_2ch_",), False, dur, 403)],
                   [("p3_mo", 3, ("seed_mf_p3_s16_1ch_", "seed_mf_p3_s24_1ch_"), False, dur, 404)],
               ]
-          elif shard == "p4":
+          elif shard == "p4_a":
               lanes = [
-                  [("p4_st_1", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 501)],
-                  [("p4_st_2", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 502)],
-                  [("p4_s32", 4, ("seed_mf_p4_s32_2ch_",), False, dur, 503)],
-                  [("p4_mo", 4, ("seed_mf_p4_s16_1ch_",), False, dur, 504)],
+                  [("p4_st_a1", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 501)],
+                  [("p4_st_a2", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 502)],
+                  [("p4_st_a3", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 503)],
+                  [("p4_mo_a", 4, ("seed_mf_p4_s16_1ch_",), False, dur, 504)],
+              ]
+          elif shard == "p4_b":
+              lanes = [
+                  [("p4_st_b1", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 511)],
+                  [("p4_st_b2", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 512)],
+                  [("p4_st_b3", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 513)],
+                  [("p4_s32_b", 4, ("seed_mf_p4_s32_2ch_",), False, dur, 514)],
               ]
           elif shard == "p4m_a":
               lanes = [
@@ -215,6 +232,13 @@ jobs:
                   [("p4m_st_b2", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 202)],
                   [("p4m_st_b3", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 203)],
                   [("p4m_s32_b", 5, ("seed_mf_p4m_s32_2ch_",), False, dur, 204)],
+              ]
+          elif shard == "p4m_c":
+              lanes = [
+                  [("p4m_st_c1", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 251)],
+                  [("p4m_st_c2", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 252)],
+                  [("p4m_st_c3", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 253)],
+                  [("p4m_s32_c", 5, ("seed_mf_p4m_s32_2ch_",), False, dur, 254)],
               ]
           elif shard == "all":
               if dur >= 600:
@@ -289,7 +313,7 @@ jobs:
                       "./build_fuzz/bin/fuzz_takx_encode",
                       str(cdir),
                       f"-max_total_time={secs}",
-                      "-timeout=180",
+                      "-timeout=240",
                       "-max_len=131072",
                       "-rss_limit_mb=2048",
                       f"-seed={rng_seed}",
