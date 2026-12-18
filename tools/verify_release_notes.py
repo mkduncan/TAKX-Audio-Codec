@@ -128,8 +128,9 @@ class Provider:
 
 
 class LiveProvider(Provider):
-    def __init__(self, repo_root: pathlib.Path) -> None:
+    def __init__(self, repo_root: pathlib.Path, repo: str = "") -> None:
         self.repo_root = repo_root
+        self.repo = repo
         self._run_cache: dict[int, RunInfo | None] = {}
         self._tree_cache: dict[str, str | None] = {}
         self._preloaded = False
@@ -218,7 +219,25 @@ class LiveProvider(Provider):
             capture_output=True,
             text=True,
         )
-        val = proc.stdout.strip() if proc.returncode == 0 else None
+        if proc.returncode == 0:
+            val = proc.stdout.strip()
+            self._tree_cache[ref] = val
+            return val
+        # Fallback to GitHub Commits API for commits on closed/deleted PR branches (e.g. refs/pull/N/head)
+        # or Dependabot pre-rebase commits that are not fetched by `actions/checkout` default refspecs.
+        val = None
+        if self.repo and re.fullmatch(r"[0-9a-f]{7,40}|v\d+\.\d+\.\d+", ref):
+            # Avoid querying pure-alpha 7-char English words that happen to be valid hex.
+            if not re.fullmatch(r"[a-f]{7,10}", ref):
+                api = subprocess.run(
+                    ["gh", "api", f"repos/{self.repo}/commits/{ref}", "--jq", ".commit.tree.sha"],
+                    capture_output=True,
+                    text=True,
+                )
+                if api.returncode == 0:
+                    cand = api.stdout.strip()
+                    if re.fullmatch(r"[0-9a-f]{40}", cand):
+                        val = cand
         self._tree_cache[ref] = val
         return val
 
@@ -801,7 +820,7 @@ def main() -> int:
         return 2
 
     root = pathlib.Path(args.repo_root).resolve()
-    prov = LiveProvider(root)
+    prov = LiveProvider(root, args.repo)
     rid = int(args.release_run_id) if str(args.release_run_id).isdigit() else None
 
     if args.mode == "cited":

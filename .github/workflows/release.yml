@@ -56,6 +56,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Fetch pull request head refs for historical cited-run tree checks
+        run: git fetch --no-tags --quiet origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
+
       - name: Check version, changelog, benchmark math, and tag match
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
