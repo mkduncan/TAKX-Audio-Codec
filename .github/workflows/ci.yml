@@ -29,6 +29,7 @@ jobs:
             os: ubuntu-24.04
             cc: gcc
             cxx: g++
+            cmake_args: -DTAKX_BUILD_SHARED=ON
             apt_packages: cmake g++ ffmpeg
             takc_bin: build/bin/takc
             run_tests: true
@@ -68,6 +69,7 @@ jobs:
 
           - name: macOS ARM64
             os: macos-15
+            cmake_args: -DTAKX_BUILD_SHARED=ON
             takc_bin: build/bin/takc
             run_tests: true
             run_scalar_check: true
@@ -75,7 +77,7 @@ jobs:
 
           - name: Windows x64 (MSVC)
             os: windows-2022
-            cmake_args: -A x64
+            cmake_args: -A x64 -DTAKX_BUILD_SHARED=ON
             takc_bin: build/bin/Release/takc.exe
             run_tests: true
             run_python_runner: true
@@ -320,7 +322,7 @@ jobs:
         run: |
           python3 -m venv /tmp/cf_venv
           /tmp/cf_venv/bin/pip install --quiet clang-format==23.1.5
-          FILES=$(find include src examples tests/unit tests/c_api -type f \( -name '*.hpp' -o -name '*.cpp' -o -name '*.h' -o -name '*.c' \) | sort)
+          FILES=$(find include src examples tools tests/unit tests/c_api -type f \( -name '*.hpp' -o -name '*.cpp' -o -name '*.h' -o -name '*.c' \) | sort)
           /tmp/cf_venv/bin/clang-format --dry-run --Werror $FILES
 
       - name: Run clang-tidy
@@ -383,7 +385,7 @@ jobs:
         run: |
           mkdir -p build_cov/prof
           ctest --test-dir build_cov -V \
-            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|library_example|conformance_vectors|stream_hash_manifest|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
+            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|library_example|conformance_vectors|stream_hash_manifest|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
             --output-on-failure
 
       - name: Generate llvm-cov report and JSON summary

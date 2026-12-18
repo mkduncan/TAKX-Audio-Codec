@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+"""Verifies the Python ctypes binding against takc across all committed conformance vectors."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import takx  # noqa: E402
+
+
+def extract_wav_pcm(wav_bytes: bytes) -> bytes:
+    if len(wav_bytes) < 12 or wav_bytes[:4] not in (b"RIFF", b"RF64") or wav_bytes[8:12] != b"WAVE":
+        raise ValueError("Not a RIFF/RF64 WAVE file")
+    is_rf64 = wav_bytes[:4] == b"RF64"
+    ds64_data_size = 0
+    off = 12
+    while off + 8 <= len(wav_bytes):
+        cid = wav_bytes[off : off + 4]
+        csz = struct.unpack_from("<I", wav_bytes, off + 4)[0]
+        off += 8
+        if cid == b"ds64" and csz >= 16:
+            ds64_data_size = struct.unpack_from("<Q", wav_bytes, off + 8)[0]
+        elif cid == b"data":
+            real_sz = ds64_data_size if (is_rf64 and csz == 0xFFFFFFFF) else csz
+            return wav_bytes[off : off + real_sz]
+        off += csz + (csz & 1)
+    raise ValueError("WAV missing data chunk")
+
+
+def main() -> int:
+    takc_bin = os.environ.get("TAKC_BIN")
+    lib_path = os.environ.get("TAKX_LIBRARY")
+    if not takc_bin or not Path(takc_bin).is_file():
+        print(f"ERROR: TAKC_BIN not set or missing: {takc_bin!r}", file=sys.stderr)
+        return 2
+    if not lib_path or not Path(lib_path).is_file():
+        print(f"ERROR: TAKX_LIBRARY not set or missing: {lib_path!r}", file=sys.stderr)
+        return 2
+
+    api_ver = takx.c_api_version()
+    lib_ver = takx.library_version()
+    assert api_ver >= (1, 1, 0), f"Unexpected C API version: {api_ver}"
+    print(f"Loaded libtakx from {lib_path} (API v{api_ver[0]}.{api_ver[1]}.{api_ver[2]}, lib {lib_ver})")
+
+    vectors = sorted(
+        list((ROOT / "tests" / "conformance" / "vectors").glob("*.takx"))
+        + list((ROOT / "tests" / "conformance" / "v2_1_1" / "vectors").glob("*.takx"))
+    )
+    assert vectors, "No conformance .takx vectors found"
+
+    passed = 0
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        for vec in vectors:
+            out_wav = tmp / f"{vec.stem}.wav"
+            r = subprocess.run(
+                [takc_bin, "-d", "-noc", "-overwrite", str(vec), str(out_wav)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+            )
+            if r.returncode != 0:
+                raise AssertionError(f"takc failed on {vec.name}: {r.stdout}")
+            ref_pcm = extract_wav_pcm(out_wav.read_bytes())
+
+            info, py_pcm = takx.decode_file(vec)
+            if py_pcm != ref_pcm:
+                raise AssertionError(
+                    f"PCM mismatch on {vec.name}: python {len(py_pcm)} B vs takc {len(ref_pcm)} B"
+                )
+            assert len(py_pcm) == info.total_samples * info.bytes_per_frame, f"length mismatch on {vec.name}"
+            passed += 1
+
+        # Verify seek + encode + tags + rewrite_tags through ctypes binding
+        sample_vec = ROOT / "tests" / "conformance" / "vectors" / "feat_decorr_1_5_6_7_postfir.takx"
+        info, full_pcm = takx.decode_file(sample_vec)
+        mid = info.total_samples // 2
+        with takx.Decoder(sample_vec) as dec:
+            dec.seek(mid)
+            tail = dec.read_all()
+        assert tail == full_pcm[mid * info.bytes_per_frame :], "seek PCM mismatch"
+        passed += 1
+
+        enc_path = tmp / "py_enc.takx"
+        with takx.Encoder(
+            enc_path,
+            sample_format=info.sample_format,
+            channels=info.channels,
+            sample_rate=info.sample_rate,
+            channel_mask=info.channel_mask,
+            total_samples=info.total_samples,
+            preset=2,
+            threads=1,
+        ) as enc:
+            enc.add_tag("TITLE", "Python Roundtrip")
+            enc.add_tag("ARTIST", "TAK-X")
+            enc.write_frames(full_pcm)
+
+        with takx.Decoder(enc_path) as dec:
+            assert dec.tags == {"ARTIST": "TAK-X", "TITLE": "Python Roundtrip"}, dec.tags
+            assert dec.read_all() == full_pcm
+        passed += 1
+
+        rw_path = tmp / "py_rw.takx"
+        takx.rewrite_tags(enc_path, rw_path, {"TITLE": "Updated", "COMMENT": "a=b"})
+        with takx.Decoder(rw_path) as dec:
+            assert dec.tags == {"COMMENT": "a=b", "TITLE": "Updated"}, dec.tags
+            assert dec.read_all() == full_pcm
+        passed += 1
+
+    print(f"SUMMARY [python_bindings_suite]: PASS={passed}, FAIL=0, TOTAL={passed} ({len(vectors)} vectors)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
