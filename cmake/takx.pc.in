@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=@TAKX_PC_LIBDIR@
+includedir=@TAKX_PC_INCLUDEDIR@
+
+Name: takx
+Description: TAK-X lossless/hybrid audio codec (MIT core + C11 API)
+URL: https://github.com/mkduncan/TAKX-Audio-Codec
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} @TAKX_PC_LIBS@
+Libs.private: @TAKX_PC_LIBS_PRIVATE@

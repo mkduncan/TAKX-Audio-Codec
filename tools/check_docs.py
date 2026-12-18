@@ -387,7 +387,7 @@ def check_public_benchmark_v2(errors: list[str]) -> None:
 
 def check_spdx(errors: list[str]) -> None:
     scan_roots = ["include", "src", "tests", "tools", "examples", "cmake"]
-    exts = {".hpp", ".cpp", ".py", ".sh", ".in"}
+    exts = {".hpp", ".cpp", ".h", ".c", ".py", ".sh", ".in"}
     files: list[Path] = [ROOT / "CMakeLists.txt"]
     for sub in scan_roots:
         base = ROOT / sub
@@ -421,7 +421,7 @@ def check_mit_library_purity(errors: list[str]) -> None:
         if not d.exists():
             continue
         for p in sorted(d.rglob("*")):
-            if p.is_file() and p.suffix in {".hpp", ".cpp"}:
+            if p.is_file() and p.suffix in {".hpp", ".cpp", ".h", ".c"}:
                 queue.append((p.resolve(), str(p.relative_to(ROOT))))
 
     inc_re = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
@@ -449,7 +449,7 @@ def check_mit_library_purity(errors: list[str]) -> None:
                     break
 
     cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-    for tgt in ("takx_core", "tak_io"):
+    for tgt in ("takx_core", "takx_shared", "tak_io"):
         for m in re.finditer(rf"target_link_libraries\(\s*{tgt}\b[^)]*\)", cmake, re.DOTALL):
             block = m.group(0)
             for forbidden in ("takenc_core", "takdec_core"):
@@ -601,7 +601,7 @@ def check_promotional_phrases(errors: list[str]) -> None:
         if not base.exists():
             continue
         for p in sorted(base.rglob("*")):
-            if p.is_file() and p.suffix in {".hpp", ".cpp"}:
+            if p.is_file() and p.suffix in {".hpp", ".cpp", ".h", ".c"}:
                 txt = p.read_text(encoding="utf-8", errors="replace")
                 for phrase in banned:
                     if phrase in txt:

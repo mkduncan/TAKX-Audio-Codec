@@ -10,10 +10,19 @@ set(TAKX_VER_MINOR "${CMAKE_MATCH_1}")
 string(REGEX MATCH "#define[ \t]+TAKX_VERSION_PATCH[ \t]+([0-9]+)" _ "${TAKX_VERSION_HPP_CONTENT}")
 set(TAKX_VER_PATCH "${CMAKE_MATCH_1}")
 
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/include/takx/takx.h" TAKX_C_API_H_CONTENT)
+string(REGEX MATCH "#define[ \t]+TAKX_C_API_VERSION_MAJOR[ \t]+([0-9]+)" _ "${TAKX_C_API_H_CONTENT}")
+set(TAKX_C_API_VER_MAJOR "${CMAKE_MATCH_1}")
+string(REGEX MATCH "#define[ \t]+TAKX_C_API_VERSION_MINOR[ \t]+([0-9]+)" _ "${TAKX_C_API_H_CONTENT}")
+set(TAKX_C_API_VER_MINOR "${CMAKE_MATCH_1}")
+string(REGEX MATCH "#define[ \t]+TAKX_C_API_VERSION_PATCH[ \t]+([0-9]+)" _ "${TAKX_C_API_H_CONTENT}")
+set(TAKX_C_API_VER_PATCH "${CMAKE_MATCH_1}")
+set(TAKX_C_API_VERSION_STR "${TAKX_C_API_VER_MAJOR}.${TAKX_C_API_VER_MINOR}.${TAKX_C_API_VER_PATCH}")
+
 project(takx_audio_codec
         VERSION "${TAKX_VER_MAJOR}.${TAKX_VER_MINOR}.${TAKX_VER_PATCH}"
         DESCRIPTION "TAK-X lossless/hybrid audio codec with TAK 2.3.3 compatibility and multi-format transcoder"
-        LANGUAGES CXX)
+        LANGUAGES C CXX)
 
 if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -25,6 +34,7 @@ endif()
 
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(TAKX_WERROR "Treat compiler warnings as errors" OFF)
+option(TAKX_BUILD_SHARED "Build the shared MIT C11 API library (takx::takx / libtakx)" OFF)
 option(TAKX_BUILD_CLI "Build the takc command-line executable" ${PROJECT_IS_TOP_LEVEL})
 option(TAKX_BUILD_TESTS "Register CTest verification suites" ${PROJECT_IS_TOP_LEVEL})
 option(TAKX_BUILD_FUZZERS "Build libFuzzer fuzzing targets (requires Clang -fsanitize=fuzzer)" OFF)
@@ -67,6 +77,27 @@ function(takx_apply_target_options target_name)
         if(TAKX_BUILD_FUZZERS AND NOT target_name MATCHES "^fuzz_")
             target_compile_options(${target_name} PRIVATE -fsanitize=fuzzer-no-link)
             target_link_options(${target_name} PUBLIC -fsanitize=fuzzer-no-link)
+        endif()
+    endif()
+endfunction()
+
+function(takx_apply_c_target_options target_name)
+    target_compile_features(${target_name} PRIVATE c_std_11)
+    set_target_properties(${target_name} PROPERTIES C_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /W4)
+        target_compile_definitions(${target_name} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        if(TAKX_WERROR)
+            target_compile_options(${target_name} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+        if(TAKX_WERROR)
+            target_compile_options(${target_name} PRIVATE -Werror)
+        endif()
+        if(ENABLE_SANITIZERS)
+            target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
+            target_link_options(${target_name} PRIVATE -fsanitize=address,undefined)
         endif()
     endif()
 endfunction()
@@ -116,13 +147,33 @@ add_library(takx_core STATIC
     src/takx/takx_psycho.cpp
     src/takx/takx_codec.cpp
     src/takx/takx_encode.cpp
-    src/takx/takx_decode.cpp)
+    src/takx/takx_decode.cpp
+    src/takx/takx_c.cpp)
 add_library(takx::takx_core ALIAS takx_core)
 takx_apply_target_options(takx_core)
 target_include_directories(takx_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_link_libraries(takx_core PRIVATE Threads::Threads)
+
+if(TAKX_BUILD_SHARED)
+    set_target_properties(takx_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(takx_shared SHARED src/takx/takx_c.cpp)
+    add_library(takx::takx ALIAS takx_shared)
+    takx_apply_target_options(takx_shared)
+    set_target_properties(takx_shared PROPERTIES
+        OUTPUT_NAME takx
+        EXPORT_NAME takx
+        VERSION "${TAKX_C_API_VERSION_STR}"
+        SOVERSION "${TAKX_C_API_VER_MAJOR}"
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    target_compile_definitions(takx_shared PRIVATE TAKX_BUILDING_SHARED INTERFACE TAKX_USE_SHARED)
+    target_include_directories(takx_shared PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>)
+    target_link_libraries(takx_shared PRIVATE takx_core)
+endif()
 
 # --- Multi-Format Audio Transcoder Core (Native C++20 + Safe FFmpeg Bridge — Standalone MIT) ---
 add_library(tak_io STATIC
@@ -163,6 +214,10 @@ if(TAKX_BUILD_EXAMPLES)
     add_executable(takx_library_example examples/library_example.cpp)
     takx_apply_target_options(takx_library_example)
     target_link_libraries(takx_library_example PRIVATE takx::takx_core takx::tak_io)
+
+    add_executable(takx_to_wav examples/takx_to_wav.c)
+    takx_apply_c_target_options(takx_to_wav)
+    target_link_libraries(takx_to_wav PRIVATE takx::takx_core)
 endif()
 
 # --- Install & Package Export Rules (split into MIT vs LGPL components) ---
@@ -171,7 +226,11 @@ if(TAKX_INSTALL)
     include(CMakePackageConfigHelpers)
 
     # Standalone MIT component (takx_core + tak_io + MIT headers + MIT/NOTICE licenses)
-    install(TARGETS takx_core tak_io
+    set(TAKX_MIT_INSTALL_TARGETS takx_core tak_io)
+    if(TAKX_BUILD_SHARED)
+        list(APPEND TAKX_MIT_INSTALL_TARGETS takx_shared)
+    endif()
+    install(TARGETS ${TAKX_MIT_INSTALL_TARGETS}
             EXPORT takxMitTargets
             COMPONENT takx_mit
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -230,6 +289,37 @@ if(TAKX_INSTALL)
             "${CMAKE_CURRENT_BINARY_DIR}/takxConfigVersion.cmake"
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/takx
             COMPONENT takx_mit)
+
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+        set(TAKX_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+    else()
+        set(TAKX_PC_LIBDIR "\${exec_prefix}/${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+        set(TAKX_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+    else()
+        set(TAKX_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+    endif()
+    if(TAKX_BUILD_SHARED)
+        set(TAKX_PC_LIBS "-ltakx")
+        set(TAKX_PC_LIBS_PRIVATE "")
+    else()
+        set(TAKX_PC_LIBS "-ltakx_core")
+        if(APPLE)
+            set(TAKX_PC_LIBS_PRIVATE "-lc++ -pthread")
+        elseif(UNIX)
+            set(TAKX_PC_LIBS_PRIVATE "-lstdc++ -pthread -lm")
+        else()
+            set(TAKX_PC_LIBS_PRIVATE "")
+        endif()
+    endif()
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/takx.pc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/takx.pc"
+        @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/takx.pc"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+            COMPONENT takx_mit)
 endif()
 
 # --- CTest Integration ---
@@ -264,6 +354,12 @@ if(TAKX_BUILD_TESTS)
             target_link_libraries(${name} PRIVATE ${link_targets})
         endfunction()
 
+        add_executable(takx_c_api_tests tests/c_api/test_takx_c.c)
+        takx_apply_c_target_options(takx_c_api_tests)
+        target_link_libraries(takx_c_api_tests PRIVATE takx::takx_core)
+        add_test(NAME c_api_self_test COMMAND takx_c_api_tests --self-test)
+        set_tests_properties(c_api_self_test PROPERTIES TIMEOUT 60)
+
         takx_add_fuzz_replay(takx_fuzz_replay_takx tests/fuzz/fuzz_takx_decode.cpp "takx::takx_core")
         takx_add_fuzz_replay(takx_fuzz_replay_takxc tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
         takx_add_fuzz_replay(takx_fuzz_replay_tak tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
@@ -275,7 +371,8 @@ if(TAKX_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
-                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/invalid)
         add_test(NAME fuzz_corpus_replay_takxc
                  COMMAND takx_fuzz_replay_takxc
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takxc
@@ -295,6 +392,17 @@ if(TAKX_BUILD_TESTS)
                  COMMAND takx_fuzz_replay_takx_encode
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx_encode)
 
+        add_executable(takx_fuzz_replay_takx_c tests/fuzz/fuzz_replay_main.cpp tests/fuzz/fuzz_takx_c_decode.cpp)
+        takx_apply_target_options(takx_fuzz_replay_takx_c)
+        target_link_libraries(takx_fuzz_replay_takx_c PRIVATE takx::takx_core)
+        add_test(NAME fuzz_corpus_replay_takx_c
+                 COMMAND takx_fuzz_replay_takx_c
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/invalid)
+
         if(TAKX_BUILD_FUZZERS)
             function(takx_add_libfuzzer name src link_targets)
                 add_executable(${name} ${src})
@@ -312,6 +420,12 @@ if(TAKX_BUILD_TESTS)
             takx_add_libfuzzer(fuzz_tak_decode tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
             takx_add_libfuzzer(fuzz_io_containers tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
             takx_add_libfuzzer(fuzz_takx_encode tests/fuzz/fuzz_takx_encode.cpp "takx::takx_core")
+            add_executable(fuzz_takx_c_decode tests/fuzz/fuzz_takx_c_decode.cpp)
+            takx_apply_target_options(fuzz_takx_c_decode)
+            target_compile_definitions(fuzz_takx_c_decode PRIVATE TAKX_LIBFUZZER=1)
+            target_compile_options(fuzz_takx_c_decode PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+            target_link_options(fuzz_takx_c_decode PRIVATE -fsanitize=fuzzer,address,undefined)
+            target_link_libraries(fuzz_takx_c_decode PRIVATE takx::takx_core)
         endif()
 
         if(TAKX_BUILD_EXAMPLES)
@@ -334,6 +448,14 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_conformance.py)
                 set_tests_properties(conformance_vectors PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+                set(TAKX_C_API_ENV "TAKC_BIN=$<TARGET_FILE:takc>;TAKX_C_TEST_BIN=$<TARGET_FILE:takx_c_api_tests>")
+                if(TAKX_BUILD_EXAMPLES)
+                    string(APPEND TAKX_C_API_ENV ";TAKX_TO_WAV_BIN=$<TARGET_FILE:takx_to_wav>")
+                endif()
+                add_test(NAME c_api_cli_parity
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_c_api.py)
+                set_tests_properties(c_api_cli_parity PROPERTIES ENVIRONMENT "${TAKX_C_API_ENV}" TIMEOUT 180)
 
                 add_test(NAME reference_decoder_conformance
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_decoder.py

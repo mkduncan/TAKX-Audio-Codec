@@ -126,8 +126,8 @@ jobs:
           - os: ubuntu-24.04
             cc: gcc
             cxx: g++
-            cmake_args: -DCMAKE_CXX_FLAGS=-m32
-            install_extra: g++-multilib
+            cmake_args: -DCMAKE_C_FLAGS=-m32 -DCMAKE_CXX_FLAGS=-m32
+            install_extra: gcc-multilib g++-multilib
             takc_bin: build/bin/takc
             asset: takx-linux-x86
             archive: tar.gz

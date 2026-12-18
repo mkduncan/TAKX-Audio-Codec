@@ -726,3 +726,16 @@ Measured in `.github/workflows/timing.yml` (manual run [`50252074636`](https://g
 | `-p3` | `22,575,770` | `22,575,770` | `0` | **`1.56x`** | `1.02x` |
 | `-p4` | `22,553,157` | `22,553,157` | `0` | **`1.61x`** | `1.03x` |
 | `-p4m` | `22,531,583` | `22,531,583` | `0` | **`1.95x`** | `1.03x` |
+
+### Public Corpus v1 Interleaved Timing Ratios (`559883b` / `v2.7.0` vs `v2.6.0`)
+
+Measured in `.github/workflows/timing.yml` (manual run [`50317976019`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50317976019) on tagged `v2.7.0` commit `559883b`, archived in [`docs/assets/experiments/timing_v270_vs_v260_50317976019.json`](assets/experiments/timing_v270_vs_v260_50317976019.json); `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs with bit-exact WAV SHA-256 verification; ratio = `v2.6.0_median / candidate_median`, `>1.00x` = faster):
+
+| Preset | `v2.6.0` Size (B) | `v2.7.0` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | **`1.29x`** | `1.00x` |
+| `-p1` | `22,983,885` | `22,983,885` | `0` | **`1.21x`** | `1.01x` |
+| `-p2` | `22,741,653` | `22,741,653` | `0` | **`1.53x`** | `1.03x` |
+| `-p3` | `22,575,770` | `22,575,770` | `0` | **`1.65x`** | `1.02x` |
+| `-p4` | `22,553,157` | `22,553,157` | `0` | **`1.68x`** | `1.03x` |
+| `-p4m` | `22,531,583` | `22,531,583` | `0` | **`2.06x`** | `1.04x` |

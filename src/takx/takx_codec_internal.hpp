@@ -142,6 +142,7 @@ namespace takx::codec_detail {
                                   std::vector<std::vector<uint32_t>> &bits);
     void apply_correction_float64(std::span<const uint8_t> corr_payload, int channels, int n_samples,
                                   std::vector<std::vector<uint64_t>> &bits);
+    int compute_base_frame_samples(int preset, bool max_compression, uint32_t sample_rate, SampleFormat fmt) noexcept;
     int choose_adaptive_frame_len(const uint8_t *raw_pcm, int avail_samples, int max_frame_samples, SampleFormat fmt,
                                   int channels, uint32_t block_align, bool split_long_nonstationary = false,
                                   EncoderWorkCounter *work_out = nullptr);
