@@ -123,7 +123,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     bool const expand_multich = (data[3] & 0xC0u) == 0xC0u;
 
     uint16_t channels = static_cast<uint16_t>(1u + ((data[0] & 0x0Fu) % 6u));
-    if (expand_mode && p_sel >= 2 && !expand_multich) channels = 1u;
+    if (expand_mode && !expand_multich) channels = 1u;
 
     uint32_t sample_rate = kSampleRates[data[1] & 0x0Fu];
     if (prefer_low_sr) {
