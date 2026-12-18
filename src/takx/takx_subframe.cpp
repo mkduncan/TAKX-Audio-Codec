@@ -945,7 +945,8 @@ namespace takx::detail {
                                                                 bool fast_mode) {
         if (max_sf <= 1 || n_samples < 512) return {{n_samples}};
 
-        int const max_m = fast_mode ? 32 : 64;
+        // Keep 512-sample atom granularity on 49152-sample -p4m frames (matching 32768-sample -p4).
+        int const max_m = fast_mode ? 32 : ((n_samples > 32768) ? 96 : 64);
         int atom = (n_samples >= 4096) ? 256 : 128;
         if (n_samples / atom > max_m) {
             atom = (((n_samples + max_m - 1) / max_m) + 127) & ~127;
