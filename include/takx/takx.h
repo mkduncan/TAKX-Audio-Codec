@@ -139,7 +139,7 @@ typedef struct takx_encoder_config {
     uint64_t total_samples;     /**< Exact total sample frames, or 0 if unknown until finish. */
     int preset;                 /**< 0 (fastest) .. 4 (highest compression); default 2. */
     int extra_search;           /**< Non-zero enables -p#e extra search depth. */
-    int max_compression;        /**< Non-zero enables -p#m maximum search depth. */
+    int max_compression;        /**< Non-zero enables -p#m maximum search depth (implies extra_search). */
     int threads;                /**< 0 = auto, 1 = single-threaded, >1 = explicit worker count. */
     int write_seek_table;       /**< Non-zero (default) appends an O(1) SeekTable chunk. */
     int write_md5;              /**< Non-zero (default) computes and writes canonical PCM MD5. */

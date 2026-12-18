@@ -63,7 +63,7 @@ jobs:
               ("fuzz_tak_decode", "tests/fuzz/corpus/tak tests/fixtures/ref tests/data/decorrelation"),
               ("fuzz_io_containers", "tests/fuzz/corpus/io tests/fixtures/wavs tests/conformance/invalid"),
               ("fuzz_takx_encode", "tests/fuzz/corpus/takx_encode"),
-              ("fuzz_takx_c_decode", "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid tests/conformance/v2_1_1/invalid"),
+              ("fuzz_takx_c_decode", "tests/fuzz/corpus/takx tests/fuzz/corpus/takx_c tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid tests/conformance/v2_1_1/invalid"),
           ]
           valid = {t for t, _ in targets}
           if filt != "all" and filt not in valid:

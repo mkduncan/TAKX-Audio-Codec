@@ -932,7 +932,7 @@ TAKX_API takx_status takx_encoder_create(const takx_encoder_callbacks *cb, const
         auto enc = std::make_unique<takx_encoder>();
         enc->cb = *cb;
         enc->cfg.preset = cfg->preset;
-        enc->cfg.extra_search = (cfg->extra_search != 0);
+        enc->cfg.extra_search = (cfg->extra_search != 0) || (cfg->max_compression != 0);
         enc->cfg.max_compression = (cfg->max_compression != 0);
         enc->cfg.threads = cfg->threads;
         enc->cfg.write_seek_table = (cfg->write_seek_table != 0);
