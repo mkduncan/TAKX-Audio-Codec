@@ -7,6 +7,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added (Testing & Fuzzing)
+- Added `tests/unit/test_encoder_v260.cpp` with three dedicated unit tests guarding `2.6.0` encoder changes (`encoder_v260_p2_rans_planning_recovery`, `encoder_v260_preset_carryover_and_nesting`, and `encoder_v260_8bit_low_sr_frame_cap_and_roundtrip`), increasing `cpp_unit_tests` from `50` to `53` checks.
+- Added a fifth libFuzzer target `fuzz_takx_encode` (`tests/fuzz/fuzz_takx_encode.cpp`) selecting `1`–`6` channels, `Int8`/`16`/`24`/`32` or `Float32`, sample rate, preset (`-p0`..`-p4m`), and samples, verifying bit-exact decode roundtrip and 1- vs 4-thread byte-identical encoding; committed 13 deterministic seeds under `tests/fuzz/corpus/takx_encode/` replayed in `ci.yml` (`fuzz_corpus_replay_takx_encode`) and wired the target into `.github/workflows/fuzz.yml`.
+
 ### Fixed (Records & CI)
 - Appended a dated correction (`2026-12-18`) to the `v2.6.0` GitHub Release notes documenting the earlier unannotated replacement (`2026-12-12T19:51:16Z`), authoritative tagged timing (`49004866483`) and coverage (`49000131812`) vs the pre-tag figures inside `b887f07`, the distinction between the `3.033x` counted-MAC work counter against `2.4.0` and wall-clock encode speed against `2.5.1` (`1.02x`/`0.97x`/`0.96x`/`1.09x`/`0.95x`/`0.98x`), the non-increasing preset-ladder wording ("no larger than the preset below"), and all 9 tracks whose best TAK-X size exceeds `2.5.1`'s best preset (including `15_proverbs2_speech_24b_44k` `+1,124` B vs `2.5.1 -p3` and `19_amsterdam_tram_float32_48k` `+5,106` B vs `2.5.1 -p4`).
 - Updated `CONTRIBUTING.md` rule 6 to match all `.github/workflows/bench.yml` trigger paths, replaced the strict-monotonicity preset-ladder phrasing with "no larger than the preset below", added missing `PR #27`, `main` (`7544181`), scheduled fuzz (`49147996280`), Dependabot, and branch-disposition records to `docs/VERIFICATION.md`, and noted that `V260-02`'s cited unit test predates `2.6.0`.
