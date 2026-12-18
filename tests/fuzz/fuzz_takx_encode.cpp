@@ -18,9 +18,13 @@
 #include <vector>
 
 namespace {
+    constexpr size_t kNumPresets = 6u;
+    constexpr size_t kMaxCh = 6u;
+
     struct FuzzEncodeStats {
-        std::array<std::atomic<uint64_t>, 6> total{};
-        std::array<std::atomic<uint64_t>, 6> multiframe{};
+        std::array<std::atomic<uint64_t>, kNumPresets> total{};
+        std::array<std::atomic<uint64_t>, kNumPresets> multiframe{};
+        std::array<std::array<std::atomic<uint64_t>, kMaxCh>, kNumPresets> mf_by_ch{};
     };
 
     FuzzEncodeStats &stats() noexcept {
@@ -30,15 +34,31 @@ namespace {
 
     void print_stats_atexit() noexcept {
         const auto &s = stats();
-        static constexpr std::array<const char *, 6> kNames = {"p0", "p1", "p2", "p3", "p4", "p4m"};
+        static constexpr std::array<const char *, kNumPresets> kNames = {"p0", "p1", "p2", "p3", "p4", "p4m"};
         uint64_t tot_all = 0;
-        for (size_t i = 0; i < 6u; ++i) tot_all += s.total[i].load(std::memory_order_relaxed);
+        for (size_t i = 0; i < kNumPresets; ++i) tot_all += s.total[i].load(std::memory_order_relaxed);
         std::fprintf(stderr, "FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY total_inputs=%llu",
                      static_cast<unsigned long long>(tot_all));
-        for (size_t i = 0; i < 6u; ++i) {
+        for (size_t i = 0; i < kNumPresets; ++i) {
             std::fprintf(stderr, " %s=%llu/%llu", kNames[i],
                          static_cast<unsigned long long>(s.multiframe[i].load(std::memory_order_relaxed)),
                          static_cast<unsigned long long>(s.total[i].load(std::memory_order_relaxed)));
+        }
+        std::fprintf(stderr, "\nFUZZ_TAKX_ENCODE_CHANNELS_SUMMARY");
+        for (size_t i = 0; i < kNumPresets; ++i) {
+            std::fprintf(stderr, " %s=", kNames[i]);
+            for (size_t c = 0; c < kMaxCh; ++c) {
+                if (c > 0u) std::fprintf(stderr, ",");
+                std::fprintf(stderr, "%llu",
+                             static_cast<unsigned long long>(s.mf_by_ch[i][c].load(std::memory_order_relaxed)));
+            }
+        }
+        std::fprintf(stderr, "\nFUZZ_TAKX_ENCODE_STEREO_SUMMARY");
+        for (size_t i = 0; i < kNumPresets; ++i) {
+            uint64_t ge2 = 0;
+            for (size_t c = 1u; c < kMaxCh; ++c) ge2 += s.mf_by_ch[i][c].load(std::memory_order_relaxed);
+            std::fprintf(stderr, " %s=%llu/%llu", kNames[i], static_cast<unsigned long long>(ge2),
+                         static_cast<unsigned long long>(s.multiframe[i].load(std::memory_order_relaxed)));
         }
         std::fprintf(stderr, "\n");
         std::fflush(stderr);
@@ -64,24 +84,6 @@ namespace {
             return (c >= '0' && c <= '5') ? static_cast<int>(c - '0') : -1;
         }();
         return val;
-    }
-
-    // Matches takx_encode.cpp base_frame_samples selection so the fuzzer knows how many sample
-    // frames cross the first frame boundary for each (preset, sample_rate, format).
-    size_t expected_base_frame_samples(int p_sel, uint32_t sample_rate, takx::SampleFormat fmt) noexcept {
-        int const preset = (p_sel <= 4) ? p_sel : 4;
-        bool const max_comp = (p_sel == 5);
-        int base =
-            (preset == 0) ? 8192 : ((preset == 1) ? 12288 : ((preset == 2) ? 16384 : (max_comp ? 49152 : 32768)));
-        if (sample_rate > 96000u)
-            base = (preset >= 3) ? 24576 : std::min(65536, (base * 3) / 2);
-        else if (sample_rate > 48000u)
-            base = std::min(49152, (base * 5) / 4);
-        else if (preset >= 3 && sample_rate <= 16000u)
-            base = 8192;
-        if (preset >= 3 && (fmt == takx::SampleFormat::Float32 || fmt == takx::SampleFormat::Float64))
-            base = std::min(base, 24576);
-        return static_cast<size_t>(base);
     }
 
     // Counts actual kChunkAudioFrame chunks directly on the encoded TKX2 wire bytes and cross-checks
@@ -133,15 +135,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     takx::SampleFormat const fmt = kFormats[(data[0] >> 4) % 5u];
     int const forced_preset = fixed_preset_from_env();
     int const p_sel = (forced_preset >= 0) ? forced_preset : static_cast<int>(data[2] % 6u);
+    int const preset = (p_sel <= 4) ? p_sel : 4;
+    bool const max_comp = (p_sel == 5);
     bool const adaptive_frames = (data[1] & 0x10u) == 0u;
     bool const write_md5 = (data[3] & 0x01u) == 0u;
     bool const write_seek = (data[3] & 0x02u) == 0u;
     bool const expand_mode = (data[3] & 0x0Cu) != 0u;
     bool const prefer_low_sr = (data[3] & 0x30u) != 0u;
-    bool const expand_multich = (data[3] & 0xC0u) == 0xC0u;
+    uint8_t const ch_sel = static_cast<uint8_t>((data[3] >> 6) & 0x03u);
 
     uint16_t channels = static_cast<uint16_t>(1u + ((data[0] & 0x0Fu) % 6u));
-    if (expand_mode && !expand_multich) channels = 1u;
+    if (expand_mode) {
+        // Weight expanded multi-frame inputs toward stereo and wide channel counts:
+        // ch_sel == 0 -> mono (25%), ch_sel in {1, 2} -> stereo (50%), ch_sel == 3 -> 2..6 ch (25%).
+        if (ch_sel == 0u) {
+            channels = 1u;
+        } else if (ch_sel == 3u) {
+            // Preserve the legacy 1 + ((data[0] & 0xF) % 6) channel mapping clamped to >= 2 so
+            // existing stereo seeds with data[3]=0xD4 and (data[0] & 0xF)==1 stay 2-channel.
+            uint16_t const raw_ch = static_cast<uint16_t>(1u + ((data[0] & 0x0Fu) % 6u));
+            channels = (raw_ch < 2u) ? uint16_t{2} : raw_ch;
+        } else {
+            channels = 2u;
+        }
+    }
 
     uint32_t sample_rate = kSampleRates[data[1] & 0x0Fu];
     if (prefer_low_sr) {
@@ -154,18 +171,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     uint32_t const bps = static_cast<uint32_t>(takx::format_bits_per_sample(fmt));
     size_t const block_align = static_cast<size_t>(channels) * (bps / 8u);
-    size_t const base_frame = expected_base_frame_samples(p_sel, sample_rate, fmt);
+    size_t const base_frame =
+        static_cast<size_t>(takx::codec_detail::compute_base_frame_samples(preset, max_comp, sample_rate, fmt));
 
-    // Budget total sample*channel count per preset so 1-ch and 2-ch inputs cross >= 2 frames on every
-    // preset (-p0..-p4m) without exceeding libFuzzer's per-input timeout under ASan+UBSan:
-    //   -p0 (8192):  up to 65536 total samples
-    //   -p1 (12288): up to 76800 total samples
-    //   -p2 (16384 at sr <= 48 kHz): up to 34816 total samples
-    //   -p3/-p4/-p4m (8192 at sr <= 16 kHz): up to 17408 total samples (1-ch: 17408 = 3 frames; 2-ch: 8704 = 2 frames)
-    static constexpr std::array<size_t, 6> kMaxTotalSamples = {
-        65536u, 76800u, 34816u, 17408u, 17408u, 17408u,
+    // Budget total sample*channel count per preset so mono, stereo, and wide inputs cross >= 2 frames
+    // while keeping worst-case instrumented execution bounded under ASan+UBSan+fuzzer-no-link:
+    //   -p0 (8192):              65536 total samples (1..6 ch multi-frame)
+    //   -p1 (12288):             76800 total samples (1..6 ch multi-frame)
+    //   -p2 (16384, sr<=48k):    53248 total samples (1..3 ch multi-frame)
+    //   -p3 (8192, sr<=16k):     36864 total samples (1..4 ch multi-frame)
+    //   -p4 (8192, sr<=16k):     26624 total samples (1..3 ch multi-frame)
+    //   -p4m (8192, sr<=16k):    17408 total samples (1..2 ch multi-frame; Int32 2ch is ~85s isolated)
+    static constexpr std::array<size_t, kNumPresets> kMaxTotalSamples = {
+        65536u, 76800u, 53248u, 36864u, 26624u, 17408u,
     };
-    static constexpr std::array<size_t, 6> kShortSingleCap = {
+    static constexpr std::array<size_t, kNumPresets> kShortSingleCap = {
         4096u, 2048u, 2048u, 1024u, 1024u, 1024u,
     };
     size_t const max_frames = std::max<size_t>(1u, kMaxTotalSamples[static_cast<size_t>(p_sel)] / channels);
@@ -177,11 +197,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t n_frames = 0;
     std::vector<uint8_t> expanded_pcm;
     if (expand_mode && size >= 6u && payload_len > 0u) {
-        // Deterministically expand a compact fuzzer payload past base_frame (with distinct variation
-        // across successive frames) so libFuzzer stays fast mutating small inputs while exercising
-        // multi-frame 1-vs-4-thread parallelism at every preset. When (preset, sr, channels) cannot
-        // cross base_frame within max_frames, keep the expanded single-frame input lean instead of
-        // burning seconds on a huge single-frame encode.
         if (base_frame >= max_frames) {
             n_frames =
                 std::min(max_frames, std::max<size_t>(1u, kShortSingleCap[static_cast<size_t>(p_sel)] / channels));
@@ -225,8 +240,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     takx::TakxConfig cfg{};
-    cfg.preset = (p_sel <= 4) ? p_sel : 4;
-    cfg.max_compression = (p_sel == 5);
+    cfg.preset = preset;
+    cfg.extra_search = max_comp;
+    cfg.max_compression = max_comp;
     cfg.enable_adaptive_frames = adaptive_frames;
     cfg.write_md5 = write_md5;
     cfg.write_seek_table = write_seek;
@@ -273,7 +289,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (res_t1.total_frames != wire_frames || res_t4.total_frames != wire_frames) std::abort();
 
     auto &s = stats();
-    s.total[static_cast<size_t>(p_sel)].fetch_add(1u, std::memory_order_relaxed);
-    if (wire_frames >= 2u) s.multiframe[static_cast<size_t>(p_sel)].fetch_add(1u, std::memory_order_relaxed);
+    size_t const pi = static_cast<size_t>(p_sel);
+    size_t const ci = static_cast<size_t>(std::clamp<uint16_t>(channels, 1u, static_cast<uint16_t>(kMaxCh)) - 1u);
+    s.total[pi].fetch_add(1u, std::memory_order_relaxed);
+    if (wire_frames >= 2u) {
+        s.multiframe[pi].fetch_add(1u, std::memory_order_relaxed);
+        s.mf_by_ch[pi][ci].fetch_add(1u, std::memory_order_relaxed);
+    }
     return 0;
 }
