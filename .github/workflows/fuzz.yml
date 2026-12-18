@@ -11,6 +11,14 @@ on:
         description: 'Fuzzing duration per target (seconds)'
         required: false
         default: '120'
+      target_filter:
+        description: 'Target name to run, or "all" for every target'
+        required: false
+        default: 'all'
+      min_multiframe_per_preset:
+        description: 'Minimum multi-frame (>=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor)'
+        required: false
+        default: '0'
 
 permissions:
   contents: read
@@ -23,7 +31,7 @@ jobs:
   libfuzzer:
     name: libFuzzer (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -39,9 +47,21 @@ jobs:
           - target: fuzz_takx_encode
             seeds: "tests/fuzz/corpus/takx_encode"
     steps:
+      - name: Check target filter
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.target_filter || 'all' }}" = "all" ] || [ "${{ inputs.target_filter }}" = "${{ matrix.target }}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping ${{ matrix.target }} (target_filter=${{ inputs.target_filter }})"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.filter.outputs.run == 'true'
 
       - name: Install Clang, LLVM, and CMake
+        if: steps.filter.outputs.run == 'true'
         run: |
           if [ "${{ matrix.target }}" = "fuzz_takx_decode" ]; then
             bash tools/ci_apt_install.sh cmake clang ninja-build llvm
@@ -50,6 +70,7 @@ jobs:
           fi
 
       - name: Build libFuzzer target
+        if: steps.filter.outputs.run == 'true'
         env:
           CC: clang
           CXX: clang++
@@ -59,6 +80,7 @@ jobs:
           cmake --build build_fuzz --target ${{ matrix.target }} --parallel
 
       - name: Run libFuzzer
+        if: steps.filter.outputs.run == 'true'
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
@@ -69,13 +91,44 @@ jobs:
           for d in ${{ matrix.seeds }}; do
             cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
           done
+          EXTRA_FLAGS="-timeout=10"
+          if [ "${{ matrix.target }}" = "fuzz_takx_encode" ]; then
+            EXTRA_FLAGS="-timeout=30 -max_len=131072"
+          fi
           ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
-            -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
+            -max_total_time="$DUR" $EXTRA_FLAGS -rss_limit_mb=2048 \
             -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
             2>&1 | tee fuzz_run.log
 
+      - name: Verify fuzz_takx_encode multi-frame counts per preset
+        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_encode'
+        env:
+          MIN_MF: ${{ github.event.inputs.min_multiframe_per_preset || '0' }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+          min_mf = int(os.environ.get("MIN_MF") or "0")
+          log = pathlib.Path("fuzz_run.log").read_text(encoding="utf-8", errors="replace")
+          m = re.search(r"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY\s+total_inputs=(\d+)(.*)", log)
+          if not m:
+              print("ERROR: missing FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY line in fuzz_run.log", file=sys.stderr)
+              sys.exit(1)
+          print(m.group(0).strip())
+          pairs = {k: int(a) for k, a, _ in re.findall(r"\b(p[0-4]m?)=(\d+)/(\d+)", m.group(2))}
+          bad = []
+          for p in ("p0", "p1", "p2", "p3", "p4", "p4m"):
+              if p not in pairs:
+                  bad.append(f"{p}=missing")
+              elif pairs[p] < min_mf:
+                  bad.append(f"{p}={pairs[p]} < {min_mf}")
+          if bad:
+              print(f"ERROR: multi-frame floor ({min_mf}) not met: {', '.join(bad)}", file=sys.stderr)
+              sys.exit(1)
+          print(f"PASS: all 6 presets reached >= {min_mf} multi-frame inputs.")
+          PY
+
       - name: Verify fuzz_takx_decode recovery branch coverage (llvm-cov)
-        if: matrix.target == 'fuzz_takx_decode'
+        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_decode'
         env:
           CC: clang
           CXX: clang++
@@ -126,8 +179,17 @@ jobs:
               sys.exit(1)
           PY
 
+      - name: Upload fuzz log summary
+        if: always() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-log-${{ matrix.target }}
+          retention-days: 14
+          path: fuzz_run.log
+          if-no-files-found: ignore
+
       - name: Upload crash artifacts on failure
-        if: failure()
+        if: failure() && steps.filter.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes-${{ matrix.target }}

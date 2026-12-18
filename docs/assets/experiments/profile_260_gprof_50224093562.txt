@@ -1,5 +1,7 @@
-# Encoder Profile Summary (v2.6.0-equivalent encoder at c0b5f4d)
-# Workflow: Encoder Profile (perf) — manual dispatch
+# Encoder Profile Summary — gprof (v2.6.0-equivalent encoder at c0b5f4d)
+# Profiler: GCC gprof (-pg -O3, -tn1) via manual dispatch of temporary profile.yml
+#   (originally dispatched under the workflow display name "Encoder Profile (perf)";
+#   perf was blocked by perf_event_paranoid=4 so only gprof output was recorded)
 # Run URL: https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50224093562
 # Job ID:  154898332689 (perf Profile (ubuntu-24.04), kernel 7.0.0-1018-aws, GCC)
 # Date:    2026-12-18T04:55:54Z .. 05:01:50Z

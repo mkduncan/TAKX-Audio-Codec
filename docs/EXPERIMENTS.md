@@ -665,7 +665,7 @@ Measured in `.github/workflows/timing.yml` on tagged `v2.6.0` (`b887f07`, run [`
 
 ## Improvement Programme (`2.7.0`: Bit-Identical Encoder Speedup & Planning Work Counter)
 
-### Encoder Profile of `v2.6.0` (`c0b5f4d`, `-p3` & `-p4m`)
+### Encoder Profile of `v2.6.0` (`gprof`, `c0b5f4d`, `-p3` & `-p4m`)
 
 Manual run of temporary `.github/workflows/profile.yml` ([`50224093562`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50224093562), job `154898332689`, `ubuntu-24.04`, kernel `7.0.0-1018-aws`, GCC; archived in [`docs/assets/experiments/profile_260_gprof_50224093562.txt`](assets/experiments/profile_260_gprof_50224093562.txt)). Because `perf_event_paranoid=4` blocked `perf record -e cpu-clock` both without and with `sudo`, the workflow automatically fell back to GCC `gprof` (`-pg -O3`, single-threaded `-tn1`) on `10 s` excerpts of three Corpus v1 tracks (`01_chopin` 16-bit/44.1 kHz, `04_mozart` 24-bit/48 kHz, `06_bach` 24-bit/96 kHz). Relative self-time hotspots (in `gprof`'s call graph, entries labeled `apply_correction_float32` on PCM tracks are called exclusively from `rans::encode_residuals` and invoke `modulate_fast_mode` / `fast_parent_env_q4_at`, attributing `rans::plan_fast_rans16`):
 

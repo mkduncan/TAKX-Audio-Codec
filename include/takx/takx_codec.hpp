@@ -128,7 +128,6 @@ namespace takx {
         [[nodiscard]] constexpr uint64_t total_macs() const noexcept {
             return lpc_search_macs + parcor_polish_macs + nlms_macs + decorr_macs;
         }
-        [[nodiscard]] constexpr uint64_t total_work_ops() const noexcept { return total_macs() + rans_plan_ops; }
         [[nodiscard]] constexpr uint64_t total_candidates() const noexcept {
             return lpc_candidates + parcor_polish_candidates + nlms_candidates + rans_candidates;
         }
