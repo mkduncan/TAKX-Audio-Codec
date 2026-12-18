@@ -371,7 +371,8 @@ if(TAKX_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
-                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/invalid)
         add_test(NAME fuzz_corpus_replay_takxc
                  COMMAND takx_fuzz_replay_takxc
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takxc
@@ -399,7 +400,8 @@ if(TAKX_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
-                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/invalid)
 
         if(TAKX_BUILD_FUZZERS)
             function(takx_add_libfuzzer name src link_targets)

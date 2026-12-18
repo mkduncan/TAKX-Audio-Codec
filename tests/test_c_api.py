@@ -117,7 +117,10 @@ def main() -> int:
                     raise AssertionError(f"takx_to_wav PCM mismatch on {vec.name}")
 
         # 2. Reject every committed invalid .takx fixture that `takc -t -noc` rejects (non-zero return, no crash).
-        invalid_streams = sorted((ROOT / "tests" / "conformance" / "invalid").glob("*.takx"))
+        invalid_streams = sorted(
+            list((ROOT / "tests" / "conformance" / "invalid").glob("*.takx"))
+            + list((ROOT / "tests" / "conformance" / "v2_1_1" / "invalid").glob("*.takx"))
+        )
         rejected_invalid = 0
         for vec in invalid_streams:
             cli_p = subprocess.run([takc, "-t", "-noc", str(vec)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -181,10 +184,12 @@ def main() -> int:
                 raise AssertionError(f"Encoded bytes mismatch (-wm0 -p0) on decoded {vec.name}")
             checked_enc += 1
 
+    total_checks = 1 + len(takx_streams) * 3 + min(len(takx_streams), 4 if ex_bin else 0) + rejected_invalid + checked_enc
     print(
         f"C API CLI-parity PASS: decoded+seek-checked {len(takx_streams)} conformance vectors, "
         f"rejected {rejected_invalid} invalid vectors, encoded {checked_enc} stream/preset pairs byte-identical to CLI."
     )
+    print(f"SUMMARY [c_api_cli_parity]: PASS={total_checks}, FAIL=0, TOTAL={total_checks}")
     return 0
 
 

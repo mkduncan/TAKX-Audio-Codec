@@ -46,6 +46,8 @@ jobs:
             seeds: "tests/fuzz/corpus/io tests/fixtures/wavs tests/conformance/invalid"
           - target: fuzz_takx_encode
             seeds: "tests/fuzz/corpus/takx_encode"
+          - target: fuzz_takx_c_decode
+            seeds: "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid tests/conformance/v2_1_1/invalid"
     steps:
       - name: Check target filter
         id: filter
