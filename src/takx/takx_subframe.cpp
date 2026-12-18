@@ -957,12 +957,16 @@ namespace takx::detail {
         for (int a = 0; a < M; ++a) bounds[static_cast<size_t>(a)] = a * atom;
         bounds[static_cast<size_t>(M)] = n_samples;
 
-        constexpr int kDpOrd = 24;
+        constexpr int kDpOrd = 48;
         std::vector<std::array<double, kDpOrd + 1>> pref_r(static_cast<size_t>(M + 1));
+        std::vector<std::array<double, kDpOrd + 1>> border_r(static_cast<size_t>(M));
         pref_r[0].fill(0.0);
 
+        // Subtract left-border cross-terms so every interval [s0, s1) uses exact positive-definite
+        // Toeplitz autocorrelation (preventing spurious early Levinson-Durbin aborts on steep signals).
         for (int a = 0; a < M; ++a) {
             pref_r[static_cast<size_t>(a) + size_t{1}] = pref_r[static_cast<size_t>(a)];
+            border_r[static_cast<size_t>(a)].fill(0.0);
             int const s0 = bounds[static_cast<size_t>(a)];
             int const s1 = bounds[static_cast<size_t>(a) + size_t{1}];
             for (int lag = 0; lag <= kDpOrd; ++lag) {
@@ -972,6 +976,14 @@ namespace takx::detail {
                     acc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
                 }
                 pref_r[static_cast<size_t>(a) + size_t{1}][static_cast<size_t>(lag)] += acc;
+                if (s0 > 0 && lag > 0) {
+                    double bacc = 0.0;
+                    int const bi_end = std::min(s1, s0 + lag);
+                    for (int i = s0; i < bi_end; ++i) {
+                        bacc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
+                    }
+                    border_r[static_cast<size_t>(a)][static_cast<size_t>(lag)] = bacc;
+                }
             }
         }
         count_lpc_search_macs((static_cast<uint64_t>(kDpOrd) + 1ULL) * static_cast<uint64_t>(n_samples));
@@ -981,10 +993,11 @@ namespace takx::detail {
             std::array<double, kDpOrd + 1> r{};
             for (int lag = 0; lag <= kDpOrd; ++lag) {
                 r[static_cast<size_t>(lag)] = pref_r[static_cast<size_t>(b)][static_cast<size_t>(lag)] -
-                                              pref_r[static_cast<size_t>(a)][static_cast<size_t>(lag)];
+                                              pref_r[static_cast<size_t>(a)][static_cast<size_t>(lag)] -
+                                              border_r[static_cast<size_t>(a)][static_cast<size_t>(lag)];
             }
             if (r[0] <= 1e-6) return 8.0;
-            r[0] *= 1.00001;
+            r[0] *= 1.0001;
             double E = r[0];
             std::array<double, kDpOrd + 1> ar{}, ar_prev{};
             for (int m = 1; m <= kDpOrd; ++m) {
@@ -992,7 +1005,7 @@ namespace takx::detail {
                 for (int j = 1; j < m; ++j) acc += ar_prev[static_cast<size_t>(j)] * r[static_cast<size_t>(m - j)];
                 if (E <= 1e-12) break;
                 double const k = -acc / E;
-                if (!std::isfinite(k) || std::abs(k) >= 0.9995) break;
+                if (!std::isfinite(k) || std::abs(k) >= 0.99999) break;
                 ar[static_cast<size_t>(m)] = k;
                 for (int j = 1; j < m; ++j)
                     ar[static_cast<size_t>(j)] =
