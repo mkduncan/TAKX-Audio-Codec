@@ -21,10 +21,11 @@ and script files carry `SPDX-License-Identifier: MIT` and a copyright notice):
   `include/takx/md5.hpp`, and `src/takx/takx_psycho.cpp`)
 - Multi-format native C++20 & FFmpeg bridge transcoder (`include/tak_io/`, `src/io/`)
 - Original verification suites, fuzzers, and tools (`tests/unit/`,
-  `tests/conformance/`, `tests/fuzz/fuzz_takx_decode.cpp`,
-  `tests/fuzz/fuzz_takxc_decode.cpp`, `tests/fuzz/fuzz_io_containers.cpp`,
+  `tests/c_api/`, `tests/conformance/`, `tests/fuzz/fuzz_takx_decode.cpp`,
+  `tests/fuzz/fuzz_takxc_decode.cpp`, `tests/fuzz/fuzz_takx_encode.cpp`,
+  `tests/fuzz/fuzz_takx_c_decode.cpp`, `tests/fuzz/fuzz_io_containers.cpp`,
   `tests/fuzz/fuzz_replay_main.cpp`, `tests/reference_decoder.py`,
-  `tests/test_conformance.py`, `tests/test_takx.py`,
+  `tests/test_c_api.py`, `tests/test_conformance.py`, `tests/test_takx.py`,
   `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`,
   `tests/run_all.sh`, `tests/takdecomp_matrix.sh`, `tests/damage_tak.py`,
   `tests/make_wavs.py`, `tests/generate_fixture_wavs.py`,
