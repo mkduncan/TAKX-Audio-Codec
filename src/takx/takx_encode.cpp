@@ -235,7 +235,7 @@ namespace takx {
             base_frame_samples = (preset >= 3) ? 24576 : std::min(65536, (base_frame_samples * 3) / 2);
         else if (wav.sample_rate > 48000u)
             base_frame_samples = std::min(49152, (base_frame_samples * 5) / 4);
-        else if (preset >= 3 && wav.sample_rate == 0u)
+        else if (preset >= 3 && wav.sample_rate <= 16000u)
             base_frame_samples = 8192;
         if (preset >= 3 && (wav.format == SampleFormat::Float32 || wav.format == SampleFormat::Float64))
             base_frame_samples = std::min(base_frame_samples, 24576);

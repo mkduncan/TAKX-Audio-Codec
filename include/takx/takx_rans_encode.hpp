@@ -465,7 +465,7 @@ namespace takx {
                 for (int b = 0; b < num_segs; ++b) {
                     int const s0 = b << seg_shift;
                     int const s1 = std::min(len, s0 + seg_len);
-                    int const lo = std::max(0, center_m[static_cast<size_t>(b)] - (wide_dp ? 4 : 4));
+                    int const lo = std::max(0, center_m[static_cast<size_t>(b)] - (wide_dp ? 6 : 4));
                     int const hi = std::min(255, center_m[static_cast<size_t>(b)] + 4);
                     int cnt = 0;
                     int const base_off = b * kMaxCand;

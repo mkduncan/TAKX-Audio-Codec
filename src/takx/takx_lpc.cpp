@@ -2137,7 +2137,7 @@ namespace takx::detail {
                     (static_cast<uint64_t>(P) + static_cast<uint64_t>(P) * (static_cast<uint64_t>(P) + 3ULL) / 2ULL));
                 if (!cholesky_solve_spd(Gw, rw, P, sol_rev)) break;
                 a_rev = std::move(sol_rev);
-                if (it == -1 && c_lag_pass1_out != nullptr) {
+                if (it == 0 && c_lag_pass1_out != nullptr) {
                     c_lag_pass1_out->resize(static_cast<size_t>(P));
                     for (int j = 0; j < P; ++j) {
                         (*c_lag_pass1_out)[static_cast<size_t>(j)] = a_rev[static_cast<size_t>(P - 1 - j)];
