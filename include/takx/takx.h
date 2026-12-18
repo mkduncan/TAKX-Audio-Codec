@@ -35,7 +35,11 @@ extern "C" {
 #endif
 
 /** Status codes returned by all TAK-X C API entry points (no exceptions cross this boundary). */
+#ifdef __cplusplus
+typedef enum takx_status : int {
+#else
 typedef enum takx_status {
+#endif
     TAKX_OK = 0,
     TAKX_ERR_INVALID_ARG = -1,
     TAKX_ERR_IO = -2,
@@ -49,7 +53,11 @@ typedef enum takx_status {
 } takx_status;
 
 /** Interleaved canonical little-endian PCM sample formats (matching WAV and TKX2). */
+#ifdef __cplusplus
+typedef enum takx_sample_format : int {
+#else
 typedef enum takx_sample_format {
+#endif
     TAKX_SAMPLE_INT8 = 0,    /**< Unsigned 8-bit PCM (0..255, matching WAV). */
     TAKX_SAMPLE_INT16 = 1,   /**< Signed 16-bit little-endian PCM. */
     TAKX_SAMPLE_INT24 = 2,   /**< Signed 24-bit little-endian packed PCM (3 bytes/sample). */
@@ -59,7 +67,15 @@ typedef enum takx_sample_format {
 } takx_sample_format;
 
 /** Origin selector for seek callbacks. */
-typedef enum takx_seek_whence { TAKX_SEEK_SET = 0, TAKX_SEEK_CUR = 1, TAKX_SEEK_END = 2 } takx_seek_whence;
+#ifdef __cplusplus
+typedef enum takx_seek_whence : int {
+#else
+typedef enum takx_seek_whence {
+#endif
+    TAKX_SEEK_SET = 0,
+    TAKX_SEEK_CUR = 1,
+    TAKX_SEEK_END = 2
+} takx_seek_whence;
 
 /** Read callback: returns bytes read (>0), 0 on EOF, or <0 on I/O error. */
 typedef int64_t (*takx_read_fn)(void *user_data, void *dst, size_t bytes);
