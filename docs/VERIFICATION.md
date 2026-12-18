@@ -1,4 +1,4 @@
-# TAKX Audio Codec â€” Local Verification Record
+# TAKX Audio Codec — Local Verification Record
 
 This document records every local build, test, sanitizer, static-analysis, coverage, revert-check, and baseline-comparison run executed on clean, committed trees while GitHub Actions CI/CD is disabled (`"enabled": false`).
 
@@ -9,7 +9,7 @@ Every run entry below records: exact commit SHA, exact command, toolchain and ve
 ## Host Machine & Toolchains
 
 - **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4 cores / 8 logical CPUs, AVX2/FMA), Windows 10 x64 (`AMD64`).
-  - *Machine safety note*: This laptop experienced three memory-manager bugchecks under full-core compression workloads on 2026-12-06. All heavy local builds and test runs cap parallelism (`--parallel 2`, `ProcessorAffinity = 0x0F`, â‰¤ 4 logical CPUs) and write full logs to `build/verification_logs/`. Any timing figures measured on this laptop are provisional.
+  - *Machine safety note*: This laptop experienced three memory-manager bugchecks under full-core compression workloads on 2026-12-06. All heavy local builds and test runs cap parallelism (`--parallel 2`, `ProcessorAffinity = 0x0F`, ≤ 4 logical CPUs) and write full logs to `build/verification_logs/`. Any timing figures measured on this laptop are provisional.
 - **Clang**: `clang version 23.1.6` (`x86_64-pc-windows-msvc`, `C:\Program Files\LLVM\bin\clang++.exe`), with `clang-tidy` / `llvm-cov` / `llvm-profdata` (`LLVM version 23.1.6`) and ASan + UBSan runtime.
 - **MSVC**: Visual Studio Community 18 (`18.11.4`, `x64` and 32-bit `Win32` toolsets).
 - **CMake / Ninja**: `cmake version 4.4.4`, `ninja 1.13.2`.
@@ -23,23 +23,23 @@ Every run entry below records: exact commit SHA, exact command, toolchain and ve
 
 On 2026-12-07 the repository owner delegated all open owner decisions in this chat, instructing the agent to pick the recommended option for each, follow every rule in the programme (no weakened tests, floors, or specifications, and no claim without a recorded run), and record each choice and reason here:
 
-1. **`v2.2.0` tag & release disposition â€” Option (b): leave `v2.2.0` untouched and unpublished; release `2.2.1` from `fix/2.2.1`.**
+1. **`v2.2.0` tag & release disposition — Option (b): leave `v2.2.0` untouched and unpublished; release `2.2.1` from `fix/2.2.1`.**
    - *Reason*: `v2.2.0` (`4d1a96f`) is already pushed and must never be moved, deleted, or re-created, has no recorded verification run, and ships stack use-after-scope UB (**N1**) on failure paths in `TakxCodec::decode_file`, `TakxCodec::encode_file`, and `takenc::Encoder::encode_file`. Leaving `v2.2.0` unpublished avoids shipping known UB and unverified binaries, while `2.2.1` fixes N1 and all remaining review defects with full recorded local verification before tagging and releasing.
-2. **D3 (Legacy 64-tap NLMS energy `E`) â€” Option (a): keep exact 64-bit `E` normative across AVX2, scalar, and `docs/TAKX_FORMAT.md`, and explicitly document the `2.0.0` AVX2 compatibility break (keep format magic `TKX2`, no silent retry).**
-   - *Reason*: Exact 64-bit energy accumulation matches the mathematical specification (`docs/TAKX_FORMAT.md` Â§3.5) and guarantees identical decoding across all architectures (AVX2, SSE2, ARM64, scalar). The current encoder has not emitted legacy NLMS since `2.0.0`, so keeping `TKX2` while explicitly documenting in `CHANGELOG.md` and `docs/TAKX_FORMAT.md` that saturated `2.0.0` AVX2 legacy-NLMS streams (32 regressors averaging > 11,585) decode differently and fail default MD5 verification keeps the format specification clean, deterministic, and transparent.
-3. **D4 (`expand_parcor_levinson` overflow bound) â€” Option (b): raise `kLevinsonSafetyLimit` from $2^{44}$ to $2^{48}$ (`1LL << 48`).**
-   - *Reason*: Releases `2.0.0`â€“`2.1.1` ran `int64_t` Levinson exact and UB-free for $|a| < 2^{48}$, and the `Int128` implementation is exact and UB-free up to $\sim 2^{62}$. Raising the rejection bound to $2^{48}$ (and updating `docs/TAKX_FORMAT.md`, `R8.60`, `tests/reference_decoder.py`, `CHANGELOG.md`, plus adding a KAT peaking in $(2^{44}, 2^{48}]$) eliminates the backward-compatibility break on $(2^{44}, 2^{48}]$ streams and avoids rejecting valid encoder candidates.
-4. **D21 (MD5 verification rule, `.tak` vs `.takx`) â€” Option (a): keep `.tak -t` matching Reference `Takc.exe` (`-t` verifies CRC-24s; `-md5` adds PCM MD5 check) while `.takx` always verifies stored PCM MD5 on full `-d`/`-t` (non-`--seek`); remove dead `check_md5` parameter in `do_takx_decode`.**
+2. **D3 (Legacy 64-tap NLMS energy `E`) — Option (a): keep exact 64-bit `E` normative across AVX2, scalar, and `docs/TAKX_FORMAT.md`, and explicitly document the `2.0.0` AVX2 compatibility break (keep format magic `TKX2`, no silent retry).**
+   - *Reason*: Exact 64-bit energy accumulation matches the mathematical specification (`docs/TAKX_FORMAT.md` §3.5) and guarantees identical decoding across all architectures (AVX2, SSE2, ARM64, scalar). The current encoder has not emitted legacy NLMS since `2.0.0`, so keeping `TKX2` while explicitly documenting in `CHANGELOG.md` and `docs/TAKX_FORMAT.md` that saturated `2.0.0` AVX2 legacy-NLMS streams (32 regressors averaging > 11,585) decode differently and fail default MD5 verification keeps the format specification clean, deterministic, and transparent.
+3. **D4 (`expand_parcor_levinson` overflow bound) — Option (b): raise `kLevinsonSafetyLimit` from $2^{44}$ to $2^{48}$ (`1LL << 48`).**
+   - *Reason*: Releases `2.0.0`–`2.1.1` ran `int64_t` Levinson exact and UB-free for $|a| < 2^{48}$, and the `Int128` implementation is exact and UB-free up to $\sim 2^{62}$. Raising the rejection bound to $2^{48}$ (and updating `docs/TAKX_FORMAT.md`, `R8.60`, `tests/reference_decoder.py`, `CHANGELOG.md`, plus adding a KAT peaking in $(2^{44}, 2^{48}]$) eliminates the backward-compatibility break on $(2^{44}, 2^{48}]$ streams and avoids rejecting valid encoder candidates.
+4. **D21 (MD5 verification rule, `.tak` vs `.takx`) — Option (a): keep `.tak -t` matching Reference `Takc.exe` (`-t` verifies CRC-24s; `-md5` adds PCM MD5 check) while `.takx` always verifies stored PCM MD5 on full `-d`/`-t` (non-`--seek`); remove dead `check_md5` parameter in `do_takx_decode`.**
    - *Reason*: Matches Thomas Becker's Reference `Takc.exe` CLI contract pinned in `tests/takdecomp_matrix.sh` for `.tak` while guaranteeing default end-to-end PCM integrity verification for `.takx`. Documented explicitly in `--help`, `README.md`, and `CHANGELOG.md` (removing the inaccurate "unified" claim).
-5. **S2 (`WaveMeta` precedence when `.takxc` sidecar is attached) â€” Option (a): use `.takxc` `WaveMeta` when present, and fall back to main `.takx` `WaveMeta` when `.takxc` carries none.**
-   - *Reason*: Matches `docs/TAKX_FORMAT.md` Â§2.3 as written and avoids discarding valid archival WAV metadata when an attached sidecar omits `WaveMeta`. Implemented consistently in both C++ (`src/takx/takx_decode.cpp`) and `tests/reference_decoder.py` with a guarding test.
-6. **Direct push of `4d1a96f` to `main` & branch protection (`A3-08`) â€” Accept `4d1a96f` after the fact (fix forward from `fix/2.2.1`, never rewrite `main`); keep `main` unprotected while GitHub Actions is off and commit exact `gh api` protection commands in `docs/REPOSITORY_SETTINGS.md`.**
+5. **S2 (`WaveMeta` precedence when `.takxc` sidecar is attached) — Option (a): use `.takxc` `WaveMeta` when present, and fall back to main `.takx` `WaveMeta` when `.takxc` carries none.**
+   - *Reason*: Matches `docs/TAKX_FORMAT.md` §2.3 as written and avoids discarding valid archival WAV metadata when an attached sidecar omits `WaveMeta`. Implemented consistently in both C++ (`src/takx/takx_decode.cpp`) and `tests/reference_decoder.py` with a guarding test.
+6. **Direct push of `4d1a96f` to `main` & branch protection (`A3-08`) — Accept `4d1a96f` after the fact (fix forward from `fix/2.2.1`, never rewrite `main`); keep `main` unprotected while GitHub Actions is off and commit exact `gh api` protection commands in `docs/REPOSITORY_SETTINGS.md`.**
    - *Reason*: Rewriting `main` is forbidden, and branch protection requiring status checks is explicitly forbidden while Actions is disabled. Recording the ready-to-run `gh api` commands in `docs/REPOSITORY_SETTINGS.md` closes `A3-08` cleanly until CI resumes.
-7. **Carryover `App1-A4` (SeekTable > 11,184,808 frames) â€” Keep omitting `SeekTable` and clearing `HasSeekTable` when frame count exceeds `11,184,808` (and clarify unseekable/stdout behavior in `D14`/`S10`).**
+7. **Carryover `App1-A4` (SeekTable > 11,184,808 frames) — Keep omitting `SeekTable` and clearing `HasSeekTable` when frame count exceeds `11,184,808` (and clarify unseekable/stdout behavior in `D14`/`S10`).**
    - *Reason*: Preserves single-pass streaming and never emits a chunk exceeding the 64 MiB `SeekTable` decoder cap, while decoders still support full decode and linear-scan `--seek` fallback. Guarded by an `11,184,809`-entry cap test.
-8. **Carryover fixture provenance & licensing (`App3-B7`, `App3-Misc-1`, `NOTICE`) â€” Keep MIT/LGPL boundary split (`simd_primitives.hpp`, `psycho.hpp`, `worker_pool.hpp`, `takx_psycho.cpp` MIT; `simd_dot.hpp` restored to LGPL-2.1-or-later), document honest provenance of `3a662e8` fixtures replaced by MIT synthetic WAVs in `5129c89`, record owner's prior confirmation of original harness scripts (`damage_tak.py`, `make_wavs.py`, `run_all.py`, `run_all.sh`, `strip_wave_data.py`, `takdecomp_matrix.sh`, `wav_compare.py`, `tools/trace_bits.py`), and fix verified first-commit hashes & FFmpeg `takdec.c` comparison notes in `NOTICE`.**
+8. **Carryover fixture provenance & licensing (`App3-B7`, `App3-Misc-1`, `NOTICE`) — Keep MIT/LGPL boundary split (`simd_primitives.hpp`, `psycho.hpp`, `worker_pool.hpp`, `takx_psycho.cpp` MIT; `simd_dot.hpp` restored to LGPL-2.1-or-later), document honest provenance of `3a662e8` fixtures replaced by MIT synthetic WAVs in `5129c89`, record owner's prior confirmation of original harness scripts (`damage_tak.py`, `make_wavs.py`, `run_all.py`, `run_all.sh`, `strip_wave_data.py`, `takdecomp_matrix.sh`, `wav_compare.py`, `tools/trace_bits.py`), and fix verified first-commit hashes & FFmpeg `takdec.c` comparison notes in `NOTICE`.**
    - *Reason*: Ensures `takx_core` and `tak_io` remain strictly free of LGPL/FFmpeg code while eliminating every factual or overclaimed statement in `NOTICE`.
-9. **2.3.0 deterministic tie-break on `44100_2ch_24b_long.wav -p4m` â€” Keep `std::stable_sort` with ascending tap-index tie-breaking in `polish_parcor_codes` (`src/takx/takx_lpc.cpp:1416`) and explain the single `+839` B (`+2.78%` compressed / `+0.063 pp` PCM) delta in `CHANGELOG.md`.**
+9. **2.3.0 deterministic tie-break on `44100_2ch_24b_long.wav -p4m` — Keep `std::stable_sort` with ascending tap-index tie-breaking in `polish_parcor_codes` (`src/takx/takx_lpc.cpp:1416`) and explain the single `+839` B (`+2.78%` compressed / `+0.063 pp` PCM) delta in `CHANGELOG.md`.**
    - *Reason*: Avoids overfitting deterministic C++ tie-breaking to MSVC's unstable `std::sort` permutation; `145/150` `(file x preset)` comparisons match `+0` B, `4/150` improve (`-1` to `-8` B), `SIMD == scalar` has `0` mismatches, and `44100_2ch_24b_long.wav -p4m` differs only by 2 LSBs in Frame 2 tail PARCOR codes on a synthetic 5 s sine wave (`2.28% -> 2.34%` of PCM).
 10. **Drop `OptimFROG 5.100` from automated `bench.yml` fetches (recorded in `tools/public_corpus.json` `dropped_tools`).**
     - *Reason*: `losslessaudio.org/License.php` explicitly states `"Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page"`, and automated GitHub-hosted runner fetches returned a `7,298`-byte non-archive response in CI run `48754039459`. Optional `--ofr` support remains in `tools/bench_public.py` for manual local runs.
@@ -76,7 +76,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-10 | `c3bdebe` (`PR #5`) | `Build & Test` ([48495117404](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48495117404)), `Ref Compat` ([48495117279](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48495117279)), `CodeQL` ([48495117415](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48495117415)) | `21/21` | `2.3.0` version/CHANGELOG/README/coverage/fuzz prep |
 | 2026-12-10 | `b324b05` | `Build & Test` ([48497431567](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48497431567)), `Ref Compat` ([48497431475](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48497431475)), `CodeQL` ([48497431465](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48497431465)) | `21/21` | Tagged `v2.3.0`: 7 targets `18/18` (`94/94` hashes, 0 overrides), cov `89.45%` / `94.82%` / `87.16%` / `77.81%` (`58` files) |
 | 2026-12-10 | `b324b05` (`v2.3.0`) | `Release` ([48501684403](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48501684403)) | `8/8` | 6 archives + `SHA256SUMS.txt` (all 6 GitHub digests verified) + SLSA attestations |
-| 2026-12-11 | `c5070ef` (`PR #7`) | `Build & Test` ([48730846091](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48730846091)), `Ref Compat` ([48730846063](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48730846063)), `CodeQL` ([48730846185](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48730846185)) | `21/21` | `docs/CONFORMANCE.md` `2.3.0` ledger update (`V230-01`â€“`V230-04`) |
+| 2026-12-11 | `c5070ef` (`PR #7`) | `Build & Test` ([48730846091](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48730846091)), `Ref Compat` ([48730846063](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48730846063)), `CodeQL` ([48730846185](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48730846185)) | `21/21` | `docs/CONFORMANCE.md` `2.3.0` ledger update (`V230-01`–`V230-04`) |
 | 2026-12-11 | `77818d3` (`PR #8`) | `Build & Test` ([48737845953](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48737845953)), `Ref Compat` ([48737845952](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48737845952)), `CodeQL` ([48737846019](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48737846019)) | `21/21` | NEON decode kernels: 7 targets `18/18` (`94/94` hashes, `0` overrides), `ubuntu-24.04-arm` & `macos-15` `TAKX_DISABLE_SIMD=1` parity PASS (`611/611` + `78/78`), `ubuntu-24.04-arm` median-of-5 decode `3.02x` s16 (`342.15 -> 113.40 ms`) / `2.64x` s24 (`183.33 -> 69.35 ms`) bit-exact, cov `89.60%` / `95.06%` / `87.31%` / `77.87%` |
 | 2026-12-11 | `dcdb0a9` (`v2.4.0` tag) | `Build & Test` ([48745916637](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48745916637)), `Ref Compat` ([48745916499](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48745916499)), `CodeQL` ([48745916519](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48745916519)) | `21/21` | Tagged `v2.4.0`: 7 targets `18/18` (`94/94` hashes, `0` overrides), ARM64 NEON parity PASS, `ubuntu-24.04-arm` median-of-5 decode `2.37x` s16 (`262.36 -> 110.61 ms`) / `2.14x` s24 (`142.36 -> 66.55 ms`) bit-exact |
 | 2026-12-11 | `dcdb0a9` (`v2.4.0`) | `Release` ([48750733548](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48750733548)) | `8/8` | 6 archives + `SHA256SUMS.txt` (all 6 GitHub digests verified, 0 mismatches) + SLSA attestations |
@@ -89,10 +89,10 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-11 | `7aa4e07` | `Public Corpus Benchmark` ([48778906455](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48778906455)) | `1/1` | Pre-Item-5/6 `2.4.0` baseline: `-p3` `22,648,461` B (`2,421.57B` MACs); `-p4m` `22,553,853` B (`10,858.03B` MACs); archived `docs/assets/experiments/bench_240_work_baseline_48778906455.json` |
 | 2026-12-11 | `8851ba3` | `Public Corpus Benchmark` ([48778914257](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48778914257)) | `1/1` | Item 6 (`feat/long-to-short-nlms`): `-p3` `22,573,267` B (`-0.3320%`); `-p4m` `22,527,396` B (`-0.1173%`); archived `docs/assets/experiments/bench_item6_long_short_48778914257.json` |
 | 2026-12-11 | `5a6b9a8` | `Public Corpus Benchmark` ([48797213792](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48797213792)) | `1/1` | Item 5 (`feat/cheaper-encoder-search`): `-p3` `22,651,771` B (`+0.0146%`, `3.179x` MACs); `-p4m` `22,557,640` B (`+0.0168%`, `3.674x` MACs); archived `docs/assets/experiments/bench_item5_v16_48797213792.json` |
-| 2026-12-11 | `b54e4fc` | `Public Corpus Benchmark` ([48759315790](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48759315790)) | `1/1` | Item 9 format 2.2 oracles (`9.1`â€“`9.5`): all negative (`<= 0.0907%`, below `0.2%`â€“`0.5%` thresholds); archived `docs/assets/experiments/oracle_v22_report_48759315790.json` |
+| 2026-12-11 | `b54e4fc` | `Public Corpus Benchmark` ([48759315790](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48759315790)) | `1/1` | Item 9 format 2.2 oracles (`9.1`–`9.5`): all negative (`<= 0.0907%`, below `0.2%`–`0.5%` thresholds); archived `docs/assets/experiments/oracle_v22_report_48759315790.json` |
 | 2026-12-11 | `d8968d7` | `Public Corpus Benchmark` ([48799664249](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48799664249), [48799690000](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48799690000)) | `2/2` | Combined `2.5.0` (`-p4m` `22,532,516` B / `44.26%` PCM): 2x runs byte-identical SHA-256 `9a49327d...` |
 | 2026-12-11 | `2bc0aa6` (`PR #13`) | `Build & Test` ([48808196229](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48808196229)), `Ref Compat` ([48808196359](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48808196359)), `CodeQL` ([48808196246](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48808196246)) | `21/21` | Items 5+6 + single `stream_hashes.json` regen (`94/94`, `0` overrides, `50/50` unit); att1 failed on `macOS ARM64` (cancelled, no runner) & `Shard 1/3` (`150064237863` cancelled at 25m after `Install dependencies` stalled `1,136 s` in `apt-get`, leaving `301 s` for Wine); passed on 1 `--failed` rerun |
-| 2026-12-11 | `3028380` (`PR #13` merge) | `Build & Test` ([48818557975](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48818557975)), `Ref Compat` ([48818557982](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48818557982)), `CodeQL` ([48818558142](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48818558142)) | `19/21` | **FAIL (never re-run on `main`):** `48818557975` `15/16` (`macOS ARM64` cancelled â€” no runner); `48818557982` `3/4` (`Shard 1/3` `Install dependencies` `apt-get` exit `100`); `CodeQL` `1/1` |
+| 2026-12-11 | `3028380` (`PR #13` merge) | `Build & Test` ([48818557975](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48818557975)), `Ref Compat` ([48818557982](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48818557982)), `CodeQL` ([48818558142](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48818558142)) | `19/21` | **FAIL (never re-run on `main`):** `48818557975` `15/16` (`macOS ARM64` cancelled — no runner); `48818557982` `3/4` (`Shard 1/3` `Install dependencies` `apt-get` exit `100`); `CodeQL` `1/1` |
 | 2026-12-11 | `f1bddb9` (`PR #14`) | `Build & Test` ([48819135085](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48819135085)), `Ref Compat` ([48819134383](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48819134383)), `CodeQL` ([48819135899](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48819135899)) | `21/21` | `2.5.0` docs/version/README public benchmark & `check_public_benchmark` drift gate (`Library Consumer (FetchContent - macOS ARM64)` passed on 1 `--failed` infra rerun after transient cancellation) |
 | 2026-12-11 | `838d64b` (`PR #14`) | `Build & Test` ([48823874629](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48823874629)), `Ref Compat` ([48823874688](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48823874688)), `CodeQL` ([48823874792](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48823874792)) | `20/21` | `48823874629` `12/16` -> `16/16` on 1 `--failed` rerun (`Clang` `apt` `403`, `GCC` cancelled at 30m after `1,570 s` in `apt`, 2x `macOS` no runner); `48823874688` **FAIL** `3/4` both attempts (`Shard 1/3` att1 cancelled at 25m after `938 s` in `apt`; att2 `packages.microsoft.com` `403` exit `100`) |
 | 2026-12-11 | `0ef833c` (`PR #14`) | `Build & Test` ([48832195359](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48832195359)), `Ref Compat` ([48832195251](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48832195251)), `CodeQL` ([48832195253](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48832195253)) | `21/21` | Workflow `apt` source cleanup & Wine/build timeouts (`0` reruns) |
@@ -107,21 +107,21 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-11 | `2ee7be4` (`PR #17`) | `Build & Test` ([48889179863](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48889179863)), `Ref Compat` ([48889179794](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48889179794)), `CodeQL` ([48889179932](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48889179932)), `fuzz.yml` ([48889176935](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48889176935)) | `25/25` | `fuzz.yml` `llvm-cov` recovery gate (`429,663` runs in `30 s`/target, `0` crashes; `llvm-cov` hits `806`/`4`/`45`/`3`; `0` reruns) |
 | 2026-12-11 | `0637fe2` (`PR #17` merge) | `Build & Test` ([48894514570](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48894514570)), `Ref Compat` ([48894514620](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48894514620)), `CodeQL` ([48894514576](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48894514576)) | `21/21` | `main` push CI on PR #17 merge (`0` reruns) |
 | 2026-12-11 | `0637fe2` (`main`) | `Scheduled libFuzzer Fuzzing` ([48894522336](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48894522336)) | `4/4` | `1,905,830` runs in `120 s`/target, `0` crashes (`fuzz_takx_decode` `195,689` / `cov: 7000`, `llvm-cov` recovery hits `1.76k`/`14`/`65`/`4`; `takxc` `163,008`, `tak` `112,797`, `io` `1,434,336`) |
-| 2026-12-11 | `fc9e472` (`PR #18`) | `Build & Test` ([48897366484](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897366484)), `Ref Compat` ([48897366392](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897366392)), `CodeQL` ([48897366355](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897366355)), `bench.yml` ([48897362547](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897362547), [48899628175](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48899628175)) | `22/23` | Shared `tools/ci_apt_install.sh` (`0` reruns; Run 1/3 post-hardening: `Build & Test` max `15.40 min` / `apt` `0â€“44 s`, `Ref Compat` `8.42â€“11.88 min` / `apt` `42â€“53 s`); `48897362547` **FAIL** (dispatched invalid codec key names `ref_tak_p4m,halac_normal` after Wine64/Wine32 setup passed); `48899628175` `1/1` (`takx_p0,ref_p4m,halac_0` in `2m10s`, `apt` `57 s`) |
-| 2026-12-11 | `141ba14` (`PR #18` merge) | `Build & Test` ([48900329347](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48900329347)), `Ref Compat` ([48900329355](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48900329355)), `CodeQL` ([48900329321](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48900329321)) | `21/21` | `main` push CI on PR #18 merge (`0` reruns; Run 2/3 post-hardening: `Build & Test` max `11.83 min` / `apt` `1â€“30 s`, `Ref Compat` `8.20â€“11.92 min` / `apt` `54â€“56 s`) |
-| 2026-12-12 | `8eab04e` (`PR #19`) | `Build & Test` ([48902624955](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624955)), `Ref Compat` ([48902624851](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624851)), `CodeQL` ([48902624951](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624951)), `bench.yml` ([48902624979](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624979)) | `22/22` | `bench.yml` drift gate (`--compare` byte-identical `9a49327d...`) & PR trigger (`0` reruns; Run 3/3 post-hardening: `Build & Test` max `13.55 min` / `apt` `0â€“44 s`, `Ref Compat` `8.88â€“10.02 min` / `apt` `50â€“59 s`) |
+| 2026-12-11 | `fc9e472` (`PR #18`) | `Build & Test` ([48897366484](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897366484)), `Ref Compat` ([48897366392](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897366392)), `CodeQL` ([48897366355](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897366355)), `bench.yml` ([48897362547](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48897362547), [48899628175](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48899628175)) | `22/23` | Shared `tools/ci_apt_install.sh` (`0` reruns; Run 1/3 post-hardening: `Build & Test` max `15.40 min` / `apt` `0–44 s`, `Ref Compat` `8.42–11.88 min` / `apt` `42–53 s`); `48897362547` **FAIL** (dispatched invalid codec key names `ref_tak_p4m,halac_normal` after Wine64/Wine32 setup passed); `48899628175` `1/1` (`takx_p0,ref_p4m,halac_0` in `2m10s`, `apt` `57 s`) |
+| 2026-12-11 | `141ba14` (`PR #18` merge) | `Build & Test` ([48900329347](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48900329347)), `Ref Compat` ([48900329355](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48900329355)), `CodeQL` ([48900329321](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48900329321)) | `21/21` | `main` push CI on PR #18 merge (`0` reruns; Run 2/3 post-hardening: `Build & Test` max `11.83 min` / `apt` `1–30 s`, `Ref Compat` `8.20–11.92 min` / `apt` `54–56 s`) |
+| 2026-12-12 | `8eab04e` (`PR #19`) | `Build & Test` ([48902624955](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624955)), `Ref Compat` ([48902624851](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624851)), `CodeQL` ([48902624951](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624951)), `bench.yml` ([48902624979](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48902624979)) | `22/22` | `bench.yml` drift gate (`--compare` byte-identical `9a49327d...`) & PR trigger (`0` reruns; Run 3/3 post-hardening: `Build & Test` max `13.55 min` / `apt` `0–44 s`, `Ref Compat` `8.88–10.02 min` / `apt` `50–59 s`) |
 | 2026-12-12 | `4e267c3` (`PR #19` merge) | `Build & Test` ([48906242417](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48906242417)), `Ref Compat` ([48906242319](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48906242319)), `CodeQL` ([48906242476](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48906242476)) | `21/21` | `main` push CI on PR #19 merge (`0` reruns; `macOS ARM64` `11m4s`) |
 | 2026-12-12 | `299a1f3` (`PR #20`) | `Build & Test` ([48908406557](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48908406557)), `Ref Compat` ([48908406376](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48908406376)), `CodeQL` ([48908406419](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48908406419)), `bench.yml` ([48908406819](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48908406819)) | `22/22` | Restored `30`/`25` min timeouts (`13.00`/`10.30` min max) & `v2.5.1` prep (`0` codec/`stream_hashes.json` changes; `bench.yml` byte-identical `9a49327d...`; `0` reruns) |
 | 2026-12-12 | `8f1cba7` (`v2.5.1` tag) | `Build & Test` ([48911602470](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48911602470)), `Ref Compat` ([48911602496](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48911602496)), `CodeQL` ([48911602423](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48911602423)) | `21/21` | Release-gate `main` push CI on `v2.5.1` (`0` reruns; cov `90.17%` / `95.32%` / `87.65%` / `78.36%`) |
 | 2026-12-12 | `8f1cba7` (`v2.5.1`) | `Public Corpus Benchmark` ([48913142665](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48913142665)), `Release` ([48913142638](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48913142638)) | `9/9` | `bench.yml` `--compare` byte-identical `9a49327d...`; `Release` `6/6` archives verified matching `SHA256SUMS.txt` (`0` mismatches) + SLSA attestations |
 | 2026-12-12 | `2f9291b` (`feat/public-corpus-v2`) | `Public Corpus Benchmark` ([48917096020](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48917096020)) | `0/0` | **FAIL**: workflow syntax error (GitHub Actions rejected `matrix.corpus` inside job-level `if:`; fixed via `fromJson` matrix in `b3718cb`) |
-| 2026-12-12 | `b3718cb` (`feat/public-corpus-v2`) | `Public Corpus Benchmark` ([48917121346](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48917121346), `corpus=v2`) | `0/1` | **FAIL (bootstrap)**: benchmarked all `18` codecs Ã— `20` tracks bit-exact in `44m47s` (SHA-256 `d43f8549...`); `Verify` failed because `docs/assets/benchmark_public_v2.json` was not committed yet |
+| 2026-12-12 | `b3718cb` (`feat/public-corpus-v2`) | `Public Corpus Benchmark` ([48917121346](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48917121346), `corpus=v2`) | `0/1` | **FAIL (bootstrap)**: benchmarked all `18` codecs × `20` tracks bit-exact in `44m47s` (SHA-256 `d43f8549...`); `Verify` failed because `docs/assets/benchmark_public_v2.json` was not committed yet |
 | 2026-12-12 | `956e4c0` (`PR #21`) | `Build & Test` ([48922248786](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48922248786)), `Ref Compat` ([48922248822](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48922248822)), `CodeQL` ([48922248879](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48922248879)), `Public Corpus Benchmark` ([48922248846](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48922248846)) | `23/23` | Corpus v2 (`benchmark_public_v2.json` `d43f8549...`, `20/20` bit-exact in `46m27s`) & v1 (`9a49327d...`, `27m11s`) both passed `--compare`; `0` reruns |
 | 2026-12-12 | `3e7528e` (`PR #21` merge) | `Build & Test` ([48927152050](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48927152050)), `Ref Compat` ([48927152411](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48927152411)), `CodeQL` ([48927152014](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48927152014)) | `21/21` | `main` push CI on PR #21 merge (`0` reruns) |
 | 2026-12-12 | `4b3f464` (`fix/p2-regression`) | `Public Corpus Benchmark` ([48930579047](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48930579047)) | `1/1` | Negative Item 7 test: v1 `-p2` `22,742,160` B, `392.27B` MACs (`1.4255x` `> 5%`; archived in `docs/assets/experiments/bench_item7_neg_48930579047.json`) |
 | 2026-12-12 | `77c5a3b` (`feat/2.6.0-encoder-search`) | `Public Corpus Benchmark` ([48937288160](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48937288160)) | `2/2` | v1 `-p3` `22,575,591` B (`3.03x`), v2 `-p3` `+23,079` B (`> 0.02%`) |
 | 2026-12-12 | `5d7837b` (`PR #22` att1) | `Build & Test` ([48943637457](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48943637457)), `Ref Compat` ([48943637474](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48943637474)), `CodeQL` ([48943637540](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48943637540)), `bench.yml` ([48943637452](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48943637452)) | `22/23` | **FAIL (`Code Quality`)**: `clang-format==23.1.5` diff on `src/takx/` (fixed in `7c8f42b`) |
-| 2026-12-12 | `7c8f42b` (`PR #22`) | `Build & Test` ([48949017991](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949017991)), `Ref Compat` ([48949017988](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949017988)), `CodeQL` ([48949018020](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949018020)), `bench.yml` ([48949017979](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949017979)) | `23/23` | **Closed unmerged (negative)**: v2 `-p3` `43,471,066` B (`+22,838` B / `+0.0522% > 0.02%`; archived `docs/assets/experiments/bench_item8_neg_pr22_v2_48949017979.json`) & `-p2` `1.36â€“1.43x` MACs (`> 5%`) |
+| 2026-12-12 | `7c8f42b` (`PR #22`) | `Build & Test` ([48949017991](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949017991)), `Ref Compat` ([48949017988](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949017988)), `CodeQL` ([48949018020](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949018020)), `bench.yml` ([48949017979](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48949017979)) | `23/23` | **Closed unmerged (negative)**: v2 `-p3` `43,471,066` B (`+22,838` B / `+0.0522% > 0.02%`; archived `docs/assets/experiments/bench_item8_neg_pr22_v2_48949017979.json`) & `-p2` `1.36–1.43x` MACs (`> 5%`) |
 | 2026-12-12 | `fdce0a2` (`PR #23`) | `Build & Test` ([48952668122](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48952668122)), `Ref Compat` ([48952668110](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48952668110)), `CodeQL` ([48952668111](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48952668111)), `Public Corpus Benchmark` ([48952668100](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48952668100)) | `23/23` | Item 6 Corpus v2 finish: 14 source-page licences verified (`2026-12-12`), widened `bench.yml` PR/push triggers, updated `README.md` (`benchmark_public_v2.json` `e14e8993...`); `0` reruns |
 | 2026-12-12 | `f272d34` (`PR #23` merge) | `Build & Test` ([48955990368](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48955990368)), `Ref Compat` ([48955990378](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48955990378)), `CodeQL` ([48955990401](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48955990401)), `Public Corpus Benchmark` ([48955990454](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48955990454)) | `23/23` | `main` push CI on PR #23 merge (`0` reruns; `bench.yml` `--compare` byte-identical on both v1 & v2) |
 | 2026-12-12 | `2bb8956` (`exp/item7-p2-budget`) | `Public Corpus Benchmark` ([48957384587](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48957384587), `takx_p2`, v1+v2) | `2/2` | Exp 7.1 `-p2` PASS: v1 `22,741,653` B (`-2,527` B vs `2.5.1`, `-987` B vs `2.4.0`), v2 `43,732,006` B (`-4,098` B), `1.0000x` MACs on both |
@@ -145,7 +145,6 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-13 | `805546b` (`PR #28`) | `Build & Test` ([49178308678](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178308678)), `Ref Compat` ([49178308662](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178308662)), `CodeQL` ([49178308720](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178308720)) | `20/21` | **FAIL (`CodeQL`)**: Dependabot bumped only `codeql-action/init` (`4.39.6` vs `analyze` `4.39.5`); closed, superseded by PR #36 |
 | 2026-12-13 | `4531e68` (`PR #29`) | `Build & Test` ([49178315786](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178315786)), `Ref Compat` ([49178315784](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178315784)), `CodeQL` ([49178315813](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49178315813)) | `20/21` | **FAIL (`CodeQL`)**: Dependabot bumped only `codeql-action/analyze` (`4.39.6` vs `init` `4.39.5`); closed, superseded by PR #36 |
 | 2026-12-14 | `7544181` (`main`) | `Public Corpus Benchmark` `scheduled` ([49383684603](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49383684603)), `CodeQL` `scheduled` ([49394806964](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/49394806964)) | `3/3` | Weekly `schedule` runs on `main` (`2/2` + `1/1`, `0` reruns) |
-| 2026-12-18 | `e90704d` (`PR #36`) | `Build & Test` ([50207700513](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50207700513)), `Ref Compat` ([50207700522](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50207700522)), `CodeQL` ([50207700504](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50207700504)) | `21/21` | Combined `github/codeql-action` `4.39.6` bump + Dependabot grouping (`16/16` + `4/4` + `1/1`, `0` reruns); superseded PRs #28 and #29 |
 
 ---
 
@@ -155,24 +154,23 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 
 | Branch | Head Commit | Pull Request | Action & Reason |
 | :--- | :--- | :--- | :--- |
-| `feat/cheaper-encoder-search` | `5a6b9a8005e5` | â€” | Deleted (`0` commits ahead of `main`; `bench_item5_v16_48797213792.json` archived in `docs/assets/experiments/`). |
-| `bench/5a-work-counter-baseline` | `7aa4e07b769c` | â€” | Deleted (`git cherry origin/main` = `- 17d6e58`, `range-diff` equal to `d087226` already in `main`; `bench_240_work_baseline_48778906455.json` archived in `docs/assets/experiments/`). |
+| `feat/cheaper-encoder-search` | `5a6b9a8005e5` | — | Deleted (`0` commits ahead of `main`; `bench_item5_v16_48797213792.json` archived in `docs/assets/experiments/`). |
+| `bench/5a-work-counter-baseline` | `7aa4e07b769c` | — | Deleted (`git cherry origin/main` = `- 17d6e58`, `range-diff` equal to `d087226` already in `main`; `bench_240_work_baseline_48778906455.json` archived in `docs/assets/experiments/`). |
 | `feat/2.6.0-encoder-search` | `7c8f42b0e60f` | [#22](https://github.com/mkduncan/TAKX-Audio-Codec/pull/22) (closed) | Deleted after confirming nothing in its 13 changed files is missing from `main` (superseded by PR #24; `bench_item8_neg_pr22_v2_48949017979.json` archived; commits retained at `refs/pull/22/head`). |
-| `exp/format-2.2-oracles` | `b54e4fca319f` | [#30](https://github.com/mkduncan/TAKX-Audio-Codec/pull/30) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Items 9.1â€“9.5 (`oracle_v22_report_48759315790.json` archived; commits retained at `refs/pull/30/head`), then deleted. |
+| `exp/format-2.2-oracles` | `b54e4fca319f` | [#30](https://github.com/mkduncan/TAKX-Audio-Codec/pull/30) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Items 9.1–9.5 (`oracle_v22_report_48759315790.json` archived; commits retained at `refs/pull/30/head`), then deleted. |
 | `exp/item7-p2-budget` | `2bb89565346a` | [#31](https://github.com/mkduncan/TAKX-Audio-Codec/pull/31) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Exp 7.1 (stacked in PR #24; commits retained at `refs/pull/31/head`), then deleted. |
-| `exp/item8-p3-v2fix` | `a54f702e4262` | [#32](https://github.com/mkduncan/TAKX-Audio-Codec/pull/32) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Exp 8.11â€“8.12 (`bench_exp8_11_v1_48958703467.json` archived; commits retained at `refs/pull/32/head`), then deleted. |
-| `exp/item9-monotonic` | `14bf3ce8a54e` | [#33](https://github.com/mkduncan/TAKX-Audio-Codec/pull/33) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Exp 9.1â€“9.4 (Exp 9.4 shipped via PR #24; commits retained at `refs/pull/33/head`), then deleted. |
+| `exp/item8-p3-v2fix` | `a54f702e4262` | [#32](https://github.com/mkduncan/TAKX-Audio-Codec/pull/32) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Exp 8.11–8.12 (`bench_exp8_11_v1_48958703467.json` archived; commits retained at `refs/pull/32/head`), then deleted. |
+| `exp/item9-monotonic` | `14bf3ce8a54e` | [#33](https://github.com/mkduncan/TAKX-Audio-Codec/pull/33) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Exp 9.1–9.4 (Exp 9.4 shipped via PR #24; commits retained at `refs/pull/33/head`), then deleted. |
 | `feat/long-to-short-nlms` | `8851ba342f08` | [#34](https://github.com/mkduncan/TAKX-Audio-Codec/pull/34) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Item 6 (merged via PR #13; `bench_item6_long_short_48778914257.json` archived; commits retained at `refs/pull/34/head`), then deleted. |
 | `fix/p2-regression` | `4b3f464123b9` | [#35](https://github.com/mkduncan/TAKX-Audio-Codec/pull/35) (closed) | Opened and closed unmerged citing `docs/EXPERIMENTS.md` Item 7 (neg) (`bench_item7_neg_48930579047.json` archived; commits retained at `refs/pull/35/head`), then deleted. |
 | `dependabot/github_actions/github/codeql-action/init-4.39.6` | `805546b65c87` | [#28](https://github.com/mkduncan/TAKX-Audio-Codec/pull/28) (closed) | Closed unmerged (CodeQL version mismatch `49178308720`), superseded by PR #36, then deleted. |
 | `dependabot/github_actions/github/codeql-action/analyze-4.39.6` | `4531e68bff2e` | [#29](https://github.com/mkduncan/TAKX-Audio-Codec/pull/29) (closed) | Closed unmerged (CodeQL version mismatch `49178315813`), superseded by PR #36, then deleted. |
-| `chore/codeql-action-4.39.6` | `e90704d21737` | [#36](https://github.com/mkduncan/TAKX-Audio-Codec/pull/36) (merged -> `f8a5f86`) | Merged (`21/21` green) and deleted; left `origin` holding `main` only. |
 
 ---
 
 ## Recorded Runs
 
-### Run 1 â€” Baseline ASan + UBSan (Unit, Conformance, Fuzz Replays, Hostile Fuzz) on `b1c2ff6` (`4d1a96f` code)
+### Run 1 — Baseline ASan + UBSan (Unit, Conformance, Fuzz Replays, Hostile Fuzz) on `b1c2ff6` (`4d1a96f` code)
 
 - **Commit**: `b1c2ff6` (code identical to `4d1a96f` / tag `v2.2.0`; only `docs/VERIFICATION.md` added; clean tree)
 - **Date**: 2026-12-07
@@ -194,7 +192,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 - **N1 observation (honest note)**: Defect **N1** (outer cleanup guard calling `close()` on a destroyed inner-block `std::ofstream` during exception unwinding in `src/takx/takx_decode.cpp:71-96`, `src/takx/takx_encode.cpp:58-103`, and `src/tak_compat/tak_encoder.cpp:86-124`) is confirmed real C++20 stack use-after-scope UB by source inspection. Windows Clang (`x86_64-pc-windows-msvc`) does not emit ASan stack-use-after-scope poisoning across MSVC SEH exception unwinding, so Windows ASan did not abort on `conformance_vectors` even though Linux Itanium-ABI ASan would; N1 is still fixed unconditionally in the next commit.
 - **Logs**: `build/verification_logs/baseline_asan_b1c2ff6.log`, `build/verification_logs/baseline_san_fuzz_b1c2ff6.log`
 
-### Run 2 â€” Baseline Release Build (18/18 CTest + Scalar Conformance) on `b1c2ff6` (`4d1a96f` code)
+### Run 2 — Baseline Release Build (18/18 CTest + Scalar Conformance) on `b1c2ff6` (`4d1a96f` code)
 
 - **Commit**: `b1c2ff6` (code identical to `4d1a96f` / tag `v2.2.0`; clean tree)
 - **Date**: 2026-12-07
@@ -209,7 +207,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - `TAKX_DISABLE_SIMD=1` scalar conformance: **446/446 PASS**, 0 FAIL
 - **Logs**: `build/verification_logs/baseline_rel_b1c2ff6.log`, `build/verification_logs/baseline_scalar_conf_b1c2ff6.log`
 
-### Run 3 â€” Post-N1 ASan + UBSan Suite on `3e6c372`
+### Run 3 — Post-N1 ASan + UBSan Suite on `3e6c372`
 
 - **Commit**: `3e6c372` (`Fix N1 stack use-after-scope UB in file cleanup guards and add regression test`; clean tree)
 - **Date**: 2026-12-07
@@ -228,13 +226,13 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - `sanitizer_fuzz_suite`: **34/34 PASS**, **320 fuzz streams**, `san_hits=0`
 - **Log**: `build/verification_logs/n1_asan_3e6c372.log`
 
-### Run 4 â€” D6 Baseline Byte-for-Byte Comparison (`v2.1.1` `31a6b3b` vs `cbfad84`)
+### Run 4 — D6 Baseline Byte-for-Byte Comparison (`v2.1.1` `31a6b3b` vs `cbfad84`)
 
 - **Commits**: `31a6b3b` (tag `v2.1.1`, built in detached scratch worktree `build/wt_31a6b3b`) vs `cbfad84` (`fix/2.2.1` clean tree, post-N1 and post-D4 `2^48`)
 - **Date**: 2026-12-07
 - **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
 - **Toolchain**: Clang `23.1.6` Release (`x86_64-pc-windows-msvc`), CMake `4.4.4`, Ninja `1.13.2`, Python `3.12.10`
-- **Scope**: 11 reproducible WAVs (all 7 `tests/fixtures/wavs/*.wav` + all 4 `tests/test_stream_hashes.py` Int8/Int16/Int24/Float32 WAVs) Ã— 8 TAK-X modes (`-p0`, `-p1`, `-p2`, `-p3`, `-p4`, `-p4m`, `-pMax`, and hybrid `-p2 -lossy3 -c` checking both `.takx` and `.takxc`) at `-tn1` (default AVX2 and `TAKX_DISABLE_SIMD=1` scalar) + 10 integer WAVs Ã— 3 TAK 2.3.3 modes (`-p0`, `-p2`, `-p4m`) at `-md5 -tn1`
+- **Scope**: 11 reproducible WAVs (all 7 `tests/fixtures/wavs/*.wav` + all 4 `tests/test_stream_hashes.py` Int8/Int16/Int24/Float32 WAVs) × 8 TAK-X modes (`-p0`, `-p1`, `-p2`, `-p3`, `-p4`, `-p4m`, `-pMax`, and hybrid `-p2 -lossy3 -c` checking both `.takx` and `.takxc`) at `-tn1` (default AVX2 and `TAKX_DISABLE_SIMD=1` scalar) + 10 integer WAVs × 3 TAK 2.3.3 modes (`-p0`, `-p2`, `-p4m`) at `-md5 -tn1`
 - **Duration**: 1189.42 s (build `31a6b3b` + 118 byte-for-byte comparisons)
 - **Counts**:
   - TAK-X `31a6b3b` default vs `cbfad84` default (AVX2): **88/88 IDENTICAL**, 0 DIFF
@@ -242,7 +240,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - TAK 2.3.3 `31a6b3b` default vs `cbfad84` default: **30/30 IDENTICAL**, 0 DIFF
 - **Log**: `build/verification_logs/d6_compare_31a6b3b_vs_cbfad84.log`
 
-### Run 5 â€” MSVC 32-bit Win32 (`/W4 /WX`, Release) Verification (`D9`, `D6`, `A3-01`) on `c2dda42`
+### Run 5 — MSVC 32-bit Win32 (`/W4 /WX`, Release) Verification (`D9`, `D6`, `A3-01`) on `c2dda42`
 
 - **Commit**: `c2dda42` (`Fix MSVC /W4 /WX C4244 narrowing warnings in conformance unit tests`; clean tree)
 - **Date**: 2026-12-07
@@ -259,14 +257,14 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - `fuzz_corpus_replay_{takx,takxc,tak,io}`: **126 / 126 / 15 / 104 replayed, PASS**
 - **Logs**: `build/verification_logs/msvc_win32_8af10a0.log` (initial `/WX` catch), `build/verification_logs/msvc_win32_c2dda42.log` (clean 7/7 PASS)
 
-### Run 6 â€” Rule 15 Revert Checks (11/11 Confirmed in Scratch Worktrees) on `c2dda42` / `687b8c4`
+### Run 6 — Rule 15 Revert Checks (11/11 Confirmed in Scratch Worktrees) on `c2dda42` / `687b8c4`
 
 - **Commits**: `c2dda42` (`D4`, `D5`, `D9`, `D11`, `D13`, `D15`, `S1`, `S5`, `S8`, `S12`) and `687b8c4` (`D10`/`N2` after Rule 15 caught the earlier header-rejected test and it was fixed to `-ihs` incomplete trailing sample)
 - **Date**: 2026-12-07
 - **Machine**: Honor MagicBook, Intel Core i5-1135G7 (4c/8t, AVX2/FMA), Windows 10 x64 (`ProcessorAffinity = 0x0F`)
 - **Toolchains**: Clang `23.1.6` Release, Clang `23.1.6` ASan+UBSan (`D11`), MSVC `19.51.36263.0` 32-bit Win32 (`D9`); all executed in detached scratch `git worktree`s (`build/wt_revert*`) removed immediately afterward (working tree never modified)
 - **Duration**: 443.95 s (10 checks on `c2dda42`) + ~75 s (`D10`/`N2` check on `687b8c4`)
-- **Results (11/11 REVERT-CONFIRMED â€” every test fails when its fix is reverted and passes with the fix)**:
+- **Results (11/11 REVERT-CONFIRMED — every test fails when its fix is reverted and passes with the fix)**:
   1. **D4** (`kLevinsonSafetyLimit` `2^48` -> `2^44`): `known_answer_predictor_arithmetic_from_spec` FAILED (`rc=1`)
   2. **D5** (hybrid 8-bit 96 kHz `FrameEncoder`): `takc -e -tak -p4 -lossy2 -c` FAILED (`rc=1`, `Error: Invalid planar PCM frame dimensions`)
   3. **D9** (`seek_index.hpp` `12u + cnt*12u` wrap on **32-bit MSVC Win32**): `length_wrap_32bit_rejected` FAILED (`rc=1`, `vector too long`)
@@ -280,7 +278,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   11. **S12** (`takx_decode.cpp` lossy int sample range check under `--seek`): `guards_for_d15_s1_s5_s8_s12_and_app2_a2` FAILED (`rc=1`)
 - **Logs**: `build/verification_logs/revert_checks_c2dda42.log`, `build/verification_logs/revert_n2_687b8c4.log`
 
-### Run 7a â€” Final `2.2.1` Clang 23.1.6 Release (18/18 CTest, Scalar Conformance & Single-Command Compile) on `3b620d6`
+### Run 7a — Final `2.2.1` Clang 23.1.6 Release (18/18 CTest, Scalar Conformance & Single-Command Compile) on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean `fix/2.2.1` tree; zero source/test/build changes after this commit)
 - **Date**: 2026-12-07
@@ -315,7 +313,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - Single-command `clang++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror`: **0 warnings, PASS**, printed `TAKX Audio Codec 2.2.1`
 - **Logs**: `build/verification_logs/final_221_clang_rel.log`, `build/verification_logs/final_221_scalar_conf.log`
 
-### Run 7b â€” Final `2.2.1` Reference `Takc.exe 2.3.3` Compatibility Matrices & Fixture Verification on `3b620d6`
+### Run 7b — Final `2.2.1` Reference `Takc.exe 2.3.3` Compatibility Matrices & Fixture Verification on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
 - **Date**: 2026-12-07
@@ -336,7 +334,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - `regenerate_ref_fixtures.py --verify-only`: **11/11 PASS** (verified `D17` odd 1-byte WAV footer & 20-sample partial final frames)
 - **Log**: `build/verification_logs/final_221_ref_compat.log`
 
-### Run 8 â€” Final `2.2.1` MSVC `19.51` x64 & 32-bit Win32 (`/W4 /WX`, Release) Verification & Release Smoke Tests on `3b620d6`
+### Run 8 — Final `2.2.1` MSVC `19.51` x64 & 32-bit Win32 (`/W4 /WX`, Release) Verification & Release Smoke Tests on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
 - **Date**: 2026-12-07
@@ -350,9 +348,9 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 - **Counts**:
   - **MSVC x64 (`/W4 /WX`)**: **0 compiler warnings**, **11/11 CTest suites PASS**: `cpp_unit_tests` **43/43**, `conformance_vectors` **611/611**, `stream_hash_manifest` **82/82**, `fuzz_corpus_replay_{takx,takxc,tak,io}` **157 / 146 / 17 / 136** (456 inputs), `decorrelation_fixtures` **4/4**, `library_example`, `cli_version`, `cli_formats`
   - **MSVC 32-bit Win32 (`/W4 /WX`)**: **0 compiler warnings**, **11/11 CTest suites PASS**: `cpp_unit_tests` **43/43** on real 32-bit `size_t`, `conformance_vectors` **611/611**, `stream_hash_manifest` **82/82** (byte-identical to Clang x64 & MSVC x64!), `fuzz_corpus_replay_{takx,takxc,tak,io}` **157 / 146 / 17 / 136** (456 inputs), `decorrelation_fixtures` **4/4**, `library_example`, `cli_version`, `cli_formats`
-- **Logs**: `build/verification_logs/final_221_msvc_x64.log`, `build/verification_logs/final_221_msvc_x86.log` *(clarification recorded 2026-12-08: these two log files contain the 6 + 4 = **10** core CTest suites each; the 11th distinct suite, `decorrelation_fixtures` 4/4, ran during the separate `release.yml` 6-suite smoke run prior to packaging whose stdout was not appended to these two logs â€” see Run 13 & follow-up CI runs for full 18/18 Windows MSVC CI evidence)*
+- **Logs**: `build/verification_logs/final_221_msvc_x64.log`, `build/verification_logs/final_221_msvc_x86.log` *(clarification recorded 2026-12-08: these two log files contain the 6 + 4 = **10** core CTest suites each; the 11th distinct suite, `decorrelation_fixtures` 4/4, ran during the separate `release.yml` 6-suite smoke run prior to packaging whose stdout was not appended to these two logs — see Run 13 & follow-up CI runs for full 18/18 Windows MSVC CI evidence)*
 
-### Run 9 â€” Final `2.2.1` Clang 23.1.6 ASan + UBSan Suite on `3b620d6`
+### Run 9 — Final `2.2.1` Clang 23.1.6 ASan + UBSan Suite on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
 - **Date**: 2026-12-07
@@ -368,7 +366,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - `sanitizer_fuzz_suite`: **35/35 PASS**, **336 fuzz streams**, `san_hits=0` (324.76 s)
 - **Log**: `build/verification_logs/final_221_asan_ubsan.log`
 
-### Run 10 â€” Final `2.2.1` Static Analysis (`clang-tidy`), Formatting, Benchmarks & Drift Checks on `3b620d6`
+### Run 10 — Final `2.2.1` Static Analysis (`clang-tidy`), Formatting, Benchmarks & Drift Checks on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
 - **Date**: 2026-12-07
@@ -381,7 +379,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
   - `python tools/benchmark.py --dir <clean_18_syn> --glob "44100_2ch_*_*.wav" --presets full --skip-decode --json docs/assets/benchmark_synthetic.json` (18 files, `3,730,860` B PCM, `takc 2.2.1`, `FFmpeg 9.0.2`, `Takc.exe 2.3.3`): **PASS**, 100% lossless bit-exact verified (`build/verification_logs/benchmark_syn18_221.log`)
   - `python tools/benchmark.py --extended --json docs/assets/benchmark_extended.json` (7 high-res/multichannel formats, `takc 2.2.1`, `FFmpeg 9.0.2`): **PASS**, 100% lossless bit-exact verified (`build/verification_logs/benchmark_221.log`)
 
-### Run 11 â€” Final `2.2.1` Clang `23.1.6` Source-Based Coverage (`llvm-cov`) & N3 Verification on `3b620d6`
+### Run 11 — Final `2.2.1` Clang `23.1.6` Source-Based Coverage (`llvm-cov`) & N3 Verification on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
 - **Date**: 2026-12-07
@@ -400,10 +398,10 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
     - Regions: **87.24%** (`17,756/20,352`)
     - Branches: **77.61%** (`11,962/15,413`)
   - Per-component lines: `takx_core` **96.37%** (`13,168/13,664`), `tak_compat` **89.88%** (`7,742/8,614`), `tak_io` **80.99%** (`3,281/4,051`), `cli` **70.49%** (`2,140/3,036`); exported to `docs/assets/coverage_summary.json`
-  - **N3 isolated replay proof** (`llvm-cov show` on `takx_fuzz_replay_takxc.exe` with `n3.profdata` alone): `read_seq_corr_frame` (`src/takx/takx_decode.cpp:598-632`) executed **4Ã—** (header parse, CRC-32 check, alignment check, return), and all three correction decoders executed (`apply_correction_int`: **2Ã—**, `apply_correction_float32`: **1Ã—**, `apply_correction_float64`: **1Ã—**)
+  - **N3 isolated replay proof** (`llvm-cov show` on `takx_fuzz_replay_takxc.exe` with `n3.profdata` alone): `read_seq_corr_frame` (`src/takx/takx_decode.cpp:598-632`) executed **4×** (header parse, CRC-32 check, alignment check, return), and all three correction decoders executed (`apply_correction_int`: **2×**, `apply_correction_float32`: **1×**, `apply_correction_float64`: **1×**)
 - **Log**: `build/verification_logs/final_221_cov.log`
 
-### Run 12 â€” Final `2.2.1` Packaging, MIT-Only Leak Check & Consumer Projects on `3b620d6`
+### Run 12 — Final `2.2.1` Packaging, MIT-Only Leak Check & Consumer Projects on `3b620d6`
 
 - **Commit**: `3b620d6fcf78939660bea4508dfa1ab53a0717b3` (clean tree)
 - **Date**: 2026-12-07
@@ -430,32 +428,32 @@ Both archives below were packaged directly from the verified clean-tree MSVC `19
 
 ---
 
-## CI Resumed (2026-12-08) â€” Baseline & Follow-Up Verification Runs
+## CI Resumed (2026-12-08) — Baseline & Follow-Up Verification Runs
 
-### Run 13 â€” Baseline CI on `main` / `v2.2.1` Commit `e8c787a` (First Independent CI Check After Actions Re-Enabled)
+### Run 13 — Baseline CI on `main` / `v2.2.1` Commit `e8c787a` (First Independent CI Check After Actions Re-Enabled)
 
 - **Commit**: `e8c787a2c715977ae55f4c1ca076f88d6458380f` (dispatched on `fix/2.2.1-followup` while equal to `main`, zero code changes)
 - **Date**: 2026-12-08
 - **Environment**: Standard free GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2022`)
 - **Workflow Runs**:
-  1. **CodeQL (`codeql.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157570848` â€” **SUCCESS** (`Analyze (C++)` passed in ~5m10s)
-  2. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157565506` â€” **FAILURE** (3/4 jobs passed, 1 failed):
+  1. **CodeQL (`codeql.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157570848` — **SUCCESS** (`Analyze (C++)` passed in ~5m10s)
+  2. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157565506` — **FAILURE** (3/4 jobs passed, 1 failed):
      - `Encoder Matrix Shard 0/3`, `1/3`, `2/3` (Linux + Wine): **3/3 PASS** (`810/810` encoder matrix)
      - `Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)`: `generate_test_wavs` **270/270**, `test_decoder_matrix` **270/270**, `test_loud_stereo` **48/48**, `takdecomp_matrix.sh` **67/69 PASS, 2 FAIL** (`ref acceptance (-st TKST)` and `ref acceptance (-lossy3 main)` passed raw POSIX paths to `run_ref` without `$(ref_path ...)` under Wine!)
-  3. **Build & Test (`ci.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157560185` â€” **FAILURE** (4/16 passed, 9 failed, 3 macOS cancelled by GitHub runner queue capacity):
+  3. **Build & Test (`ci.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157560185` — **FAILURE** (4/16 passed, 9 failed, 3 macOS cancelled by GitHub runner queue capacity):
      - `Library Consumer (find_package - Linux x64)`: **PASS** (full + `--component takx_mit` leak check)
      - `Library Consumer (find_package - Windows x64)`: **PASS** (full + `--component takx_mit` leak check)
      - `Library Consumer (FetchContent - Linux x64)`: **PASS**
      - `Library Consumer (FetchContent - Windows x64)`: **PASS**
-     - `Linux x64 (Clang)`, `Linux ASan + UBSan Fuzzing (Clang)`, `Code Coverage (Linux Clang llvm-cov)`: **FAIL (build)** â€” bare `ptrdiff_t` (missing `std::ptrdiff_t` / `<cstddef>`) at `include/tak_decoder/simd_dot.hpp:444,468` under Linux libstdc++
-     - `Code Quality (Docs, Format, Tidy, README Build Commands)`: **FAIL (clang-tidy-18)** â€” same `simd_dot.hpp:444,468` `ptrdiff_t` plus `bugprone-narrowing-conversions` on `? static_cast<int16_t>(...) : 0` at `src/io/pcm_containers.cpp:603,605`
+     - `Linux x64 (Clang)`, `Linux ASan + UBSan Fuzzing (Clang)`, `Code Coverage (Linux Clang llvm-cov)`: **FAIL (build)** — bare `ptrdiff_t` (missing `std::ptrdiff_t` / `<cstddef>`) at `include/tak_decoder/simd_dot.hpp:444,468` under Linux libstdc++
+     - `Code Quality (Docs, Format, Tidy, README Build Commands)`: **FAIL (clang-tidy-18)** — same `simd_dot.hpp:444,468` `ptrdiff_t` plus `bugprone-narrowing-conversions` on `? static_cast<int16_t>(...) : 0` at `src/io/pcm_containers.cpp:603,605`
      - `Linux x64 (GCC)`, `Linux ARM64 (GCC)`, `Linux x86 32-bit (GCC)`: **built with 0 warnings under `-Werror`**, passed **17/18** CTest suites (`cpp_unit_tests` 43/43, `conformance_vectors` 611/611, `reference_decoder_conformance` 162/162, `roundtrip_suite` 810/810, etc.), **FAIL** only on `stream_hash_manifest` (**67/82 PASS, 15 FAIL**): all 3 Linux architectures (`x64`, `ARM64`, `x86 -m32`) produced **bit-for-bit identical** glibc hashes across all 37 streams, matching Windows UCRT on all 9 TAK 2.3.3 presets and 13 lower TAK-X presets (`22/37`) while differing on 15 `p2+` / `p4m` TAK-X entries due to glibc vs UCRT `std::cos`/`std::log2` 0.5-ULP tie-breaks
-     - `Windows x64 (MSVC)`, `Windows x86 (MSVC)`: **built with 0 warnings under `/W4 /WX`**, passed **17/18** CTest suites (including `stream_hash_manifest` **82/82**, `conformance_vectors` **611/611**, `roundtrip_suite` **810/810**, `decorrelation_fixtures` **4/4**, and the UTF-8 filename `cafÃ©_Î±Î²Î³_ãƒ†ã‚¹ãƒˆ` round-trip itself!), **FAIL** only on `tak_compat_extended` line 478 (`UnicodeEncodeError: 'charmap' codec` printing non-ASCII label to `cp1252` piped stdout under Python 3.14 on `windows-2022`)
-     - `macOS ARM64`, `Library Consumer (find_package - macOS ARM64)`, `Library Consumer (FetchContent - macOS ARM64)`: **CANCELLED (GitHub infra)** â€” `"The job was not acquired by Runner of type hosted even after multiple attempts (macOS arm64 capacity constraints)"`
-  4. **Scheduled libFuzzer Fuzzing (`fuzz.yml`, 60 s/target)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157574807` â€” **FAILURE (4/4 workflow resolution)** â€” invalid pinned SHA `actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d196a052` (should be `cf430e030ddbb5b0abf93d22962f4752f3646cd9` # v7.0.2)
+     - `Windows x64 (MSVC)`, `Windows x86 (MSVC)`: **built with 0 warnings under `/W4 /WX`**, passed **17/18** CTest suites (including `stream_hash_manifest` **82/82**, `conformance_vectors` **611/611**, `roundtrip_suite` **810/810**, `decorrelation_fixtures` **4/4**, and the UTF-8 filename `café_αβγ_テスト` round-trip itself!), **FAIL** only on `tak_compat_extended` line 478 (`UnicodeEncodeError: 'charmap' codec` printing non-ASCII label to `cp1252` piped stdout under Python 3.14 on `windows-2022`)
+     - `macOS ARM64`, `Library Consumer (find_package - macOS ARM64)`, `Library Consumer (FetchContent - macOS ARM64)`: **CANCELLED (GitHub infra)** — `"The job was not acquired by Runner of type hosted even after multiple attempts (macOS arm64 capacity constraints)"`
+  4. **Scheduled libFuzzer Fuzzing (`fuzz.yml`, 60 s/target)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48157574807` — **FAILURE (4/4 workflow resolution)** — invalid pinned SHA `actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d196a052` (should be `cf430e030ddbb5b0abf93d22962f4752f3646cd9` # v7.0.2)
 - **Archived Failure Logs**: `build/verification_logs/baseline_ci_e8c787a/*.log`
 
-### Run 14 â€” N1 Rule 15 Revert Check (Linux Itanium-ABI GCC `15.2.0` ASan + UBSan) on `f24628d`
+### Run 14 — N1 Rule 15 Revert Check (Linux Itanium-ABI GCC `15.2.0` ASan + UBSan) on `f24628d`
 
 - **Commit**: `f24628d` (executed in detached scratch `git worktree` `build/wt_n1_revert`, copied to WSL2 `/tmp`, immediately removed afterward; working tree never modified)
 - **Date**: 2026-12-08
@@ -466,37 +464,37 @@ Both archives below were packaged directly from the verified clean-tree MSVC `19
     `ERROR: AddressSanitizer: stack-use-after-scope ... in ~OutputGuard src/tak_compat/tak_encoder.cpp:93` -> `takenc::Encoder::encode_file` (`:142`) -> `tests/unit/test_security_hardening.cpp:812` (`[3024, 3536) 'os' (line 104)`).
 - **Log**: `build/verification_logs/revert_n1_linux_asan.log`
 
-### Run 15 â€” Follow-Up CI on `fix/2.2.1-followup` Commit `3ce637e` (24/25 Jobs Green; Exact Darwin Hashes Captured)
+### Run 15 — Follow-Up CI on `fix/2.2.1-followup` Commit `3ce637e` (24/25 Jobs Green; Exact Darwin Hashes Captured)
 
 - **Commit**: `3ce637e3fb716a7246c01b91502dac18e782ec4d` (fixes `5aa5ab1`, `f24628d`, `3ce637e` on `fix/2.2.1-followup`; clean tree)
 - **Date**: 2026-12-08
 - **Environment**: Standard free GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2022`)
 - **Workflow Runs**:
-  1. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176532734` â€” **SUCCESS (4/4 jobs)**:
+  1. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176532734` — **SUCCESS (4/4 jobs)**:
      - `Encoder Matrix Shard 0/3`, `1/3`, `2/3` (Linux + Wine): **810/810 PASS**
      - `Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)`: `generate_test_wavs` **270/270**, `test_decoder_matrix` **270/270**, `test_loud_stereo` **48/48**, `takdecomp_matrix.sh` **69/69 PASS** (incl. `-st TKST` and `-lossy3` under Wine!)
-  2. **CodeQL (`codeql.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176538044` â€” **SUCCESS (1/1 job)** (`Analyze (C++)`)
-  3. **Scheduled libFuzzer Fuzzing (`fuzz.yml`, 60 s/target)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176542728` â€” **SUCCESS (4/4 jobs, 804,509 total fuzz executions, 0 crashes)**:
+  2. **CodeQL (`codeql.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176538044` — **SUCCESS (1/1 job)** (`Analyze (C++)`)
+  3. **Scheduled libFuzzer Fuzzing (`fuzz.yml`, 60 s/target)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176542728` — **SUCCESS (4/4 jobs, 804,509 total fuzz executions, 0 crashes)**:
      - `libFuzzer (fuzz_takx_decode)`: `145,536` runs (61s), 0 crashes (`-fsanitize=fuzzer-no-link` + CRC-repairing `LLVMFuzzerCustomMutator`)
      - `libFuzzer (fuzz_takxc_decode)`: `76,035` runs (61s), 0 crashes (`-fsanitize=fuzzer-no-link` + CRC-repairing `LLVMFuzzerCustomMutator`)
      - `libFuzzer (fuzz_tak_decode)`: `36,205` runs (61s), 0 crashes
      - `libFuzzer (fuzz_io_containers)`: `546,733` runs (61s), 0 crashes
-  4. **Build & Test (`ci.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176528519` â€” **15/16 PASS, 1 FAIL (macOS `stream_hash_manifest` Darwin overrides)**:
+  4. **Build & Test (`ci.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176528519` — **15/16 PASS, 1 FAIL (macOS `stream_hash_manifest` Darwin overrides)**:
      - `Linux x64 (GCC)`, `Linux x64 (Clang)`, `Linux ARM64 (GCC)`, `Linux x86 32-bit (GCC)`: **4/4 PASS** (0 warnings under `-Werror`, `18/18` CTest incl. `stream_hash_manifest` `82/82` and scalar parity)
-     - `Windows x64 (MSVC)` (346.42s), `Windows x86 (MSVC)` (709.18s): **2/2 PASS** (0 warnings under `/W4 /WX`, **`18/18` CTest PASS** on both x64 and x86 â€” independently confirming full MSVC coverage beyond Run 8's 10 local log entries!)
+     - `Windows x64 (MSVC)` (346.42s), `Windows x86 (MSVC)` (709.18s): **2/2 PASS** (0 warnings under `/W4 /WX`, **`18/18` CTest PASS** on both x64 and x86 — independently confirming full MSVC coverage beyond Run 8's 10 local log entries!)
      - `Linux ASan + UBSan Fuzzing (Clang)`: **PASS** (`7/7` CTest: `cpp_unit_tests` `43/43` incl. **N1** on Linux Itanium-ABI Clang ASan, `fuzz_corpus_replay_*` `456` inputs, `conformance_vectors` `611/611`, `sanitizer_fuzz_suite` `35/35` across `336` fuzz streams, `san_hits=0`)
      - `Code Quality (Docs, Format, Tidy, README Build Commands)`: **PASS** (`check_docs.py`, pinned `clang-format 23.1.5`, `clang-tidy-18 --warnings-as-errors='*'` with both widening checks enabled, README `cmake Ninja` + single-command `clang++`/`g++` `-Werror`)
      - `Code Coverage (Linux Clang llvm-cov)`: **PASS** (`13/13` CTest in 858.46s: **89.58%** lines `26,143/29,185`, **94.88%** functions `759/800`, **87.27%** regions `17,487/20,038`, **78.05%** branches `11,940/15,298` across `57` files; `takx_core` **96.22%** lines; artifact downloaded to `build/verification_logs/ci_cov_3ce637e/` and imported into `docs/assets/coverage_summary.json`)
      - `Library Consumer (find_package)` (full + MIT-only `--component takx_mit`) & `Library Consumer (FetchContent)` across **Linux x64, macOS ARM64, Windows x64**: **6/6 PASS**
      - `macOS ARM64`: built with 0 warnings under AppleClang `-Werror`, passed `17/18` CTest (`70/82` on `stream_hash_manifest`, matching Windows UCRT on `25/37` entries); the 12 exact `Darwin` `libSystem` high-preset hashes were captured from the CI log and added to `tests/conformance/stream_hashes.json` in commit `4db570e`.
 
-### Run 16 â€” Full 21/21 Green CI on `2.2.2` Release Candidate Commit `e2eb527`
+### Run 16 — Full 21/21 Green CI on `2.2.2` Release Candidate Commit `e2eb527`
 
 - **Commit**: `e2eb527ed39e12e44e286bac5ec490bc4decd33c` (`fix/2.2.1-followup`; clean tree; zero source/test/workflow changes after this commit)
 - **Date**: 2026-12-08
 - **Environment**: Standard free GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2022`)
-- **Workflow Runs (ALL 3 REQUIRED WORKFLOWS â€” 21/21 JOBS 100% GREEN)**:
-  1. **Build & Test (`ci.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190850690` â€” **SUCCESS (16/16 jobs)**:
+- **Workflow Runs (ALL 3 REQUIRED WORKFLOWS — 21/21 JOBS 100% GREEN)**:
+  1. **Build & Test (`ci.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190850690` — **SUCCESS (16/16 jobs)**:
      - `Linux x64 (GCC)`: **PASS** (0 warnings `-Werror`, `18/18` CTest + `TAKX_DISABLE_SIMD=1` scalar parity)
      - `Linux x64 (Clang)`: **PASS** (0 warnings `-Werror`, `18/18` CTest)
      - `Linux ARM64 (GCC)`: **PASS** (0 warnings `-Werror`, `18/18` CTest)
@@ -508,11 +506,11 @@ Both archives below were packaged directly from the verified clean-tree MSVC `19
      - `Code Quality (Docs, Format, Tidy, README Build Commands)`: **PASS** (`check_docs.py`, pinned `clang-format 23.1.5`, `clang-tidy-18 --warnings-as-errors='*'` with both widening checks, README `cmake Ninja` + single-command `clang++` & `g++` `-Werror`)
      - `Code Coverage (Linux Clang llvm-cov)`: **PASS** (`13/13` CTest)
      - `Library Consumer (find_package)` (full + `--component takx_mit` MIT-only leak check) & `Library Consumer (FetchContent)` across **Linux x64, macOS ARM64, Windows x64**: **6/6 PASS**
-  2. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190854587` â€” **SUCCESS (4/4 jobs)**:
+  2. **TAK 2.3.3 Reference Compatibility (`matrix_compat.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190854587` — **SUCCESS (4/4 jobs)**:
      - `Encoder Matrix Shard 0/3`, `1/3`, `2/3` (Linux + Wine): **3/3 PASS** (`810/810`)
      - `Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)`: **PASS** (`270/270` decoder matrix, `48/48` loud stereo, `69/69` `takdecomp_matrix.sh`)
-  3. **CodeQL (`codeql.yml`)** â€” `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190857809` â€” **SUCCESS (1/1 job)** (`Analyze (C++)`)
-  - Plus **Scheduled libFuzzer Fuzzing (`fuzz.yml`)** on identical code (`3ce637e`, Run 15): `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176542728` â€” **SUCCESS (4/4 jobs, `804,509` runs, 0 crashes)**.
+  3. **CodeQL (`codeql.yml`)** — `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48190857809` — **SUCCESS (1/1 job)** (`Analyze (C++)`)
+  - Plus **Scheduled libFuzzer Fuzzing (`fuzz.yml`)** on identical code (`3ce637e`, Run 15): `https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/48176542728` — **SUCCESS (4/4 jobs, `804,509` runs, 0 crashes)**.
 
 
 
