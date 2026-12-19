@@ -817,6 +817,142 @@ namespace takx::detail {
             }
             return h;
         }
+        size_t clamp_hdr_bytes_fn(const RangeClamp &rc) noexcept {
+            if (!rc.active) return 0u;
+            if (rc.lo == -32768LL && rc.hi == 32767LL) return 1u;
+            if (rc.lo >= -32768LL && rc.hi <= 32767LL) return 5u;
+            return 9u;
+        }
+
+        std::vector<uint8_t> serialize_frame_plans(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
+                                                   const std::vector<DecorrEdge> &edges, bool has_post_fir,
+                                                   const DecorrEdge &post_edge, const std::vector<int> &ch_order,
+                                                   const std::vector<int> &parent_of,
+                                                   const std::vector<ChannelPlan> &plans, int n_samples, int preset,
+                                                   double decorr_macs, bool used_delay_fir, FrameStats &stats_out,
+                                                   ChannelPlanCache *cache, size_t reserve_bytes) {
+            int const channels = static_cast<int>(plans.size());
+            std::vector<uint8_t> out;
+            out.reserve(reserve_bytes);
+            uint8_t const hdr0 = static_cast<uint8_t>((common_wb & 0x1Fu) | ((frame_diff & 0x03u) << 5));
+            out.push_back(hdr0);
+            out.push_back(decorr_type);
+            if (decorr_type == 4u || decorr_type == 5u || decorr_type == 6u || decorr_type == 7u) {
+                out.push_back(static_cast<uint8_t>(edges.size()));
+                for (const auto &e : edges) {
+                    out.push_back(e.parent);
+                    out.push_back(e.child);
+                    out.push_back(static_cast<uint8_t>(e.delay));
+                    out.push_back(e.n_taps);
+                    for (int t = 0; t < static_cast<int>(e.n_taps); ++t) {
+                        push_i16_le(out, e.taps[static_cast<size_t>(t)]);
+                    }
+                }
+            }
+            out.push_back(has_post_fir ? 1u : 0u);
+            if (has_post_fir) {
+                out.push_back(post_edge.parent);
+                out.push_back(post_edge.child);
+                out.push_back(static_cast<uint8_t>(post_edge.delay));
+                out.push_back(post_edge.n_taps);
+                for (int t = 0; t < static_cast<int>(post_edge.n_taps); ++t) {
+                    push_i16_le(out, post_edge.taps[static_cast<size_t>(t)]);
+                }
+            }
+
+            double total_macs = decorr_macs;
+            uint32_t pitch_sf_cnt = 0;
+            uint32_t sparse_sf_cnt = 0;
+            uint32_t nlms_ch_cnt = 0;
+
+            for (int ch : ch_order) {
+                const auto &pl = plans[static_cast<size_t>(ch)];
+                if (pl.all_zero) {
+                    out.push_back(0x01u);
+                    continue;
+                }
+                if (!pl.huber_stages.empty()) {
+                    nlms_ch_cnt++;
+                }
+                bool const multi = (pl.sf_lens.size() > 1u);
+                uint8_t const ch_hdr = static_cast<uint8_t>(((pl.extra_wb & 0x1Fu) << 1) | (pl.pre_diff ? 0x40u : 0u) |
+                                                            (multi ? 0x80u : 0u));
+                out.push_back(ch_hdr);
+
+                if (pl.huber_stages.empty() && !pl.range_clamp.active) {
+                    out.push_back(0x00u); // compact 1-byte v2-compatible header when neither is active.
+                } else {
+                    uint8_t const ext_hdr =
+                        static_cast<uint8_t>(0x80u | (static_cast<uint8_t>(pl.huber_stages.size()) & 0x07u) |
+                                             (pl.range_clamp.active ? 0x08u : 0u));
+                    out.push_back(ext_hdr);
+                    for (const auto &st : pl.huber_stages) {
+                        serialize_huber_stage(st, out);
+                    }
+                    if (pl.range_clamp.active) {
+                        if (pl.range_clamp.lo == -32768LL && pl.range_clamp.hi == 32767LL) {
+                            out.push_back(0u);
+                        } else if (pl.range_clamp.lo >= -32768LL && pl.range_clamp.hi <= 32767LL) {
+                            out.push_back(1u);
+                            push_i16_le(out, static_cast<int16_t>(pl.range_clamp.lo));
+                            push_i16_le(out, static_cast<int16_t>(pl.range_clamp.hi));
+                        } else {
+                            out.push_back(2u);
+                            rans::push_u32_le(out, static_cast<uint32_t>(static_cast<int32_t>(pl.range_clamp.lo)));
+                            rans::push_u32_le(out, static_cast<uint32_t>(static_cast<int32_t>(pl.range_clamp.hi)));
+                        }
+                    }
+                }
+
+                if (multi) {
+                    out.push_back(static_cast<uint8_t>(pl.sf_lens.size()));
+                    for (size_t i = 0; i + 1u < pl.sf_lens.size(); ++i) {
+                        rans::push_u16_le(out, static_cast<uint16_t>(pl.sf_lens[i]));
+                    }
+                }
+                out.insert(out.end(), pl.sf_headers.begin(), pl.sf_headers.end());
+
+                int const p_ch = parent_of[static_cast<size_t>(ch)];
+                const int64_t *par_final = (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
+                                               ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
+                                               : nullptr;
+                EncoderWorkCounter *ew = active_enc_work_slot();
+                std::vector<uint8_t> res_bytes;
+                bool rans_hit = false;
+                uint64_t fh = 0ULL;
+                if (cache != nullptr && par_final == nullptr) {
+                    fh = hash_i64_vec(pl.final_residuals);
+                    for (const auto &re : cache->root_rans) {
+                        if (re.final_hash == fh && re.final_res == pl.final_residuals) {
+                            res_bytes = re.encoded_bytes;
+                            rans_hit = true;
+                            break;
+                        }
+                    }
+                }
+                if (!rans_hit) {
+                    res_bytes = rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
+                                                       ew ? &ew->rans_candidates : nullptr,
+                                                       ew ? &ew->rans_eval_samples : nullptr);
+                    if (cache != nullptr && par_final == nullptr) {
+                        cache->root_rans.push_back(ChannelPlanCache::RootRansEntry{fh, pl.final_residuals, res_bytes});
+                    }
+                }
+                rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));
+                out.insert(out.end(), res_bytes.begin(), res_bytes.end());
+
+                total_macs += pl.macs / static_cast<double>(channels);
+                pitch_sf_cnt += pl.pitch_cnt;
+                sparse_sf_cnt += pl.sparse_cnt;
+            }
+
+            stats_out.decode_macs = total_macs;
+            stats_out.pitch_subframes = pitch_sf_cnt;
+            stats_out.sparse_subframes = sparse_sf_cnt;
+            stats_out.nlms_channels = nlms_ch_cnt;
+            stats_out.used_delay_fir = used_delay_fir;
+            return out;
+        }
     } // namespace
 
     // Encodes (or fast-screens when screen_bytes_out != nullptr) a candidate decorrelated frame topology.
@@ -825,7 +961,7 @@ namespace takx::detail {
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
                                                    FrameStats &stats_out, size_t *screen_bytes_out,
-                                                   ChannelPlanCache *cache) {
+                                                   ChannelPlanCache *cache, WinnerFrameState *winner_out) {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
@@ -1695,7 +1831,9 @@ namespace takx::detail {
                               added_macs_out, final_ggd_out);
         };
 
-        uint32_t nlms_ch_cnt = 0;
+        std::vector<bool> saved_has_alt(static_cast<size_t>(channels), false);
+        std::vector<ChannelPlan> saved_alt(static_cast<size_t>(channels));
+        bool const save_alt = (winner_out != nullptr && screen_bytes_out == nullptr && !has_post_fir);
         for (int ch : ch_order) {
             auto &pl = plans[static_cast<size_t>(ch)];
             if (pl.all_zero) continue;
@@ -1747,132 +1885,373 @@ namespace takx::detail {
                     take_sp = (ex_sp < ex_pl);
                 }
                 if (take_sp) {
+                    if (save_alt) {
+                        saved_has_alt[static_cast<size_t>(ch)] = true;
+                        saved_alt[static_cast<size_t>(ch)] = std::move(pl);
+                    }
                     pl = std::move(sp);
+                } else if (save_alt) {
+                    saved_has_alt[static_cast<size_t>(ch)] = true;
+                    saved_alt[static_cast<size_t>(ch)] = std::move(sp);
                 }
-            }
-
-            if (!pl.huber_stages.empty()) {
-                nlms_ch_cnt++;
             }
         }
 
         // 4. Serialize frame header, decorrelation, post-LPC FIR, and channels in topological order.
-        std::vector<uint8_t> out;
-        out.reserve(static_cast<size_t>(channels) * static_cast<size_t>(n_samples));
-        uint8_t const hdr0 = static_cast<uint8_t>((common_wb & 0x1Fu) | ((frame_diff & 0x03u) << 5));
-        out.push_back(hdr0);
-        out.push_back(decorr_type);
-        if (decorr_type == 4u || decorr_type == 5u || decorr_type == 6u || decorr_type == 7u) {
-            out.push_back(static_cast<uint8_t>(edges.size()));
-            for (const auto &e : edges) {
-                out.push_back(e.parent);
-                out.push_back(e.child);
-                out.push_back(static_cast<uint8_t>(e.delay));
-                out.push_back(e.n_taps);
-                for (int t = 0; t < static_cast<int>(e.n_taps); ++t) {
-                    push_i16_le(out, e.taps[static_cast<size_t>(t)]);
-                }
-            }
+        std::vector<uint8_t> out =
+            serialize_frame_plans(common_wb, frame_diff, decorr_type, edges, has_post_fir, post_edge, ch_order,
+                                  parent_of, plans, n_samples, preset, decorr_macs, used_delay_fir, stats_out, cache,
+                                  static_cast<size_t>(channels) * static_cast<size_t>(n_samples));
+
+        if (winner_out != nullptr && screen_bytes_out == nullptr) {
+            winner_out->common_wb = common_wb;
+            winner_out->frame_diff = frame_diff;
+            winner_out->decorr_type = decorr_type;
+            winner_out->channels = channels;
+            winner_out->n_samples = n_samples;
+            winner_out->decorr_macs = decorr_macs;
+            winner_out->used_delay_fir = used_delay_fir;
+            winner_out->has_post_fir = has_post_fir;
+            winner_out->post_edge = post_edge;
+            winner_out->edges = edges;
+            winner_out->ch_order = std::move(ch_order);
+            winner_out->parent_of = std::move(parent_of);
+            winner_out->plans = std::move(plans);
+            winner_out->has_alt_plan = std::move(saved_has_alt);
+            winner_out->alt_plans = std::move(saved_alt);
         }
-        out.push_back(has_post_fir ? 1u : 0u);
-        if (has_post_fir) {
-            out.push_back(post_edge.parent);
-            out.push_back(post_edge.child);
-            out.push_back(static_cast<uint8_t>(post_edge.delay));
-            out.push_back(post_edge.n_taps);
-            for (int t = 0; t < static_cast<int>(post_edge.n_taps); ++t) {
-                push_i16_le(out, post_edge.taps[static_cast<size_t>(t)]);
-            }
-        }
-
-        double total_macs = decorr_macs;
-        uint32_t pitch_sf_cnt = 0;
-        uint32_t sparse_sf_cnt = 0;
-
-        for (int ch : ch_order) {
-            const auto &pl = plans[static_cast<size_t>(ch)];
-            if (pl.all_zero) {
-                out.push_back(0x01u);
-                continue;
-            }
-            bool const multi = (pl.sf_lens.size() > 1u);
-            uint8_t const ch_hdr =
-                static_cast<uint8_t>(((pl.extra_wb & 0x1Fu) << 1) | (pl.pre_diff ? 0x40u : 0u) | (multi ? 0x80u : 0u));
-            out.push_back(ch_hdr);
-
-            if (pl.huber_stages.empty() && !pl.range_clamp.active) {
-                out.push_back(0x00u); // compact 1-byte v2-compatible header when neither is active.
-            } else {
-                uint8_t const ext_hdr =
-                    static_cast<uint8_t>(0x80u | (static_cast<uint8_t>(pl.huber_stages.size()) & 0x07u) |
-                                         (pl.range_clamp.active ? 0x08u : 0u));
-                out.push_back(ext_hdr);
-                for (const auto &st : pl.huber_stages) {
-                    serialize_huber_stage(st, out);
-                }
-                if (pl.range_clamp.active) {
-                    if (pl.range_clamp.lo == -32768LL && pl.range_clamp.hi == 32767LL) {
-                        out.push_back(0u);
-                    } else if (pl.range_clamp.lo >= -32768LL && pl.range_clamp.hi <= 32767LL) {
-                        out.push_back(1u);
-                        push_i16_le(out, static_cast<int16_t>(pl.range_clamp.lo));
-                        push_i16_le(out, static_cast<int16_t>(pl.range_clamp.hi));
-                    } else {
-                        out.push_back(2u);
-                        rans::push_u32_le(out, static_cast<uint32_t>(static_cast<int32_t>(pl.range_clamp.lo)));
-                        rans::push_u32_le(out, static_cast<uint32_t>(static_cast<int32_t>(pl.range_clamp.hi)));
-                    }
-                }
-            }
-
-            if (multi) {
-                out.push_back(static_cast<uint8_t>(pl.sf_lens.size()));
-                for (size_t i = 0; i + 1u < pl.sf_lens.size(); ++i) {
-                    rans::push_u16_le(out, static_cast<uint16_t>(pl.sf_lens[i]));
-                }
-            }
-            out.insert(out.end(), pl.sf_headers.begin(), pl.sf_headers.end());
-
-            int const p_ch = parent_of[static_cast<size_t>(ch)];
-            const int64_t *par_final = (p_ch >= 0 && !plans[static_cast<size_t>(p_ch)].all_zero)
-                                           ? plans[static_cast<size_t>(p_ch)].final_residuals.data()
-                                           : nullptr;
-            EncoderWorkCounter *ew = active_enc_work_slot();
-            std::vector<uint8_t> res_bytes;
-            bool rans_hit = false;
-            uint64_t fh = 0ULL;
-            if (cache != nullptr && par_final == nullptr) {
-                fh = hash_i64_vec(pl.final_residuals);
-                for (const auto &re : cache->root_rans) {
-                    if (re.final_hash == fh && re.final_res == pl.final_residuals) {
-                        res_bytes = re.encoded_bytes;
-                        rans_hit = true;
-                        break;
-                    }
-                }
-            }
-            if (!rans_hit) {
-                res_bytes =
-                    rans::encode_residuals(pl.final_residuals.data(), n_samples, preset, par_final,
-                                           ew ? &ew->rans_candidates : nullptr, ew ? &ew->rans_eval_samples : nullptr);
-                if (cache != nullptr && par_final == nullptr) {
-                    cache->root_rans.push_back(ChannelPlanCache::RootRansEntry{fh, pl.final_residuals, res_bytes});
-                }
-            }
-            rans::push_u32_le(out, static_cast<uint32_t>(res_bytes.size()));
-            out.insert(out.end(), res_bytes.begin(), res_bytes.end());
-
-            total_macs += pl.macs / static_cast<double>(channels);
-            pitch_sf_cnt += pl.pitch_cnt;
-            sparse_sf_cnt += pl.sparse_cnt;
-        }
-
-        stats_out.decode_macs = total_macs;
-        stats_out.pitch_subframes = pitch_sf_cnt;
-        stats_out.sparse_subframes = sparse_sf_cnt;
-        stats_out.nlms_channels = nlms_ch_cnt;
-        stats_out.used_delay_fir = used_delay_fir;
         return out;
+    }
+
+    // Post-winner -p4m Huber-NLMS sequential coordinate polish (probe-then-single-commit, byte-gated).
+    bool polish_winner_huber_p4m(WinnerFrameState &w, const TakxConfig &cfg, std::vector<uint8_t> &best_bytes,
+                                 FrameStats &best_stats, ChannelPlanCache *cache) {
+        int const n = w.n_samples;
+        int const preset = std::clamp(cfg.preset, 0, 4);
+        if (n < 64 || !cfg.enable_nlms || preset < 4 || !cfg.max_compression || cfg.decode_complexity_lambda > 0.0) {
+            return false;
+        }
+
+        int const n_probe = (n > 10240) ? 8192 : n;
+        bool const use_probe = (n_probe < n);
+
+        // Reusable thread-local scratch buffers (zero per-trial heap allocations).
+        thread_local std::vector<int16_t> tl_reg;
+        thread_local std::vector<int64_t> tl_cur;
+        thread_local std::vector<int64_t> tl_nxt;
+        thread_local std::vector<int64_t> tl_stage_in[4];
+        thread_local std::vector<int64_t> tl_best_ch;
+
+        auto ensure_len = [](std::vector<int64_t> &v, int len) {
+            if (v.size() < static_cast<size_t>(len)) v.resize(static_cast<size_t>(len));
+        };
+
+        auto run_one_stage_len = [&](const int64_t *in_sig, const int64_t *par_lpc, const HuberNlmsStage &st, int len,
+                                     int64_t *out_sig, bool is_cand) -> bool {
+            bool const is_c = kHuberIsCross[st.tap_code & 7u];
+            if (is_c && par_lpc == nullptr) return false;
+            const int64_t *src = is_c ? par_lpc : in_sig;
+            int const T = kHuberTaps[st.tap_code & 7u];
+            size_t const need_reg = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
+            if (tl_reg.size() < need_reg) tl_reg.resize(need_reg);
+            uint64_t init_e = 0ULL;
+            prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg, init_e);
+            HuberNlmsState state{};
+            state.E = init_e;
+            uint64_t const macs = 2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(len);
+            if (is_cand) {
+                count_nlms_cand(macs);
+            } else {
+                add_nlms_macs(macs);
+            }
+            run_huber_nlms_encode_range(in_sig, tl_reg.data(), out_sig, 0, len, len, st, state);
+            return true;
+        };
+
+        auto run_suffix_len = [&](const int64_t *start_sig, const int64_t *par_lpc,
+                                  const std::vector<HuberNlmsStage> &sts, size_t from_idx, int len, int64_t *&out_ptr,
+                                  bool is_cand) -> bool {
+            ensure_len(tl_cur, len);
+            ensure_len(tl_nxt, len);
+            const int64_t *cur_p = start_sig;
+            bool cur_is_tl_cur = false;
+            for (size_t s = from_idx; s < sts.size(); ++s) {
+                int64_t *dst_p = cur_is_tl_cur ? tl_nxt.data() : tl_cur.data();
+                if (!run_one_stage_len(cur_p, par_lpc, sts[s], len, dst_p, is_cand)) return false;
+                cur_p = dst_p;
+                cur_is_tl_cur = !cur_is_tl_cur;
+            }
+            out_ptr = const_cast<int64_t *>(cur_p);
+            return true;
+        };
+
+        auto plan_hdr_bytes = [](const ChannelPlan &pl) noexcept -> size_t {
+            return pl.sf_headers.size() + (pl.sf_lens.size() > 1u ? (1u + 2u * (pl.sf_lens.size() - 1u)) : 0u) +
+                   pl.huber_stages.size() * 3u + clamp_hdr_bytes_fn(pl.range_clamp);
+        };
+
+        auto has_cross_stage = [](const ChannelPlan &pl) noexcept -> bool {
+            for (const auto &st : pl.huber_stages) {
+                if (kHuberIsCross[st.tap_code & 7u]) return true;
+            }
+            return false;
+        };
+
+        auto polish_channel_plan = [&](ChannelPlan &pl, const int64_t *par_lpc) -> bool {
+            if (pl.all_zero || pl.huber_stages.empty() || pl.huber_stages.size() > 4u) return false;
+
+            std::vector<HuberNlmsStage> cur_sts = pl.huber_stages;
+            auto rebuild_probe_stage_ins = [&](const std::vector<HuberNlmsStage> &sts, size_t start_si) -> bool {
+                for (size_t si = start_si; si < sts.size(); ++si) {
+                    ensure_len(tl_stage_in[si], n_probe);
+                    if (si == 0u) {
+                        std::memcpy(tl_stage_in[0].data(), pl.lpc_residuals.data(),
+                                    static_cast<size_t>(n_probe) * sizeof(int64_t));
+                    } else if (!run_one_stage_len(tl_stage_in[si - 1u].data(), par_lpc, sts[si - 1u], n_probe,
+                                                  tl_stage_in[si].data(), false)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            if (!rebuild_probe_stage_ins(cur_sts, 0u)) return false;
+
+            int64_t *init_p = nullptr;
+            if (!run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n_probe, init_p, false)) return false;
+            double cur_probe_eb = rans::estimate_residual_bits(init_p, n_probe);
+            if (!use_probe) {
+                ensure_len(tl_best_ch, n);
+                std::memcpy(tl_best_ch.data(), init_p, static_cast<size_t>(n) * sizeof(int64_t));
+            }
+
+            bool any_stage_changed = false;
+            int const max_passes = 2;
+            for (int pass = 0; pass < max_passes; ++pass) {
+                bool pass_changed = false;
+                for (size_t si = 0u; si < cur_sts.size(); ++si) {
+                    HuberNlmsStage const orig_si = cur_sts[si];
+                    bool si_changed = false;
+
+                    auto try_cand = [&](const HuberNlmsStage &cand) -> bool {
+                        HuberNlmsStage const saved = cur_sts[si];
+                        cur_sts[si] = cand;
+                        int64_t *pp = nullptr;
+                        if (!run_suffix_len(tl_stage_in[si].data(), par_lpc, cur_sts, si, n_probe, pp, true)) {
+                            cur_sts[si] = saved;
+                            return false;
+                        }
+                        double const eb_p = rans::estimate_residual_bits(pp, n_probe);
+                        if (eb_p + 0.5 < cur_probe_eb) {
+                            cur_probe_eb = eb_p;
+                            si_changed = true;
+                            if (!use_probe) {
+                                std::memcpy(tl_best_ch.data(), pp, static_cast<size_t>(n) * sizeof(int64_t));
+                            }
+                            return true;
+                        }
+                        cur_sts[si] = saved;
+                        return false;
+                    };
+
+                    // Directional Group 1: shift_s ({-3, -2, -1}; extend to {-4, -5} if -3 won, else {+1} if none
+                    // won).
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        bool any_neg_won = false;
+                        bool minus3_won = false;
+                        for (int ds : {-3, -2, -1}) {
+                            int const ns = static_cast<int>(base.shift_s) + ds;
+                            if (ns >= -8 && ns <= 24) {
+                                HuberNlmsStage c = base;
+                                c.shift_s = static_cast<int8_t>(ns);
+                                if (try_cand(c)) {
+                                    any_neg_won = true;
+                                    if (ds == -3) minus3_won = true;
+                                }
+                            }
+                        }
+                        if (minus3_won) {
+                            for (int ds : {-4, -5}) {
+                                int const ns = static_cast<int>(base.shift_s) + ds;
+                                if (ns >= -8 && ns <= 24) {
+                                    HuberNlmsStage c = base;
+                                    c.shift_s = static_cast<int8_t>(ns);
+                                    (void)try_cand(c);
+                                }
+                            }
+                        } else if (!any_neg_won) {
+                            int const ns = static_cast<int>(base.shift_s) + 1;
+                            if (ns >= -8 && ns <= 24) {
+                                HuberNlmsStage c = base;
+                                c.shift_s = static_cast<int8_t>(ns);
+                                (void)try_cand(c);
+                            }
+                        }
+                    }
+
+                    // Directional Group 2: mu_code ({-1, +1}; extend in winning direction to -2 or +2).
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        int won_dir = 0;
+                        for (int dm : {-1, 1}) {
+                            int const nm = static_cast<int>(base.mu_code) + dm;
+                            if (nm >= 0 && nm <= 7) {
+                                HuberNlmsStage c = base;
+                                c.mu_code = static_cast<uint8_t>(nm);
+                                if (try_cand(c)) won_dir = dm;
+                            }
+                        }
+                        if (won_dir != 0) {
+                            int const nm = static_cast<int>(base.mu_code) + 2 * won_dir;
+                            if (nm >= 0 && nm <= 7) {
+                                HuberNlmsStage c = base;
+                                c.mu_code = static_cast<uint8_t>(nm);
+                                (void)try_cand(c);
+                            }
+                        }
+                    }
+
+                    // Group 3: init_reg_code ({0, 2, 4, 6, 8}).
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        for (uint8_t rc : {uint8_t{0u}, uint8_t{2u}, uint8_t{4u}, uint8_t{6u}, uint8_t{8u}}) {
+                            if (rc != base.init_reg_code) {
+                                HuberNlmsStage c = base;
+                                c.init_reg_code = rc;
+                                (void)try_cand(c);
+                            }
+                        }
+                    }
+
+                    // Decode-safe Group 4: leak, huber_code ({0, 2, 8}), and batch_code only when T <= 64.
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        {
+                            HuberNlmsStage c = base;
+                            c.leak = !c.leak;
+                            (void)try_cand(c);
+                        }
+                        for (uint8_t hc : {uint8_t{0u}, uint8_t{2u}, uint8_t{8u}}) {
+                            if (hc != base.huber_code) {
+                                HuberNlmsStage c = base;
+                                c.huber_code = hc;
+                                (void)try_cand(c);
+                            }
+                        }
+                        uint8_t const tc = base.tap_code & 7u;
+                        if (tc == 1u || tc == 2u || tc == 6u || tc == 7u) {
+                            HuberNlmsStage c = base;
+                            c.batch_code = static_cast<uint8_t>(1u - c.batch_code);
+                            (void)try_cand(c);
+                        }
+                    }
+
+                    if (si_changed) {
+                        if (!rebuild_probe_stage_ins(cur_sts, si + 1u)) {
+                            cur_sts[si] = orig_si;
+                            (void)rebuild_probe_stage_ins(cur_sts, si + 1u);
+                        } else {
+                            any_stage_changed = true;
+                            pass_changed = true;
+                        }
+                    }
+                }
+                if (!pass_changed) break;
+            }
+
+            if (!any_stage_changed) return false;
+
+            size_t const orig_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
+            int64_t *commit_p = nullptr;
+            if (!use_probe) {
+                commit_p = tl_best_ch.data();
+            } else {
+                if (!run_suffix_len(pl.lpc_residuals.data(), par_lpc, cur_sts, 0u, n, commit_p, true)) {
+                    return false;
+                }
+            }
+
+            size_t const new_ggd = rans::quick_ggd_bytes(commit_p, n);
+            if (new_ggd < orig_ggd) {
+                double old_hm = 0.0, new_hm = 0.0;
+                for (const auto &st : pl.huber_stages) {
+                    old_hm += static_cast<double>(kHuberTaps[st.tap_code & 7u]) * (st.batch_code == 0u ? 0.55 : 0.35);
+                }
+                for (const auto &st : cur_sts) {
+                    new_hm += static_cast<double>(kHuberTaps[st.tap_code & 7u]) * (st.batch_code == 0u ? 0.55 : 0.35);
+                }
+                pl.macs = std::max(0.0, pl.macs - old_hm + new_hm);
+                pl.huber_stages = std::move(cur_sts);
+                std::memcpy(pl.final_residuals.data(), commit_p, static_cast<size_t>(n) * sizeof(int64_t));
+                return true;
+            }
+            return false;
+        };
+
+        auto recompute_child_cross = [&](int parent_ch) {
+            const int64_t *new_par = w.plans[static_cast<size_t>(parent_ch)].lpc_residuals.data();
+            auto recompute_one = [&](ChannelPlan &cpl) {
+                if (cpl.all_zero || !has_cross_stage(cpl)) return;
+                int64_t *out_p = nullptr;
+                if (run_suffix_len(cpl.lpc_residuals.data(), new_par, cpl.huber_stages, 0u, n, out_p, false)) {
+                    std::memcpy(cpl.final_residuals.data(), out_p, static_cast<size_t>(n) * sizeof(int64_t));
+                }
+            };
+            for (int och : w.ch_order) {
+                if (w.parent_of[static_cast<size_t>(och)] != parent_ch) continue;
+                recompute_one(w.plans[static_cast<size_t>(och)]);
+                if (w.has_alt_plan[static_cast<size_t>(och)]) {
+                    recompute_one(w.alt_plans[static_cast<size_t>(och)]);
+                }
+            }
+        };
+
+        bool any_improved = false;
+        for (int ch : w.ch_order) {
+            auto &pl = w.plans[static_cast<size_t>(ch)];
+            if (pl.all_zero) continue;
+            int const p_ch = w.parent_of[static_cast<size_t>(ch)];
+            const int64_t *par_lpc = (p_ch >= 0 && !w.plans[static_cast<size_t>(p_ch)].all_zero)
+                                         ? w.plans[static_cast<size_t>(p_ch)].lpc_residuals.data()
+                                         : nullptr;
+            if (polish_channel_plan(pl, par_lpc)) {
+                any_improved = true;
+            }
+
+            if (w.has_alt_plan[static_cast<size_t>(ch)]) {
+                auto &alt = w.alt_plans[static_cast<size_t>(ch)];
+                if (!alt.huber_stages.empty()) {
+                    size_t const pl_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
+                    size_t const alt_ggd = rans::quick_ggd_bytes(alt.final_residuals.data(), n);
+                    size_t const pl_hdr = plan_hdr_bytes(pl);
+                    size_t const alt_hdr = plan_hdr_bytes(alt);
+                    if (alt_ggd + alt_hdr <= pl_ggd + pl_hdr + (pl_ggd / 40u) + size_t{128}) {
+                        if (polish_channel_plan(alt, par_lpc)) {
+                            size_t const c_pl = pl_ggd + pl_hdr;
+                            size_t const c_alt = rans::quick_ggd_bytes(alt.final_residuals.data(), n) + alt_hdr;
+                            if (c_alt < c_pl) {
+                                pl = std::move(alt);
+                                recompute_child_cross(ch);
+                                any_improved = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!any_improved) return false;
+
+        FrameStats cand_stats{};
+        std::vector<uint8_t> out = serialize_frame_plans(
+            w.common_wb, w.frame_diff, w.decorr_type, w.edges, w.has_post_fir, w.post_edge, w.ch_order, w.parent_of,
+            w.plans, n, preset, w.decorr_macs, w.used_delay_fir, cand_stats, cache, best_bytes.size() + size_t{64});
+        if (out.size() < best_bytes.size()) {
+            best_bytes = std::move(out);
+            best_stats = cand_stats;
+            return true;
+        }
+        return false;
     }
 
 } // namespace takx::detail

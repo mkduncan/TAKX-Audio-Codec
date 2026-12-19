@@ -7,6 +7,7 @@
 #include "takx_predictor_internal.hpp"
 #include "test_harness.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -205,4 +206,103 @@ TEST_CASE("encoder_v290_float_frame_cap_exp_shift_and_c_api_parity") {
         CHECK_EQ(ic.total_frames, uint64_t{3});
         CHECK_EQ(ic.seek_table[0].n_samples, uint32_t{8192});
     }
+}
+
+// Guards post-winner -p4m Huber-NLMS coordinate polish (polish_winner_huber_p4m):
+// Exercises a 24-bit stereo harmonic + transient signal (length 16,384 > 10,240 probe threshold),
+// asserting polish strictly reduces frame bytes, preserves bit-exact decode, and stays deterministic
+// across thread counts.
+TEST_CASE("p4m_huber_polish_roundtrip_and_determinism") {
+    constexpr int kN = 16384;
+    takx::TakxStreamInfo info{};
+    info.format = takx::SampleFormat::Int24;
+    info.bits_per_sample = 24u;
+    info.sample_rate = 44100u;
+    info.channels = 2u;
+    info.channel_mask = 3u;
+    info.total_samples = static_cast<uint64_t>(kN);
+
+    std::vector<uint8_t> const hdr = takx::codec_detail::build_wav_header(info, static_cast<size_t>(kN), false);
+    std::string wav;
+    wav.reserve(hdr.size() + static_cast<size_t>(kN) * 6u);
+    wav.append(reinterpret_cast<const char *>(hdr.data()), hdr.size());
+
+    std::vector<std::vector<int64_t>> planar(2, std::vector<int64_t>(static_cast<size_t>(kN), 0));
+    uint32_t rng = 0x13579BDFu;
+    for (int i = 0; i < kN; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        int32_t const n0 = static_cast<int32_t>((rng >> 22) & 0x3FFu) - 512;
+        rng = rng * 1664525u + 1013904223u;
+        int32_t const n1 = static_cast<int32_t>((rng >> 22) & 0x3FFu) - 512;
+        double const t = static_cast<double>(i);
+        double const h = 180000.0 * takx::det::det_sin(0.031 * t) + 75000.0 * takx::det::det_sin(0.062 * t + 0.4) +
+                         35000.0 * takx::det::det_cos(0.155 * t + 0.9);
+        int32_t s0 = static_cast<int32_t>(std::llround(h)) + n0 * 4;
+        int32_t s1 = static_cast<int32_t>(std::llround(0.87 * h + 18000.0 * takx::det::det_sin(0.097 * t))) + n1 * 4;
+        // Inject sharp transient spikes so choose_huber_shift_s is pushed too high initially.
+        if (i == 1200 || i == 5400 || i == 11000) {
+            s0 = 7200000;
+            s1 = -6800000;
+        }
+        s0 = std::clamp(s0, -8388607, 8388607);
+        s1 = std::clamp(s1, -8388607, 8388607);
+        planar[0][static_cast<size_t>(i)] = s0;
+        planar[1][static_cast<size_t>(i)] = s1;
+        for (int32_t s : {s0, s1}) {
+            uint32_t const u = static_cast<uint32_t>(s);
+            wav.push_back(static_cast<char>(u & 0xFFu));
+            wav.push_back(static_cast<char>((u >> 8) & 0xFFu));
+            wav.push_back(static_cast<char>((u >> 16) & 0xFFu));
+        }
+    }
+
+    // 1. Direct post-winner polish check: strict byte reduction and bit-exact frame decode.
+    {
+        takx::TakxConfig cfg{};
+        cfg.preset = 4;
+        cfg.extra_search = true;
+        cfg.max_compression = true;
+        cfg.enable_nlms = true;
+        cfg.threads = 1;
+        takx::FrameStats st{};
+        takx::detail::WinnerFrameState winner{};
+        std::vector<uint8_t> const unpolished = takx::detail::encode_candidate_topology(
+            0u, 0u, 0u, {}, planar, kN, cfg, 0.0, false, st, nullptr, nullptr, &winner);
+        std::vector<uint8_t> polished = unpolished;
+        bool const improved = takx::detail::polish_winner_huber_p4m(winner, cfg, polished, st, nullptr);
+        CHECK(improved);
+        CHECK(polished.size() < unpolished.size());
+
+        std::vector<std::vector<int64_t>> dec;
+        takx::detail::decode_int_frame(polished, 2, kN, dec);
+        CHECK(dec == planar);
+    }
+
+    // 2. End-to-end stream check: thread-count determinism and bit-exact roundtrip decode.
+    auto encode_cfg = [&](int preset, bool max_comp, int threads) {
+        takx::TakxConfig cfg{};
+        cfg.preset = preset;
+        cfg.extra_search = max_comp;
+        cfg.max_compression = max_comp;
+        cfg.enable_nlms = true;
+        cfg.threads = threads;
+        std::istringstream iss(wav);
+        std::ostringstream oss;
+        (void)takx::TakxCodec::encode_stream(iss, oss, cfg, wav.size());
+        return oss.str();
+    };
+
+    std::string const enc_p4m_t1 = encode_cfg(4, true, 1);
+    std::string const enc_p4m_t4 = encode_cfg(4, true, 4);
+
+    CHECK_EQ(enc_p4m_t1, enc_p4m_t4);
+
+    std::istringstream iss(enc_p4m_t1);
+    std::ostringstream oss;
+    takx::TakxDecodeOptions opts{};
+    opts.verify_md5 = true;
+    opts.restore_wave_meta = true;
+    opts.threads = 1;
+    (void)takx::TakxCodec::decode_stream(iss, &oss, opts);
+    CHECK_EQ(oss.str(), wav);
 }

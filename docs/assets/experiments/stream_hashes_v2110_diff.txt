@@ -1,0 +1,35 @@
+# stream_hashes.json diff: 2.10.0 -> 2.11.0 (39592e4)
+# Changed: 2, Unchanged: 37, Total: 39
+
+CHANGED takx/int24_stereo/p4m: 13336 B (2d2e34d1460351f35ae19a77277c929564eb083fccd7fee5f82d35445f95fb89) -> 13325 B (88656b7ae8067c80a88d19975e30e3ad25c2e486a2b5a32df5c36ca1fce5c3b5) [-11 B]
+CHANGED takx/int24_stereo/pMax: 13336 B (2d2e34d1460351f35ae19a77277c929564eb083fccd7fee5f82d35445f95fb89) -> 13325 B (88656b7ae8067c80a88d19975e30e3ad25c2e486a2b5a32df5c36ca1fce5c3b5) [-11 B]
+
+--- a/tests/conformance/stream_hashes.json (2.10.0)
++++ b/tests/conformance/stream_hashes.json (2.11.0)
+@@ -159,13 +159,13 @@
+       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+     },
+     "takx/int24_stereo/p4m": {
+-      "bytes": 13336,
+-      "sha256": "2d2e34d1460351f35ae19a77277c929564eb083fccd7fee5f82d35445f95fb89",
++      "bytes": 13325,
++      "sha256": "88656b7ae8067c80a88d19975e30e3ad25c2e486a2b5a32df5c36ca1fce5c3b5",
+       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+     },
+     "takx/int24_stereo/pMax": {
+-      "bytes": 13336,
+-      "sha256": "2d2e34d1460351f35ae19a77277c929564eb083fccd7fee5f82d35445f95fb89",
++      "bytes": 13325,
++      "sha256": "88656b7ae8067c80a88d19975e30e3ad25c2e486a2b5a32df5c36ca1fce5c3b5",
+       "wav_sha256": "351e3acc7a051b83c029228f418b9b982b04a0275051bb1cd6dbcce335e1c1ac"
+     },
+     "takx/int8_mono/p0": {
+@@ -204,7 +204,7 @@
+       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
+     }
+   },
+-  "generated_on": "universal | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.10.0) | verified byte-identical across all 7 CI targets",
++  "generated_on": "universal | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.0) | verified byte-identical across all 7 CI targets",
+   "mode": "TAKX_DISABLE_SIMD=1 -tn1 (verified byte-identical to default SIMD on -p2/-p4m/hybrid)",
+   "schema_version": 3
+ }

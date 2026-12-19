@@ -1,6 +1,6 @@
-# TAKX Audio Codec — 2.2.x–2.10.x Conformance & Hardening Ledger
+# TAKX Audio Codec — 2.2.x–2.11.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), and the 2.8.0 C11 API programme (`V280-01`–`V280-09`), and the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), and the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-08`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), the 2.8.0 C11 API programme (`V280-01`–`V280-09`), the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-08`), and the 2.11.0 high-preset speed & zero-loss compression programme (`V2110-01`–`V2110-03`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.10.0 Complete — 8 Verified, 0 Implemented, 0 Open)
+## Summary Totals (2.11.0 In Progress — 1 Verified, 1 Implemented, 1 Open)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -34,6 +34,17 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.8.0 C11 Interface & Verification Programme (`V280-01`–`V280-09`) | 9 | 9 | 0 | 0 | 0 | 0 |
 | 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 8 | 0 | 0 | 0 | 0 |
+| 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`) | 3 | 1 | 1 | 0 | 0 | 1 |
+
+---
+
+## 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2110-01 | Bit-identical `-p3` and `-p4m` encoder speedup (`>= 1.20x` vs `v2.10.0`, `0` B diff on both corpora) | `verified` | `36d8df3` | PR #53 `5efe192` (`50522211695` `16/16`, `50522206203` `-p4m` `1.5207x`) & `915b727` (`50528176822` `-p4m` `1.4584x`); `main` push CI `36d8df3` `23/23` (`50533041817`, `50533041836`, `50533041820`, `50533041812`) | Zero output-byte change across all presets and both corpora |
+| V2110-02 | Close Corpus v2 losses on tracks `07` (`mac_c5000`) and `08` (`compat_p4m`) via post-winner `-p4m`-only Huber-NLMS coordinate polish (`polish_winner_huber_p4m`) | `implemented` | `39592e4` | `bench.yml` `50543376310` `2/2` (`0/20` losses: `07` `-29` B, `08` `-3,177` B; v1 `-51,580` B, v2 `-135,830` B; `0` grown, `0` inversions, `p0..p4` `0` B); `timing.yml` `50543378401` vs `36d8df3` (`-p4m` `0.9422x` enc / `0.9754x` dec) & `50543380359` vs `v2.10.0` (`-p4m` `1.5191x` enc / `1.0017x` dec); unit test `p4m_huber_polish_roundtrip_and_determinism` (`59/59`) | Pending PR #54 CI + `v2.11.0` tag fuzz gate |
+| V2110-03 | Release `v2.11.0` under release gate (incl. 30-min sharded encoder fuzz gate & `SHA256SUMS.txt` audit) | `open` | — | Pending PR #54 merge and tagged-commit gate | Format `TKX2` v2.1 & C API `1.1.0` unchanged; `2/39` stream hashes updated (`int24_stereo` `p4m`/`pMax`) |
 
 ---
 
