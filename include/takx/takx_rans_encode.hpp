@@ -621,18 +621,18 @@ namespace takx {
                         int const n_kb = (kb_max - kb_min) + 1;
                         if (n_kb <= 4 && slen <= 128) {
                             uint8_t sym_tab[4][128];
-                            uint16_t esc_tab[4][128];
+                            int16_t esc_tab[4][128];
                             for (int ks = 0; ks < n_kb; ++ks) {
                                 int const kb = kb_min + ks;
                                 for (int idx = 0; idx < slen; ++idx) {
                                     uint64_t const q = abs_r[s0 + idx] >> kb;
                                     if (q < 256ULL) [[likely]] {
                                         sym_tab[ks][idx] = kFTokenSym256[static_cast<size_t>(q)];
-                                        esc_tab[ks][idx] = 0u;
+                                        esc_tab[ks][idx] = int16_t{0};
                                     } else {
                                         sym_tab[ks][idx] = 24u;
                                         esc_tab[ks][idx] =
-                                            static_cast<uint16_t>((static_cast<int>(std::bit_width(q)) - 12) * 64);
+                                            static_cast<int16_t>((static_cast<int>(std::bit_width(q)) - 12) * 64);
                                     }
                                 }
                             }
@@ -682,7 +682,8 @@ namespace takx {
                                     else if (spe * 3ULL < thr_m1 && m >= 4)
                                         di = 4;
                                     int const ks = d_ks[di];
-                                    cost += d_kb_q6[di] + d_cq[di][sym_tab[ks][idx]] + esc_tab[ks][idx];
+                                    cost += d_kb_q6[di] + static_cast<uint64_t>(d_cq[di][sym_tab[ks][idx]]) +
+                                            static_cast<uint64_t>(static_cast<int64_t>(esc_tab[ks][idx]));
                                 }
                                 c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
                                 dp[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = cost;

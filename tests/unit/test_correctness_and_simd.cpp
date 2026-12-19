@@ -1696,9 +1696,13 @@ TEST_CASE("phase6b_simd_differential_parity") {
             w0[static_cast<size_t>(i)] = 0.05 + static_cast<double>(rng & 0xFFu) / 256.0;
         }
         for (bool const use_w : {false, true}) {
-            std::vector<double> ff = f0, bf = b0, fs = f0, bs = b0;
+            std::vector<double> ff = f0, bf = b0, fs = f0, bs = b0, fr = f0;
             double num_f = 0.0, den_f = 0.0, num_s = 0.0, den_s = 0.0;
-            double sq_f = 0.0, sq_s = 0.0;
+            double sq_f = 0.0, sq_s = 0.0, ref_sq = 0.0;
+            for (int i = 0; i < n; ++i) {
+                double const fn = fr[static_cast<size_t>(i)] + (-0.375) * b0[static_cast<size_t>(i)];
+                ref_sq += fn * fn;
+            }
             const double *wp_next = (use_w && n > 1) ? (w0.data() + 1) : nullptr;
             {
                 ScopedTakxSimd const g(false);
@@ -1710,6 +1714,8 @@ TEST_CASE("phase6b_simd_differential_parity") {
                 sq_s = takx::simd::burg_update_d_simd(fs.data(), b0.data(), bs.data(), n, -0.375);
                 if (n > 1) takx::simd::burg_dot_d_simd(fs.data() + 1, bs.data(), wp_next, n - 1, num_s, den_s);
             }
+            CHECK(dbl_eq(sq_f, ref_sq));
+            CHECK(dbl_eq(sq_s, ref_sq));
             CHECK(dbl_eq(sq_f, sq_s));
             CHECK(dbl_eq(num_f, num_s));
             CHECK(dbl_eq(den_f, den_s));
@@ -2023,5 +2029,124 @@ TEST_CASE("phase6b_simd_differential_parity") {
                 CHECK(rs == rc);
             }
         }
+    }
+
+    // 9. Regression: plan_fast_rans16 mod_mode=2 fast path with negative escape offset (q in [256, 2047]).
+    {
+        using namespace takx::rans;
+        constexpr int kLen = 128;
+        constexpr int kSegIdx = 3; // seg_len = 128 (exercises n_kb <= 4 && slen <= 128 fast path)
+        constexpr int kShape = 2;
+        std::vector<int64_t> res(kLen, 1);
+        std::vector<uint64_t> abs_r(kLen, 1ULL);
+        std::vector<int64_t> par(kLen, 2);
+        // Inject two sparse spikes (q = 400, 1100 -> bit_width 9 and 11 at kb=0,1) while keeping mean low.
+        res[17] = 400;
+        abs_r[17] = 400ULL;
+        par[17] = 0;
+        res[73] = -1100;
+        abs_r[73] = 1100ULL;
+        par[73] = 0;
+        par[40] = 200;
+        uint64_t nz_cnt = 0ULL;
+        for (uint64_t v : abs_r) nz_cnt += (v != 0ULL) ? 1ULL : 0ULL;
+        FastRans16Plan const plan = plan_fast_rans16(res.data(), kLen, kSegIdx, kShape, 2u, abs_r.data(), nz_cnt,
+                                                     par.data(), nullptr, false, nullptr, 64u);
+
+        // Reference Viterbi DP using the un-hoisted per-sample formula (zero esc_tab truncation).
+        int const seg_shift = 4 + (kSegIdx & 3);
+        int const seg_len = 1 << seg_shift;
+        int const num_segs = (kLen + seg_len - 1) >> seg_shift;
+        const auto &bank_sh = get_fast_ggd_bank()[static_cast<size_t>(kShape & 7)];
+        auto trans_q6 = [](int pm, int cm) noexcept -> uint32_t {
+            int const d = cm - pm;
+            if (d == 0) return 64u;
+            if (d == 1 || d == -1) return 3u * 64u;
+            if (d == 2 || d == -2) return 4u * 64u;
+            if (d >= -6 && d <= 6) return 7u * 64u;
+            return 12u * 64u;
+        };
+        std::vector<uint64_t> scaled_pe(kLen, 0ULL);
+        for (int i = 0; i < kLen; ++i) {
+            scaled_pe[static_cast<size_t>(i)] =
+                (fast_parent_env_q4_at(par.data(), kLen, i) * static_cast<uint64_t>(plan.par_gain) + 32ULL) >> 6;
+        }
+        constexpr size_t kMaxCand = 11u;
+        std::vector<int> c_mode(static_cast<size_t>(num_segs) * kMaxCand, 0);
+        std::vector<int> c_cnt(static_cast<size_t>(num_segs), 0);
+        std::vector<uint64_t> dp(static_cast<size_t>(num_segs) * kMaxCand, 0ULL);
+        std::vector<int> back(static_cast<size_t>(num_segs) * kMaxCand, -1);
+        int neg_esc_hits = 0;
+        for (int b = 0; b < num_segs; ++b) {
+            int const s0 = b << seg_shift;
+            int const s1 = std::min(kLen, s0 + seg_len);
+            double sum_a = 0.0;
+            for (int i = s0; i < s1; ++i) sum_a += static_cast<double>(abs_r[static_cast<size_t>(i)]);
+            int const cm0 = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
+            int const lo = std::max(0, cm0 - 4);
+            int const hi = std::min(255, cm0 + 4);
+            int cnt = 0;
+            size_t const base_off = static_cast<size_t>(b) * kMaxCand;
+            for (int m = lo; m <= hi; ++m) {
+                uint64_t cost = 0ULL;
+                for (int i = s0; i < s1; ++i) {
+                    int const em = modulate_fast_mode(m, 2u, 0u, scaled_pe[static_cast<size_t>(i)]);
+                    int kb = 0, li = 0;
+                    fast_mode_to_kb_lut(em, kb, li);
+                    const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
+                    uint64_t const q = abs_r[static_cast<size_t>(i)] >> kb;
+                    cost += static_cast<uint64_t>(kb) * 64ULL;
+                    if (q < 256ULL) {
+                        cost += cq[kFTokenSym256[static_cast<size_t>(q)]];
+                    } else {
+                        int const bw = static_cast<int>(std::bit_width(q));
+                        if (bw < 12) ++neg_esc_hits;
+                        cost += static_cast<uint64_t>(cq[24]) + static_cast<uint64_t>(bw) * 64ULL - 12ULL * 64ULL;
+                    }
+                }
+                c_mode[base_off + static_cast<size_t>(cnt)] = m;
+                dp[base_off + static_cast<size_t>(cnt)] = cost;
+                ++cnt;
+            }
+            c_cnt[static_cast<size_t>(b)] = cnt;
+            if (b > 0) {
+                size_t const prev_off = static_cast<size_t>(b - 1) * kMaxCand;
+                int const pcnt = c_cnt[static_cast<size_t>(b - 1)];
+                for (int j = 0; j < cnt; ++j) {
+                    int const cm = c_mode[base_off + static_cast<size_t>(j)];
+                    uint64_t best_v = UINT64_MAX;
+                    int best_p = 0;
+                    for (int p = 0; p < pcnt; ++p) {
+                        uint64_t const v = dp[prev_off + static_cast<size_t>(p)] +
+                                           trans_q6(c_mode[prev_off + static_cast<size_t>(p)], cm);
+                        if (v < best_v) {
+                            best_v = v;
+                            best_p = p;
+                        }
+                    }
+                    dp[base_off + static_cast<size_t>(j)] += best_v;
+                    back[base_off + static_cast<size_t>(j)] = best_p;
+                }
+            }
+        }
+        CHECK(neg_esc_hits > 0);
+        int best_j = 0;
+        size_t const last_off = static_cast<size_t>(num_segs - 1) * kMaxCand;
+        for (int j = 1; j < c_cnt[static_cast<size_t>(num_segs - 1)]; ++j) {
+            if (dp[last_off + static_cast<size_t>(j)] < dp[last_off + static_cast<size_t>(best_j)]) best_j = j;
+        }
+        uint64_t const ref_dp_best = dp[last_off + static_cast<size_t>(best_j)];
+        std::vector<uint8_t> ref_seg_m(static_cast<size_t>(num_segs), 0u);
+        for (int b = num_segs - 1; b >= 0; --b) {
+            size_t const idx = static_cast<size_t>(b) * kMaxCand + static_cast<size_t>(best_j);
+            ref_seg_m[static_cast<size_t>(b)] = static_cast<uint8_t>(c_mode[idx]);
+            best_j = back[idx];
+        }
+        uint64_t const mbw_bits = fast_rans16_seg_traj_bits(ref_seg_m);
+        uint64_t const mbw_bytes = (mbw_bits + 7ULL) >> 3;
+        uint64_t const hdr_q6 = (23ULL + mbw_bytes) * 512ULL;
+        uint64_t const ref_est_q6 = hdr_q6 + (ref_dp_best - (mbw_bits - 8ULL) * 64ULL) + nz_cnt * 64ULL;
+        CHECK(plan.seg_m == ref_seg_m);
+        CHECK_EQ(plan.est_q6, ref_est_q6);
     }
 }

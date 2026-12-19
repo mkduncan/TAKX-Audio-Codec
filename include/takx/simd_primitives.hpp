@@ -261,7 +261,7 @@ namespace takx::simd {
     inline double burg_update_d_avx2(double *__restrict f_out, const double *__restrict bp, double *__restrict b_out,
                                      int n, double k) {
         __m256d const vk = _mm256_set1_pd(k);
-        __m256d sq_acc = _mm256_setzero_pd();
+        double f_sq = 0.0;
         int j = 0;
         for (; j + 3 < n; j += 4) {
             __m256d const f0 = _mm256_loadu_pd(f_out + j);
@@ -270,9 +270,13 @@ namespace takx::simd {
             __m256d const bn = _mm256_add_pd(b0, _mm256_mul_pd(vk, f0));
             _mm256_storeu_pd(f_out + j, fn);
             _mm256_storeu_pd(b_out + j, bn);
-            sq_acc = _mm256_add_pd(sq_acc, _mm256_mul_pd(fn, fn));
+            alignas(32) double sq_f[4];
+            _mm256_store_pd(sq_f, _mm256_mul_pd(fn, fn));
+            f_sq += sq_f[0];
+            f_sq += sq_f[1];
+            f_sq += sq_f[2];
+            f_sq += sq_f[3];
         }
-        double f_sq = hsum_pd_256_ordered(sq_acc);
         for (; j < n; ++j) {
             double const fi = f_out[j];
             double const bi = bp[j];
@@ -301,7 +305,7 @@ namespace takx::simd {
             return f_sq;
         }
         __m256d const vk = _mm256_set1_pd(k);
-        __m256d sq_acc = _mm256_setzero_pd();
+        double f_sq = 0.0;
         __m256d n_acc = _mm256_setzero_pd();
         __m256d d_acc = _mm256_setzero_pd();
 
@@ -313,7 +317,12 @@ namespace takx::simd {
             bn_prev = _mm256_add_pd(b0, _mm256_mul_pd(vk, f0));
             _mm256_storeu_pd(f_out, fn_prev);
             _mm256_storeu_pd(b_out, bn_prev);
-            sq_acc = _mm256_add_pd(sq_acc, _mm256_mul_pd(fn_prev, fn_prev));
+            alignas(32) double sq_f[4];
+            _mm256_store_pd(sq_f, _mm256_mul_pd(fn_prev, fn_prev));
+            f_sq += sq_f[0];
+            f_sq += sq_f[1];
+            f_sq += sq_f[2];
+            f_sq += sq_f[3];
         }
 
         int j = 4;
@@ -325,7 +334,12 @@ namespace takx::simd {
                 __m256d const bn_cur = _mm256_add_pd(b0, _mm256_mul_pd(vk, f0));
                 _mm256_storeu_pd(f_out + j, fn_cur);
                 _mm256_storeu_pd(b_out + j, bn_cur);
-                sq_acc = _mm256_add_pd(sq_acc, _mm256_mul_pd(fn_cur, fn_cur));
+                alignas(32) double sq_f[4];
+                _mm256_store_pd(sq_f, _mm256_mul_pd(fn_cur, fn_cur));
+                f_sq += sq_f[0];
+                f_sq += sq_f[1];
+                f_sq += sq_f[2];
+                f_sq += sq_f[3];
 
                 __m256d const blend = _mm256_permute2f128_pd(fn_prev, fn_cur, 0x21);
                 __m256d const fn_sh = _mm256_shuffle_pd(fn_prev, blend, 0x5);
@@ -344,7 +358,12 @@ namespace takx::simd {
                 __m256d const bn_cur = _mm256_add_pd(b0, _mm256_mul_pd(vk, f0));
                 _mm256_storeu_pd(f_out + j, fn_cur);
                 _mm256_storeu_pd(b_out + j, bn_cur);
-                sq_acc = _mm256_add_pd(sq_acc, _mm256_mul_pd(fn_cur, fn_cur));
+                alignas(32) double sq_f[4];
+                _mm256_store_pd(sq_f, _mm256_mul_pd(fn_cur, fn_cur));
+                f_sq += sq_f[0];
+                f_sq += sq_f[1];
+                f_sq += sq_f[2];
+                f_sq += sq_f[3];
 
                 __m256d const w0 = _mm256_loadu_pd(wp_next + (j - 4));
                 __m256d const blend = _mm256_permute2f128_pd(fn_prev, fn_cur, 0x21);
@@ -359,7 +378,6 @@ namespace takx::simd {
         }
 
         int const j_done = j;
-        double f_sq = hsum_pd_256_ordered(sq_acc);
         for (; j < n; ++j) {
             double const fi = f_out[j];
             double const bi = bp[j];
@@ -484,8 +502,7 @@ namespace takx::simd {
     inline double burg_update_d_neon(double *__restrict f_out, const double *__restrict bp, double *__restrict b_out,
                                      int n, double k) {
         float64x2_t const vk = vdupq_n_f64(k);
-        float64x2_t sq0 = vdupq_n_f64(0.0);
-        float64x2_t sq1 = vdupq_n_f64(0.0);
+        double f_sq = 0.0;
         int j = 0;
         for (; j + 3 < n; j += 4) {
             float64x2_t const f0 = vld1q_f64(f_out + j);
@@ -494,7 +511,10 @@ namespace takx::simd {
             float64x2_t const bn0 = vaddq_f64(b0, vmulq_f64(vk, f0));
             vst1q_f64(f_out + j, fn0);
             vst1q_f64(b_out + j, bn0);
-            sq0 = vaddq_f64(sq0, vmulq_f64(fn0, fn0));
+            alignas(16) double sq_f[2];
+            vst1q_f64(sq_f, vmulq_f64(fn0, fn0));
+            f_sq += sq_f[0];
+            f_sq += sq_f[1];
 
             float64x2_t const f1 = vld1q_f64(f_out + j + 2);
             float64x2_t const b1 = vld1q_f64(bp + j + 2);
@@ -502,9 +522,10 @@ namespace takx::simd {
             float64x2_t const bn1 = vaddq_f64(b1, vmulq_f64(vk, f1));
             vst1q_f64(f_out + j + 2, fn1);
             vst1q_f64(b_out + j + 2, bn1);
-            sq1 = vaddq_f64(sq1, vmulq_f64(fn1, fn1));
+            vst1q_f64(sq_f, vmulq_f64(fn1, fn1));
+            f_sq += sq_f[0];
+            f_sq += sq_f[1];
         }
-        double f_sq = vaddvq_f64(sq0) + vaddvq_f64(sq1);
         for (; j < n; ++j) {
             double const fi = f_out[j], bi = bp[j];
             double const fn = fi + k * bi;
@@ -529,8 +550,7 @@ namespace takx::simd {
             return f_sq;
         }
         float64x2_t const vk = vdupq_n_f64(k);
-        float64x2_t sq0 = vdupq_n_f64(0.0);
-        float64x2_t sq1 = vdupq_n_f64(0.0);
+        double f_sq = 0.0;
         float64x2_t n0 = vdupq_n_f64(0.0);
         float64x2_t n1 = vdupq_n_f64(0.0);
         float64x2_t d0 = vdupq_n_f64(0.0);
@@ -544,7 +564,10 @@ namespace takx::simd {
             bn_p0 = vaddq_f64(b0, vmulq_f64(vk, f0));
             vst1q_f64(f_out, fn_p0);
             vst1q_f64(b_out, bn_p0);
-            sq0 = vaddq_f64(sq0, vmulq_f64(fn_p0, fn_p0));
+            alignas(16) double sq_f[2];
+            vst1q_f64(sq_f, vmulq_f64(fn_p0, fn_p0));
+            f_sq += sq_f[0];
+            f_sq += sq_f[1];
 
             float64x2_t const f1 = vld1q_f64(f_out + 2);
             float64x2_t const b1 = vld1q_f64(bp + 2);
@@ -552,7 +575,9 @@ namespace takx::simd {
             bn_p1 = vaddq_f64(b1, vmulq_f64(vk, f1));
             vst1q_f64(f_out + 2, fn_p1);
             vst1q_f64(b_out + 2, bn_p1);
-            sq1 = vaddq_f64(sq1, vmulq_f64(fn_p1, fn_p1));
+            vst1q_f64(sq_f, vmulq_f64(fn_p1, fn_p1));
+            f_sq += sq_f[0];
+            f_sq += sq_f[1];
         }
 
         int j = 4;
@@ -564,7 +589,10 @@ namespace takx::simd {
                 float64x2_t const bn_c0 = vaddq_f64(b0, vmulq_f64(vk, f0));
                 vst1q_f64(f_out + j, fn_c0);
                 vst1q_f64(b_out + j, bn_c0);
-                sq0 = vaddq_f64(sq0, vmulq_f64(fn_c0, fn_c0));
+                alignas(16) double sq_f[2];
+                vst1q_f64(sq_f, vmulq_f64(fn_c0, fn_c0));
+                f_sq += sq_f[0];
+                f_sq += sq_f[1];
 
                 float64x2_t const f1 = vld1q_f64(f_out + j + 2);
                 float64x2_t const b1 = vld1q_f64(bp + j + 2);
@@ -572,7 +600,9 @@ namespace takx::simd {
                 float64x2_t const bn_c1 = vaddq_f64(b1, vmulq_f64(vk, f1));
                 vst1q_f64(f_out + j + 2, fn_c1);
                 vst1q_f64(b_out + j + 2, bn_c1);
-                sq1 = vaddq_f64(sq1, vmulq_f64(fn_c1, fn_c1));
+                vst1q_f64(sq_f, vmulq_f64(fn_c1, fn_c1));
+                f_sq += sq_f[0];
+                f_sq += sq_f[1];
 
                 float64x2_t const fs0 = vextq_f64(fn_p0, fn_p1, 1);
                 float64x2_t const fs1 = vextq_f64(fn_p1, fn_c0, 1);
@@ -594,7 +624,10 @@ namespace takx::simd {
                 float64x2_t const bn_c0 = vaddq_f64(b0, vmulq_f64(vk, f0));
                 vst1q_f64(f_out + j, fn_c0);
                 vst1q_f64(b_out + j, bn_c0);
-                sq0 = vaddq_f64(sq0, vmulq_f64(fn_c0, fn_c0));
+                alignas(16) double sq_f[2];
+                vst1q_f64(sq_f, vmulq_f64(fn_c0, fn_c0));
+                f_sq += sq_f[0];
+                f_sq += sq_f[1];
 
                 float64x2_t const f1 = vld1q_f64(f_out + j + 2);
                 float64x2_t const b1 = vld1q_f64(bp + j + 2);
@@ -602,7 +635,9 @@ namespace takx::simd {
                 float64x2_t const bn_c1 = vaddq_f64(b1, vmulq_f64(vk, f1));
                 vst1q_f64(f_out + j + 2, fn_c1);
                 vst1q_f64(b_out + j + 2, bn_c1);
-                sq1 = vaddq_f64(sq1, vmulq_f64(fn_c1, fn_c1));
+                vst1q_f64(sq_f, vmulq_f64(fn_c1, fn_c1));
+                f_sq += sq_f[0];
+                f_sq += sq_f[1];
 
                 float64x2_t const w0 = vld1q_f64(wp_next + (j - 4));
                 float64x2_t const w1 = vld1q_f64(wp_next + (j - 2));
@@ -621,7 +656,6 @@ namespace takx::simd {
         }
 
         int const j_done = j;
-        double f_sq = vaddvq_f64(sq0) + vaddvq_f64(sq1);
         for (; j < n; ++j) {
             double const fi = f_out[j], bi = bp[j];
             double const fn = fi + k * bi;
@@ -783,35 +817,8 @@ namespace takx::simd {
             return burg_update_d_neon(f_out, bp, b_out, n, k);
         }
 #endif
-        double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
-        int j = 0;
-        for (; j + 3 < n; j += 4) {
-            double const f0 = f_out[j], b0 = bp[j];
-            double const fn0 = f0 + k * b0;
-            f_out[j] = fn0;
-            b_out[j] = b0 + k * f0;
-            s0 += fn0 * fn0;
-
-            double const f1 = f_out[j + 1], b1 = bp[j + 1];
-            double const fn1 = f1 + k * b1;
-            f_out[j + 1] = fn1;
-            b_out[j + 1] = b1 + k * f1;
-            s1 += fn1 * fn1;
-
-            double const f2 = f_out[j + 2], b2 = bp[j + 2];
-            double const fn2 = f2 + k * b2;
-            f_out[j + 2] = fn2;
-            b_out[j + 2] = b2 + k * f2;
-            s2 += fn2 * fn2;
-
-            double const f3 = f_out[j + 3], b3 = bp[j + 3];
-            double const fn3 = f3 + k * b3;
-            f_out[j + 3] = fn3;
-            b_out[j + 3] = b3 + k * f3;
-            s3 += fn3 * fn3;
-        }
-        double f_sq = (s0 + s1) + (s2 + s3);
-        for (; j < n; ++j) {
+        double f_sq = 0.0;
+        for (int j = 0; j < n; ++j) {
             double const fi = f_out[j];
             double const bi = bp[j];
             double const fn = fi + k * bi;

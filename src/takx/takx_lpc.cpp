@@ -2944,12 +2944,6 @@ namespace takx::detail {
             if (guide_err_out != nullptr && m == snap_m) {
                 guide_err_out->assign(f, f + len_u);
             }
-            // Exact sequential fallback near the 1e-12 stop threshold keeps break invariant.
-            if (f_sq <= 1e-10 * static_cast<double>(n)) {
-                double exact_sq = 0.0;
-                for (int j = 0; j < n; ++j) exact_sq += f[start + j] * f[start + j];
-                f_sq = exact_sq;
-            }
             double const cur_e = std::max(1e-12, f_sq / static_cast<double>(n));
             E_by_order[static_cast<size_t>(m) + size_t{1}] = cur_e;
             if (cur_e <= 1e-12) break;
