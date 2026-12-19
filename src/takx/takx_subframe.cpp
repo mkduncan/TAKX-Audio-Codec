@@ -1002,7 +1002,7 @@ namespace takx::detail {
             double E = r[0];
             // Charge per-tap quantized PARCOR cost (MDL/AIC) without libm calls inside the loop so
             // short subframes do not over-fit up to kDpOrd free taps when comparing against longer ones.
-            constexpr double kBitsPerTap = 3.0;
+            constexpr double kBitsPerTap = 5.0;
             double const step_pen = 1.0 + (2.0 * kBitsPerTap * 0.6931471805599453) / static_cast<double>(len);
             double pen_scale = 1.0;
             double best_score = E;
@@ -1081,8 +1081,8 @@ namespace takx::detail {
             return lens;
         };
 
-        // Fixed per-split header + rANS overhead (200 bits); per-tap PARCOR cost is charged in interval_cost.
-        constexpr double kRealisticPenalty = 200.0;
+        // Fixed per-split header + rANS overhead (160 bits); per-tap PARCOR cost is charged in interval_cost.
+        constexpr double kRealisticPenalty = 160.0;
         int best_k = 1;
         double best_total = dp[1][static_cast<size_t>(M)];
         for (int k = 2; k <= Kmax; ++k) {

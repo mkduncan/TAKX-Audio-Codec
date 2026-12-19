@@ -70,7 +70,7 @@ namespace takx::detail {
             double best_fd0_base = std::numeric_limits<double>::infinity();
             double best_fd1_base = std::numeric_limits<double>::infinity();
             for (uint8_t fd : fd_list) {
-                int const per_fd_keep = (fd == 0u && preset >= 4 && cfg.max_compression) ? 4 : per_fd_keep_base;
+                int const per_fd_keep = (fd <= 1u && preset >= 4 && cfg.max_compression) ? 4 : per_fd_keep_base;
                 std::vector<std::vector<int64_t>> fd_work;
                 if (!apply_frame_diff_fwd(fd, fd_work)) continue;
 
