@@ -252,9 +252,9 @@ namespace takx::detail {
 
         std::vector<int64_t> tmp_e1(static_cast<size_t>(len));
         ExpandedLpc exp_lpc;
-        PreparedLpcInput const prep_dsh0 =
-            (max_order >= 1 && len > 0) ? prepare_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0)
-                                        : PreparedLpcInput{};
+        PreparedLpcInput const prep_dsh0 = (max_order >= 1 && len > 0)
+                                               ? prepare_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0)
+                                               : PreparedLpcInput{};
         auto prep_for = [&](int dsh) -> const PreparedLpcInput * {
             return (dsh == 0 && prep_dsh0.end > prep_dsh0.base) ? &prep_dsh0 : nullptr;
         };
