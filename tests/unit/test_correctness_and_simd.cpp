@@ -1661,3 +1661,367 @@ TEST_CASE("dp_choose_subframe_candidates_simd_vs_scalar_exact") {
         check_signal(zeros, 16, false);
     }
 }
+
+TEST_CASE("phase6b_simd_differential_parity") {
+    using namespace takx::detail;
+    struct ScopedTakxSimd {
+        bool prev;
+        explicit ScopedTakxSimd(bool disable) noexcept : prev(takx::simd::simd_disabled()) {
+            takx::simd::set_simd_disabled(disable);
+        }
+        ~ScopedTakxSimd() noexcept { takx::simd::set_simd_disabled(prev); }
+    };
+
+    auto dbl_eq = [](double a, double b) noexcept { return std::bit_cast<uint64_t>(a) == std::bit_cast<uint64_t>(b); };
+    auto dbl_vec_eq = [&](const std::vector<double> &a, const std::vector<double> &b) noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (!dbl_eq(a[i], b[i])) return false;
+        }
+        return true;
+    };
+
+    // 1. burg_update_and_dot_d_simd (unweighted & weighted) vs separate burg_update_d_simd + burg_dot_d_simd.
+    for (int const n : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15, 16, 17, 63, 64, 65, 257}) {
+        std::vector<double> f0(static_cast<size_t>(std::max(1, n)), 0.0);
+        std::vector<double> b0(static_cast<size_t>(std::max(1, n)), 0.0);
+        std::vector<double> w0(static_cast<size_t>(std::max(1, n)), 0.0);
+        uint32_t rng = 0x6B010000u + static_cast<uint32_t>(n) * 37u;
+        for (int i = 0; i < n; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            f0[static_cast<size_t>(i)] = static_cast<double>(static_cast<int16_t>(rng >> 16)) * 0.25;
+            rng = rng * 1664525u + 1013904223u;
+            b0[static_cast<size_t>(i)] = static_cast<double>(static_cast<int16_t>(rng >> 16)) * 0.25;
+            rng = rng * 1664525u + 1013904223u;
+            w0[static_cast<size_t>(i)] = 0.05 + static_cast<double>(rng & 0xFFu) / 256.0;
+        }
+        for (bool const use_w : {false, true}) {
+            std::vector<double> ff = f0, bf = b0, fs = f0, bs = b0;
+            double num_f = 0.0, den_f = 0.0, num_s = 0.0, den_s = 0.0;
+            double sq_f = 0.0, sq_s = 0.0;
+            const double *wp_next = (use_w && n > 1) ? (w0.data() + 1) : nullptr;
+            {
+                ScopedTakxSimd const g(false);
+                sq_f = takx::simd::burg_update_and_dot_d_simd(ff.data(), b0.data(), bf.data(), wp_next, n, -0.375,
+                                                              num_f, den_f);
+            }
+            {
+                ScopedTakxSimd const g(true);
+                sq_s = takx::simd::burg_update_d_simd(fs.data(), b0.data(), bs.data(), n, -0.375);
+                if (n > 1) takx::simd::burg_dot_d_simd(fs.data() + 1, bs.data(), wp_next, n - 1, num_s, den_s);
+            }
+            CHECK(dbl_eq(sq_f, sq_s));
+            CHECK(dbl_eq(num_f, num_s));
+            CHECK(dbl_eq(den_f, den_s));
+            CHECK(dbl_vec_eq(ff, fs));
+            CHECK(dbl_vec_eq(bf, bs));
+        }
+    }
+
+    // 2. irls_accum_gram_f64 tiled across multiple kTBlock=512 blocks + sentinel lower triangle untouched.
+    for (int const P : {1, 3, 4, 7, 8, 12, 15, 16, 23, 31, 32}) {
+        int const n_rows = 1200;
+        std::vector<double> x(static_cast<size_t>(n_rows + P), 0.0);
+        std::vector<double> y(static_cast<size_t>(n_rows), 0.0);
+        std::vector<double> err(static_cast<size_t>(n_rows), 0.0);
+        uint32_t rng = 0x6B020000u + static_cast<uint32_t>(P) * 71u;
+        for (double &v : x) {
+            rng = rng * 1664525u + 1013904223u;
+            v = static_cast<double>(static_cast<int32_t>(rng) >> 12);
+        }
+        for (double &v : y) {
+            rng = rng * 1664525u + 1013904223u;
+            v = static_cast<double>(static_cast<int32_t>(rng) >> 12);
+        }
+        for (double &v : err) {
+            rng = rng * 1664525u + 1013904223u;
+            v = 1.0 + static_cast<double>(rng & 0x3FFu);
+        }
+        for (int const step : {1, 2}) {
+            std::vector<double> Gs(static_cast<size_t>(P * P), -12345.6789);
+            std::vector<double> Gc = Gs;
+            std::vector<double> rs(static_cast<size_t>(P), 0.5);
+            std::vector<double> rc = rs;
+            {
+                ScopedTakxSimd const g(false);
+                irls_accum_gram_f64(x.data(), y.data(), -1.0, err.data(), n_rows, step, P, 2.5, Gs.data(), rs.data());
+            }
+            {
+                ScopedTakxSimd const g(true);
+                irls_accum_gram_f64(x.data(), y.data(), -1.0, err.data(), n_rows, step, P, 2.5, Gc.data(), rc.data());
+            }
+            CHECK(dbl_vec_eq(Gs, Gc));
+            CHECK(dbl_vec_eq(rs, rc));
+        }
+    }
+
+    // 3. Split-15 24b/29b lpc_fwd_i32_split15 + precomputed chunks + ovf fixup + wide64 + >2^38 overflow parity.
+    for (int const P : {8, 16, 24, 48, 128}) {
+        int const total = P + 131;
+        std::vector<int64_t> x(static_cast<size_t>(total), 0);
+        uint32_t rng = 0x6B030000u + static_cast<uint32_t>(P) * 19u;
+        for (int i = 0; i < total; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            int64_t v = static_cast<int64_t>(static_cast<int32_t>(rng) >> 8); // 24-bit
+            if (i == P + 2) v = 1073676287LL;                                 // exact split15 upper edge
+            if (i == P + 3) v = -1073676287LL;                                // exact split15 lower edge
+            x[static_cast<size_t>(i)] = v;
+        }
+        PreparedLpcInput const prep = prepare_lpc_input(x.data(), 0, total, 0);
+        CHECK(prep.has_split15);
+        for (int const mode : {0, 1, 2}) {
+            std::vector<int32_t> c_lag(static_cast<size_t>(P), 0);
+            for (int j = 0; j < P; ++j) {
+                if (mode == 1 && j == 1)
+                    c_lag[static_cast<size_t>(j)] = 42000; // ovf fixup
+                else if (mode == 2)
+                    c_lag[static_cast<size_t>(j)] = ((j & 1) ? -1 : 1) * 10000; // wide64 chunks
+                else
+                    c_lag[static_cast<size_t>(j)] = ((j & 1) ? -1 : 1) * (12000 / (j + 1));
+            }
+            ExpandedLpc lpc{};
+            expand_direct_lpc_q15(c_lag, lpc);
+            CHECK(lpc.fits_i16);
+            CHECK(lpc.n_chunks > 0);
+            for (bool const cl_on : {false, true}) {
+                RangeClamp const cl{cl_on, -16777216LL, 16777215LL};
+                std::vector<int64_t> os(static_cast<size_t>(total - P), 0);
+                std::vector<int64_t> oc(static_cast<size_t>(total - P), 0);
+                bool ok_s = false, ok_c = false;
+                {
+                    ScopedTakxSimd const g(false);
+                    ok_s = apply_expanded_lpc_fwd_at(x.data(), P, total - P, lpc, 0, cl, os.data(), &prep);
+                }
+                {
+                    ScopedTakxSimd const g(true);
+                    ok_c = apply_expanded_lpc_fwd_at(x.data(), P, total - P, lpc, 0, cl, oc.data(), &prep);
+                }
+                CHECK_EQ(ok_s, ok_c);
+                CHECK(os == oc);
+            }
+        }
+        // Trigger >2^38 residual overflow and confirm SIMD/scalar return false together.
+        {
+            std::vector<int64_t> x_ovf = x;
+            x_ovf[static_cast<size_t>(P) + 17u] = (1LL << 39);
+            PreparedLpcInput const prep_ovf = prepare_lpc_input(x_ovf.data(), 0, total, 0);
+            std::vector<int32_t> c_lag(static_cast<size_t>(P), 500);
+            ExpandedLpc lpc{};
+            expand_direct_lpc_q15(c_lag, lpc);
+            std::vector<int64_t> os(static_cast<size_t>(total - P), 0), oc(static_cast<size_t>(total - P), 0);
+            RangeClamp const cl{};
+            bool ok_s = true, ok_c = true;
+            {
+                ScopedTakxSimd const g(false);
+                ok_s = apply_expanded_lpc_fwd_at(x_ovf.data(), P, total - P, lpc, 0, cl, os.data(), &prep_ovf);
+            }
+            {
+                ScopedTakxSimd const g(true);
+                ok_c = apply_expanded_lpc_fwd_at(x_ovf.data(), P, total - P, lpc, 0, cl, oc.data(), &prep_ovf);
+            }
+            CHECK(!ok_s);
+            CHECK(!ok_c);
+        }
+    }
+
+    // 4. rans::estimate_residual_bits SIMD vs scalar (normal, zero, >=2^46 fallback, INT64_MIN).
+    for (int const len : {0, 1, 7, 127, 128, 129, 513}) {
+        std::vector<int64_t> r(static_cast<size_t>(len), 0);
+        double bs = 0.0, bc = 0.0;
+        {
+            ScopedTakxSimd const g(false);
+            bs = takx::rans::estimate_residual_bits(r.data(), len);
+        }
+        {
+            ScopedTakxSimd const g(true);
+            bc = takx::rans::estimate_residual_bits(r.data(), len);
+        }
+        CHECK(dbl_eq(bs, bc));
+        uint32_t rng = 0x6B040000u + static_cast<uint32_t>(len);
+        for (int i = 0; i < len; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            r[static_cast<size_t>(i)] = static_cast<int64_t>(static_cast<int32_t>(rng));
+        }
+        {
+            ScopedTakxSimd const g(false);
+            bs = takx::rans::estimate_residual_bits(r.data(), len);
+        }
+        {
+            ScopedTakxSimd const g(true);
+            bc = takx::rans::estimate_residual_bits(r.data(), len);
+        }
+        CHECK(dbl_eq(bs, bc));
+        if (len > 2) {
+            r[0] = (1LL << 47);
+            r[1] = std::numeric_limits<int64_t>::min();
+            {
+                ScopedTakxSimd const g(false);
+                bs = takx::rans::estimate_residual_bits(r.data(), len);
+            }
+            {
+                ScopedTakxSimd const g(true);
+                bc = takx::rans::estimate_residual_bits(r.data(), len);
+            }
+            CHECK(dbl_eq(bs, bc));
+        }
+    }
+
+    // 5. kFTokenSym256 exact match against encode_ftoken for all q in [0, 255].
+    for (uint64_t q = 0; q < 256ULL; ++q) {
+        uint8_t sym = 0, nb = 0;
+        uint64_t ex = 0;
+        takx::rans::encode_ftoken(q, sym, nb, ex);
+        CHECK_EQ(static_cast<int>(takx::rans::kFTokenSym256[static_cast<size_t>(q)]), static_cast<int>(sym));
+    }
+
+    // 6. try_expand_parcor_levinson + polish_parcor_codes SIMD vs scalar exact parity.
+    for (int const P : {1, 4, 7, 8, 15, 16, 32, 64, 192}) {
+        std::vector<int32_t> q(static_cast<size_t>(P), 0);
+        uint32_t rng = 0x6B060000u + static_cast<uint32_t>(P) * 13u;
+        for (int m = 0; m < P; ++m) {
+            rng = rng * 1664525u + 1013904223u;
+            int32_t const lim = parcor_code_limit(m, 3u);
+            q[static_cast<size_t>(m)] =
+                static_cast<int32_t>((rng % static_cast<uint32_t>(lim / 4 + 1))) * ((m & 1) ? -1 : 1);
+        }
+        ExpandedLpc ls{}, lc{};
+        bool ok_s = false, ok_c = false;
+        {
+            ScopedTakxSimd const g(false);
+            ok_s = try_expand_parcor_levinson(q, 3u, false, ls, 15);
+        }
+        {
+            ScopedTakxSimd const g(true);
+            ok_c = try_expand_parcor_levinson(q, 3u, false, lc, 15);
+        }
+        CHECK_EQ(ok_s, ok_c);
+        if (ok_s) {
+            CHECK_EQ(ls.order, lc.order);
+            CHECK(ls.c_rev32 == lc.c_rev32);
+        }
+    }
+    {
+        constexpr int kP = 28;
+        constexpr int kPos = 32;
+        constexpr int kLen = 384;
+        std::vector<int64_t> x(static_cast<size_t>(kPos + kLen), 0);
+        uint32_t rng = 0x6B06BEEFu;
+        for (int i = 0; i < kPos + kLen; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            x[static_cast<size_t>(i)] = static_cast<int16_t>(rng >> 16);
+        }
+        std::vector<int32_t> q0(kP, 0);
+        for (int m = 0; m < kP; ++m) q0[static_cast<size_t>(m)] = ((m & 1) ? -1 : 1) * std::max(1, 20 - m / 2);
+        ExpandedLpc l0{};
+        expand_parcor_levinson(q0, 0u, false, l0, 15);
+        std::vector<int64_t> e0(kLen, 0);
+        CHECK(apply_expanded_lpc_fwd_at(x.data(), kPos, kLen, l0, 0, RangeClamp{}, e0.data()));
+        double const rd0 = takx::rans::estimate_residual_bits(e0.data(), kLen) +
+                           static_cast<double>(estimate_parcor_pack_bits(q0, 0u)) + 1.5 * kP;
+        std::vector<int32_t> qs = q0, qc = q0;
+        std::vector<int64_t> es = e0, ec = e0;
+        double rds = rd0, rdc = rd0;
+        {
+            ScopedTakxSimd const g(false);
+            polish_parcor_codes(x.data(), kPos, kLen, qs, 0u, 15, 0, RangeClamp{}, 8, 2, false, es, rds, 1.5);
+        }
+        {
+            ScopedTakxSimd const g(true);
+            polish_parcor_codes(x.data(), kPos, kLen, qc, 0u, 15, 0, RangeClamp{}, 8, 2, false, ec, rdc, 1.5);
+        }
+        CHECK(qs == qc);
+        CHECK(es == ec);
+        CHECK(dbl_eq(rds, rdc));
+    }
+
+    // 7. Sparse Huber-NLMS g_blk update + negative shift_s SIMD vs scalar exact parity.
+    for (int8_t const sh : {int8_t{-5}, int8_t{-2}, int8_t{4}, int8_t{15}}) {
+        for (bool const leak : {false, true}) {
+            for (uint8_t const bc : {uint8_t{0}, uint8_t{1}}) {
+                constexpr int kLen = 192;
+                std::vector<int64_t> sig(kLen, 0);
+                uint32_t rng = 0x6B070000u + static_cast<uint32_t>(sh + 10) * 17u + (leak ? 1u : 0u);
+                for (int i = 0; i < kLen; ++i) {
+                    // Alternate quiet/zero runs with impulses to hit nz_cnt in {0, 1..7, 8}.
+                    rng = rng * 1664525u + 1013904223u;
+                    sig[static_cast<size_t>(i)] = (i % 7 == 0) ? static_cast<int16_t>(rng >> 16) : 0;
+                }
+                HuberNlmsStage st{};
+                st.tap_code = 3u; // 128 taps (exercises deferred 64-bit hsum)
+                st.mu_code = 2u;
+                st.batch_code = bc;
+                st.leak = leak;
+                st.shift_s = sh;
+                st.huber_code = 3u;
+                st.init_reg_code = 4u;
+                std::vector<int16_t> reg;
+                uint64_t init_E = 0ULL;
+                prepare_huber_nlms_reg(sig.data(), kLen, 128, false, st.shift_s, reg, init_E);
+                HuberNlmsState ss{}, sc{};
+                ss.E = sc.E = init_E;
+                ss.err_ema = sc.err_ema = 256ULL;
+                std::vector<int64_t> os(kLen, 0), oc(kLen, 0);
+                {
+                    ScopedTakxSimd const g(false);
+                    run_huber_nlms_encode_range(sig.data(), reg.data(), os.data(), 0, kLen, kLen, st, ss);
+                }
+                {
+                    ScopedTakxSimd const g(true);
+                    run_huber_nlms_encode_range(sig.data(), reg.data(), oc.data(), 0, kLen, kLen, st, sc);
+                }
+                CHECK(os == oc);
+                CHECK_EQ(ss.E, sc.E);
+                CHECK_EQ(ss.err_ema, sc.err_ema);
+                CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
+            }
+        }
+    }
+
+    // 8. compute_cov_irls_lpc & fit_cross_channel_fir Stage 1 SIMD vs scalar bit-exact parity.
+    for (int const P : {3, 4, 9, 15, 16, 23, 31}) {
+        int const len = 640;
+        std::vector<int64_t> s0(static_cast<size_t>(len), 0), s1(static_cast<size_t>(len), 0);
+        uint32_t rng = 0x6B080000u + static_cast<uint32_t>(P) * 41u;
+        for (int i = 0; i < len; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            int64_t const a = static_cast<int16_t>(rng >> 16);
+            rng = rng * 1664525u + 1013904223u;
+            int64_t const b = static_cast<int16_t>(rng >> 16) / 4;
+            s0[static_cast<size_t>(i)] = a;
+            s1[static_cast<size_t>(i)] = (a * 3) / 4 + b;
+        }
+        std::vector<double> cs, cc;
+        bool ok_s = false, ok_c = false;
+        {
+            ScopedTakxSimd const g(false);
+            ok_s = compute_cov_irls_lpc(s0.data(), len, P, 1, cs);
+        }
+        {
+            ScopedTakxSimd const g(true);
+            ok_c = compute_cov_irls_lpc(s0.data(), len, P, 1, cc);
+        }
+        CHECK_EQ(ok_s, ok_c);
+        CHECK(dbl_vec_eq(cs, cc));
+
+        if (P <= kMaxDecorrTaps && (P & 1) == 1) {
+            DecorrEdge es{}, ec{};
+            std::vector<int64_t> rs, rc;
+            bool fs = false, fc = false;
+            {
+                ScopedTakxSimd const g(false);
+                fs = fit_cross_channel_fir(s0, s1, 4, P, es, rs, false, nullptr);
+            }
+            {
+                ScopedTakxSimd const g(true);
+                fc = fit_cross_channel_fir(s0, s1, 4, P, ec, rc, false, nullptr);
+            }
+            CHECK_EQ(fs, fc);
+            if (fs) {
+                CHECK_EQ(es.delay, ec.delay);
+                CHECK_EQ(es.n_taps, ec.n_taps);
+                CHECK(es.taps == ec.taps);
+                CHECK(rs == rc);
+            }
+        }
+    }
+}

@@ -479,6 +479,89 @@ namespace takx::detail {
                           static_cast<uint64_t>(hp));
     }
 
+    namespace {
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void fir_stage1_fused_avx2(const double *__restrict pw0, const double *__restrict cw0, double sign_mul,
+                                   int n_taps, int n_rows, double *__restrict G, double *__restrict rhs) noexcept {
+            size_t const nt_sz = static_cast<size_t>(n_taps);
+            __m256d const vsign = _mm256_set1_pd(sign_mul);
+            int c = 0;
+            for (; c + 3 < n_taps; c += 4) {
+                __m256d sg = _mm256_setzero_pd();
+                __m256d sr = _mm256_setzero_pd();
+                const double *__restrict pc = pw0 + static_cast<size_t>(c);
+                for (int t = 0; t < n_rows; ++t) {
+                    __m256d const vp = _mm256_loadu_pd(pc + t);
+                    __m256d const vp0 = _mm256_set1_pd(pw0[t]);
+                    __m256d const vy = _mm256_mul_pd(vsign, _mm256_set1_pd(cw0[t]));
+                    sg = _mm256_add_pd(sg, _mm256_mul_pd(vp0, vp));
+                    sr = _mm256_add_pd(sr, _mm256_mul_pd(vy, vp));
+                }
+                alignas(32) double ga[4];
+                _mm256_store_pd(ga, sg);
+                _mm256_storeu_pd(G + c, sg);
+                _mm256_storeu_pd(rhs + c, sr);
+                for (int k = 0; k < 4; ++k) {
+                    G[(static_cast<size_t>(c) + static_cast<size_t>(k)) * nt_sz] = ga[k];
+                }
+            }
+            for (; c < n_taps; ++c) {
+                size_t const cu = static_cast<size_t>(c);
+                double ag = 0.0, ar = 0.0;
+                for (int t = 0; t < n_rows; ++t) {
+                    size_t const tu = static_cast<size_t>(t);
+                    double const vpc = pw0[tu + cu];
+                    ag += pw0[tu] * vpc;
+                    ar += (sign_mul * cw0[tu]) * vpc;
+                }
+                G[cu] = ag;
+                G[cu * nt_sz] = ag;
+                rhs[cu] = ar;
+            }
+        }
+#elif TAK_ARM_NEON
+        void fir_stage1_fused_neon(const double *__restrict pw0, const double *__restrict cw0, double sign_mul,
+                                   int n_taps, int n_rows, double *__restrict G, double *__restrict rhs) noexcept {
+            size_t const nt_sz = static_cast<size_t>(n_taps);
+            int c = 0;
+            for (; c + 1 < n_taps; c += 2) {
+                float64x2_t sg = vdupq_n_f64(0.0);
+                float64x2_t sr = vdupq_n_f64(0.0);
+                const double *__restrict pc = pw0 + static_cast<size_t>(c);
+                for (int t = 0; t < n_rows; ++t) {
+                    float64x2_t const vp = vld1q_f64(pc + t);
+                    float64x2_t const vp0 = vdupq_n_f64(pw0[t]);
+                    float64x2_t const vy = vdupq_n_f64(sign_mul * cw0[t]);
+                    sg = vaddq_f64(sg, vmulq_f64(vp0, vp));
+                    sr = vaddq_f64(sr, vmulq_f64(vy, vp));
+                }
+                alignas(16) double ga[2];
+                vst1q_f64(ga, sg);
+                vst1q_f64(G + c, sg);
+                vst1q_f64(rhs + c, sr);
+                G[static_cast<size_t>(c) * nt_sz] = ga[0];
+                G[(static_cast<size_t>(c) + size_t{1}) * nt_sz] = ga[1];
+            }
+            for (; c < n_taps; ++c) {
+                size_t const cu = static_cast<size_t>(c);
+                double ag = 0.0, ar = 0.0;
+                for (int t = 0; t < n_rows; ++t) {
+                    size_t const tu = static_cast<size_t>(t);
+                    double const vpc = pw0[tu + cu];
+                    ag += pw0[tu] * vpc;
+                    ar += (sign_mul * cw0[tu]) * vpc;
+                }
+                G[cu] = ag;
+                G[cu * nt_sz] = ag;
+                rhs[cu] = ar;
+            }
+        }
+#endif
+    } // namespace
+
     // Fits an optimal IRLS pre-whitened Q13 cross-channel FIR predicting `child` from `parent`.
     bool fit_cross_channel_fir(const std::vector<int64_t> &parent, const std::vector<int64_t> &child, int max_delay,
                                int n_taps, DecorrEdge &edge_out, std::vector<int64_t> &residual_out, bool add_sign,
@@ -553,22 +636,45 @@ namespace takx::detail {
         int const hi = std::min(n, n + best_d - half_w);
         if (hi - lo < 32) return false;
 
-        std::vector<double> G(static_cast<size_t>(n_taps) * static_cast<size_t>(n_taps), 0.0);
-        std::vector<double> rhs(static_cast<size_t>(n_taps), 0.0);
+        thread_local std::vector<double> tl_G;
+        thread_local std::vector<double> tl_rhs;
+        size_t const nt_sz = static_cast<size_t>(n_taps);
+        tl_G.assign(nt_sz * nt_sz, 0.0);
+        tl_rhs.assign(nt_sz, 0.0);
+        double *G = tl_G.data();
+        double *rhs = tl_rhs.data();
         int const n_rows = hi - lo;
         int const base = lo - best_d - half_w;
         size_t const base_u = static_cast<size_t>(base);
         size_t const n_rows_u = static_cast<size_t>(n_rows);
-        size_t const nt_sz = static_cast<size_t>(n_taps);
-        for (int c = 0; c < n_taps; ++c) {
-            size_t const cu = static_cast<size_t>(c);
-            double acc = 0.0;
-            for (int t = 0; t < n_rows; ++t) {
-                size_t const tu = static_cast<size_t>(t);
-                acc += pw[base_u + tu] * pw[base_u + tu + cu];
+        double const sign_mul = add_sign ? -1.0 : 1.0;
+
+#if TAK_X86_SIMD
+        if (takx::simd::cpu_supports_avx2() && n_taps >= 4) {
+            fir_stage1_fused_avx2(pw.data() + base_u, cw.data() + static_cast<size_t>(lo), sign_mul, n_taps, n_rows, G,
+                                  rhs);
+        } else
+#elif TAK_ARM_NEON
+        if (!takx::simd::simd_disabled() && n_taps >= 2) {
+            fir_stage1_fused_neon(pw.data() + base_u, cw.data() + static_cast<size_t>(lo), sign_mul, n_taps, n_rows, G,
+                                  rhs);
+        } else
+#endif
+        {
+            for (int c = 0; c < n_taps; ++c) {
+                size_t const cu = static_cast<size_t>(c);
+                double acc = 0.0;
+                double acc_r = 0.0;
+                for (int t = 0; t < n_rows; ++t) {
+                    size_t const tu = static_cast<size_t>(t);
+                    double const pvc = pw[base_u + tu + cu];
+                    acc += pw[base_u + tu] * pvc;
+                    acc_r += (sign_mul * cw[static_cast<size_t>(lo) + tu]) * pvc;
+                }
+                G[cu] = acc;
+                G[cu * nt_sz] = acc;
+                rhs[cu] = acc_r;
             }
-            G[cu] = acc;
-            G[cu * nt_sz] = acc;
         }
         for (int r = 0; r + 1 < n_taps; ++r) {
             size_t const ru = static_cast<size_t>(r);
@@ -579,13 +685,6 @@ namespace takx::detail {
                 G[(ru + size_t{1}) * nt_sz + (cu + size_t{1})] = val;
                 G[(cu + size_t{1}) * nt_sz + (ru + size_t{1})] = val;
             }
-        }
-        double const sign_mul = add_sign ? -1.0 : 1.0;
-        for (int t = 0; t < n_rows; ++t) {
-            size_t const y_idx = static_cast<size_t>(lo) + static_cast<size_t>(t);
-            double const y = sign_mul * cw[y_idx];
-            const double *pv = pw.data() + (base + t);
-            for (int r = 0; r < n_taps; ++r) rhs[static_cast<size_t>(r)] += y * pv[r];
         }
         uint64_t const nt_u = static_cast<uint64_t>(n_taps);
         count_decorr_macs(2ULL * nt_u * static_cast<uint64_t>(n_rows));
@@ -599,34 +698,36 @@ namespace takx::detail {
             G[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)] += ridge;
 
         std::vector<double> sol;
-        if (!cholesky_solve_spd(G, rhs, n_taps, sol)) return false;
+        if (!cholesky_solve_spd(tl_G, tl_rhs, n_taps, sol)) return false;
 
         // 1-step IRLS L1 refinement.
         {
             int const irls_step = (n > 6144 && n_taps >= 9) ? 2 : 1;
             int const n_rows_irls = hi - lo;
-            std::vector<double> err(static_cast<size_t>(n_rows_irls), 0.0);
+            thread_local std::vector<double> tl_err;
+            thread_local std::vector<double> tl_Gw;
+            thread_local std::vector<double> tl_rw;
+            tl_err.assign(static_cast<size_t>(n_rows_irls), 0.0);
             int cnt_e = 0;
             const double *p_base = pw.data() + (lo - best_d - half_w);
             double const sum_abs = irls_eval_err_f64(p_base, cw.data() + lo, sign_mul, n_rows_irls, irls_step, n_taps,
-                                                     sol.data(), err.data(), cnt_e);
+                                                     sol.data(), tl_err.data(), cnt_e);
             double const eps = std::max(1.0, 0.25 * (sum_abs / static_cast<double>(std::max(1, cnt_e))));
-            std::vector<double> Gw(static_cast<size_t>(n_taps * n_taps), 0.0);
-            std::vector<double> rw(static_cast<size_t>(n_taps), 0.0);
-            irls_accum_gram_f64(p_base, cw.data() + lo, sign_mul, err.data(), n_rows_irls, irls_step, n_taps, eps,
-                                Gw.data(), rw.data());
+            tl_Gw.assign(nt_sz * nt_sz, 0.0);
+            tl_rw.assign(nt_sz, 0.0);
+            irls_accum_gram_f64(p_base, cw.data() + lo, sign_mul, tl_err.data(), n_rows_irls, irls_step, n_taps, eps,
+                                tl_Gw.data(), tl_rw.data());
             double tr_w = 0.0;
             for (int r = 0; r < n_taps; ++r) {
                 for (int c = 0; c < r; ++c)
-                    Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(c)] =
-                        Gw[static_cast<size_t>(c) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
-                tr_w += Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)];
+                    tl_Gw[static_cast<size_t>(r) * nt_sz + static_cast<size_t>(c)] =
+                        tl_Gw[static_cast<size_t>(c) * nt_sz + static_cast<size_t>(r)];
+                tr_w += tl_Gw[static_cast<size_t>(r) * nt_sz + static_cast<size_t>(r)];
             }
             double const rw_ridge = 2e-4 * (tr_w / static_cast<double>(n_taps) + 1.0);
-            for (int r = 0; r < n_taps; ++r)
-                Gw[static_cast<size_t>(r) * static_cast<size_t>(n_taps) + static_cast<size_t>(r)] += rw_ridge;
+            for (int r = 0; r < n_taps; ++r) tl_Gw[static_cast<size_t>(r) * nt_sz + static_cast<size_t>(r)] += rw_ridge;
             std::vector<double> sol_w;
-            if (cholesky_solve_spd(Gw, rw, n_taps, sol_w)) sol = std::move(sol_w);
+            if (cholesky_solve_spd(tl_Gw, tl_rw, n_taps, sol_w)) sol = std::move(sol_w);
             uint64_t const n_irls =
                 (static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo) + static_cast<uint64_t>(irls_step) - 1ULL) /
                 static_cast<uint64_t>(irls_step);

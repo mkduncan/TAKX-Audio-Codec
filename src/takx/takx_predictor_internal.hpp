@@ -316,6 +316,38 @@ namespace takx::detail {
         return (kc < 0.0) ? -a : a;
     }
 
+    struct LpcChunk {
+        int j0 = 0;
+        int j1 = 0;
+        bool wide64 = false; // true only if a single 16-tap block has sum_abs > 65500
+    };
+
+    inline int build_lpc_i16_chunks(const int16_t *fpad, int p_pad, LpcChunk *chunks_out) noexcept {
+        int nc = 0;
+        int j = 0;
+        while (j < p_pad) {
+            int64_t bsum = 0;
+            for (int t = 0; t < 16; ++t) bsum += std::abs(static_cast<int64_t>(fpad[j + t]));
+            if (bsum > 65500LL) {
+                chunks_out[nc++] = {j, j + 16, true};
+                j += 16;
+                continue;
+            }
+            int const j0 = j;
+            int64_t csum = bsum;
+            j += 16;
+            while (j < p_pad) {
+                int64_t nsum = 0;
+                for (int t = 0; t < 16; ++t) nsum += std::abs(static_cast<int64_t>(fpad[j + t]));
+                if (csum + nsum > 65500LL) break;
+                csum += nsum;
+                j += 16;
+            }
+            chunks_out[nc++] = {j0, j, false};
+        }
+        return nc;
+    }
+
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4324) // structure was padded due to alignas(32) member
@@ -325,10 +357,12 @@ namespace takx::detail {
         int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
         bool fits_i16 = true;
         int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
+        int n_chunks = 0;
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
-        alignas(32) std::array<int16_t, kMaxLpcOrder> c_rev16{};
+        alignas(32) std::array<int16_t, 256> c_rev16{};
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
+        std::array<LpcChunk, 16> chunks{};
         std::array<int16_t, 16> ovf_idx{};
         std::array<int32_t, 16> ovf_rem{};
         // Progressive predictors for gi = 1 .. order-1 when pos == 0.
@@ -339,8 +373,13 @@ namespace takx::detail {
 #pragma warning(pop)
 #endif
 
+    inline bool residual_exceeds_38(int64_t r) noexcept {
+        return (static_cast<uint64_t>(r) + (1ULL << 38)) > (2ULL << 38);
+    }
+
     inline void build_lpc_i16_split(ExpandedLpc &out) noexcept {
         int const P = out.order;
+        int const p_pad = (P + 15) & ~15;
         int n_ovf = 0;
         bool ok_i16 = true;
         for (int j = 0; j < P; ++j) {
@@ -357,8 +396,16 @@ namespace takx::detail {
                 ok_i16 = false;
             }
         }
+        for (int j = P; j < p_pad; ++j) {
+            out.c_rev16[static_cast<size_t>(j)] = 0;
+        }
         out.fits_i16 = ok_i16;
         out.n_ovf = ok_i16 ? n_ovf : 0;
+        if (ok_i16 && P > 0) {
+            out.n_chunks = build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data());
+        } else {
+            out.n_chunks = 0;
+        }
     }
 
     // Packs direct Q15 LPC taps c[0..P-1] (in lag order 1..P) in 4-tap bit-width groups (0 = 4 zero taps).
@@ -745,8 +792,11 @@ namespace takx::detail {
         int dshift = 0;
         int64_t max_ab = 0;
         bool has_i16 = false;
+        bool has_split15 = false;
         std::vector<int32_t> x32;
         std::vector<int16_t> x16;
+        std::vector<int16_t> x16_hi;
+        std::vector<int16_t> x16_lo;
     };
     void fill_prepared_lpc_input(const int64_t *full_x, int base, int end, int dshift, PreparedLpcInput &out);
     PreparedLpcInput prepare_lpc_input(const int64_t *full_x, int base, int end, int dshift);
