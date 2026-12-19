@@ -834,3 +834,42 @@ Profiled `v2.10.0` (`15b43dd`) at `-p3` and `-p4m` in CI with GCC `gprof` (manua
 | `-p3` | `22,541,188` | `22,541,188` | `0` | **`1.3577x`** | `1.0109x` | **`1.2991x`** | `0.9961x` |
 | `-p4` | `22,523,094` | `22,523,094` | `0` | `1.3514x` | `1.0153x` | `1.3205x` | `1.0233x` |
 | **`-p4m`** | `22,500,595` | `22,500,595` | `0` | **`1.5207x`** | `1.0215x` | **`1.4584x`** | `1.0090x` |
+
+---
+
+## E-Item7 — Close Corpus v2 Losses on Tracks `07` and `08` (Existing `TKX2` v2.1 Format)
+
+Root cause: `choose_huber_shift_s` (`src/takx/takx_predictor_internal.hpp`) sets `target = std::max(ma * 8.0, peak * 0.25); sh = ceil_log2_pos(target) - 12`, keeping mean `|x_reg|` near `512` inside `[-16383, 16383]` and allowing single transient peaks to push `shift_s` 3–5 bits too high across the whole frame.
+
+Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polish (`polish_winner_huber_p4m` in `src/takx/takx_decorrelate.cpp`, called from `src/takx/takx_predictor.cpp` only when `preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms`), leaving `-p0`..`-p4` 100% bit-identical (`+0` B across both corpora). Downstream cross-channel Huber children are updated via `recompute_child_cross` whenever an alternate plan replaces a parent.
+
+- **Superseded candidate `a975633` (`bench.yml` [`50536290998`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50536290998)):** `2/2` PASS (`0/20` losses, v1 `22,439,670` B / `-60,925` B, v2 `43,075,466` B / `-145,059` B, `07` `1,219,981` B / `-167` B vs `mac_c5000`, `08` `2,214,747` B / `-3,707` B vs `compat_p4m`, `0` grown, `0` inversions). `timing.yml` vs `36d8df3` ([`50536293289`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50536293289), [archived](assets/experiments/timing_item7_a975633_vs_36d8df3_50536293289.json)): `-p4m` `0.9296x` enc / `0.9658x` dec; vs `v2.10.0` ([`50536295714`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50536295714), [archived](assets/experiments/timing_item7_a975633_vs_v2100_50536295714.json)): `-p4m` `1.3562x` enc / `0.9704x` dec. Superseded because `seeded_empty` and `batch_code` flips on `T > 64` slowed encode/decode unnecessarily.
+- **Shipped candidate `39592e4` (2-pass probe-then-single-commit, no `seeded_empty`, `batch_code` flip restricted to `T <= 64`, `alt` gate `2.5%`):**
+  - `bench.yml` [`50543376310`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50543376310) (`2/2` PASS, `codecs=takx`): v1 `22,500,595 -> 22,449,015` B (`-51,580` B, `44.10%` PCM); v2 `43,220,525 -> 43,084,695` B (`-135,830` B, `45.91%` All v2 / `45.70%` All Integer); `p0`..`p4` all `+0` B; `0` grown at any preset; `0` inversions; **`0/20` losses vs `mac_c5000` and `compat_p4m`**.
+  - `timing.yml` vs `36d8df3` ([`50543378401`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50543378401), [archived](assets/experiments/timing_item7_39592e4_vs_36d8df3_50543378401.json)): `p0` `0.9952x` (`1.0230x` dec), `p1` `1.0049x` (`0.9954x`), `p2` `1.0005x` (`1.0048x`), `p3` `1.0047x` (`1.0002x`), `p4` `0.9949x` (`1.0027x`), `-p4m` **`0.9422x`** enc (`-5.78%`, `118.80 s -> 126.09 s`) / **`0.9754x`** dec (`-2.46%`).
+  - `timing.yml` vs `v2.10.0` ([`50543380359`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50543380359), [archived](assets/experiments/timing_item7_39592e4_vs_v2100_50543380359.json)): `p0` `1.1028x` (`0.9887x` dec), `p1` `1.2156x` (`1.0076x`), `p2` `1.3714x` (`1.0017x`), `p3` `1.3635x` (`1.0140x`), `p4` `1.3844x` (`1.0109x`), `-p4m` **`1.5191x`** enc (`250.82 s -> 165.11 s`) / **`1.0017x`** dec.
+  - `stream_hashes.json` diff ([`stream_hashes_v2110_diff.txt`](assets/experiments/stream_hashes_v2110_diff.txt)): `2/39` changed (`takx/int24_stereo/p4m` & `pMax`: `13,336 -> 13,325` B, `-11` B), `37/39` unchanged.
+  - Per-track Corpus v2 `-p4m` deltas (`36d8df3 -> 39592e4`):
+
+| Track | `36d8df3` (B) | `39592e4` (B) | Delta (B) | Notes |
+| :--- | ---: | ---: | ---: | :--- |
+| `01_chopin_cello_sonata_scherzo_16b_44k` | `1,944,923` | `1,939,736` | `-5,187` | v1 + v2 |
+| `02_chopin_etude_op10_12_16b_48k` | `1,634,691` | `1,629,002` | `-5,689` | v1 + v2 |
+| `03_chopin_polonaise_op53_16b_44k` | `1,346,449` | `1,342,841` | `-3,608` | v1 + v2 |
+| `04_mozart_figaro_overture_24b_48k` | `5,494,802` | `5,492,919` | `-1,883` | v1 + v2 |
+| `05_beethoven_quartet_op18_6_24b_48k` | `3,958,024` | `3,939,277` | `-18,747` | v1 + v2 |
+| `06_bach_open_goldberg_var4_24b_96k` | `8,121,706` | `8,105,240` | `-16,466` | v1 + v2 |
+| **`07_pat_foley_band_rock_16b_44k`** | `1,224,526` | **`1,220,119`** | **`-4,407`** | **`-29` B vs `mac_c5000` (`1,220,148`)** |
+| **`08_streakin_healys_rock_24b_44k`** | `2,221,998` | **`2,215,277`** | **`-6,721`** | **`-3,177` B vs `compat_p4m` (`2,218,454`)** |
+| `09_togos_mau5tek_electronic_16b_44k` | `1,681,124` | `1,678,649` | `-2,475` | |
+| `10_autocad_our_skies_electronic_24b_48k` | `1,903,585` | `1,890,365` | `-13,220` | |
+| `11_duo_de_saxos_jazz_16b_44k` | `495,439` | `495,297` | `-142` | |
+| `12_thomas_park_jazz_funk_24b_48k` | `2,624,545` | `2,623,803` | `-742` | |
+| `13_courtney_odom_solo_voice_16b_44k` | `695,260` | `694,541` | `-719` | |
+| `14_morgan_23rd_psalm_1919_speech_16b_22k` | `388,274` | `388,080` | `-194` | |
+| `15_proverbs2_speech_24b_44k` | `1,835,942` | `1,828,323` | `-7,619` | |
+| `16_edith_wilson_birmingham_blues_mono_16b_44k` | `580,900` | `580,574` | `-326` | |
+| `17_apollo11_small_step_8b_11k` | `73,109` | `73,109` | `+0` | unchanged |
+| `18_loschoperationen_pensassent_51_16b_44k` | `2,574,644` | `2,570,185` | `-4,459` | |
+| `19_amsterdam_tram_float32_48k` | `1,993,138` | `1,950,230` | `-42,908` | largest gain |
+| `20_aristotle_winds_192k_24b` | `2,427,446` | `2,427,128` | `-318` | |
