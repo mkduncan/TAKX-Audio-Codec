@@ -1262,6 +1262,9 @@ TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, cons
                 if (st != TAKX_OK) return st;
                 saw_audio = true;
                 if (had_seek_table) {
+                    if (seek_entries.size() >= static_cast<size_t>(kMaxSeekTableEntries)) {
+                        return TAKX_ERR_OUT_OF_RANGE;
+                    }
                     SeekEntry se;
                     se.start_sample = f_start;
                     se.file_offset = bytes_written;
