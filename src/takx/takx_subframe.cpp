@@ -252,11 +252,14 @@ namespace takx::detail {
 
         std::vector<int64_t> tmp_e1(static_cast<size_t>(len));
         ExpandedLpc exp_lpc;
-        PreparedLpcInput const prep_dsh0 = (max_order >= 1 && len > 0)
-                                               ? prepare_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0)
-                                               : PreparedLpcInput{};
+        thread_local PreparedLpcInput tl_prep_dsh0;
+        if (max_order >= 1 && len > 0) {
+            fill_prepared_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0, tl_prep_dsh0);
+        } else {
+            tl_prep_dsh0.end = 0;
+        }
         auto prep_for = [&](int dsh) -> const PreparedLpcInput * {
-            return (dsh == 0 && prep_dsh0.end > prep_dsh0.base) ? &prep_dsh0 : nullptr;
+            return (dsh == 0 && tl_prep_dsh0.end > tl_prep_dsh0.base) ? &tl_prep_dsh0 : nullptr;
         };
 
         auto try_parcor = [&](const std::vector<int32_t> &cand_q, uint8_t grid, int qbits, int dsh,
@@ -952,6 +955,310 @@ namespace takx::detail {
         }
     }
 
+    namespace {
+        constexpr int kDpOrdConst = 48;
+        constexpr double kDpBitsPerTap = 7.0;
+        constexpr double kDpLn2 = 0.6931471805599453;
+
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void dp_pref_bulk_avx2(const double *xd, int i_start, int i_end,
+                               std::array<double, kDpOrdConst + 1> &acc) noexcept {
+            constexpr int kVecs = kDpOrdConst / 4; // 12 vectors covering lags 0..47
+            alignas(32) double init_tmp[4];
+            __m256d vacc[kVecs];
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
+                size_t const lag0 = g * size_t{4};
+                init_tmp[0] = acc[lag0 + size_t{3}];
+                init_tmp[1] = acc[lag0 + size_t{2}];
+                init_tmp[2] = acc[lag0 + size_t{1}];
+                init_tmp[3] = acc[lag0];
+                vacc[g] = _mm256_load_pd(init_tmp);
+            }
+            double acc48 = acc[kDpOrdConst];
+            for (int i = i_start; i < i_end; ++i) {
+                double const x_s = xd[i];
+                __m256d const xi = _mm256_set1_pd(x_s);
+                for (ptrdiff_t g = 0; g < static_cast<ptrdiff_t>(kVecs); ++g) {
+                    __m256d const xj = _mm256_loadu_pd(xd + i - (g * ptrdiff_t{4}) - ptrdiff_t{3});
+                    vacc[g] = _mm256_add_pd(vacc[g], _mm256_mul_pd(xi, xj));
+                }
+                acc48 += x_s * xd[i - kDpOrdConst];
+            }
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
+                _mm256_store_pd(init_tmp, vacc[g]);
+                size_t const lag0 = g * size_t{4};
+                acc[lag0] = init_tmp[3];
+                acc[lag0 + size_t{1}] = init_tmp[2];
+                acc[lag0 + size_t{2}] = init_tmp[1];
+                acc[lag0 + size_t{3}] = init_tmp[0];
+            }
+            acc[kDpOrdConst] = acc48;
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void dp_interval_cost_x4_avx2(const std::array<double, kDpOrdConst + 1> *pref_r,
+                                      const std::array<double, kDpOrdConst + 1> *border_r, const int *bounds,
+                                      const int *pair_a, const int *pair_b, double *out_costs) noexcept {
+            alignas(32) double r_buf[kDpOrdConst + 1][4];
+            alignas(32) double len_arr[4];
+            alignas(32) double step_pen_arr[4];
+            alignas(32) double best_score[4];
+            alignas(32) double best_E[4];
+            int best_m[4] = {0, 0, 0, 0};
+            bool valid[4] = {true, true, true, true};
+            int active_mask = 0;
+
+            for (int l = 0; l < 4; ++l) {
+                int const a = pair_a[l];
+                int const b = pair_b[l];
+                int const len = bounds[b] - bounds[a];
+                len_arr[l] = static_cast<double>(len);
+                step_pen_arr[l] = 1.0 + (2.0 * kDpBitsPerTap * kDpLn2) / len_arr[l];
+                for (int lag = 0; lag <= kDpOrdConst; ++lag) {
+                    r_buf[lag][l] = pref_r[b][static_cast<size_t>(lag)] - pref_r[a][static_cast<size_t>(lag)] -
+                                    border_r[a][static_cast<size_t>(lag)];
+                }
+                if (r_buf[0][l] <= 1e-6) {
+                    valid[l] = false;
+                    r_buf[0][l] = 1.0;
+                    for (int lag = 1; lag <= kDpOrdConst; ++lag) r_buf[lag][l] = 0.0;
+                } else {
+                    r_buf[0][l] *= 1.0001;
+                    active_mask |= (1 << l);
+                }
+                best_score[l] = r_buf[0][l];
+                best_E[l] = r_buf[0][l];
+            }
+
+            if (active_mask != 0) {
+                __m256d const one = _mm256_set1_pd(1.0);
+                __m256d const step_pen_v = _mm256_load_pd(step_pen_arr);
+                __m256d E = _mm256_load_pd(r_buf[0]);
+                __m256d pen_scale = one;
+                __m256d rv[kDpOrdConst + 1];
+                __m256d ar[kDpOrdConst + 1];
+                for (int lag = 0; lag <= kDpOrdConst; ++lag) rv[lag] = _mm256_load_pd(r_buf[lag]);
+                alignas(32) double acc_arr[4];
+                alignas(32) double E_arr[4];
+                alignas(32) double k_arr[4];
+                alignas(32) double sc_arr[4];
+
+                for (int m = 1; m <= kDpOrdConst; ++m) {
+                    if (active_mask == 0) break;
+                    __m256d acc = rv[m];
+                    for (int j = 1; j < m; ++j) {
+                        acc = _mm256_add_pd(acc, _mm256_mul_pd(ar[j], rv[m - j]));
+                    }
+                    _mm256_store_pd(acc_arr, acc);
+                    _mm256_store_pd(E_arr, E);
+                    for (int l = 0; l < 4; ++l) {
+                        if ((active_mask & (1 << l)) == 0) {
+                            k_arr[l] = 0.0;
+                            continue;
+                        }
+                        if (E_arr[l] <= 1e-12) {
+                            active_mask &= ~(1 << l);
+                            k_arr[l] = 0.0;
+                            continue;
+                        }
+                        double const kl = -acc_arr[l] / E_arr[l];
+                        if (!std::isfinite(kl) || std::abs(kl) >= 0.99999) {
+                            active_mask &= ~(1 << l);
+                            k_arr[l] = 0.0;
+                            continue;
+                        }
+                        k_arr[l] = kl;
+                    }
+                    if (active_mask == 0) break;
+                    __m256d const kv = _mm256_load_pd(k_arr);
+                    int const half = (m - 1) / 2;
+                    for (int j = 1; j <= half; ++j) {
+                        __m256d const aj = ar[j];
+                        __m256d const am = ar[m - j];
+                        ar[j] = _mm256_add_pd(aj, _mm256_mul_pd(kv, am));
+                        ar[m - j] = _mm256_add_pd(am, _mm256_mul_pd(kv, aj));
+                    }
+                    if ((m & 1) == 0) {
+                        __m256d const amid = ar[m / 2];
+                        ar[m / 2] = _mm256_add_pd(amid, _mm256_mul_pd(kv, amid));
+                    }
+                    ar[m] = kv;
+                    E = _mm256_mul_pd(E, _mm256_sub_pd(one, _mm256_mul_pd(kv, kv)));
+                    pen_scale = _mm256_mul_pd(pen_scale, step_pen_v);
+                    __m256d const score = _mm256_mul_pd(E, pen_scale);
+                    _mm256_store_pd(E_arr, E);
+                    _mm256_store_pd(sc_arr, score);
+                    for (int l = 0; l < 4; ++l) {
+                        if ((active_mask & (1 << l)) != 0 && sc_arr[l] < best_score[l]) {
+                            best_score[l] = sc_arr[l];
+                            best_E[l] = E_arr[l];
+                            best_m[l] = m;
+                        }
+                    }
+                }
+            }
+
+            for (int l = 0; l < 4; ++l) {
+                if (!valid[l]) {
+                    out_costs[l] = 8.0;
+                    continue;
+                }
+                double const var = std::max(0.25, best_E[l] / len_arr[l]);
+                double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
+                out_costs[l] = len_arr[l] * bps + kDpBitsPerTap * static_cast<double>(best_m[l]);
+            }
+        }
+#elif TAK_ARM_NEON
+        void dp_pref_bulk_neon(const double *xd, int i_start, int i_end,
+                               std::array<double, kDpOrdConst + 1> &acc) noexcept {
+            constexpr int kVecs = kDpOrdConst / 2; // 24 vectors covering lags 0..47
+            alignas(16) double init_tmp[2];
+            float64x2_t vacc[kVecs];
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
+                size_t const lag0 = g * size_t{2};
+                init_tmp[0] = acc[lag0 + size_t{1}];
+                init_tmp[1] = acc[lag0];
+                vacc[g] = vld1q_f64(init_tmp);
+            }
+            double acc48 = acc[kDpOrdConst];
+            for (int i = i_start; i < i_end; ++i) {
+                double const x_s = xd[i];
+                float64x2_t const xi = vdupq_n_f64(x_s);
+                for (ptrdiff_t g = 0; g < static_cast<ptrdiff_t>(kVecs); ++g) {
+                    float64x2_t const xj = vld1q_f64(xd + i - (g * ptrdiff_t{2}) - ptrdiff_t{1});
+                    vacc[g] = vaddq_f64(vacc[g], vmulq_f64(xi, xj));
+                }
+                acc48 += x_s * xd[i - kDpOrdConst];
+            }
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
+                vst1q_f64(init_tmp, vacc[g]);
+                size_t const lag0 = g * size_t{2};
+                acc[lag0] = init_tmp[1];
+                acc[lag0 + size_t{1}] = init_tmp[0];
+            }
+            acc[kDpOrdConst] = acc48;
+        }
+
+        void dp_interval_cost_x2_neon(const std::array<double, kDpOrdConst + 1> *pref_r,
+                                      const std::array<double, kDpOrdConst + 1> *border_r, const int *bounds,
+                                      const int *pair_a, const int *pair_b, double *out_costs) noexcept {
+            alignas(16) double r_buf[kDpOrdConst + 1][2];
+            alignas(16) double len_arr[2];
+            alignas(16) double step_pen_arr[2];
+            alignas(16) double best_score[2];
+            alignas(16) double best_E[2];
+            int best_m[2] = {0, 0};
+            bool valid[2] = {true, true};
+            int active_mask = 0;
+
+            for (int l = 0; l < 2; ++l) {
+                int const a = pair_a[l];
+                int const b = pair_b[l];
+                int const len = bounds[b] - bounds[a];
+                len_arr[l] = static_cast<double>(len);
+                step_pen_arr[l] = 1.0 + (2.0 * kDpBitsPerTap * kDpLn2) / len_arr[l];
+                for (int lag = 0; lag <= kDpOrdConst; ++lag) {
+                    r_buf[lag][l] = pref_r[b][static_cast<size_t>(lag)] - pref_r[a][static_cast<size_t>(lag)] -
+                                    border_r[a][static_cast<size_t>(lag)];
+                }
+                if (r_buf[0][l] <= 1e-6) {
+                    valid[l] = false;
+                    r_buf[0][l] = 1.0;
+                    for (int lag = 1; lag <= kDpOrdConst; ++lag) r_buf[lag][l] = 0.0;
+                } else {
+                    r_buf[0][l] *= 1.0001;
+                    active_mask |= (1 << l);
+                }
+                best_score[l] = r_buf[0][l];
+                best_E[l] = r_buf[0][l];
+            }
+
+            if (active_mask != 0) {
+                float64x2_t const one = vdupq_n_f64(1.0);
+                float64x2_t const step_pen_v = vld1q_f64(step_pen_arr);
+                float64x2_t E = vld1q_f64(r_buf[0]);
+                float64x2_t pen_scale = one;
+                float64x2_t rv[kDpOrdConst + 1];
+                float64x2_t ar[kDpOrdConst + 1];
+                for (int lag = 0; lag <= kDpOrdConst; ++lag) rv[lag] = vld1q_f64(r_buf[lag]);
+                alignas(16) double acc_arr[2];
+                alignas(16) double E_arr[2];
+                alignas(16) double k_arr[2];
+                alignas(16) double sc_arr[2];
+
+                for (int m = 1; m <= kDpOrdConst; ++m) {
+                    if (active_mask == 0) break;
+                    float64x2_t acc = rv[m];
+                    for (int j = 1; j < m; ++j) {
+                        acc = vaddq_f64(acc, vmulq_f64(ar[j], rv[m - j]));
+                    }
+                    vst1q_f64(acc_arr, acc);
+                    vst1q_f64(E_arr, E);
+                    for (int l = 0; l < 2; ++l) {
+                        if ((active_mask & (1 << l)) == 0) {
+                            k_arr[l] = 0.0;
+                            continue;
+                        }
+                        if (E_arr[l] <= 1e-12) {
+                            active_mask &= ~(1 << l);
+                            k_arr[l] = 0.0;
+                            continue;
+                        }
+                        double const kl = -acc_arr[l] / E_arr[l];
+                        if (!std::isfinite(kl) || std::abs(kl) >= 0.99999) {
+                            active_mask &= ~(1 << l);
+                            k_arr[l] = 0.0;
+                            continue;
+                        }
+                        k_arr[l] = kl;
+                    }
+                    if (active_mask == 0) break;
+                    float64x2_t const kv = vld1q_f64(k_arr);
+                    int const half = (m - 1) / 2;
+                    for (int j = 1; j <= half; ++j) {
+                        float64x2_t const aj = ar[j];
+                        float64x2_t const am = ar[m - j];
+                        ar[j] = vaddq_f64(aj, vmulq_f64(kv, am));
+                        ar[m - j] = vaddq_f64(am, vmulq_f64(kv, aj));
+                    }
+                    if ((m & 1) == 0) {
+                        float64x2_t const amid = ar[m / 2];
+                        ar[m / 2] = vaddq_f64(amid, vmulq_f64(kv, amid));
+                    }
+                    ar[m] = kv;
+                    E = vmulq_f64(E, vsubq_f64(one, vmulq_f64(kv, kv)));
+                    pen_scale = vmulq_f64(pen_scale, step_pen_v);
+                    float64x2_t const score = vmulq_f64(E, pen_scale);
+                    vst1q_f64(E_arr, E);
+                    vst1q_f64(sc_arr, score);
+                    for (int l = 0; l < 2; ++l) {
+                        if ((active_mask & (1 << l)) != 0 && sc_arr[l] < best_score[l]) {
+                            best_score[l] = sc_arr[l];
+                            best_E[l] = E_arr[l];
+                            best_m[l] = m;
+                        }
+                    }
+                }
+            }
+
+            for (int l = 0; l < 2; ++l) {
+                if (!valid[l]) {
+                    out_costs[l] = 8.0;
+                    continue;
+                }
+                double const var = std::max(0.25, best_E[l] / len_arr[l]);
+                double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
+                out_costs[l] = len_arr[l] * bps + kDpBitsPerTap * static_cast<double>(best_m[l]);
+            }
+        }
+#endif
+    } // namespace
+
     // Prefix-autocorrelation O(M^2) Dynamic Programming Variable-Boundary Subframe Splitter.
     // Returns up to 3 distinct candidate segmentations ({n_samples}, coarse 2..3-split, fine split)
     // from a single unpenalized DP table.
@@ -968,56 +1275,125 @@ namespace takx::detail {
         int const M = std::min(max_m, n_samples / atom);
         if (M < 2) return {{n_samples}};
 
-        std::vector<int> bounds(static_cast<size_t>(M + 1));
-        for (int a = 0; a < M; ++a) bounds[static_cast<size_t>(a)] = a * atom;
-        bounds[static_cast<size_t>(M)] = n_samples;
+        thread_local std::vector<double> tl_xd;
+        thread_local std::vector<int> tl_bounds;
+        thread_local std::vector<std::array<double, kDpOrdConst + 1>> tl_pref_r;
+        thread_local std::vector<std::array<double, kDpOrdConst + 1>> tl_border_r;
+        thread_local std::vector<int> tl_pair_a;
+        thread_local std::vector<int> tl_pair_b;
+        thread_local std::vector<double> tl_cost_mat;
+        thread_local std::vector<double> tl_dp;
+        thread_local std::vector<int> tl_par;
 
-        constexpr int kDpOrd = 48;
-        std::vector<std::array<double, kDpOrd + 1>> pref_r(static_cast<size_t>(M + 1));
-        std::vector<std::array<double, kDpOrd + 1>> border_r(static_cast<size_t>(M));
-        pref_r[0].fill(0.0);
+        if (tl_xd.size() < static_cast<size_t>(n_samples)) tl_xd.resize(static_cast<size_t>(n_samples));
+        double *xd = tl_xd.data();
+        for (int i = 0; i < n_samples; ++i) xd[i] = static_cast<double>(x[i]);
+
+        int const mp1 = M + 1;
+        if (tl_bounds.size() < static_cast<size_t>(mp1)) tl_bounds.resize(static_cast<size_t>(mp1));
+        int *bounds = tl_bounds.data();
+        for (int a = 0; a < M; ++a) bounds[a] = a * atom;
+        bounds[M] = n_samples;
+
+        constexpr int kDpOrd = kDpOrdConst;
+        if (tl_pref_r.size() < static_cast<size_t>(mp1)) tl_pref_r.resize(static_cast<size_t>(mp1));
+        if (tl_border_r.size() < static_cast<size_t>(M)) tl_border_r.resize(static_cast<size_t>(M));
+        tl_pref_r[0].fill(0.0);
+
+#if TAK_X86_SIMD
+        bool const use_avx2 = takx::simd::cpu_supports_avx2();
+#elif TAK_ARM_NEON
+        bool const use_neon = !takx::simd::simd_disabled();
+#endif
 
         // Subtract left-border cross-terms so every interval [s0, s1) uses exact positive-definite
         // Toeplitz autocorrelation (preventing spurious early Levinson-Durbin aborts on steep signals).
         for (int a = 0; a < M; ++a) {
-            pref_r[static_cast<size_t>(a) + size_t{1}] = pref_r[static_cast<size_t>(a)];
-            border_r[static_cast<size_t>(a)].fill(0.0);
-            int const s0 = bounds[static_cast<size_t>(a)];
-            int const s1 = bounds[static_cast<size_t>(a) + size_t{1}];
-            for (int lag = 0; lag <= kDpOrd; ++lag) {
-                double acc = 0.0;
-                int const i0 = std::max(s0, lag);
-                for (int i = i0; i < s1; ++i) {
-                    acc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
-                }
-                pref_r[static_cast<size_t>(a) + size_t{1}][static_cast<size_t>(lag)] += acc;
-                if (s0 > 0 && lag > 0) {
-                    double bacc = 0.0;
-                    int const bi_end = std::min(s1, s0 + lag);
-                    for (int i = s0; i < bi_end; ++i) {
-                        bacc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
+            auto &prev = tl_pref_r[static_cast<size_t>(a)];
+            auto &cur = tl_pref_r[static_cast<size_t>(a) + size_t{1}];
+            auto &bord = tl_border_r[static_cast<size_t>(a)];
+            bord.fill(0.0);
+            int const s0 = bounds[a];
+            int const s1 = bounds[a + 1];
+
+            bool did_fast_pref = false;
+#if TAK_X86_SIMD
+            if (use_avx2 && (s1 - s0) >= kDpOrd && (s0 == 0 || s0 >= kDpOrd)) {
+                did_fast_pref = true;
+            }
+#elif TAK_ARM_NEON
+            if (use_neon && (s1 - s0) >= kDpOrd && (s0 == 0 || s0 >= kDpOrd)) {
+                did_fast_pref = true;
+            }
+#endif
+            if (did_fast_pref) {
+                std::array<double, kDpOrd + 1> acc{};
+                int const i_mid = s0 + kDpOrd;
+                if (s0 == 0) {
+                    for (int i = 0; i < i_mid; ++i) {
+                        double const x_s = xd[i];
+                        for (int lag = 0; lag <= i; ++lag) {
+                            acc[static_cast<size_t>(lag)] += x_s * xd[i - lag];
+                        }
                     }
-                    border_r[static_cast<size_t>(a)][static_cast<size_t>(lag)] = bacc;
+                } else {
+                    for (int i = s0; i < i_mid; ++i) {
+                        double const x_s = xd[i];
+                        for (int lag = 0; lag <= kDpOrd; ++lag) {
+                            acc[static_cast<size_t>(lag)] += x_s * xd[i - lag];
+                        }
+                        int const d = i - s0 + 1;
+                        bord[static_cast<size_t>(d)] = acc[static_cast<size_t>(d)];
+                    }
+                }
+                if (i_mid < s1) {
+#if TAK_X86_SIMD
+                    dp_pref_bulk_avx2(xd, i_mid, s1, acc);
+#elif TAK_ARM_NEON
+                    dp_pref_bulk_neon(xd, i_mid, s1, acc);
+#endif
+                }
+                for (int lag = 0; lag <= kDpOrd; ++lag) {
+                    cur[static_cast<size_t>(lag)] = prev[static_cast<size_t>(lag)] + acc[static_cast<size_t>(lag)];
+                }
+            } else {
+                cur = prev;
+                for (int lag = 0; lag <= kDpOrd; ++lag) {
+                    double acc = 0.0;
+                    int const i0 = std::max(s0, lag);
+                    for (int i = i0; i < s1; ++i) {
+                        acc += xd[i] * xd[i - lag];
+                    }
+                    cur[static_cast<size_t>(lag)] += acc;
+                    if (s0 > 0 && lag > 0) {
+                        double bacc = 0.0;
+                        int const bi_end = std::min(s1, s0 + lag);
+                        for (int i = s0; i < bi_end; ++i) {
+                            bacc += xd[i] * xd[i - lag];
+                        }
+                        bord[static_cast<size_t>(lag)] = bacc;
+                    }
                 }
             }
         }
         count_lpc_search_macs((static_cast<uint64_t>(kDpOrd) + 1ULL) * static_cast<uint64_t>(n_samples));
 
         auto interval_cost = [&](int a, int b) -> double {
-            int const len = bounds[static_cast<size_t>(b)] - bounds[static_cast<size_t>(a)];
+            int const len = bounds[b] - bounds[a];
             std::array<double, kDpOrd + 1> r{};
+            const auto &pb = tl_pref_r[static_cast<size_t>(b)];
+            const auto &pa = tl_pref_r[static_cast<size_t>(a)];
+            const auto &ba = tl_border_r[static_cast<size_t>(a)];
             for (int lag = 0; lag <= kDpOrd; ++lag) {
-                r[static_cast<size_t>(lag)] = pref_r[static_cast<size_t>(b)][static_cast<size_t>(lag)] -
-                                              pref_r[static_cast<size_t>(a)][static_cast<size_t>(lag)] -
-                                              border_r[static_cast<size_t>(a)][static_cast<size_t>(lag)];
+                r[static_cast<size_t>(lag)] =
+                    pb[static_cast<size_t>(lag)] - pa[static_cast<size_t>(lag)] - ba[static_cast<size_t>(lag)];
             }
             if (r[0] <= 1e-6) return 8.0;
             r[0] *= 1.0001;
             double E = r[0];
             // Charge per-tap quantized PARCOR cost (MDL/AIC) without libm calls inside the loop so
             // short subframes do not over-fit up to kDpOrd free taps when comparing against longer ones.
-            constexpr double kBitsPerTap = 7.0;
-            double const step_pen = 1.0 + (2.0 * kBitsPerTap * 0.6931471805599453) / static_cast<double>(len);
+            double const step_pen = 1.0 + (2.0 * kDpBitsPerTap * kDpLn2) / static_cast<double>(len);
             double pen_scale = 1.0;
             double best_score = E;
             double best_E = E;
@@ -1052,41 +1428,90 @@ namespace takx::detail {
             }
             double const var = std::max(0.25, best_E / static_cast<double>(len));
             double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
-            return static_cast<double>(len) * bps + kBitsPerTap * static_cast<double>(best_m);
+            return static_cast<double>(len) * bps + kDpBitsPerTap * static_cast<double>(best_m);
         };
 
-        std::vector<double> cost_mat(static_cast<size_t>(M * (M + 1)), 1e30);
+        size_t const cm_sz = static_cast<size_t>(M) * static_cast<size_t>(mp1);
+        if (tl_cost_mat.size() < cm_sz) tl_cost_mat.resize(cm_sz);
+        double *cost_mat = tl_cost_mat.data();
+
+        size_t const n_pairs = static_cast<size_t>(M) * static_cast<size_t>(M + 1) / size_t{2};
+        if (tl_pair_a.size() < n_pairs) tl_pair_a.resize(n_pairs);
+        if (tl_pair_b.size() < n_pairs) tl_pair_b.resize(n_pairs);
+        size_t pidx = 0;
         for (int a = 0; a < M; ++a) {
             for (int b = a + 1; b <= M; ++b) {
-                cost_mat[static_cast<size_t>(a) * (static_cast<size_t>(M) + size_t{1}) + static_cast<size_t>(b)] =
-                    interval_cost(a, b);
+                tl_pair_a[pidx] = a;
+                tl_pair_b[pidx] = b;
+                ++pidx;
             }
         }
 
+        size_t pi = 0;
+#if TAK_X86_SIMD
+        if (use_avx2) {
+            double costs4[4];
+            for (; pi + size_t{4} <= n_pairs; pi += size_t{4}) {
+                dp_interval_cost_x4_avx2(tl_pref_r.data(), tl_border_r.data(), bounds, tl_pair_a.data() + pi,
+                                         tl_pair_b.data() + pi, costs4);
+                for (int l = 0; l < 4; ++l) {
+                    size_t const a = static_cast<size_t>(tl_pair_a[pi + static_cast<size_t>(l)]);
+                    size_t const b = static_cast<size_t>(tl_pair_b[pi + static_cast<size_t>(l)]);
+                    cost_mat[a * static_cast<size_t>(mp1) + b] = costs4[l];
+                }
+            }
+        }
+#elif TAK_ARM_NEON
+        if (use_neon) {
+            double costs2[2];
+            for (; pi + size_t{2} <= n_pairs; pi += size_t{2}) {
+                dp_interval_cost_x2_neon(tl_pref_r.data(), tl_border_r.data(), bounds, tl_pair_a.data() + pi,
+                                         tl_pair_b.data() + pi, costs2);
+                for (int l = 0; l < 2; ++l) {
+                    size_t const a = static_cast<size_t>(tl_pair_a[pi + static_cast<size_t>(l)]);
+                    size_t const b = static_cast<size_t>(tl_pair_b[pi + static_cast<size_t>(l)]);
+                    cost_mat[a * static_cast<size_t>(mp1) + b] = costs2[l];
+                }
+            }
+        }
+#endif
+        for (; pi < n_pairs; ++pi) {
+            int const a = tl_pair_a[pi];
+            int const b = tl_pair_b[pi];
+            cost_mat[static_cast<size_t>(a) * static_cast<size_t>(mp1) + static_cast<size_t>(b)] = interval_cost(a, b);
+        }
+
         int const Kmax = std::min(max_sf, M);
-        std::vector<std::vector<double>> dp(static_cast<size_t>(Kmax + 1),
-                                            std::vector<double>(static_cast<size_t>(M + 1), 1e30));
-        std::vector<std::vector<int>> par(static_cast<size_t>(Kmax + 1),
-                                          std::vector<int>(static_cast<size_t>(M + 1), 0));
+        size_t const dp_sz = static_cast<size_t>(Kmax + 1) * static_cast<size_t>(mp1);
+        if (tl_dp.size() < dp_sz) tl_dp.resize(dp_sz);
+        if (tl_par.size() < dp_sz) tl_par.resize(dp_sz);
+        double *dp = tl_dp.data();
+        int *par = tl_par.data();
+        std::fill_n(dp, dp_sz, 1e30);
+        std::fill_n(par, dp_sz, 0);
 
         for (int b = 1; b <= M; ++b) {
-            dp[1][static_cast<size_t>(b)] = cost_mat[static_cast<size_t>(b)];
+            dp[mp1 + b] = cost_mat[b];
         }
         for (int k = 2; k <= Kmax; ++k) {
-            for (int b = k; b <= M; ++b) {
+            int const b_start = (k == Kmax) ? M : k;
+            double *dp_k = dp + static_cast<size_t>(k) * static_cast<size_t>(mp1);
+            double const *dp_km1 = dp + static_cast<size_t>(k - 1) * static_cast<size_t>(mp1);
+            int *par_k = par + static_cast<size_t>(k) * static_cast<size_t>(mp1);
+            for (int b = b_start; b <= M; ++b) {
                 double best_v = 1e30;
                 int best_a = k - 1;
                 for (int a = k - 1; a < b; ++a) {
-                    double const cand = dp[static_cast<size_t>(k - 1)][static_cast<size_t>(a)] +
-                                        cost_mat[static_cast<size_t>(a) * (static_cast<size_t>(M) + size_t{1}) +
-                                                 static_cast<size_t>(b)];
+                    double const cand =
+                        dp_km1[a] +
+                        cost_mat[static_cast<size_t>(a) * static_cast<size_t>(mp1) + static_cast<size_t>(b)];
                     if (cand < best_v) {
                         best_v = cand;
                         best_a = a;
                     }
                 }
-                dp[static_cast<size_t>(k)][static_cast<size_t>(b)] = best_v;
-                par[static_cast<size_t>(k)][static_cast<size_t>(b)] = best_a;
+                dp_k[b] = best_v;
+                par_k[b] = best_a;
             }
         }
 
@@ -1094,8 +1519,8 @@ namespace takx::detail {
             std::vector<int> lens;
             int cur_b = M;
             for (int k = target_k; k >= 1; --k) {
-                int const a = (k == 1) ? 0 : par[static_cast<size_t>(k)][static_cast<size_t>(cur_b)];
-                lens.push_back(bounds[static_cast<size_t>(cur_b)] - bounds[static_cast<size_t>(a)]);
+                int const a = (k == 1) ? 0 : par[static_cast<size_t>(k) * static_cast<size_t>(mp1) + cur_b];
+                lens.push_back(bounds[cur_b] - bounds[a]);
                 cur_b = a;
             }
             std::reverse(lens.begin(), lens.end());
@@ -1105,10 +1530,10 @@ namespace takx::detail {
         // Fixed per-split header + rANS overhead (160 bits); per-tap PARCOR cost is charged in interval_cost.
         constexpr double kRealisticPenalty = 160.0;
         int best_k = 1;
-        double best_total = dp[1][static_cast<size_t>(M)];
+        double best_total = dp[mp1 + M];
         for (int k = 2; k <= Kmax; ++k) {
-            double const v =
-                dp[static_cast<size_t>(k)][static_cast<size_t>(M)] + static_cast<double>(k - 1) * kRealisticPenalty;
+            double const v = dp[static_cast<size_t>(k) * static_cast<size_t>(mp1) + M] +
+                             static_cast<double>(k - 1) * kRealisticPenalty;
             if (v < best_total) {
                 best_total = v;
                 best_k = k;
@@ -1125,9 +1550,10 @@ namespace takx::detail {
 
         // Also offer best coarse 2..3 split when either 1-subframe or >=4-subframe won.
         int best_coarse_k = 1;
-        double best_coarse_v = dp[1][static_cast<size_t>(M)];
+        double best_coarse_v = dp[mp1 + M];
         for (int k = 2; k <= std::min(3, Kmax); ++k) {
-            double const v = dp[static_cast<size_t>(k)][static_cast<size_t>(M)] + static_cast<double>(k - 1) * 200.0;
+            double const v =
+                dp[static_cast<size_t>(k) * static_cast<size_t>(mp1) + M] + static_cast<double>(k - 1) * 200.0;
             if (v < best_coarse_v) {
                 best_coarse_v = v;
                 best_coarse_k = k;
@@ -1142,9 +1568,12 @@ namespace takx::detail {
     // SIMD-accelerated order-16 Burg segmented L1 channel bit estimator.
     double quick_channel_cost(const int64_t *x, int len) {
         if (len < 32) return rans::estimate_residual_bits(x, len);
-        std::vector<double> f(static_cast<size_t>(len));
-        std::vector<double> b_cur(static_cast<size_t>(len));
-        std::vector<double> b_next(static_cast<size_t>(len));
+        thread_local std::vector<double> f;
+        thread_local std::vector<double> b_cur;
+        thread_local std::vector<double> b_next;
+        if (f.size() < static_cast<size_t>(len)) f.resize(static_cast<size_t>(len));
+        if (b_cur.size() < static_cast<size_t>(len)) b_cur.resize(static_cast<size_t>(len));
+        if (b_next.size() < static_cast<size_t>(len)) b_next.resize(static_cast<size_t>(len));
         double E = 0.0;
         for (int i = 0; i < len; ++i) {
             double const v = static_cast<double>(x[i]);

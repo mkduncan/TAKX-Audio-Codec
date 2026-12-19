@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "corpus_name": "TAKX Public Lossless Audio Corpus (6 x 30 s, 16-bit & 24-bit CC0/PDM)",
-  "corpus_manifest_sha256": "5d875d580db0a6b6b14b91f0efaf331c5064b270798228d378510b8754fb94ab",
+  "corpus_manifest_sha256": "7a4b26e18209cfef9f5ec0eb4e304c6563f21085107a92e04f54dcfefc015185",
   "pcm_bytes": 50904000,
   "total_duration_s": 180.0,
   "tracks": [
@@ -183,7 +183,7 @@
     },
     {
       "name": "OptimFROG 5.100",
-      "reason": "License / hosting policy restriction: losslessaudio.org/License.php states 'Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page', and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (CI run 48754039459). Optional --ofr support remains in tools/bench_public.py for local manual downloads."
+      "reason": "License / hosting policy restriction: losslessaudio.org/License.php states 'Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page', and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (recorded in docs/VERIFICATION.md). Optional --ofr support remains in tools/bench_public.py for local manual downloads."
     }
   ],
   "ref_tak_codec": "Reference TAK 2.3.3 -p4m",

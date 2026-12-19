@@ -748,6 +748,7 @@ namespace takx::detail {
         std::vector<int32_t> x32;
         std::vector<int16_t> x16;
     };
+    void fill_prepared_lpc_input(const int64_t *full_x, int base, int end, int dshift, PreparedLpcInput &out);
     PreparedLpcInput prepare_lpc_input(const int64_t *full_x, int base, int end, int dshift);
     bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
                                    const RangeClamp &clamp, int64_t *e1_out, const PreparedLpcInput *prep = nullptr);

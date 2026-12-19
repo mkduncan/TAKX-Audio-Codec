@@ -358,13 +358,13 @@ def main() -> int:
             doc = {
                 "schema_version": 3,
                 "mode": "TAKX_DISABLE_SIMD=1 -tn1 (verified byte-identical to default SIMD on -p2/-p4m/hybrid)",
-                "baseline_verified_against": "v2.1.1 (31a6b3b): 30/30 TAK 2.3.3 streams byte-identical (TAK-X deterministic IEEE-754 encoder introduced in 2.3.0)",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 9/9 TAK 2.3.3 streams byte-identical (TAK-X deterministic IEEE-754 encoder introduced in 2.3.0)",
                 "determinism_note": (
                     "Built with -ffp-contract=off (Clang/GCC), /fp:precise (MSVC), and -msse2 -mfpmath=sse on 32-bit x86; "
                     "zero libm transcendentals in TAK-X encoder (takx::det::* pure IEEE-754 math) and 0-ULP identical SIMD/scalar reduction trees "
                     "produce single universal stream hashes with zero per-OS overrides across Linux, macOS, and Windows."
                 ),
-                "generated_on": f"{platform.system()} {platform.machine()} | {ver_s}",
+                "generated_on": f"universal | {ver_s}",
                 "corpus": {c["name"]: c["wav_sha256"] for c in corpus},
                 "entries": entries,
             }

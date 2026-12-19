@@ -20,6 +20,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +58,99 @@ def parse_table_after(text: str, heading_substr: str) -> list[list[str]]:
     return rows
 
 
+def check_stream_hashes_metadata(ver: str, path: Path, errors: list[str]) -> None:
+    if not path.is_file():
+        errors.append(f"Missing {path}")
+        return
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid JSON in {path}: {exc}")
+        return
+
+    gen_on = str(doc.get("generated_on", ""))
+    expected_tok = f"TAKX Audio Codec {ver}"
+    if expected_tok not in gen_on:
+        errors.append(f"{path.name} generated_on ({gen_on!r}) does not contain '{expected_tok}'")
+    for m in re.finditer(r"TAKX Audio Codec\s+([0-9]+\.[0-9]+\.[0-9]+)", gen_on):
+        found_ver = m.group(1)
+        if found_ver != ver:
+            errors.append(f"{path.name} generated_on contains stale version '{found_ver}' (expected '{ver}')")
+
+    entries = doc.get("entries", {})
+    n_tak233 = sum(1 for k in entries if k.startswith("tak233/"))
+    if n_tak233 <= 0:
+        errors.append(f"{path.name} has zero tak233/ entries")
+    else:
+        bva = str(doc.get("baseline_verified_against", ""))
+        cm = re.search(r"\b(\d+)/(\d+)\s+TAK 2\.3\.3 streams\b", bva)
+        if cm and (int(cm.group(1)) != n_tak233 or int(cm.group(2)) != n_tak233):
+            errors.append(
+                f"{path.name} baseline_verified_against claims {cm.group(1)}/{cm.group(2)} "
+                f"TAK 2.3.3 streams, but entries contain {n_tak233}"
+            )
+
+
+def run_self_test() -> int:
+    """Prove check_stream_hashes_metadata rejects planted version and count mismatches."""
+    entries_9 = {f"tak233/s{i}/p0": {"bytes": 1} for i in range(9)}
+    cases = [
+        (
+            "valid_manifest",
+            {
+                "generated_on": "universal | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.10.0)",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 9/9 TAK 2.3.3 streams byte-identical",
+                "entries": entries_9,
+            },
+            True,
+        ),
+        (
+            "planted_version_mismatch",
+            {
+                "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.8.0)",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 9/9 TAK 2.3.3 streams byte-identical",
+                "entries": entries_9,
+            },
+            False,
+        ),
+        (
+            "planted_missing_version",
+            {
+                "generated_on": "universal | TAKC 2.3.3",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 9/9 TAK 2.3.3 streams byte-identical",
+                "entries": entries_9,
+            },
+            False,
+        ),
+        (
+            "planted_tak233_count_mismatch",
+            {
+                "generated_on": "universal | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.10.0)",
+                "baseline_verified_against": "v2.1.1 (31a6b3b): 30/30 TAK 2.3.3 streams byte-identical",
+                "entries": entries_9,
+            },
+            False,
+        ),
+    ]
+    passed = 0
+    failed = 0
+    with tempfile.TemporaryDirectory() as td:
+        for label, payload, expect_ok in cases:
+            p = Path(td) / f"{label}.json"
+            p.write_text(json.dumps(payload), encoding="utf-8")
+            errs: list[str] = []
+            check_stream_hashes_metadata("2.10.0", p, errs)
+            ok = (len(errs) == 0) if expect_ok else (len(errs) > 0)
+            if ok:
+                passed += 1
+                print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+            else:
+                failed += 1
+                print(f"  [FAIL] {label} -> expect_ok={expect_ok}, got errs={errs}", file=sys.stderr)
+    print(f"SUMMARY [check_docs_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
+    return 0 if failed == 0 else 1
+
+
 def check_versions(tag: str | None, errors: list[str]) -> str:
     vhpp = (ROOT / "include" / "takx" / "version.hpp").read_text(encoding="utf-8")
     maj = re.search(r"#define\s+TAKX_VERSION_MAJOR\s+(\d+)", vhpp)
@@ -92,6 +186,7 @@ def check_versions(tag: str | None, errors: list[str]) -> str:
         expected_tag = f"v{ver}"
         if tag != expected_tag:
             errors.append(f"Release tag '{tag}' does not match version.hpp '{expected_tag}'")
+    check_stream_hashes_metadata(ver, ROOT / "tests" / "conformance" / "stream_hashes.json", errors)
     return ver
 
 
@@ -701,7 +796,11 @@ def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify docs, version, benchmark math, charts, fixtures, and SPDX headers.")
     parser.add_argument("--tag", help="Optional git tag (e.g. v2.1.1) to assert matches version.hpp.")
+    parser.add_argument("--self-test", action="store_true", help="Run self-tests proving metadata/version checks reject mismatches.")
     args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
 
     errors: list[str] = []
     ver = check_versions(args.tag, errors)

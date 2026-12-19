@@ -12,16 +12,21 @@ Used by `.github/workflows/release.yml` to enforce the repository release gate:
    cleanly; missing runs, artifacts, or fields ALWAYS fail (never silently omit).
 3. Every GitHub Actions run ID — whether cited as an `actions/runs/<id>` URL or
    as a bare numeric run ID — in the generated release notes, `README.md`,
-   `CHANGELOG.md`, and `docs/VERIFICATION.md` must exist on GitHub and match the
-   git tree of the commit described beside it (or the table row / section / tag).
-   In `RELEASE_NOTES.md`, `README.md`, and `CHANGELOG.md`, every cited run MUST
-   have succeeded (no failed or cancelled runs permitted). In `docs/VERIFICATION.md`
+   `CHANGELOG.md`, `CMakeLists.txt`, `.github/workflows/*.yml`, top-level
+   `docs/assets/*.json`, `tools/public_corpus*.json`, and `docs/VERIFICATION.md`
+   must exist on GitHub and match the git tree of the commit described beside it
+   (or the table row / section / tag / JSON `"commit"` field).
+   In non-ledger files, every cited run MUST have succeeded (no failed or
+   cancelled runs permitted). In `docs/VERIFICATION.md`
    (which is required by standing rules to log failed, cancelled, and re-run
    workflows), a non-successful run is permitted ONLY when its clause or ledger
    row explicitly labels it as failed/cancelled/superseded/incomplete (e.g.
    `FAIL`, `cancelled`, `superseded`, `infra cancel`, `attempts/1`, or `k/n`
    with `k < n`).
-4. Generated release notes are checked for ASCII control characters and common
+4. Where fuzzed source paths changed between the previous release tag and
+   `TARGET_SHA`, a passing `Scheduled libFuzzer Fuzzing` run on `TARGET_SHA`
+   with a non-expired log artifact for every affected fuzz target is required.
+5. Generated release notes are checked for ASCII control characters and common
    UTF-8-as-Latin-1/CP1252 mojibake sequences (e.g. `â€”`).
 
 Run `--mode self-test` (used by `release.yml` dry-runs and local verification) to
@@ -49,8 +54,10 @@ REQUIRED_PUSH_WORKFLOWS = (
 )
 
 TIMING_WORKFLOW = "Public Corpus Timing Ratio"
+FUZZ_WORKFLOW = "Scheduled libFuzzer Fuzzing"
 COV_ARTIFACT = "llvm-cov-report"
 TIMING_ARTIFACT = "public-corpus-timing-ratio-v1"
+SEMVER_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 RUN_URL_RE = re.compile(r"https://github\.com/[^/\s)]+/[^/\s)]+/actions/runs/(\d+)(/attempts/(\d+))?")
 BARE_RUN_WORD_RE = re.compile(r"\bruns?\s+[`]?(\d{9,13})[`]?", re.IGNORECASE)
@@ -125,6 +132,12 @@ class Provider:
 
     def is_valid_commit_ref(self, ref: str) -> bool:
         return self.tree_for_ref(ref) is not None
+
+    def previous_release_tag(self, current_tag: str) -> str | None:
+        raise NotImplementedError
+
+    def changed_files_between(self, base_ref: str, head_ref: str) -> list[str]:
+        raise NotImplementedError
 
 
 class LiveProvider(Provider):
@@ -241,6 +254,64 @@ class LiveProvider(Provider):
         self._tree_cache[ref] = val
         return val
 
+    def previous_release_tag(self, current_tag: str) -> str | None:
+        cur_m = SEMVER_TAG_RE.match(current_tag)
+        if not cur_m:
+            return None
+        cur_ver = tuple(int(g) for g in cur_m.groups())
+        proc = subprocess.run(
+            ["git", "tag", "--list", "v*.*.*"],
+            cwd=str(self.repo_root),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            return None
+        cands: list[tuple[tuple[int, int, int], str]] = []
+        for line in proc.stdout.splitlines():
+            t = line.strip()
+            m = SEMVER_TAG_RE.match(t)
+            if not m:
+                continue
+            ver = tuple(int(g) for g in m.groups())
+            if ver < cur_ver:
+                cands.append((ver, t))
+        if not cands:
+            return None
+        cands.sort(key=lambda item: item[0], reverse=True)
+        return cands[0][1]
+
+    def changed_files_between(self, base_ref: str, head_ref: str) -> list[str]:
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", f"{base_ref}..{head_ref}"],
+            cwd=str(self.repo_root),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"git diff --name-only {base_ref}..{head_ref} failed: {proc.stderr.strip()}")
+        return [ln.strip().replace("\\", "/") for ln in proc.stdout.splitlines() if ln.strip()]
+
+
+def required_fuzz_targets_for_paths(changed_paths: list[str]) -> dict[str, list[str]]:
+    """Map changed repository paths to required libFuzzer target names."""
+    reqs: dict[str, list[str]] = {}
+
+    def add(target: str, path: str) -> None:
+        reqs.setdefault(target, []).append(path)
+
+    for raw in changed_paths:
+        p = raw.replace("\\", "/").lstrip("./")
+        if p in ("include/takx/takx.h", "src/takx/takx_c.cpp"):
+            add("fuzz_takx_c_decode", p)
+        elif (p.startswith("src/takx/") or p.startswith("include/takx/")) and p != "include/takx/version.hpp":
+            add("fuzz_takx_encode", p)
+        elif p.startswith("include/tak_decoder/") or p.startswith("src/tak_compat/"):
+            add("fuzz_tak_decode", p)
+        elif p.startswith("include/tak_io/") or p.startswith("src/io/"):
+            add("fuzz_io_containers", p)
+    return reqs
+
 
 def latest_matching_run(runs: list[RunInfo], wf: str, *, require_success: bool) -> RunInfo | None:
     matching = [
@@ -321,6 +392,17 @@ def extract_run_citations(
     out: list[Citation] = []
     seen: set[tuple[int, int]] = set()
     current_heading = ""
+    if source_name.endswith(".json"):
+        try:
+            doc = json.loads(text)
+            if isinstance(doc, dict):
+                for key in ("commit", "head_sha"):
+                    val = doc.get(key)
+                    if isinstance(val, str) and re.fullmatch(r"[0-9a-f]{7,40}", val):
+                        current_heading = f"commit {val}"
+                        break
+        except Exception:
+            pass
     for lineno, line in enumerate(text.splitlines(), start=1):
         hm = HEADING_RE.match(line.strip())
         if hm:
@@ -477,6 +559,24 @@ def default_doc_sources(repo_root: pathlib.Path, *, include_ledger: bool = True)
     rm_path = repo_root / "README.md"
     if rm_path.is_file():
         sources.append(("README.md", rm_path.read_text(encoding="utf-8"), True, False))
+    cmake_path = repo_root / "CMakeLists.txt"
+    if cmake_path.is_file():
+        sources.append(("CMakeLists.txt", cmake_path.read_text(encoding="utf-8"), True, False))
+    wf_dir = repo_root / ".github" / "workflows"
+    if wf_dir.is_dir():
+        for p in sorted(wf_dir.glob("*.yml")):
+            if p.is_file():
+                sources.append((p.relative_to(repo_root).as_posix(), p.read_text(encoding="utf-8"), True, False))
+    assets_dir = repo_root / "docs" / "assets"
+    if assets_dir.is_dir():
+        for p in sorted(assets_dir.glob("*.json")):
+            if p.is_file():
+                sources.append((p.relative_to(repo_root).as_posix(), p.read_text(encoding="utf-8"), True, False))
+    tools_dir = repo_root / "tools"
+    if tools_dir.is_dir():
+        for p in sorted(tools_dir.glob("public_corpus*.json")):
+            if p.is_file():
+                sources.append((p.relative_to(repo_root).as_posix(), p.read_text(encoding="utf-8"), True, False))
     if include_ledger:
         vm_path = repo_root / "docs" / "VERIFICATION.md"
         if vm_path.is_file():
@@ -525,6 +625,40 @@ def check_gate(
             errors.append(
                 f"Missing non-expired '{TIMING_ARTIFACT}' artifact on Public Corpus Timing Ratio run {timing_run.run_id}"
             )
+
+    prev_tag = provider.previous_release_tag(tag)
+    if prev_tag is not None:
+        try:
+            changed_paths = provider.changed_files_between(prev_tag, target_sha)
+        except Exception as exc:
+            errors.append(f"Failed to diff {prev_tag}..{target_sha[:12]} for fuzz gate: {exc}")
+            changed_paths = []
+        req_fuzz = required_fuzz_targets_for_paths(changed_paths)
+        if req_fuzz:
+            fuzz_runs = [
+                r
+                for r in runs
+                if r.name == FUZZ_WORKFLOW and r.status == "completed" and r.conclusion == "success"
+            ]
+            fuzz_art_names: set[str] = set()
+            for fr in fuzz_runs:
+                for a in provider.list_artifacts(repo, fr.run_id):
+                    if not a.get("expired", False):
+                        nm = str(a.get("name", ""))
+                        if nm:
+                            fuzz_art_names.add(nm)
+            for ft, matched_files in sorted(req_fuzz.items()):
+                exact = f"fuzz-log-{ft}"
+                prefix = f"fuzz-log-{ft}-"
+                if not any(n == exact or n.startswith(prefix) for n in fuzz_art_names):
+                    sample = ", ".join(matched_files[:5])
+                    if len(matched_files) > 5:
+                        sample += f", ... (+{len(matched_files) - 5} more)"
+                    errors.append(
+                        f"Release {tag} changes code covered by '{ft}' since {prev_tag} ({sample}), "
+                        f"but no passing '{FUZZ_WORKFLOW}' run on {target_sha[:12]} has non-expired "
+                        f"log artifact '{exact}' / '{prefix}*'"
+                    )
 
     ver = tag[1:] if tag.startswith("v") else tag
     changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -718,13 +852,25 @@ def run_self_test() -> int:
     tree_b = "2222222222222222222222222222222222222222"
 
     class StubProvider(Provider):
-        def __init__(self, runs: list[RunInfo], extra: dict[int, RunInfo], arts: dict[int, list[dict]], dl_ok: set[str], trees: dict[str, str], files: dict[str, str]):
+        def __init__(
+            self,
+            runs: list[RunInfo],
+            extra: dict[int, RunInfo],
+            arts: dict[int, list[dict]],
+            dl_ok: set[str],
+            trees: dict[str, str],
+            files: dict[str, str],
+            prev_tag: str | None = "v2.7.0",
+            changed_files: list[str] | None = None,
+        ):
             self.runs = runs
             self.extra = {**{r.run_id: r for r in runs}, **extra}
             self.arts = arts
             self.dl_ok = dl_ok
             self.trees = trees
             self.files = files
+            self.prev_tag = prev_tag
+            self.changed_files = list(changed_files or [])
 
         def list_runs_for_sha(self, repo: str, s: str) -> list[RunInfo]:
             return list(self.runs) if s == sha else []
@@ -752,6 +898,12 @@ def run_self_test() -> int:
         def tree_for_ref(self, ref: str) -> str | None:
             return self.trees.get(ref)
 
+        def previous_release_tag(self, current_tag: str) -> str | None:
+            return self.prev_tag
+
+        def changed_files_between(self, base_ref: str, head_ref: str) -> list[str]:
+            return list(self.changed_files)
+
     def make_base():
         runs = [
             RunInfo(48000000001, "Build & Test", "completed", "success", sha, "main", "2026-12-18T01:00:00Z", "https://github.com/o/r/actions/runs/48000000001"),
@@ -778,7 +930,7 @@ def run_self_test() -> int:
 
     total = 0
 
-    def run_case(label: str, mutate: Callable, expect_ok: bool) -> None:
+    def run_case(label: str, mutate: Callable, expect_ok: bool, *, changed_files: list[str] | None = None) -> None:
         nonlocal total
         total += 1
         with tempfile.TemporaryDirectory() as td:
@@ -791,7 +943,7 @@ def run_self_test() -> int:
             extra: dict[int, RunInfo] = {}
             dl_ok = {COV_ARTIFACT, TIMING_ARTIFACT}
             mutate(root, runs, extra, arts, dl_ok, trees, files)
-            prov = StubProvider(runs, extra, arts, dl_ok, trees, files)
+            prov = StubProvider(runs, extra, arts, dl_ok, trees, files, prev_tag="v2.7.0", changed_files=changed_files)
             notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
             if expect_ok and (errs or not notes or "Tagged-Commit Coverage" not in notes or "Tagged-Commit Timing Ratios" not in notes):
                 raise AssertionError(f"self-test [{label}] expected PASS, got errs={errs}")
@@ -900,6 +1052,66 @@ def run_self_test() -> int:
     def bad_ctrl_notes(ro, r, e, ar, d, t, f):
         (ro / "CHANGELOG.md").write_text("# CL\n\n## [2.8.0] - 2026-12-18\n- Bad \x07 bell.\n", encoding="utf-8")
     run_case("control_char_rejected", bad_ctrl_notes, False)
+
+    def _add_only_c_fuzz(ro, r, e, ar, d, t, f):
+        fr = RunInfo(48000000012, FUZZ_WORKFLOW, "completed", "success", sha, "main", "2026-12-18T00:02:00Z", "https://github.com/o/r/actions/runs/48000000012")
+        r.append(fr)
+        e[48000000012] = fr
+        ar[48000000012] = [{"name": "fuzz-log-fuzz_takx_c_decode", "expired": False}]
+        d.add("fuzz-log-fuzz_takx_c_decode")
+        f["fuzz_run.log"] = "#123456 DONE cov: 5200 ft: 17000 corp: 400/900Kb lim: 4096 exec/s: 205 rss: 480Mb\n"
+
+    def _add_only_enc_fuzz(ro, r, e, ar, d, t, f):
+        fr = RunInfo(48000000013, FUZZ_WORKFLOW, "completed", "success", sha, "main", "2026-12-18T00:02:00Z", "https://github.com/o/r/actions/runs/48000000013")
+        r.append(fr)
+        e[48000000013] = fr
+        ar[48000000013] = [{"name": "fuzz-log-fuzz_takx_encode-p4m_a", "expired": False}]
+        d.add("fuzz-log-fuzz_takx_encode-p4m_a")
+        f["fuzz-w0.log"] = (
+            "stat::peak_rss_mb: 512\n"
+            "FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY total_inputs=200 p0=10/10 p1=10/10 p2=10/10 p3=10/10 p4=10/10 p4m=120/150\n"
+            "FUZZ_TAKX_ENCODE_CHANNELS_SUMMARY p0=2,8,0,0,0,0 p1=2,8,0,0,0,0 p2=2,8,0,0,0,0 p3=2,8,0,0,0,0 p4=2,8,0,0,0,0 p4m=15,105,0,0,0,0\n"
+        )
+
+    run_case("encoder_changed_without_fuzz_rejected", lambda *a: None, False, changed_files=["src/takx/takx_subframe.cpp"])
+    run_case("encoder_changed_with_only_c_fuzz_rejected", _add_only_c_fuzz, False, changed_files=["src/takx/takx_subframe.cpp"])
+    run_case("encoder_changed_with_passing_encode_fuzz_ok", _add_only_enc_fuzz, True, changed_files=["src/takx/takx_subframe.cpp"])
+    run_case("c_api_changed_without_c_fuzz_rejected", lambda *a: None, False, changed_files=["src/takx/takx_c.cpp"])
+    run_case("c_api_changed_with_passing_c_fuzz_ok", _add_only_c_fuzz, True, changed_files=["src/takx/takx_c.cpp"])
+    run_case("version_only_change_no_fuzz_required_ok", lambda *a: None, True, changed_files=["include/takx/version.hpp", "CHANGELOG.md"])
+
+    def bad_cmake_run(ro, r, e, ar, d, t, f):
+        e[50374309540] = RunInfo(50374309540, "Fuzz", "completed", "failure", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/50374309540")
+        (ro / "CMakeLists.txt").write_text("# Measured (run 50374309540 on `bbbb111`)\n", encoding="utf-8")
+    run_case("cited_failed_bare_id_in_cmakelists", bad_cmake_run, False)
+
+    def bad_wf_run(ro, r, e, ar, d, t, f):
+        e[50371865644] = RunInfo(50371865644, "Fuzz", "completed", "failure", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/50371865644")
+        wf = ro / ".github" / "workflows"
+        wf.mkdir(parents=True)
+        (wf / "fuzz.yml").write_text("# Isolated probe run 50371865644 on `bbbb111`\n", encoding="utf-8")
+    run_case("cited_failed_bare_id_in_workflow", bad_wf_run, False)
+
+    def bad_asset_json_run(ro, r, e, ar, d, t, f):
+        e[48754039459] = RunInfo(48754039459, "Bench", "completed", "failure", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/48754039459")
+        ad = ro / "docs" / "assets"
+        ad.mkdir(parents=True)
+        (ad / "benchmark_public.json").write_text(json.dumps({"note": "CI run 48754039459"}), encoding="utf-8")
+    run_case("cited_failed_bare_id_in_json_asset", bad_asset_json_run, False)
+
+    def ok_asset_json_commit(ro, r, e, ar, d, t, f):
+        e[50407028762] = RunInfo(50407028762, "Build & Test", "completed", "success", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/50407028762")
+        ad = ro / "docs" / "assets"
+        ad.mkdir(parents=True)
+        (ad / "coverage_summary.json").write_text(json.dumps({"commit": old_sha, "ci_run": "https://github.com/o/r/actions/runs/50407028762"}, indent=2), encoding="utf-8")
+    run_case("cited_ok_url_with_json_commit_field", ok_asset_json_commit, True)
+
+    def bad_asset_json_wrong_commit(ro, r, e, ar, d, t, f):
+        e[50407028762] = RunInfo(50407028762, "Build & Test", "completed", "success", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/50407028762")
+        ad = ro / "docs" / "assets"
+        ad.mkdir(parents=True)
+        (ad / "coverage_summary.json").write_text(json.dumps({"commit": sha, "ci_run": "https://github.com/o/r/actions/runs/50407028762"}, indent=2), encoding="utf-8")
+    run_case("cited_wrong_commit_in_json_asset", bad_asset_json_wrong_commit, False)
 
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
