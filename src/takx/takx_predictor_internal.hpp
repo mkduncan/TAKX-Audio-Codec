@@ -1031,12 +1031,34 @@ namespace takx::detail {
         std::vector<RootRansEntry> root_rans;
     };
 
+    struct WinnerFrameState {
+        uint8_t common_wb = 0;
+        uint8_t frame_diff = 0;
+        uint8_t decorr_type = 0;
+        int channels = 0;
+        int n_samples = 0;
+        double decorr_macs = 0.0;
+        bool used_delay_fir = false;
+        bool has_post_fir = false;
+        DecorrEdge post_edge{};
+        std::vector<DecorrEdge> edges;
+        std::vector<int> ch_order;
+        std::vector<int> parent_of;
+        std::vector<ChannelPlan> plans;
+        std::vector<bool> has_alt_plan;
+        std::vector<ChannelPlan> alt_plans;
+    };
+
     std::vector<uint8_t> encode_candidate_topology(uint8_t common_wb, uint8_t frame_diff, uint8_t decorr_type,
                                                    const std::vector<DecorrEdge> &edges,
                                                    std::vector<std::vector<int64_t>> work, int n_samples,
                                                    const TakxConfig &cfg, double decorr_macs, bool used_delay_fir,
                                                    FrameStats &stats_out, size_t *screen_bytes_out = nullptr,
-                                                   ChannelPlanCache *cache = nullptr);
+                                                   ChannelPlanCache *cache = nullptr,
+                                                   WinnerFrameState *winner_out = nullptr);
+
+    bool polish_winner_huber_p4m(WinnerFrameState &winner, const TakxConfig &cfg, std::vector<uint8_t> &best_bytes,
+                                 FrameStats &best_stats, ChannelPlanCache *cache = nullptr);
 
 } // namespace takx::detail
 

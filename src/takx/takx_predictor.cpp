@@ -408,16 +408,24 @@ namespace takx::detail {
 
             std::vector<uint8_t> best_bytes;
             FrameStats best_stats{};
+            bool const want_p4m_polish =
+                (preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
+            WinnerFrameState best_winner;
             for (size_t idx : final_indices) {
                 auto &sc = top_cands[idx];
                 FrameStats st{};
-                std::vector<uint8_t> cand_bytes =
-                    encode_candidate_topology(common_wb, sc.frame_diff, sc.decorr_type, sc.edges, std::move(sc.work),
-                                              n_samples, cfg, sc.decorr_macs, sc.used_fir, st, nullptr, &ch_cache);
+                WinnerFrameState cand_winner;
+                std::vector<uint8_t> cand_bytes = encode_candidate_topology(
+                    common_wb, sc.frame_diff, sc.decorr_type, sc.edges, std::move(sc.work), n_samples, cfg,
+                    sc.decorr_macs, sc.used_fir, st, nullptr, &ch_cache, want_p4m_polish ? &cand_winner : nullptr);
                 if (best_bytes.empty() || cand_bytes.size() < best_bytes.size()) {
                     best_bytes = std::move(cand_bytes);
                     best_stats = st;
+                    if (want_p4m_polish) best_winner = std::move(cand_winner);
                 }
+            }
+            if (want_p4m_polish && !best_bytes.empty()) {
+                (void)polish_winner_huber_p4m(best_winner, cfg, best_bytes, best_stats, &ch_cache);
             }
             if (stats_out != nullptr) {
                 *stats_out = best_stats;
@@ -580,16 +588,24 @@ namespace takx::detail {
                                 : 1;
         std::vector<uint8_t> best_bytes;
         FrameStats best_stats{};
+        bool const want_p4m_polish =
+            (preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
+        WinnerFrameState best_winner;
         for (int i = 0; i < nd_eval; ++i) {
             auto &nc = nd_cands[static_cast<size_t>(i)];
             FrameStats st{};
-            auto cb =
-                encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges, std::move(nc.work),
-                                          n_samples, cfg, nc.decorr_macs, nc.used_delay_fir, st, nullptr, &nd_ch_cache);
+            WinnerFrameState cand_winner;
+            auto cb = encode_candidate_topology(common_wb, nc.frame_diff, nc.decorr_type, nc.forest_edges,
+                                                std::move(nc.work), n_samples, cfg, nc.decorr_macs, nc.used_delay_fir,
+                                                st, nullptr, &nd_ch_cache, want_p4m_polish ? &cand_winner : nullptr);
             if (best_bytes.empty() || cb.size() < best_bytes.size()) {
                 best_bytes = std::move(cb);
                 best_stats = st;
+                if (want_p4m_polish) best_winner = std::move(cand_winner);
             }
+        }
+        if (want_p4m_polish && !best_bytes.empty()) {
+            (void)polish_winner_huber_p4m(best_winner, cfg, best_bytes, best_stats, &nd_ch_cache);
         }
         if (stats_out != nullptr) {
             *stats_out = best_stats;
