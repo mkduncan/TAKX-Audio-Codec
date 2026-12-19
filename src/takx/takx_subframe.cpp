@@ -1002,7 +1002,7 @@ namespace takx::detail {
             double E = r[0];
             // Charge per-tap quantized PARCOR cost (MDL/AIC) without libm calls inside the loop so
             // short subframes do not over-fit up to kDpOrd free taps when comparing against longer ones.
-            constexpr double kBitsPerTap = 5.0;
+            constexpr double kBitsPerTap = 7.0;
             double const step_pen = 1.0 + (2.0 * kBitsPerTap * 0.6931471805599453) / static_cast<double>(len);
             double pen_scale = 1.0;
             double best_score = E;
