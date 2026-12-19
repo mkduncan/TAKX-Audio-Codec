@@ -824,13 +824,13 @@ Measured in `.github/workflows/timing.yml` against `v2.8.0` (`9b485b9`) on Publi
 Profiled `v2.10.0` (`15b43dd`) at `-p3` and `-p4m` in CI with GCC `gprof` (manual run [`50495676697`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50495676697), archived in [`docs/assets/experiments/profile_2100_gprof_50495676697.txt`](assets/experiments/profile_2100_gprof_50495676697.txt)).
 
 - **Pass 3 (`a0d0573` vs `v2.10.0`, run [`50505109164`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50505109164), [archived](assets/experiments/timing_pr53_a0d0573_vs_v2100_50505109164.json)):** `24/24` CI PASS, `0` B diff on both corpora; enc `p0` `1.0481x`, `p1` `1.0680x`, `p2` `1.1266x`, `p3` `1.1421x`, `p4` `1.1461x`, `p4m` `1.1980x` (`167.52 s -> 139.83 s`, dec `0.9979x–1.0167x`) — missed `1.20x` `-p4m` bar by `0.0020x`, triggering Round-2.
-- **Round-2 (`5efe192` vs `v2.10.0`, Run #1 [`50522206203`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50522206203), [archived](assets/experiments/timing_pr53_5efe192_vs_v2100_50522206203.json), `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs):**
+- **Round-2 (`5efe192` Run #1 [`50522206203`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50522206203), [archived](assets/experiments/timing_pr53_5efe192_vs_v2100_50522206203.json), and `915b727` Run #2 [`50528176822`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50528176822), [archived](assets/experiments/timing_pr53_915b727_vs_v2100_50528176822.json); vs `v2.10.0`, `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs):**
 
-| Preset | `v2.10.0` Size (B) | `5efe192` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `-p0` | `27,196,172` | `27,196,172` | `0` | `1.0825x` | `0.9895x` |
-| `-p1` | `22,933,210` | `22,933,210` | `0` | `1.2210x` | `1.0122x` |
-| `-p2` | `22,712,098` | `22,712,098` | `0` | `1.3752x` | `1.0152x` |
-| `-p3` | `22,541,188` | `22,541,188` | `0` | **`1.3577x`** | `1.0109x` |
-| `-p4` | `22,523,094` | `22,523,094` | `0` | `1.3514x` | `1.0153x` |
-| **`-p4m`** | `22,500,595` | `22,500,595` | `0` | **`1.5207x`** | `1.0215x` |
+| Preset | `v2.10.0` Size (B) | PR #53 Size (B) | Delta (B) | Enc (`50522206203`) | Dec (`50522206203`) | Enc (`50528176822`) | Dec (`50528176822`) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | `1.0825x` | `0.9895x` | `1.1038x` | `1.0264x` |
+| `-p1` | `22,933,210` | `22,933,210` | `0` | `1.2210x` | `1.0122x` | `1.1969x` | `0.9933x` |
+| `-p2` | `22,712,098` | `22,712,098` | `0` | `1.3752x` | `1.0152x` | `1.2897x` | `1.0046x` |
+| `-p3` | `22,541,188` | `22,541,188` | `0` | **`1.3577x`** | `1.0109x` | **`1.2991x`** | `0.9961x` |
+| `-p4` | `22,523,094` | `22,523,094` | `0` | `1.3514x` | `1.0153x` | `1.3205x` | `1.0233x` |
+| **`-p4m`** | `22,500,595` | `22,500,595` | `0` | **`1.5207x`** | `1.0215x` | **`1.4584x`** | `1.0090x` |
