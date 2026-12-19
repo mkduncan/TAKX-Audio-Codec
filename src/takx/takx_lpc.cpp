@@ -337,7 +337,6 @@ namespace takx::detail {
 
             alignas(32) std::array<int64_t, kMaxLpcOrder> a{}; // Q20
             constexpr int64_t kFastMaxA = (1LL << 45);
-            constexpr int64_t kI32MaxA = 2147483647LL;
             int64_t max_bound = 0;
             int m_start = 0;
             if (!need_progressive && resume_state != nullptr && resume_state->stage > 0 && resume_state->stage <= P) {
@@ -346,6 +345,7 @@ namespace takx::detail {
                 max_bound = resume_state->max_bound;
             }
 #if TAK_X86_SIMD
+            constexpr int64_t kI32MaxA = 2147483647LL;
             bool const use_avx2 = takx::simd::cpu_supports_avx2();
 #endif
             for (int m = m_start; m < P; ++m) {
@@ -467,8 +467,8 @@ namespace takx::detail {
                 return true;
             };
             constexpr int64_t kFastMaxA = (1LL << 45);
-            constexpr int64_t kI32MaxA = 2147483647LL;
 #if TAK_X86_SIMD
+            constexpr int64_t kI32MaxA = 2147483647LL;
             bool const use_avx2 = takx::simd::cpu_supports_avx2();
 #endif
             for (int m = st.stage; m < lim; ++m) {

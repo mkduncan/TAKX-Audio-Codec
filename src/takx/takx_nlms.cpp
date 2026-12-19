@@ -2412,54 +2412,14 @@ namespace takx::detail {
             state.err_ema = err_ema;
         }
 
-#if defined(__clang__) || defined(__GNUC__)
-        __attribute__((target("avx2")))
-#endif
-        inline void huber_accum_u64_pair_avx2(__m256i x0, __m256i x1, __m256i x2, __m256i x3, __m256i &u01,
-                                              __m256i &u23) noexcept {
-            __m256i const s0 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(x0)),
-                                                _mm256_cvtepi32_epi64(_mm256_extracti128_si256(x0, 1)));
-            __m256i const s1 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(x1)),
-                                                _mm256_cvtepi32_epi64(_mm256_extracti128_si256(x1, 1)));
-            __m256i const s2 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(x2)),
-                                                _mm256_cvtepi32_epi64(_mm256_extracti128_si256(x2, 1)));
-            __m256i const s3 = _mm256_add_epi64(_mm256_cvtepi32_epi64(_mm256_castsi256_si128(x3)),
-                                                _mm256_cvtepi32_epi64(_mm256_extracti128_si256(x3, 1)));
-            u01 = _mm256_add_epi64(u01, _mm256_add_epi64(_mm256_unpacklo_epi64(s0, s1), _mm256_unpackhi_epi64(s0, s1)));
-            u23 = _mm256_add_epi64(u23, _mm256_add_epi64(_mm256_unpacklo_epi64(s2, s3), _mm256_unpackhi_epi64(s2, s3)));
-        }
-
-#if defined(__clang__) || defined(__GNUC__)
-        __attribute__((target("avx2")))
-#endif
-        inline void huber_extract_u64_pair_avx2(__m256i u01, __m256i u23, int64_t &q0, int64_t &q1, int64_t &q2,
-                                                int64_t &q3) noexcept {
-            __m128i const r01 = _mm_add_epi64(_mm256_castsi256_si128(u01), _mm256_extracti128_si256(u01, 1));
-            __m128i const r23 = _mm_add_epi64(_mm256_castsi256_si128(u23), _mm256_extracti128_si256(u23, 1));
-#if defined(__x86_64__) || defined(_M_X64)
-            q0 = _mm_cvtsi128_si64(r01);
-            q1 = _mm_extract_epi64(r01, 1);
-            q2 = _mm_cvtsi128_si64(r23);
-            q3 = _mm_extract_epi64(r23, 1);
-#else
-            alignas(16) int64_t a[2], b[2];
-            _mm_store_si128(reinterpret_cast<__m128i *>(a), r01);
-            _mm_store_si128(reinterpret_cast<__m128i *>(b), r23);
-            q0 = a[0];
-            q1 = a[1];
-            q2 = b[0];
-            q3 = b[1];
-#endif
-        }
-
         template <int T, int B, bool FastShift>
         void run_huber_nlms_encode_range_neon_core(const int64_t *__restrict in_sig, const int16_t *__restrict reg,
                                                    int64_t *__restrict out_sig, int start_i, int end_i, int total_len,
                                                    const HuberNlmsStage &st, HuberNlmsState &state) {
             int64_t const mu_q10 = kHuberMu[st.mu_code & 7u];
             int const shift_s = static_cast<int>(st.shift_s);
-            int const fast_rsh = 15 - shift_s;
-            int64_t const fast_rbias = (fast_rsh > 0) ? (1LL << (fast_rsh - 1)) : 0LL;
+            int const fast_rsh = FastShift ? (15 - shift_s) : 15;
+            int64_t const fast_rbias = 1LL << (fast_rsh - 1);
             bool const pred_rsh_fast = (shift_s < 15);
             int const pred_rsh = pred_rsh_fast ? (15 - shift_s) : 0;
             int64_t const pred_rbias = pred_rsh_fast ? (1LL << (pred_rsh - 1)) : 0LL;
