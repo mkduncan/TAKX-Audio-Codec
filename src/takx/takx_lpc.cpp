@@ -1748,8 +1748,36 @@ namespace takx::detail {
     }
 #endif
 
+    PreparedLpcInput prepare_lpc_input(const int64_t *full_x, int base, int end, int dshift) {
+        PreparedLpcInput out{};
+        if (full_x == nullptr || end <= base) return out;
+        out.base = base;
+        out.end = end;
+        out.dshift = dshift;
+        int const n = end - base;
+        constexpr size_t kPad = 48u;
+        out.x32.assign(static_cast<size_t>(n) + kPad, 0);
+        int64_t max_ab = 0;
+        const int64_t *src = full_x + base;
+        int32_t *dst32 = out.x32.data();
+        for (int i = 0; i < n; ++i) {
+            int64_t const v = src[i] >> dshift;
+            int64_t const av = (v < 0) ? -v : v;
+            if (av > max_ab) max_ab = av;
+            dst32[i] = static_cast<int32_t>(v);
+        }
+        out.max_ab = max_ab;
+        if (max_ab <= 32767LL) {
+            out.has_i16 = true;
+            out.x16.assign(static_cast<size_t>(n) + kPad, 0);
+            int16_t *dst16 = out.x16.data();
+            for (int i = 0; i < n; ++i) dst16[i] = static_cast<int16_t>(dst32[i]);
+        }
+        return out;
+    }
+
     bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
-                                   const RangeClamp &clamp, int64_t *e1_out) {
+                                   const RangeClamp &clamp, int64_t *e1_out, const PreparedLpcInput *prep) {
         int const P = lpc.order;
         if (sf_len <= 0) return true;
         if (P == 0) {
@@ -1794,6 +1822,26 @@ namespace takx::detail {
 #if TAK_X86_SIMD
         int const steady_gi = pos + k;
         if (lpc.sum_abs > 0 && takx::simd::cpu_supports_avx2()) {
+            if (prep != nullptr && prep->dshift == dshift && steady_gi - P >= prep->base && pos + sf_len <= prep->end) {
+                size_t const off = static_cast<size_t>(steady_gi - P - prep->base);
+                if (lpc.fits_i16 && prep->has_i16) {
+                    lpc_fwd_i16_avx2(prep->x16.data() + off, full_x + steady_gi, steady_cnt, lpc, dshift, clamp,
+                                     e1_out + k);
+                    for (int idx = 0; idx < steady_cnt; ++idx) {
+                        if (std::abs(e1_out[k + idx]) > (1LL << 38)) return false;
+                    }
+                    return true;
+                }
+                if (prep->max_ab <= 2147483647LL &&
+                    static_cast<uint64_t>(prep->max_ab) <= (uint64_t{1} << 61) / static_cast<uint64_t>(lpc.sum_abs)) {
+                    lpc_fwd_i32_avx2(prep->x32.data() + off, full_x + steady_gi, steady_cnt, lpc, dshift, clamp,
+                                     e1_out + k);
+                    for (int idx = 0; idx < steady_cnt; ++idx) {
+                        if (std::abs(e1_out[k + idx]) > (1LL << 38)) return false;
+                    }
+                    return true;
+                }
+            }
             int const total_in = P + steady_cnt;
             const int64_t *src = full_x + steady_gi - P;
             size_t const need32 = static_cast<size_t>(total_in) + size_t{16};
@@ -1833,6 +1881,26 @@ namespace takx::detail {
 #elif TAK_ARM_NEON
         int const steady_gi = pos + k;
         if (lpc.sum_abs > 0 && !takx::simd::simd_disabled()) {
+            if (prep != nullptr && prep->dshift == dshift && steady_gi - P >= prep->base && pos + sf_len <= prep->end) {
+                size_t const off = static_cast<size_t>(steady_gi - P - prep->base);
+                if (lpc.fits_i16 && prep->has_i16) {
+                    lpc_fwd_i16_neon(prep->x16.data() + off, full_x + steady_gi, steady_cnt, lpc, dshift, clamp,
+                                     e1_out + k);
+                    for (int idx = 0; idx < steady_cnt; ++idx) {
+                        if (std::abs(e1_out[k + idx]) > (1LL << 38)) return false;
+                    }
+                    return true;
+                }
+                if (prep->max_ab <= 2147483647LL &&
+                    static_cast<uint64_t>(prep->max_ab) <= (uint64_t{1} << 61) / static_cast<uint64_t>(lpc.sum_abs)) {
+                    lpc_fwd_i32_neon(prep->x32.data() + off, full_x + steady_gi, steady_cnt, lpc, dshift, clamp,
+                                     e1_out + k);
+                    for (int idx = 0; idx < steady_cnt; ++idx) {
+                        if (std::abs(e1_out[k + idx]) > (1LL << 38)) return false;
+                    }
+                    return true;
+                }
+            }
             int64_t max_ab = 0;
             for (int idx = steady_gi - P; idx < pos + sf_len; ++idx) {
                 max_ab = std::max(max_ab, std::abs(full_x[idx] >> dshift));
@@ -2628,9 +2696,16 @@ namespace takx::detail {
     // Coordinate-descent PARCOR polish (leading + dominant tail taps) + RD 4-tap group-width squeezing.
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
                              int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
-                             bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight) {
+                             bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight,
+                             const PreparedLpcInput *prep) {
         int const P = static_cast<int>(q.size());
         if (P == 0 || sf_len < 64) return;
+        PreparedLpcInput local_prep;
+        int const need_base = std::max(0, pos - P);
+        if (prep == nullptr || prep->dshift != dshift || prep->base > need_base || prep->end < pos + sf_len) {
+            local_prep = prepare_lpc_input(full_x, need_base, pos + sf_len, dshift);
+            prep = &local_prep;
+        }
 
         auto res_cost_bits = [&](const int64_t *r) -> double {
             return use_ggd_cost ? (static_cast<double>(rans::quick_ggd_bytes(r, sf_len)) * 8.0)
@@ -2671,7 +2746,7 @@ namespace takx::detail {
             if (probe.n_blocks > 0) {
                 count_parcor_polish_cand(static_cast<uint64_t>(probe.total_samples) *
                                          static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dshift, clamp, probe_tmp.data())) {
+                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dshift, clamp, probe_tmp.data(), prep)) {
                     return false;
                 }
                 double const delta_probe =
@@ -2681,13 +2756,13 @@ namespace takx::detail {
             } else {
                 count_parcor_polish_cand(static_cast<uint64_t>(sf_len) * static_cast<uint64_t>(exp_lpc.order));
             }
-            if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data())) {
+            if (!apply_expanded_lpc_fwd_at(full_x, pos, sf_len, exp_lpc, dshift, clamp, tmp_e1.data(), prep)) {
                 return false;
             }
             double const cand_rd = res_cost_bits(tmp_e1.data()) + cand_hdr;
             if (cand_rd + improve_margin < best_rd) {
                 best_rd = cand_rd;
-                best_e1 = tmp_e1;
+                best_e1.swap(tmp_e1);
                 if (probe.n_blocks > 0) refresh_probe_best();
                 return true;
             }

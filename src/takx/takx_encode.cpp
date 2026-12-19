@@ -40,7 +40,8 @@ namespace takx {
                 base = std::min(49152, (base * 5) / 4);
             else if (p >= 3 && sample_rate <= 16000u)
                 base = 8192;
-            if (p >= 3 && (fmt == SampleFormat::Float32 || fmt == SampleFormat::Float64)) base = std::min(base, 24576);
+            if (p >= 3 && (fmt == SampleFormat::Float32 || fmt == SampleFormat::Float64))
+                base = std::min(base, (p >= 4) ? 8192 : 24576);
             return base;
         }
     } // namespace codec_detail

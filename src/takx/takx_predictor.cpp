@@ -63,13 +63,14 @@ namespace takx::detail {
             if (preset >= 1 && n_samples >= 64) fd_list.push_back(1u);
             if (preset >= 2 && n_samples >= 128) fd_list.push_back(2u);
 
-            int const per_fd_keep = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3);
+            int const per_fd_keep_base = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3);
             int const max_per_mode = 1;
 
             std::vector<StereoCand> top_cands;
             double best_fd0_base = std::numeric_limits<double>::infinity();
             double best_fd1_base = std::numeric_limits<double>::infinity();
             for (uint8_t fd : fd_list) {
+                int const per_fd_keep = (fd <= 1u && preset >= 4 && cfg.max_compression) ? 4 : per_fd_keep_base;
                 std::vector<std::vector<int64_t>> fd_work;
                 if (!apply_frame_diff_fwd(fd, fd_work)) continue;
 

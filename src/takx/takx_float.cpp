@@ -50,6 +50,12 @@ namespace takx::detail {
             add_shift(peak_shift - 1);
             add_shift(peak_shift + 1);
         }
+        if (cfg.preset >= 4) {
+            add_shift(peak_shift + 2);
+            add_shift(peak_shift + 3);
+            add_shift(peak_shift + 4);
+            add_shift(peak_shift - 2);
+        }
 
         struct Float32Layer {
             uint8_t mant_tz = 24u; // 24u = exact zero error.

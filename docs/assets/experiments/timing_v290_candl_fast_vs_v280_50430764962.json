@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "corpus": "public_corpus_v1",
+  "manifest": "tools/public_corpus.json",
+  "manifest_sha256": "5d875d580db0a6b6b14b91f0efaf331c5064b270798228d378510b8754fb94ab",
+  "tracks": 6,
+  "total_duration_s": 180.0,
+  "total_pcm_bytes": 50904000,
+  "baseline": {
+    "label": "v2.8.0",
+    "commit": "9b485b941e3c71c832c9832f4ca54ecc3180dbdc",
+    "version": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.8.0)"
+  },
+  "candidate": {
+    "label": "candidate-cced046",
+    "commit": "cced046298f25e22cd9bb0b14c8bd70c848cf2df",
+    "version": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.8.0)"
+  },
+  "methodology": {
+    "interleaving": "AB/BA per iteration",
+    "runs": 5,
+    "decode_warmup_runs": 1,
+    "threads": 0,
+    "ratio_definition": "baseline_median_s / candidate_median_s (>1.00x means candidate is faster)"
+  },
+  "presets": [
+    {
+      "preset": "p4m",
+      "baseline_bytes": 22531583,
+      "candidate_bytes": 22500595,
+      "delta_bytes": -30988,
+      "encode_ratio": 0.9596,
+      "decode_ratio": 0.9968,
+      "baseline_encode_median_s": 167.83427,
+      "candidate_encode_median_s": 174.907677,
+      "baseline_encode_runs_s": [
+        167.925924,
+        168.011704,
+        167.677632,
+        167.83427,
+        167.236783
+      ],
+      "candidate_encode_runs_s": [
+        176.508536,
+        174.671031,
+        174.907677,
+        174.770443,
+        174.96426
+      ],
+      "baseline_decode_median_s": 0.576243,
+      "candidate_decode_median_s": 0.578119,
+      "baseline_decode_runs_s": [
+        0.576243,
+        0.573078,
+        0.577839,
+        0.57164,
+        0.580909
+      ],
+      "candidate_decode_runs_s": [
+        0.581574,
+        0.580851,
+        0.576908,
+        0.578119,
+        0.577528
+      ]
+    }
+  ]
+}

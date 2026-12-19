@@ -752,3 +752,39 @@ Measured in `.github/workflows/timing.yml` (`push` tag `v2.7.0` run [`5033474250
 | `-p3` | `22,575,770` | `22,575,770` | `0` | **`1.62x`** | `1.02x` |
 | `-p4` | `22,553,157` | `22,553,157` | `0` | **`1.72x`** | `1.01x` |
 | `-p4m` | `22,531,583` | `22,531,583` | `0` | **`2.17x`** | `1.02x` |
+
+---
+
+### Public Corpus v1 Interleaved Timing Ratios (`9b485b9` / `v2.8.0` vs `v2.7.0`)
+
+Measured in `.github/workflows/timing.yml` (manual run [`50419042408`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50419042408) on tagged `v2.8.0` commit `9b485b9`, archived in [`docs/assets/experiments/timing_v280_vs_v270_50419042408.json`](assets/experiments/timing_v280_vs_v270_50419042408.json); `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs):
+
+| Preset | `v2.7.0` Size (B) | `v2.8.0` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | `1.0015x` | `0.9971x` |
+| `-p1` | `22,983,885` | `22,983,885` | `0` | `1.0111x` | `0.9876x` |
+| `-p2` | `22,741,653` | `22,741,653` | `0` | `1.0037x` | `0.9995x` |
+| `-p3` | `22,575,770` | `22,575,770` | `0` | `1.0035x` | `1.0042x` |
+| `-p4` | `22,553,157` | `22,553,157` | `0` | `1.0030x` | `1.0011x` |
+| `-p4m` | `22,531,583` | `22,531,583` | `0` | `1.0037x` | `1.0076x` |
+
+---
+
+## E-v2.9.0 — Recovering `2.6.0` Public Corpus v2 Size Losses (No Format Change)
+
+**Root cause:** Against `v2.5.1`'s best preset (`fdce0a2:docs/assets/benchmark_public_v2.json`), `2.6.0`–`2.8.0` grew on 9 of 20 Corpus v2 tracks (`02` `+178`, `03` `+1,340`, `06` `+745`, `07` `+1,845`, `12` `+280`, `13` `+1`, `14` `+134`, `15` `+1,124` vs `-p3`, `19` `+5,106` vs `-p4`), and trailed TAK 2.3.3 compat mode on `08` (`+31,208` B) and `15` (`+20,074` B). Four encoder-only causes drove the gap inside the existing `TKX2` v2.1 format: (1) `dp_choose_subframe_candidates` (`src/takx/takx_subframe.cpp`) subtracted prefix autocorrelations without removing left-border cross-terms (`border_r`), making interval autocorrelation matrices non-Toeplitz/indefinite and triggering spurious early Levinson-Durbin aborts on steep signals (especially `08`, `15`, and `01`–`06`), compounded by `kDpOrd=24` and `max_m=64` (coarser 768-sample atoms on 49,152-sample `-p4m` frames vs 512 on `-p4`); (2) `Float32`/`Float64` `-p4+` used `24,576`-sample base frames and narrow `peak_shift` offsets `{-1, 0, +1}`, hurting `19_amsterdam_tram_float32_48k` (`+5,106` B); (3) raising `kDpOrd` to `48` without a per-tap MDL penalty let short subframes over-split `11_arrizabalaga_martinez_jazz_16b_44k`; (4) `per_fd_keep=3` filled all 3 slots with best-overall, best-simple (`<=3`), and best-1-tap FIR so the diverse `mode_cnt` loop never ran on `-p4m`, while loosening `fd==2` `tol` from `1.005` to `1.04` admitted `fd==2` candidates that evicted true winners during `fast_screen` on 24-bit tracks (`08`, `12`, `15`).
+
+**Acceptance criteria (all 4 required):** (1) every Corpus v2 track `-p4m <= min(2.5.1 best, 2.8.0 -p4m)`; (2) `0` preset-ladder inversions across all `26` tracks; (3) Corpus v1 `-p4m <= 22,531,583` B; (4) `-p4m` interleaved encode ratio `>= 0.95x` vs `v2.8.0`.
+
+| Candidate | Commit | Key Change | v2 `-p4m` Delta vs `2.8.0` | Tracks `<= target` | Ladder Inversions | `-p4m` Timing (vs base) | Run / Archive | Status |
+| :--- | :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- |
+| CandD | `48ac5ad` | Exact `border_r`, `kDpOrd=48`, `max_m=96`, Float32 `8192`/exp_shift, Burg `4000`, `p4m` breadth | `-112,082` B | `17/20` (`07` `+274`, `11` `+373`, `12` `+33`) | `3` (`02`, `08`, `15`) | `0.9390x` | `50380955435` (**FAIL** ladder), `50376340381` (v1), `50376344354` (timing) | Rejected |
+| CandE | `63648a0` | Restore Burg `1800`, `per_fd_keep=3`, `fd2 tol=1.005` | `-123,752` B (`43,221,637`) | `18/20` (`07` `+426`, `11` `+718`) | `0` | `0.9639x` vs `v2.7.0` | [`50390860872`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50390860872), [`50390865409`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50390865409) (`assets/experiments/bench_v290_cande_v2_50390860872.json`, `timing_v290_cande_vs_v270_50390865409.json`) | Rejected (`07`/`11`) |
+| CandF | `f8b93c7` | CandE + zero-`libm` MDL `10.0/160.0` | `-123,458` B | `19/20` (`07` `+377`; `11` `-648`) | `1` (`15` `+789`) | — | `50396609415` (**FAIL** ladder; `assets/experiments/bench_v290_candf_v2_50396609415.json`) | Rejected |
+| CandG | `9deb53b` | MDL `6.0/160.0`, Burg `3000`, all-`fd` `per_fd_keep=4`, `fd2 tol=1.04` | `-120,311` B | `20/20` | `2` (`08` `+1,821`, `15` `+987`) | — | `50400828589` (**FAIL** ladder; `assets/experiments/bench_v290_candg_v2_50400828589.json`) | Rejected |
+| CandH | `003cdd1` | CandG with Burg `2000` | `-119,665` B | `19/20` (`12` `+164`) | `2` (`08` `+1,490`, `15` `+987`) | — | `50406975303` (**FAIL** ladder; `assets/experiments/bench_v290_candh_v2_50406975303.json`) | Rejected |
+| CandI | `f160fcd` | CandG with Burg `1800`, MDL `6.0/140.0` | `-121,258` B | `19/20` (`12` `+147`) | `2` (`08` `+1,739`, `15` `+1,020`) | — | `50409462941` (**FAIL** ladder; `assets/experiments/bench_v290_candi_v2_50409462941.json`) | Rejected |
+| CandJ | `6c9c398` | Burg `1800`, MDL `3.0/200.0`, `fd==0` `per_fd_keep=4`, `fd2 tol=1.005` | `-125,426` B (`43,219,963`) | `18/20` (`07` `+219`, `11` `+266`) | `0` | — | [`50414065146`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50414065146) (`assets/experiments/bench_v290_candj_v2_50414065146.json`) | Rejected (`07`/`11`) |
+| CandK | `5a3789b` | MDL `5.0/160.0`, `fd<=1` `per_fd_keep=4`, `fd2 tol=1.005` | `-125,758` B (`43,219,631`) | `19/20` (`07` `+36`; `11` `-387`) | `0` | — | [`50417139500`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50417139500) (`assets/experiments/bench_v290_candk_v2_50417139500.json`) | Rejected (`07` `+36`) |
+| CandL | `1839060` | MDL `7.0/160.0`, `fd<=1` `per_fd_keep=4`, `fd2 tol=1.005` | **`-124,864` B** (`43,220,525`) | **`20/20`** (`07` `-45`, `11` `-466`, `14` `-3`) | **`0/26`** (`0` v1, `0` v2) | `0.9289x` vs `9b485b9` (`175.60 s` vs `163.12 s`) | [`50419127023`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50419127023) (v2), [`50421724223`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50421724223) (v1 `-30,988` B), [`50421727015`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50421727015) (timing) | Size pass; timing `< 0.95x` |
+| **CandL-fast** | `cced046` | CandL + bit-identical `PreparedLpcInput`, `best_e1.swap`, in-place symmetric DP Levinson | **`-124,864` B** (byte-identical) | **`20/20`** | **`0/26`** | **`0.9596x`** vs `v2.8.0` (`174.91 s` vs `167.83 s`, dec `0.9968x`) | [`50430764962`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50430764962) (`assets/experiments/timing_v290_candl_fast_vs_v280_50430764962.json`, v1 `22,500,595` B / `-30,988` B identical) | **ACCEPTED (`2.9.0`)** |

@@ -739,8 +739,18 @@ namespace takx::detail {
     bool lpc_inv_i32_neon(int64_t *__restrict full_dst, int start_gi, int end_gi, const ExpandedLpc &lpc, int qbits,
                           int dshift, const RangeClamp &clamp);
 #endif
+    struct PreparedLpcInput {
+        int base = 0;
+        int end = 0;
+        int dshift = 0;
+        int64_t max_ab = 0;
+        bool has_i16 = false;
+        std::vector<int32_t> x32;
+        std::vector<int16_t> x16;
+    };
+    PreparedLpcInput prepare_lpc_input(const int64_t *full_x, int base, int end, int dshift);
     bool apply_expanded_lpc_fwd_at(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
-                                   const RangeClamp &clamp, int64_t *e1_out);
+                                   const RangeClamp &clamp, int64_t *e1_out, const PreparedLpcInput *prep = nullptr);
 
     struct LpcProbeLayout {
         static constexpr int kMaxBlocks = 16;
@@ -792,11 +802,11 @@ namespace takx::detail {
 
     inline bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
                                              const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
-                                             int64_t *probe_out) {
+                                             int64_t *probe_out, const PreparedLpcInput *prep = nullptr) {
         for (int b = 0; b < lay.n_blocks; ++b) {
             std::ptrdiff_t const dst_off = static_cast<std::ptrdiff_t>(b) * static_cast<std::ptrdiff_t>(lay.block_len);
             if (!apply_expanded_lpc_fwd_at(full_x, pos + lay.offsets[static_cast<size_t>(b)], lay.block_len, lpc,
-                                           dshift, clamp, probe_out + dst_off)) {
+                                           dshift, clamp, probe_out + dst_off, prep)) {
                 return false;
             }
         }
@@ -826,7 +836,8 @@ namespace takx::detail {
                              int step, int P, double eps, double *Gw, double *rw) noexcept;
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
                              int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
-                             bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight);
+                             bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight,
+                             const PreparedLpcInput *prep = nullptr);
 
     // --- takx_nlms.cpp ---
     bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,

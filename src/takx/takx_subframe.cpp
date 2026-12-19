@@ -252,6 +252,12 @@ namespace takx::detail {
 
         std::vector<int64_t> tmp_e1(static_cast<size_t>(len));
         ExpandedLpc exp_lpc;
+        PreparedLpcInput const prep_dsh0 = (max_order >= 1 && len > 0)
+                                               ? prepare_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0)
+                                               : PreparedLpcInput{};
+        auto prep_for = [&](int dsh) -> const PreparedLpcInput * {
+            return (dsh == 0 && prep_dsh0.end > prep_dsh0.base) ? &prep_dsh0 : nullptr;
+        };
 
         auto try_parcor = [&](const std::vector<int32_t> &cand_q, uint8_t grid, int qbits, int dsh,
                               double *j_out = nullptr) {
@@ -262,13 +268,16 @@ namespace takx::detail {
             double j = 0.0;
             if (use_probe) {
                 count_lpc_cand(static_cast<uint64_t>(probe.total_samples) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dsh, clamp, probe_tmp.data())) return;
+                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dsh, clamp, probe_tmp.data(),
+                                                  prep_for(dsh)))
+                    return;
                 j = rans::estimate_residual_bits(probe_tmp.data(), probe.total_samples) * probe.scale + hdr_bits +
                     tap_weight * static_cast<double>(exp_lpc.order);
                 record_shortlist(false, cand_q, grid, qbits, dsh, j);
             } else {
                 count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
+                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data(), prep_for(dsh)))
+                    return;
                 j = sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
             }
             if (j_out != nullptr) *j_out = j;
@@ -280,7 +289,7 @@ namespace takx::detail {
                 best_qbits = qbits;
                 best_grid = grid;
                 best_dshift = dsh;
-                if (!use_probe) best_e1 = tmp_e1;
+                if (!use_probe) best_e1.swap(tmp_e1);
             }
         };
 
@@ -291,13 +300,16 @@ namespace takx::detail {
             double j = 0.0;
             if (use_probe) {
                 count_lpc_cand(static_cast<uint64_t>(probe.total_samples) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dsh, clamp, probe_tmp.data())) return;
+                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dsh, clamp, probe_tmp.data(),
+                                                  prep_for(dsh)))
+                    return;
                 j = rans::estimate_residual_bits(probe_tmp.data(), probe.total_samples) * probe.scale + hdr_bits +
                     tap_weight * static_cast<double>(exp_lpc.order);
                 record_shortlist(true, c_lag, 0u, 15, dsh, j);
             } else {
                 count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data())) return;
+                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data(), prep_for(dsh)))
+                    return;
                 j = sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
             }
             if (j < best_j) {
@@ -308,7 +320,7 @@ namespace takx::detail {
                 best_qbits = 15;
                 best_grid = 0u;
                 best_dshift = dsh;
-                if (!use_probe) best_e1 = tmp_e1;
+                if (!use_probe) best_e1.swap(tmp_e1);
             }
         };
 
@@ -617,7 +629,9 @@ namespace takx::detail {
                     hdr_bits += static_cast<double>(estimate_parcor_pack_bits(sc.coeff, sc.grid));
                 }
                 count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, sc.dsh, clamp, tmp_e1.data())) continue;
+                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, sc.dsh, clamp, tmp_e1.data(),
+                                               prep_for(sc.dsh)))
+                    continue;
                 double const j =
                     sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
                 if (j < best_j) {
@@ -633,7 +647,7 @@ namespace takx::detail {
                     best_qbits = sc.qbits;
                     best_grid = sc.grid;
                     best_dshift = sc.dsh;
-                    best_e1 = tmp_e1;
+                    best_e1.swap(tmp_e1);
                 }
             }
         }
@@ -644,7 +658,7 @@ namespace takx::detail {
                 (preset <= 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 8 : (cfg.max_compression ? 32 : 20)));
             int const pol_passes = (preset >= 4 && cfg.max_compression) ? 2 : ((preset >= 2) ? 1 : 0);
             polish_parcor_codes(full_x, pos, len, best_q, best_grid, best_qbits, best_dshift, clamp, pol_taps,
-                                pol_passes, use_ggd_cost, best_e1, best_j, tap_weight);
+                                pol_passes, use_ggd_cost, best_e1, best_j, tap_weight, prep_for(best_dshift));
         }
 
         if (best_is_direct) {
@@ -945,7 +959,8 @@ namespace takx::detail {
                                                                 bool fast_mode) {
         if (max_sf <= 1 || n_samples < 512) return {{n_samples}};
 
-        int const max_m = fast_mode ? 32 : 64;
+        // Keep 512-sample atom granularity on 49152-sample -p4m frames (matching 32768-sample -p4).
+        int const max_m = fast_mode ? 32 : ((n_samples > 32768) ? 96 : 64);
         int atom = (n_samples >= 4096) ? 256 : 128;
         if (n_samples / atom > max_m) {
             atom = (((n_samples + max_m - 1) / max_m) + 127) & ~127;
@@ -957,12 +972,16 @@ namespace takx::detail {
         for (int a = 0; a < M; ++a) bounds[static_cast<size_t>(a)] = a * atom;
         bounds[static_cast<size_t>(M)] = n_samples;
 
-        constexpr int kDpOrd = 24;
+        constexpr int kDpOrd = 48;
         std::vector<std::array<double, kDpOrd + 1>> pref_r(static_cast<size_t>(M + 1));
+        std::vector<std::array<double, kDpOrd + 1>> border_r(static_cast<size_t>(M));
         pref_r[0].fill(0.0);
 
+        // Subtract left-border cross-terms so every interval [s0, s1) uses exact positive-definite
+        // Toeplitz autocorrelation (preventing spurious early Levinson-Durbin aborts on steep signals).
         for (int a = 0; a < M; ++a) {
             pref_r[static_cast<size_t>(a) + size_t{1}] = pref_r[static_cast<size_t>(a)];
+            border_r[static_cast<size_t>(a)].fill(0.0);
             int const s0 = bounds[static_cast<size_t>(a)];
             int const s1 = bounds[static_cast<size_t>(a) + size_t{1}];
             for (int lag = 0; lag <= kDpOrd; ++lag) {
@@ -972,6 +991,14 @@ namespace takx::detail {
                     acc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
                 }
                 pref_r[static_cast<size_t>(a) + size_t{1}][static_cast<size_t>(lag)] += acc;
+                if (s0 > 0 && lag > 0) {
+                    double bacc = 0.0;
+                    int const bi_end = std::min(s1, s0 + lag);
+                    for (int i = s0; i < bi_end; ++i) {
+                        bacc += static_cast<double>(x[i]) * static_cast<double>(x[i - lag]);
+                    }
+                    border_r[static_cast<size_t>(a)][static_cast<size_t>(lag)] = bacc;
+                }
             }
         }
         count_lpc_search_macs((static_cast<uint64_t>(kDpOrd) + 1ULL) * static_cast<uint64_t>(n_samples));
@@ -981,28 +1008,51 @@ namespace takx::detail {
             std::array<double, kDpOrd + 1> r{};
             for (int lag = 0; lag <= kDpOrd; ++lag) {
                 r[static_cast<size_t>(lag)] = pref_r[static_cast<size_t>(b)][static_cast<size_t>(lag)] -
-                                              pref_r[static_cast<size_t>(a)][static_cast<size_t>(lag)];
+                                              pref_r[static_cast<size_t>(a)][static_cast<size_t>(lag)] -
+                                              border_r[static_cast<size_t>(a)][static_cast<size_t>(lag)];
             }
             if (r[0] <= 1e-6) return 8.0;
-            r[0] *= 1.00001;
+            r[0] *= 1.0001;
             double E = r[0];
-            std::array<double, kDpOrd + 1> ar{}, ar_prev{};
+            // Charge per-tap quantized PARCOR cost (MDL/AIC) without libm calls inside the loop so
+            // short subframes do not over-fit up to kDpOrd free taps when comparing against longer ones.
+            constexpr double kBitsPerTap = 7.0;
+            double const step_pen = 1.0 + (2.0 * kBitsPerTap * 0.6931471805599453) / static_cast<double>(len);
+            double pen_scale = 1.0;
+            double best_score = E;
+            double best_E = E;
+            int best_m = 0;
+            std::array<double, kDpOrd + 1> ar{};
             for (int m = 1; m <= kDpOrd; ++m) {
                 double acc = r[static_cast<size_t>(m)];
-                for (int j = 1; j < m; ++j) acc += ar_prev[static_cast<size_t>(j)] * r[static_cast<size_t>(m - j)];
+                for (int j = 1; j < m; ++j) acc += ar[static_cast<size_t>(j)] * r[static_cast<size_t>(m - j)];
                 if (E <= 1e-12) break;
                 double const k = -acc / E;
-                if (!std::isfinite(k) || std::abs(k) >= 0.9995) break;
+                if (!std::isfinite(k) || std::abs(k) >= 0.99999) break;
+                int const half = (m - 1) / 2;
+                for (int j = 1; j <= half; ++j) {
+                    double const aj = ar[static_cast<size_t>(j)];
+                    double const am = ar[static_cast<size_t>(m - j)];
+                    ar[static_cast<size_t>(j)] = aj + k * am;
+                    ar[static_cast<size_t>(m - j)] = am + k * aj;
+                }
+                if ((m & 1) == 0) {
+                    double const amid = ar[static_cast<size_t>(m / 2)];
+                    ar[static_cast<size_t>(m / 2)] = amid + k * amid;
+                }
                 ar[static_cast<size_t>(m)] = k;
-                for (int j = 1; j < m; ++j)
-                    ar[static_cast<size_t>(j)] =
-                        ar_prev[static_cast<size_t>(j)] + k * ar_prev[static_cast<size_t>(m - j)];
-                ar_prev = ar;
                 E *= (1.0 - k * k);
+                pen_scale *= step_pen;
+                double const score = E * pen_scale;
+                if (score < best_score) {
+                    best_score = score;
+                    best_E = E;
+                    best_m = m;
+                }
             }
-            double const var = std::max(0.25, E / static_cast<double>(len));
+            double const var = std::max(0.25, best_E / static_cast<double>(len));
             double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
-            return static_cast<double>(len) * bps;
+            return static_cast<double>(len) * bps + kBitsPerTap * static_cast<double>(best_m);
         };
 
         std::vector<double> cost_mat(static_cast<size_t>(M * (M + 1)), 1e30);
@@ -1052,8 +1102,8 @@ namespace takx::detail {
             return lens;
         };
 
-        // Realistic high-order PARCOR header + length overhead is ~320 bits (~40 bytes) per split.
-        constexpr double kRealisticPenalty = 320.0;
+        // Fixed per-split header + rANS overhead (160 bits); per-tap PARCOR cost is charged in interval_cost.
+        constexpr double kRealisticPenalty = 160.0;
         int best_k = 1;
         double best_total = dp[1][static_cast<size_t>(M)];
         for (int k = 2; k <= Kmax; ++k) {

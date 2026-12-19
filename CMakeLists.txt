@@ -344,7 +344,8 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_security_hardening.cpp
             tests/unit/test_correctness_and_simd.cpp
             tests/unit/test_conformance_rules_and_kat.cpp
-            tests/unit/test_encoder_v260.cpp)
+            tests/unit/test_encoder_v260.cpp
+            tests/unit/test_encoder_v290.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
