@@ -788,3 +788,16 @@ Measured in `.github/workflows/timing.yml` (manual run [`50419042408`](https://g
 | CandK | `5a3789b` | MDL `5.0/160.0`, `fd<=1` `per_fd_keep=4`, `fd2 tol=1.005` | `-125,758` B (`43,219,631`) | `19/20` (`07` `+36`; `11` `-387`) | `0` | — | [`50417139500`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50417139500) (`assets/experiments/bench_v290_candk_v2_50417139500.json`) | Rejected (`07` `+36`) |
 | CandL | `1839060` | MDL `7.0/160.0`, `fd<=1` `per_fd_keep=4`, `fd2 tol=1.005` | **`-124,864` B** (`43,220,525`) | **`20/20`** (`07` `-45`, `11` `-466`, `14` `-3`) | **`0/26`** (`0` v1, `0` v2) | `0.9289x` vs `9b485b9` (`175.60 s` vs `163.12 s`) | [`50419127023`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50419127023) (v2), [`50421724223`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50421724223) (v1 `-30,988` B), [`50421727015`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50421727015) (timing) | Size pass; timing `< 0.95x` |
 | **CandL-fast** | `cced046` | CandL + bit-identical `PreparedLpcInput`, `best_e1.swap`, in-place symmetric DP Levinson | **`-124,864` B** (byte-identical) | **`20/20`** | **`0/26`** | **`0.9596x`** vs `v2.8.0` (`174.91 s` vs `167.83 s`, dec `0.9968x`) | [`50430764962`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50430764962) (`assets/experiments/timing_v290_candl_fast_vs_v280_50430764962.json`, v1 `22,500,595` B / `-30,988` B identical) | **ACCEPTED (`2.9.0`)** |
+
+### Public Corpus v1 Interleaved Timing Ratios (`c67564c` / `v2.9.0` vs `v2.8.0`)
+
+Measured in `.github/workflows/timing.yml` (manual run [`50440852056`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50440852056) on tagged `v2.9.0` commit `c67564c`, archived in [`docs/assets/experiments/timing_v290_vs_v280_50440852056.json`](assets/experiments/timing_v290_vs_v280_50440852056.json); `ubuntu-24.04`, `6` tracks / `50,904,000` B PCM, `-tn0`, AB/BA interleaved median of 5 runs):
+
+| Preset | `v2.8.0` Size (B) | `v2.9.0` Size (B) | Delta (B) | Encode Speed Ratio | Decode Speed Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `-p0` | `27,196,172` | `27,196,172` | `0` | `1.0227x` | `0.9855x` |
+| `-p1` | `22,983,885` | `22,933,210` | `-50,675` | `0.8504x` | `0.9848x` |
+| `-p2` | `22,741,653` | `22,712,098` | `-29,555` | `0.9468x` | `1.0414x` |
+| `-p3` | `22,575,770` | `22,541,188` | `-34,582` | `0.9491x` | `0.9738x` |
+| `-p4` | `22,553,157` | `22,523,094` | `-30,063` | `0.9772x` | `0.9903x` |
+| `-p4m` | `22,531,583` | `22,500,595` | `-30,988` | **`0.9596x`** | `0.9975x` |
