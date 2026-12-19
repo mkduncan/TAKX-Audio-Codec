@@ -67,11 +67,9 @@ function(takx_apply_target_options target_name)
             target_compile_options(${target_name} PRIVATE -Werror)
         endif()
         if(ENABLE_SANITIZERS)
-            if(TAKX_BUILD_FUZZERS)
-                target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O2 -g)
-            else()
-                target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
-            endif()
+            # Measured on ubuntu-24.04 (run 50374309540): -O1 is 0.97x-1.02x vs -O2 under
+            # ASan+UBSan+fuzzer-no-link with identical RSS, so fuzz builds keep -O1.
+            target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
             target_link_options(${target_name} PUBLIC -fsanitize=address,undefined)
         endif()
         if(TAKX_BUILD_FUZZERS AND NOT target_name MATCHES "^fuzz_")
@@ -291,14 +289,25 @@ if(TAKX_INSTALL)
             COMPONENT takx_mit)
 
     if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+        set(TAKX_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
         set(TAKX_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
     else()
+        file(RELATIVE_PATH _takx_pc_rel
+            "${CMAKE_CURRENT_BINARY_DIR}/_pc_root/${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+            "${CMAKE_CURRENT_BINARY_DIR}/_pc_root")
+        string(REGEX REPLACE "/+$" "" _takx_pc_rel "${_takx_pc_rel}")
+        set(TAKX_PC_PREFIX "\${pcfiledir}/${_takx_pc_rel}")
         set(TAKX_PC_LIBDIR "\${exec_prefix}/${CMAKE_INSTALL_LIBDIR}")
     endif()
     if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
         set(TAKX_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
     else()
         set(TAKX_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+    endif()
+    if(WIN32 AND TAKX_BUILD_SHARED)
+        set(TAKX_PC_CFLAGS "-DTAKX_USE_SHARED -I\${includedir}")
+    else()
+        set(TAKX_PC_CFLAGS "-I\${includedir}")
     endif()
     if(TAKX_BUILD_SHARED)
         set(TAKX_PC_LIBS "-ltakx")
@@ -399,6 +408,7 @@ if(TAKX_BUILD_TESTS)
         add_test(NAME fuzz_corpus_replay_takx_c
                  COMMAND takx_fuzz_replay_takx_c
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx_c
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/v2_1_1/vectors
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid

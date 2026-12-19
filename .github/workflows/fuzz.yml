@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       duration_seconds:
-        description: 'Fuzzing duration per target (seconds)'
+        description: 'Fuzzing duration per target/shard (seconds)'
         required: false
         default: '120'
       target_filter:
@@ -17,6 +17,10 @@ on:
         default: 'all'
       min_multiframe_per_preset:
         description: 'Minimum multi-frame (>=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor)'
+        required: false
+        default: '0'
+      min_stereo_multiframe_per_preset:
+        description: 'Minimum stereo/wide (>=2 ch, >=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor; >0 shards across 7 runners)'
         required: false
         default: '0'
 
@@ -28,42 +32,105 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Plan fuzz matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.build-matrix.outputs.matrix }}
+      has_encode: ${{ steps.build-matrix.outputs.has_encode }}
+      expected_encode_logs: ${{ steps.build-matrix.outputs.expected_encode_logs }}
+    steps:
+      - name: Build filtered fuzz matrix
+        id: build-matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_FILTER: ${{ inputs.target_filter || 'all' }}
+          DUR: ${{ inputs.duration_seconds || '120' }}
+          MIN_STEREO: ${{ inputs.min_stereo_multiframe_per_preset || '0' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          event = os.environ["EVENT_NAME"]
+          filt = "all" if event != "workflow_dispatch" else (os.environ.get("TARGET_FILTER") or "all").strip()
+          dur = max(60, int(os.environ.get("DUR") or "120"))
+          min_stereo = int(os.environ.get("MIN_STEREO") or "0")
+
+          targets = [
+              ("fuzz_takx_decode", "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid"),
+              ("fuzz_takxc_decode", "tests/fuzz/corpus/takxc tests/conformance/vectors tests/conformance/invalid"),
+              ("fuzz_tak_decode", "tests/fuzz/corpus/tak tests/fixtures/ref tests/data/decorrelation"),
+              ("fuzz_io_containers", "tests/fuzz/corpus/io tests/fixtures/wavs tests/conformance/invalid"),
+              ("fuzz_takx_encode", "tests/fuzz/corpus/takx_encode"),
+              ("fuzz_takx_c_decode", "tests/fuzz/corpus/takx tests/fuzz/corpus/takx_c tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid tests/conformance/v2_1_1/invalid"),
+          ]
+          valid = {t for t, _ in targets}
+          if filt != "all" and filt not in valid:
+              print(f"ERROR: unknown target_filter {filt!r}; expected 'all' or one of {sorted(valid)}", file=sys.stderr)
+              sys.exit(1)
+
+          include = []
+          has_encode = False
+          expected_logs = 0
+          for target, seeds in targets:
+              if filt != "all" and filt != target:
+                  continue
+              if target == "fuzz_takx_encode":
+                  has_encode = True
+                  if min_stereo > 0:
+                      for shard, n_logs in (
+                          ("p0p1p2", 6),
+                          ("p3", 4),
+                          ("p4_a", 4),
+                          ("p4_b", 4),
+                          ("p4m_a", 4),
+                          ("p4m_b", 4),
+                          ("p4m_c", 4),
+                      ):
+                          include.append({
+                              "target": target,
+                              "shard": shard,
+                              "label": f"{target} [{shard}]",
+                              "seeds": seeds,
+                          })
+                          expected_logs += n_logs
+                  else:
+                      include.append({
+                          "target": target,
+                          "shard": "all",
+                          "label": target,
+                          "seeds": seeds,
+                      })
+                      expected_logs += 11 if dur >= 600 else 7
+              else:
+                  include.append({
+                      "target": target,
+                      "shard": "",
+                      "label": target,
+                      "seeds": seeds,
+                  })
+
+          matrix_json = json.dumps({"include": include}, separators=(",", ":"))
+          print(f"Planned {len(include)} fuzz job(s): {[x['label'] for x in include]}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={matrix_json}\n")
+              fh.write(f"has_encode={'true' if has_encode else 'false'}\n")
+              fh.write(f"expected_encode_logs={expected_logs}\n")
+          PY
+
   libfuzzer:
-    name: libFuzzer (${{ matrix.target }})
+    name: libFuzzer (${{ matrix.label }})
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: fuzz_takx_decode
-            seeds: "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid"
-          - target: fuzz_takxc_decode
-            seeds: "tests/fuzz/corpus/takxc tests/conformance/vectors tests/conformance/invalid"
-          - target: fuzz_tak_decode
-            seeds: "tests/fuzz/corpus/tak tests/fixtures/ref tests/data/decorrelation"
-          - target: fuzz_io_containers
-            seeds: "tests/fuzz/corpus/io tests/fixtures/wavs tests/conformance/invalid"
-          - target: fuzz_takx_encode
-            seeds: "tests/fuzz/corpus/takx_encode"
-          - target: fuzz_takx_c_decode
-            seeds: "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid tests/conformance/v2_1_1/invalid"
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
-      - name: Check target filter
-        id: filter
-        run: |
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.target_filter || 'all' }}" = "all" ] || [ "${{ inputs.target_filter }}" = "${{ matrix.target }}" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping ${{ matrix.target }} (target_filter=${{ inputs.target_filter }})"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.filter.outputs.run == 'true'
 
       - name: Install Clang, LLVM, and CMake
-        if: steps.filter.outputs.run == 'true'
         run: |
           if [ "${{ matrix.target }}" = "fuzz_takx_decode" ]; then
             bash tools/ci_apt_install.sh cmake clang ninja-build llvm
@@ -72,7 +139,6 @@ jobs:
           fi
 
       - name: Build libFuzzer target
-        if: steps.filter.outputs.run == 'true'
         env:
           CC: clang
           CXX: clang++
@@ -82,11 +148,11 @@ jobs:
           cmake --build build_fuzz --target ${{ matrix.target }} --parallel
 
       - name: Run libFuzzer
-        if: steps.filter.outputs.run == 'true'
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
           DUR: ${{ github.event.inputs.duration_seconds || '120' }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
           rm -rf fuzz_corpus fuzz_crashes fuzz_work fuzz-*.log fuzz_run.log
@@ -94,58 +160,128 @@ jobs:
           for d in ${{ matrix.seeds }}; do
             cp -r "$d"/* fuzz_corpus/ 2>/dev/null || true
           done
-          echo "Runner CPUs: $(nproc), Memory:"
+          echo "Runner CPUs: $(nproc), $(lscpu 2>/dev/null | grep -m1 'Model name' || echo 'CPU: unknown'), Memory:"
           free -h
           if [ "${{ matrix.target }}" = "fuzz_takx_encode" ]; then
             python3 - <<'PY'
           import concurrent.futures, os, pathlib, shutil, subprocess, sys, time
 
           dur = max(60, int(os.environ.get("DUR") or "120"))
-          # Four concurrent preset-balanced lanes across the 4-vCPU runner, each with an isolated
-          # corpus copy (-reload=0) so workers never waste CPU re-executing each other's slow units
-          # and libFuzzer's entropic scheduler cannot starve any preset (or let a single 2ch stereo
-          # seed monopolize a lane via extra decorrelation edges). p2, p4, and p4m split into
-          # dedicated mono and stereo multi-frame slices so both channel topologies are fuzzed;
-          # all 13 generic single-frame seeds run in p0 and p1 (plus single-frame mutations of data[3]
-          # in every lane).
-          # Each task tuple: (tag, preset_idx, seed_prefix_or_none, include_generic, budget_secs).
-          if dur >= 600:
-              t_p4m_mb = max(120, dur * 5 // 9)           # 1000 s at 1800
-              t_p4m_st = max(60, dur - t_p4m_mb)          # 800 s at 1800
-              t_p0 = max(60, dur // 18)                   # 100 s at 1800
-              t_p1 = max(60, dur * 5 // 36)               # 250 s at 1800
-              t_p4_m = max(120, dur * 7 // 12)            # 1050 s at 1800
-              t_p4_st = max(60, dur - t_p0 - t_p1 - t_p4_m)  # 400 s at 1800
-              t_p2_m = max(120, dur * 5 // 12)            # 750 s at 1800
-              t_p2_st = max(60, dur * 7 // 36)            # 350 s at 1800
-              t_p3 = max(120, dur - t_p2_m - t_p2_st)     # 700 s at 1800
+          shard = (os.environ.get("SHARD") or "all").strip()
+
+          # Four concurrent preset-balanced lanes per 4-vCPU runner, each with an isolated
+          # corpus copy (-reload=0) so workers never waste CPU re-executing each other's slow
+          # units and libFuzzer's entropic scheduler cannot starve any preset.
+          #
+          # Limits (see docs/VERIFICATION.md for measured justification):
+          # - -O1 sanitizer builds are restored for all fuzz targets (run 50374309540: 0.97x-1.02x vs -O2).
+          # - -rss_limit_mb=2048 is restored for all 6 fuzz targets (measured peak RSS <= 542 MB).
+          # - -timeout=240 applies ONLY to fuzz_takx_encode (other 5 targets keep -timeout=10):
+          #   fuzz_takx_encode intentionally expands inputs past base_frame_samples (8192 at p4m)
+          #   and runs two full encodes (t=1 + t=4) plus decode verification. Same-runner
+          #   ASan+UBSan+fuzzer-no-link instrumentation adds 35.2x-48.5x overhead over Release
+          #   (1.76 s -> 85.22 s isolated on -p4m Int32 2ch, run 50371865644), and ubuntu-24.04
+          #   runner SKU variance reached 1.72x (42.10 s -> 72.57 s on -p4m Int16 2ch, run 50374309540,
+          #   scaling Int32 2ch to ~147 s isolated); 240 s gives ~1.6x contention margin without hiding hangs.
+          #
+          # Task tuple: (tag, preset_idx, seed_prefixes_tuple, include_generic, budget_secs, rng_seed)
+          if shard == "p0p1p2":
+              t_p2m = max(60, dur // 2)
+              t_p2w = max(60, dur - t_p2m)
+              t_p0 = max(60, dur // 4)
+              t_p1 = max(60, dur - t_p0)
               lanes = [
-                  [("p4m_mono_a", 5, "seed_mf_p4m_s16_1ch_", False, dur)],
-                  [("p4m_mono_b", 5, "seed_mf_p4m_s16_1ch_", False, t_p4m_mb),
-                   ("p4m_stereo", 5, "seed_mf_p4m_s16_2ch_", False, t_p4m_st)],
-                  [("p0", 0, "seed_mf_p0_", True, t_p0),
-                   ("p1", 1, "seed_mf_p1_", True, t_p1),
-                   ("p4_mono", 4, "seed_mf_p4_s16_1ch_", False, t_p4_m),
-                   ("p4_stereo", 4, "seed_mf_p4_s32_2ch_", False, t_p4_st)],
-                  [("p2_mono", 2, "seed_mf_p2_s16_1ch_", False, t_p2_m),
-                   ("p2_stereo", 2, "seed_mf_p2_s16_2ch_", False, t_p2_st),
-                   ("p3", 3, "seed_mf_p3_", False, t_p3)],
+                  [("p2_st_1", 2, ("seed_mf_p2_s16_2ch_",), False, dur, 301)],
+                  [("p2_st_2", 2, ("seed_mf_p2_s16_2ch_",), False, dur, 302)],
+                  [("p2_mo", 2, ("seed_mf_p2_s16_1ch_",), False, t_p2m, 303),
+                   ("p2_w3", 2, ("seed_mf_p2_s16_3ch_",), False, t_p2w, 304)],
+                  [("p0_all", 0, ("seed_mf_p0_",), True, t_p0, 305),
+                   ("p1_all", 1, ("seed_mf_p1_",), True, t_p1, 306)],
               ]
+          elif shard == "p3":
+              lanes = [
+                  [("p3_st_1", 3, ("seed_mf_p3_s16_2ch_",), False, dur, 401)],
+                  [("p3_st_2", 3, ("seed_mf_p3_s16_2ch_",), False, dur, 402)],
+                  [("p3_st_3", 3, ("seed_mf_p3_s16_2ch_",), False, dur, 403)],
+                  [("p3_mo", 3, ("seed_mf_p3_s16_1ch_", "seed_mf_p3_s24_1ch_"), False, dur, 404)],
+              ]
+          elif shard == "p4_a":
+              lanes = [
+                  [("p4_st_a1", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 501)],
+                  [("p4_st_a2", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 502)],
+                  [("p4_st_a3", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 503)],
+                  [("p4_mo_a", 4, ("seed_mf_p4_s16_1ch_",), False, dur, 504)],
+              ]
+          elif shard == "p4_b":
+              lanes = [
+                  [("p4_st_b1", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 511)],
+                  [("p4_st_b2", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 512)],
+                  [("p4_st_b3", 4, ("seed_mf_p4_s16_2ch_",), False, dur, 513)],
+                  [("p4_s32_b", 4, ("seed_mf_p4_s32_2ch_",), False, dur, 514)],
+              ]
+          elif shard == "p4m_a":
+              lanes = [
+                  [("p4m_st_a1", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 101)],
+                  [("p4m_st_a2", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 102)],
+                  [("p4m_st_a3", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 103)],
+                  [("p4m_mo_a", 5, ("seed_mf_p4m_s16_1ch_",), False, dur, 104)],
+              ]
+          elif shard == "p4m_b":
+              lanes = [
+                  [("p4m_st_b1", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 201)],
+                  [("p4m_st_b2", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 202)],
+                  [("p4m_st_b3", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 203)],
+                  [("p4m_s32_b", 5, ("seed_mf_p4m_s32_2ch_",), False, dur, 204)],
+              ]
+          elif shard == "p4m_c":
+              lanes = [
+                  [("p4m_st_c1", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 251)],
+                  [("p4m_st_c2", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 252)],
+                  [("p4m_st_c3", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 253)],
+                  [("p4m_s32_c", 5, ("seed_mf_p4m_s32_2ch_",), False, dur, 254)],
+              ]
+          elif shard == "all":
+              if dur >= 600:
+                  t_p4m_mb = max(120, dur * 5 // 9)
+                  t_p4m_st = max(60, dur - t_p4m_mb)
+                  t_p0 = max(60, dur // 18)
+                  t_p1 = max(60, dur * 5 // 36)
+                  t_p4_m = max(120, dur * 7 // 12)
+                  t_p4_st = max(60, dur - t_p0 - t_p1 - t_p4_m)
+                  t_p2_m = max(120, dur // 3)
+                  t_p2_st = max(60, dur // 6)
+                  t_p2_w = max(60, dur // 10)
+                  t_p3 = max(120, dur - t_p2_m - t_p2_st - t_p2_w)
+                  lanes = [
+                      [("p4m_mono_a", 5, ("seed_mf_p4m_s16_1ch_",), False, dur, 601)],
+                      [("p4m_mono_b", 5, ("seed_mf_p4m_s16_1ch_",), False, t_p4m_mb, 602),
+                       ("p4m_stereo", 5, ("seed_mf_p4m_s16_2ch_",), False, t_p4m_st, 603)],
+                      [("p0", 0, ("seed_mf_p0_",), True, t_p0, 604),
+                       ("p1", 1, ("seed_mf_p1_",), True, t_p1, 605),
+                       ("p4_mono", 4, ("seed_mf_p4_s16_1ch_",), False, t_p4_m, 606),
+                       ("p4_stereo", 4, ("seed_mf_p4_s16_2ch_",), False, t_p4_st, 607)],
+                      [("p2_mono", 2, ("seed_mf_p2_s16_1ch_",), False, t_p2_m, 608),
+                       ("p2_stereo", 2, ("seed_mf_p2_s16_2ch_",), False, t_p2_st, 609),
+                       ("p2_wide", 2, ("seed_mf_p2_s16_3ch_",), False, t_p2_w, 610),
+                       ("p3", 3, ("seed_mf_p3_",), False, t_p3, 611)],
+                  ]
+              else:
+                  t_p0 = max(15, dur // 6)
+                  t_p1 = max(15, dur // 4)
+                  t_p4 = max(15, dur - t_p0 - t_p1)
+                  t_p2 = max(15, dur // 2)
+                  t_p3 = max(15, dur - t_p2)
+                  lanes = [
+                      [("p4m_mono_a", 5, ("seed_mf_p4m_s16_1ch_",), False, dur, 701)],
+                      [("p4m_stereo", 5, ("seed_mf_p4m_s16_2ch_",), False, dur, 702)],
+                      [("p0", 0, ("seed_mf_p0_",), True, t_p0, 703),
+                       ("p1", 1, ("seed_mf_p1_",), True, t_p1, 704),
+                       ("p4_stereo", 4, ("seed_mf_p4_s16_2ch_",), False, t_p4, 705)],
+                      [("p2_stereo", 2, ("seed_mf_p2_s16_2ch_",), False, t_p2, 706),
+                       ("p3_stereo", 3, ("seed_mf_p3_s16_2ch_",), False, t_p3, 707)],
+                  ]
           else:
-              t_p0 = max(15, dur // 6)
-              t_p1 = max(15, dur // 4)
-              t_p4 = max(15, dur - t_p0 - t_p1)
-              t_p2 = max(15, dur // 2)
-              t_p3 = max(15, dur - t_p2)
-              lanes = [
-                  [("p4m_mono_a", 5, "seed_mf_p4m_s16_1ch_", False, dur)],
-                  [("p4m_stereo", 5, "seed_mf_p4m_s16_2ch_", False, dur)],
-                  [("p0", 0, "seed_mf_p0_", True, t_p0),
-                   ("p1", 1, "seed_mf_p1_", True, t_p1),
-                   ("p4_mono", 4, "seed_mf_p4_s16_1ch_", False, t_p4)],
-                  [("p2_mono", 2, "seed_mf_p2_s16_1ch_", False, t_p2),
-                   ("p3", 3, "seed_mf_p3_", False, t_p3)],
-              ]
+              raise RuntimeError(f"Unknown fuzz_takx_encode shard: {shard!r}")
 
           seed_src = pathlib.Path("fuzz_corpus")
           all_seeds = sorted(p for p in seed_src.iterdir() if p.is_file())
@@ -155,18 +291,18 @@ jobs:
 
           def run_lane(lane_idx, tasks):
               results = []
-              for tag, p_idx, mf_prefix, include_generic, secs in tasks:
+              for tag, p_idx, prefixes, include_generic, secs, rng_seed in tasks:
                   p_name = p_names[p_idx] if p_idx >= 0 else "all"
                   cdir = work_root / tag / "corpus"
                   cdir.mkdir(parents=True, exist_ok=True)
                   for sp in all_seeds:
                       if sp.name.startswith("seed_mf_"):
-                          if mf_prefix is None or sp.name.startswith(mf_prefix):
+                          if not prefixes or any(sp.name.startswith(px) for px in prefixes):
                               shutil.copy2(sp, cdir / sp.name)
                       elif include_generic:
                           shutil.copy2(sp, cdir / sp.name)
                   if not any(cdir.iterdir()):
-                      raise RuntimeError(f"Empty seed corpus for worker {tag} (prefix={mf_prefix})")
+                      raise RuntimeError(f"Empty seed corpus for worker {tag} (prefixes={prefixes})")
                   log_path = pathlib.Path(f"fuzz-{tag}.log")
                   env = dict(os.environ)
                   if p_idx >= 0:
@@ -177,15 +313,17 @@ jobs:
                       "./build_fuzz/bin/fuzz_takx_encode",
                       str(cdir),
                       f"-max_total_time={secs}",
-                      "-timeout=180",
+                      "-timeout=240",
                       "-max_len=131072",
-                      "-rss_limit_mb=3072",
+                      "-rss_limit_mb=2048",
+                      f"-seed={rng_seed}",
+                      "-print_final_stats=1",
                       "-reload=0",
                       "-print_coverage=1",
                       f"-artifact_prefix=fuzz_crashes/{tag}-",
                   ]
                   t0 = time.monotonic()
-                  print(f"[lane {lane_idx}] START {tag} (preset={p_name}, budget={secs}s)", flush=True)
+                  print(f"[lane {lane_idx}] START {tag} (preset={p_name}, budget={secs}s, seed={rng_seed})", flush=True)
                   with log_path.open("wb") as lf:
                       proc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env)
                   dt = time.monotonic() - t0
@@ -193,7 +331,7 @@ jobs:
                   results.append((tag, proc.returncode, str(log_path)))
               return results
 
-          expected_logs = [f"fuzz-{tag}.log" for lane in lanes for tag, _, _, _, _ in lane]
+          expected_logs = [f"fuzz-{tag}.log" for lane in lanes for tag, *_ in lane]
           (work_root / "expected_logs.txt").write_text("\n".join(expected_logs) + "\n", encoding="utf-8")
 
           failures = []
@@ -210,69 +348,25 @@ jobs:
                   tail = pathlib.Path(lp).read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
                   print("\n".join(tail), file=sys.stderr)
               sys.exit(1)
-          print(f"All {len(expected_logs)} fuzz_takx_encode preset workers exited cleanly (rc=0).")
+          print(f"All {len(expected_logs)} fuzz_takx_encode workers in shard '{shard}' exited cleanly (rc=0).")
           PY
           else
             ./build_fuzz/bin/${{ matrix.target }} fuzz_corpus \
               -max_total_time="$DUR" -timeout=10 -rss_limit_mb=2048 \
-              -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
+              -print_final_stats=1 -print_coverage=1 -artifact_prefix=fuzz_crashes/ \
               2>&1 | tee fuzz_run.log
           fi
 
-      - name: Verify fuzz_takx_encode multi-frame counts per preset
-        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_encode'
-        env:
-          MIN_MF: ${{ github.event.inputs.min_multiframe_per_preset || '0' }}
+      - name: Verify shard worker logs (fuzz_takx_encode)
+        if: matrix.target == 'fuzz_takx_encode'
         run: |
-          python3 - <<'PY'
-          import os, pathlib, re, sys
-          min_mf = int(os.environ.get("MIN_MF") or "0")
-          crash_dir = pathlib.Path("fuzz_crashes")
-          if crash_dir.is_dir():
-              crashes = sorted(
-                  p.name for p in crash_dir.iterdir()
-                  if any(k in p.name for k in ("crash-", "timeout-", "oom-", "leak-"))
-              )
-              if crashes:
-                  print(f"ERROR: crash/timeout/oom artifacts present: {crashes}", file=sys.stderr)
-                  sys.exit(1)
-          exp_file = pathlib.Path("fuzz_work/expected_logs.txt")
-          if not exp_file.is_file():
-              print("ERROR: missing fuzz_work/expected_logs.txt", file=sys.stderr)
-              sys.exit(1)
-          logs = [pathlib.Path(ln.strip()) for ln in exp_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
-          missing = [str(lp) for lp in logs if not lp.is_file()]
-          if missing:
-              print(f"ERROR: missing worker logs: {missing}", file=sys.stderr)
-              sys.exit(1)
-          presets = ("p0", "p1", "p2", "p3", "p4", "p4m")
-          sum_mf = {p: 0 for p in presets}
-          sum_tot = {p: 0 for p in presets}
-          grand_tot = 0
-          for lp in logs:
-              text = lp.read_text(encoding="utf-8", errors="replace")
-              done = re.search(r"#\d+\s+DONE\s+.*", text)
-              m = re.search(r"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY\s+total_inputs=(\d+)(.*)", text)
-              if not done or not m:
-                  print(f"ERROR: {lp} missing DONE or FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY", file=sys.stderr)
-                  sys.exit(1)
-              print(f"[{lp.name}] {done.group(0).strip()}")
-              print(f"[{lp.name}] {m.group(0).strip()}")
-              grand_tot += int(m.group(1))
-              for k, a, b in re.findall(r"\b(p[0-4]m?)=(\d+)/(\d+)", m.group(2)):
-                  sum_mf[k] += int(a)
-                  sum_tot[k] += int(b)
-          parts = " ".join(f"{p}={sum_mf[p]}/{sum_tot[p]}" for p in presets)
-          print(f"FUZZ_TAKX_ENCODE_MULTIFRAME_COMBINED workers={len(logs)} total_inputs={grand_tot} {parts}")
-          bad = [f"{p}={sum_mf[p]} < {min_mf}" for p in presets if sum_mf[p] < min_mf]
-          if bad:
-              print(f"ERROR: multi-frame floor ({min_mf}) not met: {', '.join(bad)}", file=sys.stderr)
-              sys.exit(1)
-          print(f"PASS: all 6 presets reached >= {min_mf} multi-frame inputs.")
-          PY
+          python3 tools/check_fuzz_encode_stats.py \
+            --log-list fuzz_work/expected_logs.txt \
+            --crash-dir fuzz_crashes \
+            --min-mf 0 --min-stereo-mf 0
 
       - name: Verify fuzz_takx_decode recovery branch coverage (llvm-cov)
-        if: steps.filter.outputs.run == 'true' && matrix.target == 'fuzz_takx_decode'
+        if: matrix.target == 'fuzz_takx_decode'
         env:
           CC: clang
           CXX: clang++
@@ -324,10 +418,10 @@ jobs:
           PY
 
       - name: Upload fuzz log summary
-        if: always() && steps.filter.outputs.run == 'true'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-log-${{ matrix.target }}
+          name: ${{ matrix.shard != '' && format('fuzz-log-{0}-{1}', matrix.target, matrix.shard) || format('fuzz-log-{0}', matrix.target) }}
           retention-days: 14
           path: |
             fuzz_run.log
@@ -335,10 +429,42 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload crash artifacts on failure
-        if: failure() && steps.filter.outputs.run == 'true'
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-crashes-${{ matrix.target }}
+          name: ${{ matrix.shard != '' && format('fuzz-crashes-{0}-{1}', matrix.target, matrix.shard) || format('fuzz-crashes-{0}', matrix.target) }}
           retention-days: 14
           path: fuzz_crashes/
           if-no-files-found: ignore
+
+  verify-encoder-fuzz:
+    name: Verify fuzz_takx_encode combined counts
+    needs: [plan, libfuzzer]
+    if: success() && needs.plan.outputs.has_encode == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download fuzz_takx_encode shard logs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all_fuzz_logs
+          pattern: fuzz-log-fuzz_takx_encode-*
+          merge-multiple: true
+
+      - name: Self-test encoder fuzz stats gate
+        run: python3 tools/check_fuzz_encode_stats.py --self-test
+
+      - name: Check combined per-preset and per-channel floors
+        env:
+          MIN_MF: ${{ github.event.inputs.min_multiframe_per_preset || '0' }}
+          MIN_STEREO: ${{ github.event.inputs.min_stereo_multiframe_per_preset || '0' }}
+          EXP_LOGS: ${{ needs.plan.outputs.expected_encode_logs }}
+        run: |
+          python3 tools/check_fuzz_encode_stats.py \
+            --log-dir all_fuzz_logs \
+            --crash-dir all_fuzz_logs \
+            --min-mf "$MIN_MF" \
+            --min-stereo-mf "$MIN_STEREO" \
+            --min-logs "$EXP_LOGS"

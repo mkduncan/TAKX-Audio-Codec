@@ -369,6 +369,7 @@ static int run_encode(int argc, char **argv) {
     const char *head_path = NULL;
     const char *tail_path = NULL;
     int unknown_len = 0;
+    int extra_search = 0;
     for (int i = 11; i < argc; ++i) {
         if (strcmp(argv[i], "--head") == 0 && i + 1 < argc)
             head_path = argv[++i];
@@ -376,6 +377,8 @@ static int run_encode(int argc, char **argv) {
             tail_path = argv[++i];
         else if (strcmp(argv[i], "--unknown-len") == 0)
             unknown_len = 1;
+        else if (strcmp(argv[i], "--extra") == 0)
+            extra_search = 1;
     }
 
     uint8_t *pcm = NULL, *head = NULL, *tail = NULL;
@@ -401,6 +404,7 @@ static int run_encode(int argc, char **argv) {
     uint64_t total_frames = (bpf > 0u) ? (uint64_t)(ps / bpf) : 0u;
     cfg.total_samples = unknown_len ? 0u : total_frames;
     cfg.preset = preset;
+    cfg.extra_search = extra_search;
     cfg.max_compression = max_comp;
     cfg.threads = threads;
     cfg.wave_head = head;
