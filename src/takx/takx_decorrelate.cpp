@@ -447,8 +447,7 @@ namespace takx::detail {
         out.cached_max_delay = -1;
         out.delay_scores.clear();
         std::vector<int32_t> wq;
-        std::vector<double> wE;
-        compute_closed_loop_burg(parent.data(), n, 10, 1u, nullptr, wq, wE, nullptr);
+        compute_closed_loop_burg(parent.data(), n, 10, 1u, nullptr, wq, nullptr, nullptr);
         ExpandedLpc wlpc;
         if (!try_expand_parcor_levinson(wq, 1u, false, wlpc)) wlpc.order = 0;
         int const hp = wlpc.order;

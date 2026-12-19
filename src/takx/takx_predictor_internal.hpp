@@ -322,6 +322,11 @@ namespace takx::detail {
         bool wide64 = false; // true only if a single 16-tap block has sum_abs > 65500
     };
 
+    struct LpcLaneChunk {
+        int j0 = 0;
+        int j1 = 0;
+    };
+
     inline int build_lpc_i16_chunks(const int16_t *fpad, int p_pad, LpcChunk *chunks_out) noexcept {
         int nc = 0;
         int j = 0;
@@ -348,6 +353,37 @@ namespace takx::detail {
         return nc;
     }
 
+    inline int build_lpc_i16_lane_chunks(const int16_t *fpad, int p_pad, LpcLaneChunk *chunks_out) noexcept {
+        int nc = 0;
+        int j = 0;
+        while (j < p_pad) {
+            int const j0 = j;
+            int64_t lane_acc[8]{};
+            for (int l = 0; l < 8; ++l) {
+                lane_acc[l] = std::abs(static_cast<int64_t>(fpad[j + 2 * l])) +
+                              std::abs(static_cast<int64_t>(fpad[j + 2 * l + 1]));
+            }
+            j += 16;
+            while (j < p_pad) {
+                bool fits = true;
+                int64_t pair_sum[8]{};
+                for (int l = 0; l < 8; ++l) {
+                    pair_sum[l] = std::abs(static_cast<int64_t>(fpad[j + 2 * l])) +
+                                  std::abs(static_cast<int64_t>(fpad[j + 2 * l + 1]));
+                    if (lane_acc[l] + pair_sum[l] > 65500LL) {
+                        fits = false;
+                        break;
+                    }
+                }
+                if (!fits) break;
+                for (int l = 0; l < 8; ++l) lane_acc[l] += pair_sum[l];
+                j += 16;
+            }
+            chunks_out[nc++] = {j0, j};
+        }
+        return nc;
+    }
+
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4324) // structure was padded due to alignas(32) member
@@ -358,11 +394,13 @@ namespace takx::detail {
         bool fits_i16 = true;
         int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
         int n_chunks = 0;
+        int n_lane_chunks = 0;
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
         alignas(32) std::array<int16_t, 256> c_rev16{};
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
         std::array<LpcChunk, 16> chunks{};
+        std::array<LpcLaneChunk, 16> lane_chunks{};
         std::array<int16_t, 16> ovf_idx{};
         std::array<int32_t, 16> ovf_rem{};
         // Progressive predictors for gi = 1 .. order-1 when pos == 0.
@@ -403,8 +441,10 @@ namespace takx::detail {
         out.n_ovf = ok_i16 ? n_ovf : 0;
         if (ok_i16 && P > 0) {
             out.n_chunks = build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data());
+            out.n_lane_chunks = build_lpc_i16_lane_chunks(out.c_rev16.data(), p_pad, out.lane_chunks.data());
         } else {
             out.n_chunks = 0;
+            out.n_lane_chunks = 0;
         }
     }
 
@@ -851,21 +891,19 @@ namespace takx::detail {
         }
     }
 
-    inline bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
-                                             const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
-                                             int64_t *probe_out, const PreparedLpcInput *prep = nullptr) {
-        for (int b = 0; b < lay.n_blocks; ++b) {
-            std::ptrdiff_t const dst_off = static_cast<std::ptrdiff_t>(b) * static_cast<std::ptrdiff_t>(lay.block_len);
-            if (!apply_expanded_lpc_fwd_at(full_x, pos + lay.offsets[static_cast<size_t>(b)], lay.block_len, lpc,
-                                           dshift, clamp, probe_out + dst_off, prep)) {
-                return false;
-            }
-        }
-        return true;
-    }
+    bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay, const ExpandedLpc &lpc,
+                                      int dshift, const RangeClamp &clamp, int64_t *probe_out,
+                                      const PreparedLpcInput *prep = nullptr);
+    void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
+                                  std::vector<int32_t> &q_out, std::vector<double> *E_by_order_out,
+                                  std::vector<double> *guide_err_out = nullptr);
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> &E_by_order,
                                   std::vector<double> *guide_err_out = nullptr);
+    void compute_closed_loop_burg_multi(const int64_t *x, int len, int max_order, uint8_t drive_grid,
+                                        std::span<const uint8_t> out_grids, const double *weights,
+                                        std::vector<std::vector<int32_t>> &qs_out, std::vector<double> *E_by_order_out,
+                                        std::vector<double> *guide_err_out = nullptr);
     void compute_closed_loop_burg_multi(const int64_t *x, int len, int max_order, uint8_t drive_grid,
                                         std::span<const uint8_t> out_grids, const double *weights,
                                         std::vector<std::vector<int32_t>> &qs_out, std::vector<double> &E_by_order,
