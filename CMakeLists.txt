@@ -67,7 +67,7 @@ function(takx_apply_target_options target_name)
             target_compile_options(${target_name} PRIVATE -Werror)
         endif()
         if(ENABLE_SANITIZERS)
-            # Measured on ubuntu-24.04 (run 50374309540): -O1 is 0.97x-1.02x vs -O2 under
+            # Measured on ubuntu-24.04 (see docs/VERIFICATION.md): -O1 is 0.97x-1.02x vs -O2 under
             # ASan+UBSan+fuzzer-no-link with identical RSS, so fuzz builds keep -O1.
             target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
             target_link_options(${target_name} PUBLIC -fsanitize=address,undefined)

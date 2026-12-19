@@ -316,7 +316,11 @@ jobs:
         run: bash tools/ci_apt_install.sh cmake ninja-build g++ clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
-        run: python3 tools/check_docs.py
+        run: |
+          python3 tools/check_docs.py
+          python3 tools/check_docs.py --self-test
+          python3 tools/verify_release_notes.py --mode self-test
+          python3 tools/check_fuzz_encode_stats.py --self-test
 
       - name: Verify C++ formatting with pinned clang-format (23.1.5)
         run: |

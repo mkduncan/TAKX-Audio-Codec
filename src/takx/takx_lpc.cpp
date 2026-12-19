@@ -1748,15 +1748,19 @@ namespace takx::detail {
     }
 #endif
 
-    PreparedLpcInput prepare_lpc_input(const int64_t *full_x, int base, int end, int dshift) {
-        PreparedLpcInput out{};
-        if (full_x == nullptr || end <= base) return out;
+    void fill_prepared_lpc_input(const int64_t *full_x, int base, int end, int dshift, PreparedLpcInput &out) {
+        out.base = 0;
+        out.end = 0;
+        out.dshift = dshift;
+        out.max_ab = 0;
+        out.has_i16 = false;
+        if (full_x == nullptr || end <= base) return;
         out.base = base;
         out.end = end;
-        out.dshift = dshift;
         int const n = end - base;
         constexpr size_t kPad = 48u;
-        out.x32.assign(static_cast<size_t>(n) + kPad, 0);
+        size_t const need = static_cast<size_t>(n) + kPad;
+        if (out.x32.size() < need) out.x32.resize(need);
         int64_t max_ab = 0;
         const int64_t *src = full_x + base;
         int32_t *dst32 = out.x32.data();
@@ -1766,13 +1770,20 @@ namespace takx::detail {
             if (av > max_ab) max_ab = av;
             dst32[i] = static_cast<int32_t>(v);
         }
+        std::memset(dst32 + n, 0, kPad * sizeof(int32_t));
         out.max_ab = max_ab;
         if (max_ab <= 32767LL) {
             out.has_i16 = true;
-            out.x16.assign(static_cast<size_t>(n) + kPad, 0);
+            if (out.x16.size() < need) out.x16.resize(need);
             int16_t *dst16 = out.x16.data();
             for (int i = 0; i < n; ++i) dst16[i] = static_cast<int16_t>(dst32[i]);
+            std::memset(dst16 + n, 0, kPad * sizeof(int16_t));
         }
+    }
+
+    PreparedLpcInput prepare_lpc_input(const int64_t *full_x, int base, int end, int dshift) {
+        PreparedLpcInput out{};
+        fill_prepared_lpc_input(full_x, base, end, dshift, out);
         return out;
     }
 

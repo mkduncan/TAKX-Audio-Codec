@@ -1583,3 +1583,81 @@ TEST_CASE("channel_plan_cache_bit_identical_stereo") {
         CHECK(f_b1 == f_b0);
     }
 }
+
+TEST_CASE("dp_choose_subframe_candidates_simd_vs_scalar_exact") {
+    using namespace takx::detail;
+
+    auto check_signal = [&](const std::vector<int64_t> &sig, int max_sf, bool fast_mode) {
+        std::vector<std::vector<int>> got_simd;
+        std::vector<std::vector<int>> got_scal;
+        {
+            ScopedSimdToggle const t(false);
+            got_simd = dp_choose_subframe_candidates(sig.data(), static_cast<int>(sig.size()), max_sf, fast_mode);
+        }
+        {
+            ScopedSimdToggle const t(true);
+            got_scal = dp_choose_subframe_candidates(sig.data(), static_cast<int>(sig.size()), max_sf, fast_mode);
+        }
+        CHECK_EQ(got_simd.size(), got_scal.size());
+        CHECK(got_simd == got_scal);
+    };
+
+    // 1. 12,288-sample 16-bit mixed silence + steep transient + sinusoid (exercises mixed active/inactive lanes).
+    {
+        int constexpr kN = 12288;
+        std::vector<int64_t> sig(kN, 0);
+        uint32_t rng = 0x13572468u;
+        for (int i = 1024; i < 4096; ++i) {
+            sig[static_cast<size_t>(i)] =
+                static_cast<int64_t>(takx::det::round_bounded_i64(18000.0 * takx::det::det_sin(0.09 * i)));
+        }
+        // Pure DC / near-singular segment to trigger early Levinson-Durbin termination alongside active lanes.
+        for (int i = 4096; i < 6144; ++i) {
+            sig[static_cast<size_t>(i)] = 10000;
+        }
+        for (int i = 6144; i < 8192; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            sig[static_cast<size_t>(i)] = static_cast<int64_t>(static_cast<int32_t>(rng) >> 17);
+        }
+        check_signal(sig, 4, false);
+        check_signal(sig, 4, true);
+        check_signal(sig, 16, false);
+    }
+
+    // 2. 24-bit steep alternating sawtooth/impulse (stress border_r + high-order PARCOR).
+    {
+        int constexpr kN = 16384;
+        std::vector<int64_t> sig(kN, 0);
+        for (int i = 0; i < kN; ++i) {
+            if (i % 512 == 0) {
+                sig[static_cast<size_t>(i)] = 4000000;
+            } else {
+                sig[static_cast<size_t>(i)] = static_cast<int64_t>(((i * 110351) % 800001) - 400000);
+            }
+        }
+        check_signal(sig, 6, false);
+        check_signal(sig, 16, false);
+    }
+
+    // 3. 49,152-sample -p4m frame (M=96 atoms).
+    {
+        int constexpr kN = 49152;
+        std::vector<int64_t> sig(kN, 0);
+        uint32_t rng = 0xDEADBEEFu;
+        for (int i = 0; i < kN; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            double const w = (i < 24576) ? 0.04 : 0.17;
+            sig[static_cast<size_t>(i)] =
+                static_cast<int64_t>(takx::det::round_bounded_i64(12000.0 * takx::det::det_sin(w * i))) +
+                static_cast<int64_t>(static_cast<int32_t>(rng) >> 21);
+        }
+        check_signal(sig, 16, false);
+    }
+
+    // 4. All-zero frame (all lanes hit r[0] <= 1e-6).
+    {
+        std::vector<int64_t> zeros(8192, 0);
+        check_signal(zeros, 4, false);
+        check_signal(zeros, 16, false);
+    }
+}

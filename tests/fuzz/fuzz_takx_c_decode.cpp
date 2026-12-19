@@ -9,7 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -129,6 +131,203 @@ namespace {
             }
         }
         takx_decoder_close(dec);
+    }
+
+    bool decode_to_pcm_bounded(const uint8_t *data, size_t size, std::vector<uint8_t> &pcm_out,
+                               takx_stream_info &info_out, bool verify_md5) {
+        MemReader mr{data, size, 0u};
+        takx_decoder_callbacks cb{mem_read, mem_seek, &mr};
+        takx_decoder_options opts;
+        takx_decoder_options_init(&opts);
+        opts.verify_md5 = verify_md5 ? 1 : 0;
+
+        takx_decoder *dec = nullptr;
+        if (takx_decoder_open(&cb, &opts, &dec) != TAKX_OK || dec == nullptr) return false;
+
+        bool ok = false;
+        info_out = takx_stream_info{};
+        if (takx_decoder_get_info(dec, &info_out) == TAKX_OK && info_out.bytes_per_frame > 0u) {
+            constexpr uint64_t kMaxFuzzFrames = 262144u;
+            if (info_out.total_samples <= kMaxFuzzFrames) {
+                pcm_out.clear();
+                size_t const chunk_frames = 256u;
+                std::vector<uint8_t> tmp(chunk_frames * info_out.bytes_per_frame);
+                uint64_t total_read = 0u;
+                ok = true;
+                while (total_read <= kMaxFuzzFrames) {
+                    size_t got = 0u;
+                    takx_status const st = takx_decoder_read_frames(dec, tmp.data(), chunk_frames, &got);
+                    if (st != TAKX_OK) {
+                        ok = false;
+                        break;
+                    }
+                    if (got == 0u) break;
+                    total_read += got;
+                    if (total_read > kMaxFuzzFrames) {
+                        ok = false;
+                        break;
+                    }
+                    pcm_out.insert(pcm_out.end(), tmp.data(), tmp.data() + got * info_out.bytes_per_frame);
+                }
+            }
+        }
+        takx_decoder_close(dec);
+        return ok;
+    }
+
+    void decode_all_and_verify_tags(const std::vector<uint8_t> &takx_buf, uint16_t exp_ch, uint32_t exp_sr,
+                                    uint8_t exp_fmt, size_t exp_frames, size_t bpf, const uint8_t *exp_pcm,
+                                    size_t pcm_bytes, uint8_t seek_seed,
+                                    const std::vector<std::pair<std::string, std::string>> &exp_tags) {
+        MemReader mr{takx_buf.data(), takx_buf.size(), 0u};
+        takx_decoder_callbacks dcb{mem_read, mem_seek, &mr};
+        takx_decoder_options dopts;
+        takx_decoder_options_init(&dopts);
+        dopts.verify_md5 = 1;
+        takx_decoder *dec = nullptr;
+        if (takx_decoder_open(&dcb, &dopts, &dec) != TAKX_OK || dec == nullptr) std::abort();
+
+        takx_stream_info info{};
+        if (takx_decoder_get_info(dec, &info) != TAKX_OK) std::abort();
+        if (info.channels != exp_ch || info.sample_rate != exp_sr || info.sample_format != exp_fmt ||
+            info.total_samples != static_cast<uint64_t>(exp_frames)) {
+            std::abort();
+        }
+        if (takx_decoder_get_tag_count(dec) != exp_tags.size()) std::abort();
+        for (const auto &kv : exp_tags) {
+            const char *v = nullptr;
+            size_t vl = 0u;
+            if (takx_decoder_find_tag(dec, kv.first.c_str(), &v, &vl) != TAKX_OK || v == nullptr ||
+                vl != kv.second.size() || (vl > 0u && std::memcmp(v, kv.second.data(), vl) != 0)) {
+                std::abort();
+            }
+        }
+
+        std::vector<uint8_t> decoded(std::max<size_t>(pcm_bytes, bpf));
+        size_t got_total = 0u;
+        size_t const rstep = 1u + static_cast<size_t>(seek_seed & 0x3Fu);
+        while (got_total < exp_frames) {
+            size_t got = 0u;
+            if (takx_decoder_read_frames(dec, decoded.data() + got_total * bpf, std::min(rstep, exp_frames - got_total),
+                                         &got) != TAKX_OK) {
+                std::abort();
+            }
+            if (got == 0u) std::abort();
+            got_total += got;
+        }
+        size_t eof_got = 1u;
+        if (takx_decoder_read_frames(dec, decoded.data(), 1u, &eof_got) != TAKX_OK || eof_got != 0u) std::abort();
+        if (pcm_bytes > 0u && std::memcmp(decoded.data(), exp_pcm, pcm_bytes) != 0) std::abort();
+
+        if (exp_frames > 0u) {
+            uint64_t const mid = static_cast<uint64_t>(seek_seed) % static_cast<uint64_t>(exp_frames);
+            if (takx_decoder_seek(dec, mid) != TAKX_OK) std::abort();
+            std::vector<uint8_t> tail_buf((exp_frames - static_cast<size_t>(mid)) * bpf);
+            size_t tail_got = 0u;
+            if (takx_decoder_read_frames(dec, tail_buf.data(), exp_frames - static_cast<size_t>(mid), &tail_got) !=
+                    TAKX_OK ||
+                tail_got != exp_frames - static_cast<size_t>(mid) ||
+                std::memcmp(tail_buf.data(), exp_pcm + static_cast<size_t>(mid) * bpf, tail_buf.size()) != 0) {
+                std::abort();
+            }
+        }
+        takx_decoder_close(dec);
+    }
+
+    // Exercises takx_rewrite_tags on arbitrary/damaged fuzz inputs (including invalid args,
+    // seekable/unseekable reads, fault-injected writes, and 0/1/multi-tag rewrites with duplicate
+    // keys). When a non-fault-injected rewrite succeeds and the input decodes cleanly, asserts
+    // rewritten tags and decoded PCM match exactly.
+    void exercise_rewrite_tags_raw(const uint8_t *data, size_t size, uint8_t mode) {
+        if (size < 2u) return;
+        uint8_t const sel = data[0];
+        bool const allow_seek = (sel & 0x01u) != 0u;
+        bool const inject_fail = (sel & 0x02u) != 0u;
+        bool const test_invalid = (sel & 0x04u) != 0u;
+        size_t const n_req = static_cast<size_t>((sel >> 3) % 5u);
+
+        if (test_invalid) {
+            MemReader mr{data, size, 0u};
+            MemWriter mw{};
+            takx_decoder_callbacks rcb{mem_read, nullptr, &mr};
+            takx_encoder_callbacks wcb{mem_write, nullptr, &mw};
+            takx_tag_entry bad_empty{"", "v"};
+            takx_tag_entry bad_null{"TITLE", nullptr};
+            if (takx_rewrite_tags(&rcb, &wcb, &bad_empty, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags(&rcb, &wcb, &bad_null, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags(&rcb, &wcb, nullptr, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+        }
+
+        static const char *const kKeys[4] = {"TITLE", "ARTIST", "ALBUM", "TITLE"};
+        std::vector<std::string> vals;
+        std::vector<takx_tag_entry> entries;
+        std::map<std::string, std::string> expected_map;
+        vals.reserve(n_req);
+        entries.reserve(n_req);
+        for (size_t i = 0u; i < n_req; ++i) {
+            uint8_t const len_seed = data[(1u + i) % size];
+            size_t const vlen = static_cast<size_t>(len_seed % 96u);
+            std::string val;
+            val.reserve(vlen);
+            for (size_t j = 0u; j < vlen; ++j) {
+                uint8_t const c = data[(1u + i + j) % size];
+                val.push_back(static_cast<char>(32u + (c % 95u)));
+            }
+            vals.push_back(std::move(val));
+            const char *k = kKeys[(i + (mode & 0x03u)) % 4u];
+            expected_map[std::string(k)] = vals.back();
+        }
+        for (size_t i = 0u; i < n_req; ++i) {
+            const char *k = kKeys[(i + (mode & 0x03u)) % 4u];
+            entries.push_back(takx_tag_entry{k, vals[i].c_str()});
+        }
+
+        MemReader mr{data, size, 0u};
+        MemWriter mw{};
+        if (inject_fail) {
+            mw.fail_after = static_cast<size_t>(mode) * 2u;
+        }
+        takx_decoder_callbacks rcb{mem_read, allow_seek ? mem_seek : nullptr, &mr};
+        takx_encoder_callbacks wcb{mem_write, nullptr, &mw};
+        takx_status const st =
+            takx_rewrite_tags(&rcb, &wcb, entries.empty() ? nullptr : entries.data(), entries.size());
+        if (st != TAKX_OK || inject_fail) return;
+
+        // Verify the rewritten stream opens cleanly, carries the exact expected tags, and if the
+        // original stream also decoded cleanly within kMaxFuzzFrames, produces identical PCM.
+        std::vector<uint8_t> orig_pcm;
+        takx_stream_info orig_info{};
+        bool const orig_ok = decode_to_pcm_bounded(data, size, orig_pcm, orig_info, false);
+
+        std::vector<uint8_t> rew_pcm;
+        takx_stream_info rew_info{};
+        if (orig_ok) {
+            if (!decode_to_pcm_bounded(mw.buf.data(), mw.buf.size(), rew_pcm, rew_info, false)) std::abort();
+            if (rew_info.channels != orig_info.channels || rew_info.sample_rate != orig_info.sample_rate ||
+                rew_info.sample_format != orig_info.sample_format ||
+                rew_info.total_samples != orig_info.total_samples || rew_pcm != orig_pcm) {
+                std::abort();
+            }
+        }
+
+        MemReader vmr{mw.buf.data(), mw.buf.size(), 0u};
+        takx_decoder_callbacks vcb{mem_read, mem_seek, &vmr};
+        takx_decoder_options vopts;
+        takx_decoder_options_init(&vopts);
+        vopts.verify_md5 = 0;
+        takx_decoder *vdec = nullptr;
+        if (takx_decoder_open(&vcb, &vopts, &vdec) == TAKX_OK && vdec != nullptr) {
+            if (takx_decoder_get_tag_count(vdec) != expected_map.size()) std::abort();
+            for (const auto &kv : expected_map) {
+                const char *v = nullptr;
+                size_t vl = 0u;
+                if (takx_decoder_find_tag(vdec, kv.first.c_str(), &v, &vl) != TAKX_OK || v == nullptr ||
+                    vl != kv.second.size() || (vl > 0u && std::memcmp(v, kv.second.data(), vl) != 0)) {
+                    std::abort();
+                }
+            }
+            takx_decoder_close(vdec);
+        }
     }
 
     // Exercises the C11 encoder across all sample formats (Int8..32, Float32/64), presets (-p0..-p4m),
@@ -257,59 +456,57 @@ namespace {
         }
 
         // Bit-exact roundtrip verification through takx_decoder.
-        MemReader mr{mw.buf.data(), mw.buf.size(), 0u};
-        takx_decoder_callbacks dcb{mem_read, mem_seek, &mr};
-        takx_decoder_options dopts;
-        takx_decoder_options_init(&dopts);
-        dopts.verify_md5 = 1;
-        takx_decoder *dec = nullptr;
-        if (takx_decoder_open(&dcb, &dopts, &dec) != TAKX_OK || dec == nullptr) std::abort();
-
-        takx_stream_info info{};
-        if (takx_decoder_get_info(dec, &info) != TAKX_OK) std::abort();
-        if (info.channels != channels || info.sample_rate != sr ||
-            info.sample_format != static_cast<uint8_t>(fmt_raw) ||
-            info.total_samples != static_cast<uint64_t>(n_frames)) {
-            std::abort();
-        }
+        std::vector<std::pair<std::string, std::string>> init_tags;
         if (add_tags) {
-            const char *v = nullptr;
-            size_t vl = 0u;
-            if (takx_decoder_find_tag(dec, "TITLE", &v, &vl) != TAKX_OK || v == nullptr || vl != tag_val.size() ||
-                std::memcmp(v, tag_val.data(), vl) != 0) {
-                std::abort();
-            }
+            init_tags.emplace_back("TITLE", tag_val);
+            if ((b5 & 0x20u) != 0u) init_tags.emplace_back("ARTIST", "fuzz");
         }
+        decode_all_and_verify_tags(mw.buf, channels, sr, static_cast<uint8_t>(fmt_raw), n_frames, bpf, payload,
+                                   pcm_bytes, b3, init_tags);
 
-        std::vector<uint8_t> decoded(std::max<size_t>(pcm_bytes, bpf));
-        size_t got_total = 0u;
-        size_t const rstep = 1u + static_cast<size_t>(b5 & 0x3Fu);
-        while (got_total < n_frames) {
-            size_t got = 0u;
-            if (takx_decoder_read_frames(dec, decoded.data() + got_total * bpf, std::min(rstep, n_frames - got_total),
-                                         &got) != TAKX_OK) {
+        // Lossless tag-rewrite roundtrip: grow -> shrink -> remove, verifying exact PCM & seek tail
+        // parity and tag state on every intermediate and final output.
+        auto run_rewrite = [&](const std::vector<uint8_t> &src,
+                               const std::vector<std::pair<std::string, std::string>> &new_tags) {
+            std::vector<takx_tag_entry> ents;
+            ents.reserve(new_tags.size());
+            for (const auto &kv : new_tags) ents.push_back(takx_tag_entry{kv.first.c_str(), kv.second.c_str()});
+            MemReader rmr{src.data(), src.size(), 0u};
+            MemWriter rmw{};
+            takx_decoder_callbacks rcb{mem_read, mem_seek, &rmr};
+            takx_encoder_callbacks wcb{mem_write, nullptr, &rmw};
+            if (takx_rewrite_tags(&rcb, &wcb, ents.empty() ? nullptr : ents.data(), ents.size()) != TAKX_OK) {
                 std::abort();
             }
-            if (got == 0u) std::abort();
-            got_total += got;
-        }
-        size_t eof_got = 1u;
-        if (takx_decoder_read_frames(dec, decoded.data(), 1u, &eof_got) != TAKX_OK || eof_got != 0u) std::abort();
-        if (pcm_bytes > 0u && std::memcmp(decoded.data(), payload, pcm_bytes) != 0) std::abort();
+            decode_all_and_verify_tags(rmw.buf, channels, sr, static_cast<uint8_t>(fmt_raw), n_frames, bpf, payload,
+                                       pcm_bytes, b5, new_tags);
+            return rmw.buf;
+        };
 
-        if (n_frames > 0u) {
-            uint64_t const mid = static_cast<uint64_t>(b3) % static_cast<uint64_t>(n_frames);
-            if (takx_decoder_seek(dec, mid) != TAKX_OK) std::abort();
-            std::vector<uint8_t> tail_buf((n_frames - static_cast<size_t>(mid)) * bpf);
-            size_t tail_got = 0u;
-            if (takx_decoder_read_frames(dec, tail_buf.data(), n_frames - static_cast<size_t>(mid), &tail_got) !=
-                    TAKX_OK ||
-                tail_got != n_frames - static_cast<size_t>(mid) ||
-                std::memcmp(tail_buf.data(), payload + static_cast<size_t>(mid) * bpf, tail_buf.size()) != 0) {
-                std::abort();
-            }
+        std::string grown_title(64u + static_cast<size_t>(b4 & 0x7Fu),
+                                static_cast<char>(65u + static_cast<unsigned>(b5 % 26u)));
+        std::vector<std::pair<std::string, std::string>> grown_tags = {
+            {"ALBUM", "fuzz_album_grown"},
+            {"COMMENT", "lossless_rewrite_payload"},
+            {"TITLE", grown_title},
+        };
+        std::vector<uint8_t> const grown_buf = run_rewrite(mw.buf, grown_tags);
+
+        std::vector<std::pair<std::string, std::string>> shrunk_tags = {{"TITLE", "s"}};
+        std::vector<uint8_t> const shrunk_buf = run_rewrite(grown_buf, shrunk_tags);
+
+        (void)run_rewrite(shrunk_buf, {});
+
+        // Fault-injected tag rewrite must fail cleanly without crashing.
+        {
+            MemReader fmr{mw.buf.data(), mw.buf.size(), 0u};
+            MemWriter fmw{};
+            fmw.fail_after = static_cast<size_t>(b4 & 0x3Fu) * 2u;
+            takx_decoder_callbacks rcb{mem_read, nullptr, &fmr};
+            takx_encoder_callbacks wcb{mem_write, nullptr, &fmw};
+            takx_tag_entry tent{"TITLE", grown_title.c_str()};
+            (void)takx_rewrite_tags(&rcb, &wcb, &tent, 1u);
         }
-        takx_decoder_close(dec);
     }
 
 } // namespace
@@ -323,6 +520,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     if ((mode & 0x04u) != 0u && size >= 7u) {
         exercise_encoder(data, size - 1u);
+    }
+    if ((mode & 0x08u) != 0u && size >= 3u) {
+        exercise_rewrite_tags_raw(data, size - 1u, mode);
     }
     return 0;
 }

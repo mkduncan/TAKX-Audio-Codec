@@ -182,7 +182,7 @@
     },
     {
       "name": "OptimFROG 5.100",
-      "reason": "License / hosting policy restriction: losslessaudio.org/License.php states 'Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page', and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (CI run 48754039459). Optional --ofr support remains in tools/bench_public.py for local manual downloads."
+      "reason": "License / hosting policy restriction: losslessaudio.org/License.php states 'Please do not directly link to the Release Packages on the OptimFROG website, but instead link to the main OptimFROG download page', and automated GitHub-hosted runner fetches returned a 7,298-byte non-archive response (recorded in docs/VERIFICATION.md). Optional --ofr support remains in tools/bench_public.py for local manual downloads."
     }
   ]
 }

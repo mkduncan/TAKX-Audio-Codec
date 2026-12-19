@@ -1,5 +1,5 @@
 {
-  "baseline_verified_against": "v2.1.1 (31a6b3b): 30/30 TAK 2.3.3 streams byte-identical (TAK-X deterministic IEEE-754 encoder introduced in 2.3.0)",
+  "baseline_verified_against": "v2.1.1 (31a6b3b): 9/9 TAK 2.3.3 streams byte-identical (TAK-X deterministic IEEE-754 encoder introduced in 2.3.0)",
   "corpus": {
     "float32_stereo": "9341983a68b7d037d1ad5016962fc7fa92bc6c31d5a226cc64947c5a5ead2248",
     "int16_stereo": "9848a854aa40a743865eb4eacf871294729ffe5620d9d88e27b983329da5a2cc",
@@ -204,7 +204,7 @@
       "wav_sha256": "1352f18c218744580ef709755c15632a2e5d46bb8babe3450f4c11cb7cad220b"
     }
   },
-  "generated_on": "Windows AMD64 | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.8.0) | TAKX Audio Codec 2.8.0, 64 bit",
+  "generated_on": "universal | TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.10.0) | verified byte-identical across all 7 CI targets",
   "mode": "TAKX_DISABLE_SIMD=1 -tn1 (verified byte-identical to default SIMD on -p2/-p4m/hybrid)",
   "schema_version": 3
 }

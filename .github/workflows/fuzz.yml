@@ -174,14 +174,15 @@ jobs:
           # units and libFuzzer's entropic scheduler cannot starve any preset.
           #
           # Limits (see docs/VERIFICATION.md for measured justification):
-          # - -O1 sanitizer builds are restored for all fuzz targets (run 50374309540: 0.97x-1.02x vs -O2).
-          # - -rss_limit_mb=2048 is restored for all 6 fuzz targets (measured peak RSS <= 542 MB).
+          # - -O1 sanitizer builds are restored for all fuzz targets (0.97x-1.02x vs -O2; see docs/VERIFICATION.md).
+          # - -rss_limit_mb=2048 is restored for all 6 fuzz targets (tagged v2.8.0 runs measured peak RSS 558 MB on
+          #   fuzz_takx_c_decode and 666 MB on sharded fuzz_takx_encode; earlier 30-min sharded run reached 900 MB).
           # - -timeout=240 applies ONLY to fuzz_takx_encode (other 5 targets keep -timeout=10):
           #   fuzz_takx_encode intentionally expands inputs past base_frame_samples (8192 at p4m)
           #   and runs two full encodes (t=1 + t=4) plus decode verification. Same-runner
           #   ASan+UBSan+fuzzer-no-link instrumentation adds 35.2x-48.5x overhead over Release
-          #   (1.76 s -> 85.22 s isolated on -p4m Int32 2ch, run 50371865644), and ubuntu-24.04
-          #   runner SKU variance reached 1.72x (42.10 s -> 72.57 s on -p4m Int16 2ch, run 50374309540,
+          #   (1.76 s -> 85.22 s isolated on -p4m Int32 2ch; see docs/VERIFICATION.md), and ubuntu-24.04
+          #   runner SKU variance reached 1.72x (42.10 s -> 72.57 s on -p4m Int16 2ch,
           #   scaling Int32 2ch to ~147 s isolated); 240 s gives ~1.6x contention margin without hiding hangs.
           #
           # Task tuple: (tag, preset_idx, seed_prefixes_tuple, include_generic, budget_secs, rng_seed)
