@@ -186,7 +186,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Smoke Test
-        run: ctest --test-dir build -C Release --output-on-failure -R "^(cpp_unit_tests|c_api_self_test|conformance_vectors|cli_version|cli_formats|library_example|decorrelation_fixtures)$"
+        run: ctest --test-dir build -C Release --output-on-failure -R "^(cpp_unit_tests|c_api_self_test|takx_tag_suite|conformance_vectors|cli_version|cli_formats|library_example|decorrelation_fixtures)$"
 
       - name: Package & Verify Extracted Archive SDK (POSIX)
         if: matrix.archive == 'tar.gz'
@@ -197,10 +197,11 @@ jobs:
           set -euo pipefail
           stage="dist/${{ matrix.asset }}"
           rm -rf "$stage"
-          mkdir -p "$stage/examples"
+          mkdir -p "$stage/examples" "$stage/bindings"
           cp "${{ matrix.takc_bin }}" LICENSE LICENSE-LGPL-2.1 NOTICE README.md "$stage/"
           cmake --install build --component takx_mit --prefix "$PWD/$stage"
           cp examples/takx_to_wav.c "$stage/examples/"
+          cp -r bindings/python "$stage/bindings/"
           tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
 
           rm -rf /tmp/stranger_test
@@ -249,11 +250,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           $stage = "dist/${{ matrix.asset }}"
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-          New-Item -ItemType Directory -Force "$stage/examples" | Out-Null
+          New-Item -ItemType Directory -Force "$stage/examples", "$stage/bindings" | Out-Null
           Copy-Item "${{ matrix.takc_bin }}", "LICENSE", "LICENSE-LGPL-2.1", "NOTICE", "README.md" $stage
           cmake --install build --config Release --component takx_mit --prefix "$((Get-Location).Path)/$stage"
           if ($LASTEXITCODE -ne 0) { throw "cmake --install failed" }
           Copy-Item "examples/takx_to_wav.c" "$stage/examples/"
+          Copy-Item -Recurse "bindings/python" "$stage/bindings/"
           Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.asset }}.zip" -Force
 
           $tmp = Join-Path $env:RUNNER_TEMP "stranger_test"

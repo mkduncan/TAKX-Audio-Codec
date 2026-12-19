@@ -205,6 +205,10 @@ if(TAKX_BUILD_CLI)
     takx_apply_target_options(takc)
     target_link_libraries(takc PRIVATE takx::takdec_core takx::takenc_core takx::takx_core takx::tak_io)
     target_include_directories(takc PRIVATE src/cli)
+
+    add_executable(takx_tag tools/takx_tag.c)
+    takx_apply_c_target_options(takx_tag)
+    target_link_libraries(takx_tag PRIVATE takx::takx_core)
 endif()
 
 # --- C++20 Library Consumer Example ---
@@ -227,6 +231,9 @@ if(TAKX_INSTALL)
     set(TAKX_MIT_INSTALL_TARGETS takx_core tak_io)
     if(TAKX_BUILD_SHARED)
         list(APPEND TAKX_MIT_INSTALL_TARGETS takx_shared)
+    endif()
+    if(TAKX_BUILD_CLI)
+        list(APPEND TAKX_MIT_INSTALL_TARGETS takx_tag)
     endif()
     install(TARGETS ${TAKX_MIT_INSTALL_TARGETS}
             EXPORT takxMitTargets
@@ -467,6 +474,20 @@ if(TAKX_BUILD_TESTS)
                 add_test(NAME c_api_cli_parity
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_c_api.py)
                 set_tests_properties(c_api_cli_parity PROPERTIES ENVIRONMENT "${TAKX_C_API_ENV}" TIMEOUT 180)
+
+                add_test(NAME takx_tag_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_takx_tag.py)
+                set_tests_properties(takx_tag_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>;TAKX_TAG_BIN=$<TARGET_FILE:takx_tag>"
+                    TIMEOUT 120)
+
+                if(TAKX_BUILD_SHARED)
+                    add_test(NAME python_bindings_suite
+                             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/test_takx_python.py)
+                    set_tests_properties(python_bindings_suite PROPERTIES
+                        ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>;TAKX_LIBRARY=$<TARGET_FILE:takx_shared>"
+                        TIMEOUT 120)
+                endif()
 
                 add_test(NAME reference_decoder_conformance
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_decoder.py

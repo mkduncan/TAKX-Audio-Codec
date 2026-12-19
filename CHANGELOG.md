@@ -7,6 +7,16 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-19
+
+> **Lossless Tag Editor (`takx_tag`) & Python `ctypes` Binding (C API v1.1.0):** Format (`TKX2`/`TKXC` v2.1), decoders, encoders, `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides across all 7 CI targets), TAK 2.3.3 compatibility mode, and all compressed byte counts across both public corpora (v1 `50,904,000` B PCM, v2 `93,840,000` B PCM) are **unchanged from `2.9.0`**. Additive C11 API bump `1.0.0 -> 1.1.0` (no existing symbol removed or changed in meaning). Tagged-commit coverage and interleaved timing ratios are appended automatically by `.github/workflows/release.yml`.
+
+### Added
+- **Streaming lossless tag rewrite (`include/takx/takx.h`, `src/takx/takx_c.cpp`, C API `1.1.0`):** Added `takx_tag_entry` and `takx_rewrite_tags()`, which verifies header, footer, and every chunk CRC-32, copies `WaveMeta` and every raw `kChunkAudioFrame` chunk verbatim without re-encoding or touching audio bytes, replaces or removes `TagMeta` (updating `kFlagHasTags`), enforces `kMaxSeekTableEntries` eagerly while rebuilding `SeekTable` offsets when present, and emits an updated footer preserving `total_samples`, `total_frames`, and canonical PCM MD5.
+- **Standalone C11 tag editor (`tools/takx_tag.c`):** Strict C11 CLI built solely against `include/takx/takx.h` (MIT-licensed, installed into `bin/` under `--component takx_mit` in release archives). Supports listing tags, `--get KEY`, `-o OUT`, `-i` (in-place atomic replace via `MoveFileExA` on Windows / `rename` on POSIX), `--set KEY=VAL`, `--remove KEY`, and `--clear`. Verified by `tests/test_takx_tag.py` (`takx_tag_suite`, `8` checks proving raw `kChunkAudioFrame` bytes and PCM MD5 are unchanged, no-op is byte-identical, in-place edits and `--clear` round-trip, and corrupt CRCs are rejected).
+- **Python `ctypes` binding (`bindings/python/`):** Zero-dependency `ctypes` wrapper (`bindings/python/takx/__init__.py` + `README.md`) exposing `Decoder`, `Encoder`, `decode_file`, `rewrite_tags`, `StreamInfo`, `SampleFormat`, `TakxError`, `c_api_version`, and `library_version` over `libtakx` / `takx.dll`, bundled under `bindings/python/` in release archives. Verified by `bindings/python/test_takx_python.py` (`python_bindings_suite`, `38` checks: all `35` committed conformance `.takx` vectors decoded byte-identically to `takc -d -noc`, plus seek, encode with tags, and `rewrite_tags`) in CI on Linux x64, Windows x64, and macOS ARM64 (`-DTAKX_BUILD_SHARED=ON`).
+- **CI & release checks:** Added `-DTAKX_BUILD_SHARED=ON` to Linux x64 (GCC), macOS ARM64, and Windows x64 (MSVC) in `.github/workflows/ci.yml`, added `tools/*.c` to `clang-format`, added `takx_tag_suite` to `coverage` and `.github/workflows/release.yml` smoke tests, and bundled `bindings/python/` alongside the MIT SDK in release archives.
+
 ## [2.9.0] - 2026-12-19
 
 > **Recover `2.6.0` Size Losses (No Format Change):** Format (`TKX2`/`TKXC` v2.1), decoders, C11 ABI (`TAKX_C_API_VERSION` `1.0.0`), `takx` `-p0`, and TAK 2.3.3 compatibility mode are **unchanged from `2.8.0`**. Encoder-only search improvements recover all nine `2.6.0` Public Corpus v2 track regressions (`20/20` tracks `<= min(2.5.1 best, 2.8.0 -p4m)`), shrink Corpus v2 `-p4m` by **`-124,864` B** (`43,345,389 -> 43,220,525` B, `46.06%` PCM) and Corpus v1 `-p4m` by **`-30,988` B** (`22,531,583 -> 22,500,595` B, `44.20%` PCM), keep zero preset-ladder inversions across all `26` tracks (`0/6` v1, `0/20` v2), flip `15_proverbs2_speech_24b_44k` to a win over TAK 2.3.3 compat mode (`1,835,942` vs `1,852,711` B, `-16,769` B), and narrow `08_streakin_healys_rock_24b_44k` from `31,208` B to `3,544` B behind TAK 2.3.3 compat mode (`2,221,998` vs `2,218,454` B). `tests/conformance/stream_hashes.json` was regenerated once (`9` changed, `30` unchanged / `39` total; see `docs/assets/experiments/stream_hashes_v290_diff.txt`). Tagged-commit coverage and interleaved timing ratios are appended automatically by `.github/workflows/release.yml`.
@@ -345,7 +355,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.6.0...v2.7.0

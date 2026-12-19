@@ -13,7 +13,7 @@ extern "C" {
 
 /** Semantic version of the TAK-X C11 ABI/API (independent of library release version). */
 #define TAKX_C_API_VERSION_MAJOR 1u
-#define TAKX_C_API_VERSION_MINOR 0u
+#define TAKX_C_API_VERSION_MINOR 1u
 #define TAKX_C_API_VERSION_PATCH 0u
 #define TAKX_C_API_VERSION_ENCODE(maj, min, pat)                                                                       \
     ((((uint32_t)(maj)) << 16u) | (((uint32_t)(min)) << 8u) | ((uint32_t)(pat)))
@@ -236,6 +236,28 @@ TAKX_API takx_status takx_encoder_finish(takx_encoder *enc);
 
 /** Destroys and frees an encoder handle without finishing if not already finished (NULL-safe). */
 TAKX_API void takx_encoder_destroy(takx_encoder *enc);
+
+/* --- Tag Rewrite API (added in C API 1.1.0) --- */
+
+/** UTF-8 metadata key/value pair for takx_rewrite_tags(). */
+typedef struct takx_tag_entry {
+    const char *key;   /**< Non-NULL, non-empty NUL-terminated UTF-8 tag key. */
+    const char *value; /**< Non-NULL NUL-terminated UTF-8 tag value. */
+} takx_tag_entry;
+
+/**
+ * Rewrites the UTF-8 metadata tags of a TKX2 stream without re-encoding or altering audio frames.
+ *
+ * Verifies the header, footer, and every chunk CRC-32; copies WaveMeta and every raw audio frame
+ * chunk verbatim; replaces any existing TagMeta chunk with `tags` (or drops it when tag_count == 0);
+ * rebuilds SeekTable byte offsets when the source carries a seek table; and emits an updated header
+ * and footer (preserving total_samples, total_frames, and canonical PCM MD5).
+ *
+ * Requires non-NULL in_cb->read and out_cb->write; seek callbacks are ignored.
+ * @since C API 1.1.0
+ */
+TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, const takx_encoder_callbacks *out_cb,
+                                       const takx_tag_entry *tags, size_t tag_count);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 # TAKX Audio Codec — 2.2.x–2.8.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), and the 2.8.0 C11 API programme (`V280-01`–`V280-09`), and the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), and the 2.8.0 C11 API programme (`V280-01`–`V280-09`), and the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), and the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-04`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -32,7 +32,19 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.6.0 Improvement Programme (`V260-01`–`V260-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
 | 2.7.0 Testing, Speed-Up & Release Gate (`V270-01`–`V270-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
 | 2.8.0 C11 Interface & Verification Programme (`V280-01`–`V280-09`) | 9 | 9 | 0 | 0 | 0 | 0 |
-| 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 2 | 2 | 0 | 0 | 0 |
+| 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
+| 2.10.0 Tag Editor & Python Binding (`V2100-01`–`V2100-04`) | 4 | 0 | 4 | 0 | 0 | 0 |
+
+---
+
+## 2.10.0 Tag Editor & Python Binding (`V2100-01`–`V2100-04`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2100-01 | Additive C11 API `1.1.0` (`takx_tag_entry` + `takx_rewrite_tags()` streaming verbatim audio-frame copy with CRC-32 & eager `kMaxSeekTableEntries` check) | `implemented` | `8232f8e`, `8127db7` | Pending CI on PR #50 (`takx_tag_suite` + `python_bindings_suite` + `c_api_self_test`) | Zero existing symbols removed or changed |
+| V2100-02 | Standalone strict C11 tag editor `tools/takx_tag.c` using `takx.h` alone (`takx_tag_suite`, `8` checks) | `implemented` | `8232f8e` | Pending CI on PR #50 across all 7 targets + coverage + `release.yml` smoke | Installed in `bin/` under `--component takx_mit` |
+| V2100-03 | Zero-dependency Python `ctypes` binding (`bindings/python/`) + `python_bindings_suite` (`38` checks across 35 conformance vectors) on Linux, Windows, macOS | `implemented` | `8232f8e`, `8127db7` | Pending CI on PR #50 (`Linux x64 (GCC)`, `macOS ARM64`, `Windows x64 (MSVC)` with `TAKX_BUILD_SHARED=ON`) | Bundled under `bindings/python/` in release archives |
+| V2100-04 | Release `v2.10.0` under release gate & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Release-prep on PR #50 (`feat/tag-editor-and-python-v2`); pending `main` merge, tag `v2.10.0`, and digest audit | Format & output bytes unchanged from `2.9.0` |
 
 ---
 
@@ -42,8 +54,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 |---|---|---|---|---|---|
 | V290-01 | Exact Toeplitz DP border autocorrelation (`border_r`, `kDpOrd=48`, `max_m=96` on `n>32768`, MDL `7.0/160.0`), `Float32`/`Float64` `8,192` base frame cap & widened `exp_shift` at `-p4+`, and `per_fd_keep=4` for `fd<=1` on `-p4m` | `verified` | `1839060`, `cced046` | Corpus v2 `50419127023` (`1839060`, `20/20` tracks `<= min(2.5.1 best, 2.8.0 -p4m)`, `-124,864` B, `0/20` inv); Corpus v1 `50421724223` (`1839060`, `22,500,595` B, `-30,988` B, `0/6` inv); `tests/unit/test_encoder_v290.cpp` (CI revert proof `c8ce8e0` `50435113636` job `155617727589`: `PASS=54, FAIL=2, TOTAL=56`) | Format `TKX2`/`TKXC` v2.1, decoders, `takx -p0`, and TAK 2.3.3 compat mode unchanged |
 | V290-02 | Bit-identical encoder speed-up (`PreparedLpcInput`, `best_e1.swap`, in-place symmetric DP Levinson) keeping `-p4m >= 0.95x` vs `v2.8.0` | `verified` | `fd2d40c`, `cced046` | `timing.yml` `50430764962` (`cced046` vs `v2.8.0`: `-p4m` `0.9596x` encode, `0.9968x` decode, `22,500,595` B / `-30,988` B identical to `1839060`; up from `0.9289x` in `50421727015` on `1839060`) | Pure integer/IEEE-order-preserving; zero output-byte change |
-| V290-03 | Single-commit `tests/conformance/stream_hashes.json` regeneration with before-and-after log (`docs/assets/experiments/stream_hashes_v290_diff.txt`) & updated `benchmark_public*.json` | `implemented` | `a8b2726` | `9` changed, `30` unchanged / `39` total (`tak233/*` and `takx/*/p0` unchanged; `0` overrides; pending all-7-target CI on PR #49) | `v1` SHA-256 `3b8bc0cb...`, `v2` SHA-256 `b0d3961a...` |
-| V290-04 | Release `v2.9.0` under release gate, tag runs & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Release-prep on PR #49 (`exp/recover-260-sizes`); pending `main` merge, tag `v2.9.0`, and digest audit | Tag-commit `timing.yml` vs `v2.8.0` embedded automatically |
+| V290-03 | Single-commit `tests/conformance/stream_hashes.json` regeneration with before-and-after log (`docs/assets/experiments/stream_hashes_v290_diff.txt`) & updated `benchmark_public*.json` | `verified` | `a8b2726`, `c67564c` | PR #49 `ea1e6de` CI `24/24` (`50435940415` `16/16`, `50435940386` `2/2` all 18 codecs byte-identical) & `main` `c67564c` `23/23` (`50440848735` `16/16`, `50440849411` `2/2`); `9` changed, `30` unchanged / `39` total (`tak233/*` and `takx/*/p0` unchanged; `0` overrides across all 7 CI targets) | `v1` SHA-256 `3b8bc0cb...`, `v2` SHA-256 `b0d3961a...` |
+| V290-04 | Release `v2.9.0` under release gate, tag runs & `SHA256SUMS.txt` asset digest audit | `verified` | `c67564c` | `main` push CI `23/23` att 1 (`50440848735` cov `90.45%`/`95.61%`/`87.90%`/`78.44%`, `50440848871`, `50440849411`, `50440848859`); `timing.yml` `50440852056` (`-p4m` `0.9596x` enc / `0.9975x` dec, `-30,988` B); dry-run `50448260535` PASS; `Release` `50448766496` (`8/8` att 1, published `2026-12-19T05:31:25Z`, `6/6` `SHA256SUMS.txt` digests verified) | Format `TKX2`/`TKXC` v2.1 & C11 API `1.0.0` unchanged; `origin` verified `main`-only & `0` open PRs before tagging |
 
 ---
 
