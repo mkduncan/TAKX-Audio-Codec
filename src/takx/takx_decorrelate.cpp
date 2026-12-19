@@ -1923,7 +1923,7 @@ namespace takx::detail {
         return out;
     }
 
-    // Post-winner -p4m Huber-NLMS sequential coordinate polish (strictly byte-gated against best_bytes).
+    // Post-winner -p4m Huber-NLMS sequential coordinate polish (probe-then-single-commit, byte-gated).
     bool polish_winner_huber_p4m(WinnerFrameState &w, const TakxConfig &cfg, std::vector<uint8_t> &best_bytes,
                                  FrameStats &best_stats, ChannelPlanCache *cache) {
         int const n = w.n_samples;
@@ -1932,7 +1932,7 @@ namespace takx::detail {
             return false;
         }
 
-        int const n_probe = (n > 12288) ? 8192 : n;
+        int const n_probe = (n > 10240) ? 8192 : n;
         bool const use_probe = (n_probe < n);
 
         // Reusable thread-local scratch buffers (zero per-trial heap allocations).
@@ -1940,7 +1940,6 @@ namespace takx::detail {
         thread_local std::vector<int64_t> tl_cur;
         thread_local std::vector<int64_t> tl_nxt;
         thread_local std::vector<int64_t> tl_stage_in[4];
-        thread_local std::vector<int64_t> tl_best_stage;
         thread_local std::vector<int64_t> tl_best_ch;
 
         auto ensure_len = [](std::vector<int64_t> &v, int len) {
@@ -1998,36 +1997,17 @@ namespace takx::detail {
             return false;
         };
 
-        auto polish_channel_plan = [&](ChannelPlan &pl, const int64_t *par_lpc, bool allow_seed) -> bool {
-            if (pl.all_zero) return false;
-            size_t const orig_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
-            bool const seeded_empty = pl.huber_stages.empty();
+        auto polish_channel_plan = [&](ChannelPlan &pl, const int64_t *par_lpc) -> bool {
+            if (pl.all_zero || pl.huber_stages.empty() || pl.huber_stages.size() > 4u) return false;
+
             std::vector<HuberNlmsStage> cur_sts = pl.huber_stages;
-            if (seeded_empty) {
-                if (!allow_seed) return false;
-                int8_t const base_sh = choose_huber_shift_s(pl.lpc_residuals.data(), n, nullptr);
-                int8_t const seed_sh = static_cast<int8_t>(std::clamp<int>(static_cast<int>(base_sh) - 3, -8, 24));
-                if (cfg.max_decode_taps > 0 && static_cast<int>(pl.macs) + 512 > cfg.max_decode_taps) {
-                    return false;
-                }
-                cur_sts.push_back({5u, 3u, 1u, false, seed_sh, 4u, 5u});
-            }
-            if (cur_sts.size() > 4u) return false;
-
-            ensure_len(tl_best_ch, n);
-            ensure_len(tl_best_stage, n);
-            std::memcpy(tl_best_ch.data(), pl.final_residuals.data(), static_cast<size_t>(n) * sizeof(int64_t));
-            size_t best_ggd = orig_ggd;
-            double best_eb = rans::estimate_residual_bits(pl.final_residuals.data(), n);
-            std::vector<HuberNlmsStage> best_sts = pl.huber_stages;
-
-            auto rebuild_stage_ins = [&](const std::vector<HuberNlmsStage> &sts, size_t start_si) -> bool {
+            auto rebuild_probe_stage_ins = [&](const std::vector<HuberNlmsStage> &sts, size_t start_si) -> bool {
                 for (size_t si = start_si; si < sts.size(); ++si) {
-                    ensure_len(tl_stage_in[si], n);
+                    ensure_len(tl_stage_in[si], n_probe);
                     if (si == 0u) {
                         std::memcpy(tl_stage_in[0].data(), pl.lpc_residuals.data(),
-                                    static_cast<size_t>(n) * sizeof(int64_t));
-                    } else if (!run_one_stage_len(tl_stage_in[si - 1u].data(), par_lpc, sts[si - 1u], n,
+                                    static_cast<size_t>(n_probe) * sizeof(int64_t));
+                    } else if (!run_one_stage_len(tl_stage_in[si - 1u].data(), par_lpc, sts[si - 1u], n_probe,
                                                   tl_stage_in[si].data(), false)) {
                         return false;
                     }
@@ -2035,190 +2015,175 @@ namespace takx::detail {
                 return true;
             };
 
-            if (!rebuild_stage_ins(cur_sts, 0u)) return false;
+            if (!rebuild_probe_stage_ins(cur_sts, 0u)) return false;
 
-            size_t const hdr_add = seeded_empty ? size_t{3} : size_t{0};
-            if (seeded_empty) {
-                int64_t *res_p = nullptr;
-                if (run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n, res_p, true)) {
-                    size_t const g = rans::quick_ggd_bytes(res_p, n);
-                    double const eb = rans::estimate_residual_bits(res_p, n);
-                    if (g + hdr_add < best_ggd) {
-                        best_ggd = g + hdr_add;
-                        best_eb = eb;
-                        best_sts = cur_sts;
-                        std::memcpy(tl_best_ch.data(), res_p, static_cast<size_t>(n) * sizeof(int64_t));
-                    }
-                }
+            int64_t *init_p = nullptr;
+            if (!run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n_probe, init_p, false)) return false;
+            double cur_probe_eb = rans::estimate_residual_bits(init_p, n_probe);
+            if (!use_probe) {
+                ensure_len(tl_best_ch, n);
+                std::memcpy(tl_best_ch.data(), init_p, static_cast<size_t>(n) * sizeof(int64_t));
             }
 
-            std::vector<HuberNlmsStage> cands;
-            cands.reserve(16);
-            double cur_suf_eb = best_eb;
-            if (seeded_empty) {
-                int64_t *res0 = nullptr;
-                if (run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n, res0, false)) {
-                    cur_suf_eb = rans::estimate_residual_bits(res0, n);
-                }
-            }
+            bool any_stage_changed = false;
+            int const max_passes = 2;
+            for (int pass = 0; pass < max_passes; ++pass) {
+                bool pass_changed = false;
+                for (size_t si = 0u; si < cur_sts.size(); ++si) {
+                    HuberNlmsStage const orig_si = cur_sts[si];
+                    bool si_changed = false;
 
-            for (size_t si = 0u; si < cur_sts.size(); ++si) {
-                HuberNlmsStage const orig_si = cur_sts[si];
-                bool si_changed = false;
-
-                auto try_coord_group = [&](const std::vector<HuberNlmsStage> &group) {
-                    if (group.empty()) return;
-                    HuberNlmsStage const base_st = cur_sts[si];
-                    if (use_probe) {
-                        int64_t *bp = nullptr;
-                        if (!run_suffix_len(tl_stage_in[si].data(), par_lpc, cur_sts, si, n_probe, bp, false)) return;
-                        double best_probe_eb = rans::estimate_residual_bits(bp, n_probe);
-                        HuberNlmsStage best_p_cand = base_st;
-                        bool found_p = false;
-                        for (const auto &c : group) {
-                            cur_sts[si] = c;
-                            int64_t *pp = nullptr;
-                            if (!run_suffix_len(tl_stage_in[si].data(), par_lpc, cur_sts, si, n_probe, pp, true)) {
-                                continue;
-                            }
-                            double const eb_p = rans::estimate_residual_bits(pp, n_probe);
-                            if (eb_p + 0.5 < best_probe_eb) {
-                                best_probe_eb = eb_p;
-                                best_p_cand = c;
-                                found_p = true;
-                            }
+                    auto try_cand = [&](const HuberNlmsStage &cand) -> bool {
+                        HuberNlmsStage const saved = cur_sts[si];
+                        cur_sts[si] = cand;
+                        int64_t *pp = nullptr;
+                        if (!run_suffix_len(tl_stage_in[si].data(), par_lpc, cur_sts, si, n_probe, pp, true)) {
+                            cur_sts[si] = saved;
+                            return false;
                         }
-                        if (!found_p) {
-                            cur_sts[si] = base_st;
-                            return;
-                        }
-                        cur_sts[si] = best_p_cand;
-                        int64_t *fp = nullptr;
-                        if (!run_suffix_len(tl_stage_in[si].data(), par_lpc, cur_sts, si, n, fp, true)) {
-                            cur_sts[si] = base_st;
-                            return;
-                        }
-                        double const full_eb = rans::estimate_residual_bits(fp, n);
-                        if (full_eb + 2.0 < cur_suf_eb) {
-                            cur_suf_eb = full_eb;
-                            std::memcpy(tl_best_stage.data(), fp, static_cast<size_t>(n) * sizeof(int64_t));
+                        double const eb_p = rans::estimate_residual_bits(pp, n_probe);
+                        if (eb_p + 0.5 < cur_probe_eb) {
+                            cur_probe_eb = eb_p;
                             si_changed = true;
-                            size_t const g = rans::quick_ggd_bytes(tl_best_stage.data(), n);
-                            if (g + hdr_add < best_ggd) {
-                                best_ggd = g + hdr_add;
-                                best_eb = full_eb;
-                                best_sts = cur_sts;
-                                std::memcpy(tl_best_ch.data(), tl_best_stage.data(),
-                                            static_cast<size_t>(n) * sizeof(int64_t));
+                            if (!use_probe) {
+                                std::memcpy(tl_best_ch.data(), pp, static_cast<size_t>(n) * sizeof(int64_t));
                             }
+                            return true;
+                        }
+                        cur_sts[si] = saved;
+                        return false;
+                    };
+
+                    // Directional Group 1: shift_s ({-3, -2, -1}; extend to {-4, -5} if -3 won, else {+1} if none
+                    // won).
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        bool any_neg_won = false;
+                        bool minus3_won = false;
+                        for (int ds : {-3, -2, -1}) {
+                            int const ns = static_cast<int>(base.shift_s) + ds;
+                            if (ns >= -8 && ns <= 24) {
+                                HuberNlmsStage c = base;
+                                c.shift_s = static_cast<int8_t>(ns);
+                                if (try_cand(c)) {
+                                    any_neg_won = true;
+                                    if (ds == -3) minus3_won = true;
+                                }
+                            }
+                        }
+                        if (minus3_won) {
+                            for (int ds : {-4, -5}) {
+                                int const ns = static_cast<int>(base.shift_s) + ds;
+                                if (ns >= -8 && ns <= 24) {
+                                    HuberNlmsStage c = base;
+                                    c.shift_s = static_cast<int8_t>(ns);
+                                    (void)try_cand(c);
+                                }
+                            }
+                        } else if (!any_neg_won) {
+                            int const ns = static_cast<int>(base.shift_s) + 1;
+                            if (ns >= -8 && ns <= 24) {
+                                HuberNlmsStage c = base;
+                                c.shift_s = static_cast<int8_t>(ns);
+                                (void)try_cand(c);
+                            }
+                        }
+                    }
+
+                    // Directional Group 2: mu_code ({-1, +1}; extend in winning direction to -2 or +2).
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        int won_dir = 0;
+                        for (int dm : {-1, 1}) {
+                            int const nm = static_cast<int>(base.mu_code) + dm;
+                            if (nm >= 0 && nm <= 7) {
+                                HuberNlmsStage c = base;
+                                c.mu_code = static_cast<uint8_t>(nm);
+                                if (try_cand(c)) won_dir = dm;
+                            }
+                        }
+                        if (won_dir != 0) {
+                            int const nm = static_cast<int>(base.mu_code) + 2 * won_dir;
+                            if (nm >= 0 && nm <= 7) {
+                                HuberNlmsStage c = base;
+                                c.mu_code = static_cast<uint8_t>(nm);
+                                (void)try_cand(c);
+                            }
+                        }
+                    }
+
+                    // Group 3: init_reg_code ({0, 2, 4, 6, 8}).
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        for (uint8_t rc : {uint8_t{0u}, uint8_t{2u}, uint8_t{4u}, uint8_t{6u}, uint8_t{8u}}) {
+                            if (rc != base.init_reg_code) {
+                                HuberNlmsStage c = base;
+                                c.init_reg_code = rc;
+                                (void)try_cand(c);
+                            }
+                        }
+                    }
+
+                    // Decode-safe Group 4: leak, huber_code ({0, 2, 8}), and batch_code only when T <= 64.
+                    {
+                        HuberNlmsStage const base = cur_sts[si];
+                        {
+                            HuberNlmsStage c = base;
+                            c.leak = !c.leak;
+                            (void)try_cand(c);
+                        }
+                        for (uint8_t hc : {uint8_t{0u}, uint8_t{2u}, uint8_t{8u}}) {
+                            if (hc != base.huber_code) {
+                                HuberNlmsStage c = base;
+                                c.huber_code = hc;
+                                (void)try_cand(c);
+                            }
+                        }
+                        uint8_t const tc = base.tap_code & 7u;
+                        if (tc == 1u || tc == 2u || tc == 6u || tc == 7u) {
+                            HuberNlmsStage c = base;
+                            c.batch_code = static_cast<uint8_t>(1u - c.batch_code);
+                            (void)try_cand(c);
+                        }
+                    }
+
+                    if (si_changed) {
+                        if (!rebuild_probe_stage_ins(cur_sts, si + 1u)) {
+                            cur_sts[si] = orig_si;
+                            (void)rebuild_probe_stage_ins(cur_sts, si + 1u);
                         } else {
-                            cur_sts[si] = base_st;
-                        }
-                    } else {
-                        HuberNlmsStage best_cand = base_st;
-                        bool found = false;
-                        for (const auto &c : group) {
-                            cur_sts[si] = c;
-                            int64_t *fp = nullptr;
-                            if (!run_suffix_len(tl_stage_in[si].data(), par_lpc, cur_sts, si, n, fp, true)) continue;
-                            double const full_eb = rans::estimate_residual_bits(fp, n);
-                            if (full_eb + 2.0 < cur_suf_eb) {
-                                cur_suf_eb = full_eb;
-                                best_cand = c;
-                                std::memcpy(tl_best_stage.data(), fp, static_cast<size_t>(n) * sizeof(int64_t));
-                                found = true;
-                            }
-                        }
-                        cur_sts[si] = found ? best_cand : base_st;
-                        if (found) {
-                            si_changed = true;
-                            size_t const g = rans::quick_ggd_bytes(tl_best_stage.data(), n);
-                            if (g + hdr_add < best_ggd) {
-                                best_ggd = g + hdr_add;
-                                best_eb = cur_suf_eb;
-                                best_sts = cur_sts;
-                                std::memcpy(tl_best_ch.data(), tl_best_stage.data(),
-                                            static_cast<size_t>(n) * sizeof(int64_t));
-                            }
+                            any_stage_changed = true;
+                            pass_changed = true;
                         }
                     }
-                };
+                }
+                if (!pass_changed) break;
+            }
 
-                // Group 1: shift_s
-                cands.clear();
-                for (int ds : {-5, -4, -3, -2, -1, 1}) {
-                    int const ns = static_cast<int>(cur_sts[si].shift_s) + ds;
-                    if (ns >= -8 && ns <= 24) {
-                        HuberNlmsStage c = cur_sts[si];
-                        c.shift_s = static_cast<int8_t>(ns);
-                        cands.push_back(c);
-                    }
-                }
-                try_coord_group(cands);
+            if (!any_stage_changed) return false;
 
-                // Group 2: mu_code
-                cands.clear();
-                for (int dm : {-2, -1, 1, 2}) {
-                    int const nm = static_cast<int>(cur_sts[si].mu_code) + dm;
-                    if (nm >= 0 && nm <= 7) {
-                        HuberNlmsStage c = cur_sts[si];
-                        c.mu_code = static_cast<uint8_t>(nm);
-                        cands.push_back(c);
-                    }
-                }
-                try_coord_group(cands);
-
-                // Group 3: init_reg_code
-                cands.clear();
-                for (uint8_t rc : {uint8_t{0u}, uint8_t{2u}, uint8_t{4u}, uint8_t{6u}, uint8_t{8u}}) {
-                    if (rc != cur_sts[si].init_reg_code) {
-                        HuberNlmsStage c = cur_sts[si];
-                        c.init_reg_code = rc;
-                        cands.push_back(c);
-                    }
-                }
-                try_coord_group(cands);
-
-                // Group 4: leak, batch_code (when T > 16), and huber_code
-                cands.clear();
-                {
-                    HuberNlmsStage c = cur_sts[si];
-                    c.leak = !c.leak;
-                    cands.push_back(c);
-                }
-                if ((cur_sts[si].tap_code & 7u) != 0u) {
-                    HuberNlmsStage c = cur_sts[si];
-                    c.batch_code = static_cast<uint8_t>(1u - c.batch_code);
-                    cands.push_back(c);
-                }
-                for (uint8_t hc : {uint8_t{0u}, uint8_t{2u}, uint8_t{8u}}) {
-                    if (hc != cur_sts[si].huber_code) {
-                        HuberNlmsStage c = cur_sts[si];
-                        c.huber_code = hc;
-                        cands.push_back(c);
-                    }
-                }
-                try_coord_group(cands);
-
-                if (si_changed) {
-                    if (!rebuild_stage_ins(cur_sts, si + 1u)) {
-                        cur_sts[si] = orig_si;
-                        (void)rebuild_stage_ins(cur_sts, si + 1u);
-                    }
+            size_t const orig_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
+            int64_t *commit_p = nullptr;
+            if (!use_probe) {
+                commit_p = tl_best_ch.data();
+            } else {
+                if (!run_suffix_len(pl.lpc_residuals.data(), par_lpc, cur_sts, 0u, n, commit_p, true)) {
+                    return false;
                 }
             }
 
-            if (best_ggd < orig_ggd) {
+            size_t const new_ggd = rans::quick_ggd_bytes(commit_p, n);
+            if (new_ggd < orig_ggd) {
                 double old_hm = 0.0, new_hm = 0.0;
                 for (const auto &st : pl.huber_stages) {
                     old_hm += static_cast<double>(kHuberTaps[st.tap_code & 7u]) * (st.batch_code == 0u ? 0.55 : 0.35);
                 }
-                for (const auto &st : best_sts) {
+                for (const auto &st : cur_sts) {
                     new_hm += static_cast<double>(kHuberTaps[st.tap_code & 7u]) * (st.batch_code == 0u ? 0.55 : 0.35);
                 }
                 pl.macs = std::max(0.0, pl.macs - old_hm + new_hm);
-                pl.huber_stages = std::move(best_sts);
-                std::memcpy(pl.final_residuals.data(), tl_best_ch.data(), static_cast<size_t>(n) * sizeof(int64_t));
+                pl.huber_stages = std::move(cur_sts);
+                std::memcpy(pl.final_residuals.data(), commit_p, static_cast<size_t>(n) * sizeof(int64_t));
                 return true;
             }
             return false;
@@ -2250,24 +2215,27 @@ namespace takx::detail {
             const int64_t *par_lpc = (p_ch >= 0 && !w.plans[static_cast<size_t>(p_ch)].all_zero)
                                          ? w.plans[static_cast<size_t>(p_ch)].lpc_residuals.data()
                                          : nullptr;
-            if (polish_channel_plan(pl, par_lpc, true)) {
+            if (polish_channel_plan(pl, par_lpc)) {
                 any_improved = true;
             }
 
             if (w.has_alt_plan[static_cast<size_t>(ch)]) {
                 auto &alt = w.alt_plans[static_cast<size_t>(ch)];
-                size_t const pl_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
-                size_t const alt_ggd = rans::quick_ggd_bytes(alt.final_residuals.data(), n);
-                size_t const pl_hdr = plan_hdr_bytes(pl);
-                size_t const alt_hdr = plan_hdr_bytes(alt);
-                if (alt_ggd + alt_hdr <= pl_ggd + pl_hdr + (pl_ggd / 25u) + size_t{128}) {
-                    (void)polish_channel_plan(alt, par_lpc, true);
-                    size_t const c_pl = rans::quick_ggd_bytes(pl.final_residuals.data(), n) + plan_hdr_bytes(pl);
-                    size_t const c_alt = rans::quick_ggd_bytes(alt.final_residuals.data(), n) + plan_hdr_bytes(alt);
-                    if (c_alt < c_pl) {
-                        pl = std::move(alt);
-                        recompute_child_cross(ch);
-                        any_improved = true;
+                if (!alt.huber_stages.empty()) {
+                    size_t const pl_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
+                    size_t const alt_ggd = rans::quick_ggd_bytes(alt.final_residuals.data(), n);
+                    size_t const pl_hdr = plan_hdr_bytes(pl);
+                    size_t const alt_hdr = plan_hdr_bytes(alt);
+                    if (alt_ggd + alt_hdr <= pl_ggd + pl_hdr + (pl_ggd / 40u) + size_t{128}) {
+                        if (polish_channel_plan(alt, par_lpc)) {
+                            size_t const c_pl = pl_ggd + pl_hdr;
+                            size_t const c_alt = rans::quick_ggd_bytes(alt.final_residuals.data(), n) + alt_hdr;
+                            if (c_alt < c_pl) {
+                                pl = std::move(alt);
+                                recompute_child_cross(ch);
+                                any_improved = true;
+                            }
+                        }
                     }
                 }
             }
