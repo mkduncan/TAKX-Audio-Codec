@@ -466,6 +466,25 @@ namespace takx {
 
         inline constexpr std::array<int, 4> kFastSegLengths = {16, 32, 64, 128};
 
+        inline constexpr std::array<uint8_t, 256> kFTokenSym256 = []() constexpr {
+            std::array<uint8_t, 256> t{};
+            for (uint32_t q = 0; q < 256u; ++q) {
+                if (q < 16u) {
+                    t[q] = static_cast<uint8_t>(q);
+                } else {
+                    int msb = 4;
+                    uint32_t v = q;
+                    while (v >= 32u) {
+                        v >>= 1;
+                        ++msb;
+                    }
+                    uint32_t const sub = (q >> (msb - 1)) & 1u;
+                    t[q] = static_cast<uint8_t>(16 + 2 * (msb - 4) + static_cast<int>(sub));
+                }
+            }
+            return t;
+        }();
+
         inline int fast_mu_to_center_m(double mu) noexcept {
             if (mu < 5.00) {
                 static constexpr double kMus[16] = {0.04, 0.08, 0.14, 0.22, 0.33, 0.48, 0.68, 0.92,
@@ -500,10 +519,11 @@ namespace takx {
                 uint32_t *h = hist[li];
                 for (int i = s0; i < s1; ++i) {
                     uint64_t const q = abs_r[i] >> kb;
-                    uint8_t sym = 0, nb = 0;
-                    uint64_t ex = 0;
-                    encode_ftoken(q, sym, nb, ex);
-                    h[sym]++;
+                    if (q < 256ULL) [[likely]] {
+                        h[kFTokenSym256[static_cast<size_t>(q)]]++;
+                    } else {
+                        h[24]++;
+                    }
                 }
             }
             const auto &bank = get_fast_ggd_bank();

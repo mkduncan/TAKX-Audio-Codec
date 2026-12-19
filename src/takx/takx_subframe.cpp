@@ -73,7 +73,6 @@ namespace takx::detail {
             std::vector<int32_t> q;
         };
         std::vector<ParcorFamily> families;
-        std::vector<double> E_b0;
         std::vector<double> guide_err;
         std::vector<int32_t> burg_q1, burg_q2;
 
@@ -109,7 +108,8 @@ namespace takx::detail {
                 families.push_back(std::move(tuk3));
 
                 ParcorFamily burg0{0u, {}};
-                compute_closed_loop_burg(est_x, est_len, std::min(top_order, 32), 0u, nullptr, burg0.q, E_b0, nullptr);
+                compute_closed_loop_burg(est_x, est_len, std::min(top_order, 32), 0u, nullptr, burg0.q, nullptr,
+                                         nullptr);
                 families.push_back(std::move(burg0));
             } else if (preset == 0) {
                 ParcorFamily pf{0u, {}};
@@ -117,7 +117,7 @@ namespace takx::detail {
                 families.push_back(std::move(pf));
             } else if (preset == 1) {
                 ParcorFamily burg0{0u, {}};
-                compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, E_b0, nullptr);
+                compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, nullptr, nullptr);
                 families.push_back(std::move(burg0));
 
                 ParcorFamily yw0{0u, {}};
@@ -166,7 +166,7 @@ namespace takx::detail {
                         std::array<uint8_t, 4> const g0123{0u, 1u, 2u, 3u};
                         std::vector<std::vector<int32_t>> b_all;
                         uint8_t const drv = 0u;
-                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, drv, g0123, nullptr, b_all, E_b0,
+                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, drv, g0123, nullptr, b_all, nullptr,
                                                        &guide_err);
                         families.push_back(ParcorFamily{0u, std::move(b_all[0])});
                         families.push_back(ParcorFamily{3u, std::move(b_all[3])});
@@ -175,15 +175,15 @@ namespace takx::detail {
                     } else {
                         std::array<uint8_t, 2> const g01{0u, 1u};
                         std::vector<std::vector<int32_t>> b01;
-                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, 0u, g01, nullptr, b01, E_b0,
+                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, 0u, g01, nullptr, b01, nullptr,
                                                        &guide_err);
                         families.push_back(ParcorFamily{0u, std::move(b01[0])});
                         burg_q1 = std::move(b01[1]);
 
                         std::array<uint8_t, 2> const g32{3u, 2u};
                         std::vector<std::vector<int32_t>> b32;
-                        std::vector<double> E_b3;
-                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, 3u, g32, nullptr, b32, E_b3, nullptr);
+                        compute_closed_loop_burg_multi(est_x, est_len, eff_top, 3u, g32, nullptr, b32, nullptr,
+                                                       nullptr);
                         families.push_back(ParcorFamily{3u, std::move(b32[0])});
                         burg_q2 = std::move(b32[1]);
                     }
@@ -392,9 +392,8 @@ namespace takx::detail {
                             uint8_t const ig = (max_sec_o > 24) ? uint8_t{3u} : uint8_t{0u};
                             std::array<uint8_t, 3> const irls_grids{3u, 0u, 1u};
                             std::vector<std::vector<int32_t>> irls_qs;
-                            std::vector<double> E_im;
                             compute_closed_loop_burg_multi(est_x, est_len, max_sec_o, ig, irls_grids, wts.data(),
-                                                           irls_qs, E_im, nullptr);
+                                                           irls_qs, nullptr, nullptr);
                             size_t const main_idx = (ig == 3u) ? size_t{0} : size_t{1};
                             size_t const alt_idx = size_t{1} - main_idx;
                             for (int k = 0; k < n_take; ++k) {
@@ -592,17 +591,16 @@ namespace takx::detail {
                     if (preset == 3) {
                         std::array<uint8_t, 2> const sh_grids{0u, 3u};
                         std::vector<std::vector<int32_t>> q_sh;
-                        std::vector<double> E_sh;
                         uint8_t const sh_drv = (best_grid == 3u) ? uint8_t{3u} : uint8_t{0u};
                         compute_closed_loop_burg_multi(sh_x.data(), est_len, win_ord, sh_drv, sh_grids, nullptr, q_sh,
-                                                       E_sh, nullptr);
+                                                       nullptr, nullptr);
                         try_parcor(q_sh[0], 0u, seed_qb, best_dshift);
                         try_parcor(q_sh[1], 3u, seed_qb, best_dshift);
                     } else {
                         for (uint8_t gm : {uint8_t{0u}, uint8_t{3u}}) {
                             std::vector<int32_t> q_sh;
-                            std::vector<double> E_sh;
-                            compute_closed_loop_burg(sh_x.data(), est_len, win_ord, gm, nullptr, q_sh, E_sh, nullptr);
+                            compute_closed_loop_burg(sh_x.data(), est_len, win_ord, gm, nullptr, q_sh, nullptr,
+                                                     nullptr);
                             try_parcor(q_sh, gm, seed_qb, best_dshift);
                         }
                     }

@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.9.0 Complete; 2.10.0 Programme In Progress — 6 Verified, 2 Implemented, 0 Open)
+## Summary Totals (2.10.0 Complete — 8 Verified, 0 Implemented, 0 Open)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -33,7 +33,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.7.0 Testing, Speed-Up & Release Gate (`V270-01`–`V270-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
 | 2.8.0 C11 Interface & Verification Programme (`V280-01`–`V280-09`) | 9 | 9 | 0 | 0 | 0 | 0 |
 | 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
-| 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 6 | 2 | 0 | 0 | 0 |
+| 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 8 | 0 | 0 | 0 | 0 |
 
 ---
 
@@ -44,11 +44,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | V2100-01 | Additive C11 API `1.1.0` (`takx_tag_entry` + `takx_rewrite_tags()` streaming verbatim audio-frame copy with CRC-32 & eager `kMaxSeekTableEntries` check) | `verified` | `c4a65f1` | PR #50 `ce53fd4` (`50450379620` `16/16`) & `main` `c4a65f1` (`50455473654` `16/16`: `takx_tag_suite` + `python_bindings_suite` + `c_api_self_test`) | Zero existing symbols removed or changed |
 | V2100-02 | Standalone strict C11 tag editor `tools/takx_tag.c` using `takx.h` alone (`takx_tag_suite`, `8` checks) | `verified` | `c4a65f1` | PR #50 `ce53fd4` (`50450379620`) & `main` `c4a65f1` (`50455473654`) across all 7 targets + coverage | Installed in `bin/` under `--component takx_mit` |
 | V2100-03 | Zero-dependency Python `ctypes` binding (`bindings/python/`) + `python_bindings_suite` (`38` checks across 35 conformance vectors) on Linux, Windows, macOS | `verified` | `c4a65f1` | PR #50 `ce53fd4` (`50450379620`: Linux `155666929454`, Windows `155666929446`, macOS `155666929477`) & `main` `c4a65f1` (`50455473654`) | Bundled under `bindings/python/` in release archives |
-| V2100-04 | Release `v2.10.0` under release gate (incl. fuzz gate) & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Pending PR #52 merge, tag-commit push CI + fuzz + timing runs, tag `v2.10.0`, and digest audit | Format & output bytes unchanged from `2.9.0` |
+| V2100-04 | Release `v2.10.0` under release gate (incl. fuzz gate) & `SHA256SUMS.txt` asset digest audit | `verified` | `9560e01` | `main` push CI `23/23` att 1 (`50486047847` cov `90.50%`/`95.63%`/`88.00%`/`78.62%`, `50486047739`, `50486047796`, `50486047771`); `timing.yml` `50486061584` (`0` B delta, `-p1` `1.3748x`, `-p4m` `1.0428x`); `fuzz_takx_encode` `50486063607` (`15,998` inputs, `0` crashes); `fuzz_takx_c_decode` `50486065784` (`304,128` runs, `0` crashes); dry-run `50493789860` PASS; `Release` `50494097643` (`8/8` att 1, published `2026-12-19T13:42:55Z`, `6/6` `SHA256SUMS.txt` digests verified); tag `bench.yml` `50494097678` `2/2` PASS | Format & output bytes unchanged from `2.9.0` |
 | V2100-05 | Fuzz `v2.9.0` (`c67564c`), append dated release-note correction, and enforce fuzz gate in `release.yml` (`tools/verify_release_notes.py`) | `verified` | `fee80a9` | `v2.9.0` fuzz `50460292663` (`10,868` inputs, `249–989` stereo MF/preset, `0` crashes) & `50460295065` (`197,193` runs, `0` crashes); dated correction appended to `v2.9.0` release notes; `5b15b09` (`50467164122`, `50467159106`) & `fee80a9` (`50474452276`) `verify_release_notes.py --mode self-test` `32/32` | Rejects tags changing fuzzed paths without passing fuzz run |
 | V2100-06 | Record corrections, extended cited-run scan (`CMakeLists.txt`, workflows, JSON assets), and `check_docs.py` `stream_hashes.json` version gate + `--self-test` | `verified` | `fee80a9` | `5b15b09` (`50467164122` `check_docs.py --self-test` `4/4`, `50467159106` `cited_only` `564/564` across 19 files) & `fee80a9` (`50474452276`) | Failed run IDs removed from non-ledger files |
 | V2100-07 | Bit-identical `-p1` speed restoration (`>= 0.95x` vs `v2.8.0` in two `timing.yml` runs, `0 B` diff vs `2.9.0`) | `verified` | `fee80a9` | Run #1 `50461815597` (`8cf380a`: `-p1` `1.1027x`), Run #2 `50467162283` (`5b15b09`: `-p1` `1.0681x`), `Bench` `50467164158` & `50474452197` (`0` B diff vs `v2.9.0`), `stream_hash_manifest` `94/94` | Non-FMA AVX2/NEON DP + `thread_local` scratch reuse |
-| V2100-08 | Fuzz `takx_rewrite_tags()` in `fuzz_takx_c_decode` (damaged inputs + grow/shrink/remove rewrites asserting PCM parity) + 4 committed seeds | `implemented` | `fee80a9` | Code & 4 seeds merged in PR #51; pending 10-min `fuzz_takx_c_decode` run on `v2.10.0` commit + `fuzz_corpus_replay_takx_c` | Deterministic seeds under `tests/fuzz/corpus/takx_c/` |
+| V2100-08 | Fuzz `takx_rewrite_tags()` in `fuzz_takx_c_decode` (damaged inputs + grow/shrink/remove rewrites asserting PCM parity) + 4 committed seeds | `verified` | `9560e01` | `fuzz_takx_c_decode` `50486065784` (`2/2` active, `601 s`, `304,128` runs, `cov: 17497`, `ft: 71024`, `rss: 544Mb`, `takx_rewrite_tags` `hits: 3214`, `0` crashes) + deterministic replay `fuzz_corpus_replay_takx_c` in `50486047847` | Deterministic seeds under `tests/fuzz/corpus/takx_c/` |
 
 ---
 
