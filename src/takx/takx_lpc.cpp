@@ -1834,6 +1834,7 @@ namespace takx::detail {
             irls_accum_gram_avx2_core<0>(x_base, y_base, y_scale, err, n_rows, step, P, eps, Gw, rw);
         }
     }
+
 #endif
 
 #if TAK_ARM_NEON
@@ -2699,17 +2700,6 @@ namespace takx::detail {
         }
     }
 
-    inline void irls_accum_gram_avx2(const double *__restrict x_base, const double *__restrict y_base, double y_scale,
-                                     const double *__restrict err, int n_rows, int step, int P, double eps,
-                                     double *__restrict Gw, double *__restrict rw) noexcept {
-        if (step == 1) {
-            irls_accum_gram_avx2_core<1>(x_base, y_base, y_scale, err, n_rows, 1, P, eps, Gw, rw);
-        } else if (step == 2) {
-            irls_accum_gram_avx2_core<2>(x_base, y_base, y_scale, err, n_rows, 2, P, eps, Gw, rw);
-        } else {
-            irls_accum_gram_avx2_core<0>(x_base, y_base, y_scale, err, n_rows, step, P, eps, Gw, rw);
-        }
-    }
 #endif
 
     void fill_prepared_lpc_input(const int64_t *full_x, int base, int end, int dshift, PreparedLpcInput &out) {

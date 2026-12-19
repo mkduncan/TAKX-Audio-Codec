@@ -1990,6 +1990,46 @@ namespace takx::detail {
             return static_cast<int32_t>(_mm_extract_epi16(m8, 0));
         }
 
+        template <bool Enable> struct HuberWBoundTracker {
+            inline void init(const int16_t *, int) noexcept {}
+            inline bool can_single_chunk(int32_t) const noexcept { return false; }
+            inline void on_update(const int16_t *, int, int32_t, int, const int16_t *, const int *, int) noexcept {}
+        };
+
+        template <> struct HuberWBoundTracker<true> {
+            int32_t w_bound = 16384;
+            int rescan_cooldown = 0;
+
+#if defined(__clang__) || defined(__GNUC__)
+            __attribute__((target("avx2")))
+#endif
+            inline void init(const int16_t *w, int T) noexcept {
+                w_bound = huber_max_abs_w_avx2(w, T);
+            }
+
+            inline bool can_single_chunk(int32_t max_w) const noexcept { return w_bound <= max_w; }
+
+#if defined(__clang__) || defined(__GNUC__)
+            __attribute__((target("avx2")))
+#endif
+            inline void on_update(const int16_t *w, int T, int32_t max_w, int any_nz, const int16_t *g_blk,
+                                  const int *nz_off, int nz_cnt) noexcept {
+                if (any_nz != 0) {
+                    int32_t g_sum = 0;
+                    for (int u = 0; u < nz_cnt; ++u) {
+                        int32_t const ag = (g_blk[nz_off[u]] < 0) ? -g_blk[nz_off[u]] : g_blk[nz_off[u]];
+                        g_sum += ((ag + 1) >> 1) + 1;
+                    }
+                    w_bound = std::min<int32_t>(16384, w_bound + g_sum);
+                }
+                if (rescan_cooldown > 0) --rescan_cooldown;
+                if (w_bound > max_w && rescan_cooldown == 0) {
+                    w_bound = huber_max_abs_w_avx2(w, T);
+                    if (w_bound > max_w) rescan_cooldown = 64;
+                }
+            }
+        };
+
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))
 #endif
@@ -2039,8 +2079,8 @@ namespace takx::detail {
             __m256i const vmin_w = _mm256_set1_epi16(-16384);
             __m256i const vmax_w = _mm256_set1_epi16(16384);
             constexpr int32_t kSingleChunkMaxW = (T == 512) ? 2047 : ((T == 256) ? 4095 : 8191);
-            int32_t w_bound = (T >= 128) ? huber_max_abs_w_avx2(w, T) : 16384;
-            int rescan_cooldown = 0;
+            HuberWBoundTracker<(T >= 128)> w_tracker;
+            w_tracker.init(w, T);
 
             int i = start_i;
             for (; i + B <= end_i; i += B) {
@@ -2051,7 +2091,7 @@ namespace takx::detail {
                 if constexpr (B == 8) {
                     __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
                     __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
-                    if (T >= 128 && w_bound <= kSingleChunkMaxW) {
+                    if (w_tracker.can_single_chunk(kSingleChunkMaxW)) {
                         __m256i a0 = _mm256_setzero_si256();
                         __m256i a1 = _mm256_setzero_si256();
                         __m256i a2 = _mm256_setzero_si256();
@@ -2137,7 +2177,7 @@ namespace takx::detail {
                     huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
                 } else {
                     __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                    if (T >= 128 && w_bound <= kSingleChunkMaxW) {
+                    if (w_tracker.can_single_chunk(kSingleChunkMaxW)) {
                         __m256i a0 = _mm256_setzero_si256();
                         __m256i a1 = _mm256_setzero_si256();
                         __m256i a2 = _mm256_setzero_si256();
@@ -2380,21 +2420,7 @@ namespace takx::detail {
                             _mm256_store_si256(reinterpret_cast<__m256i *>(w + j), vw);
                         }
                     }
-                    if (T >= 128) {
-                        if (any_nz != 0) {
-                            int32_t g_sum = 0;
-                            for (int u = 0; u < nz_cnt; ++u) {
-                                int32_t const ag = (g_blk[nz_off[u]] < 0) ? -g_blk[nz_off[u]] : g_blk[nz_off[u]];
-                                g_sum += ((ag + 1) >> 1) + 1;
-                            }
-                            w_bound = std::min<int32_t>(16384, w_bound + g_sum);
-                        }
-                        if (rescan_cooldown > 0) --rescan_cooldown;
-                        if (w_bound > kSingleChunkMaxW && rescan_cooldown == 0) {
-                            w_bound = huber_max_abs_w_avx2(w, T);
-                            if (w_bound > kSingleChunkMaxW) rescan_cooldown = 64;
-                        }
-                    }
+                    w_tracker.on_update(w, T, kSingleChunkMaxW, any_nz, g_blk, nz_off, nz_cnt);
                 }
             }
 
