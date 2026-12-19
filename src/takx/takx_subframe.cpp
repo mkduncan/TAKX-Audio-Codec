@@ -969,31 +969,31 @@ namespace takx::detail {
             constexpr int kVecs = kDpOrdConst / 4; // 12 vectors covering lags 0..47
             alignas(32) double init_tmp[4];
             __m256d vacc[kVecs];
-            for (int g = 0; g < kVecs; ++g) {
-                int const lag0 = g * 4;
-                init_tmp[0] = acc[static_cast<size_t>(lag0 + 3)];
-                init_tmp[1] = acc[static_cast<size_t>(lag0 + 2)];
-                init_tmp[2] = acc[static_cast<size_t>(lag0 + 1)];
-                init_tmp[3] = acc[static_cast<size_t>(lag0)];
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
+                size_t const lag0 = g * size_t{4};
+                init_tmp[0] = acc[lag0 + size_t{3}];
+                init_tmp[1] = acc[lag0 + size_t{2}];
+                init_tmp[2] = acc[lag0 + size_t{1}];
+                init_tmp[3] = acc[lag0];
                 vacc[g] = _mm256_load_pd(init_tmp);
             }
             double acc48 = acc[kDpOrdConst];
             for (int i = i_start; i < i_end; ++i) {
                 double const x_s = xd[i];
                 __m256d const xi = _mm256_set1_pd(x_s);
-                for (int g = 0; g < kVecs; ++g) {
-                    __m256d const xj = _mm256_loadu_pd(xd + i - (g * 4) - 3);
+                for (ptrdiff_t g = 0; g < static_cast<ptrdiff_t>(kVecs); ++g) {
+                    __m256d const xj = _mm256_loadu_pd(xd + i - (g * ptrdiff_t{4}) - ptrdiff_t{3});
                     vacc[g] = _mm256_add_pd(vacc[g], _mm256_mul_pd(xi, xj));
                 }
                 acc48 += x_s * xd[i - kDpOrdConst];
             }
-            for (int g = 0; g < kVecs; ++g) {
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
                 _mm256_store_pd(init_tmp, vacc[g]);
-                int const lag0 = g * 4;
-                acc[static_cast<size_t>(lag0)] = init_tmp[3];
-                acc[static_cast<size_t>(lag0 + 1)] = init_tmp[2];
-                acc[static_cast<size_t>(lag0 + 2)] = init_tmp[1];
-                acc[static_cast<size_t>(lag0 + 3)] = init_tmp[0];
+                size_t const lag0 = g * size_t{4};
+                acc[lag0] = init_tmp[3];
+                acc[lag0 + size_t{1}] = init_tmp[2];
+                acc[lag0 + size_t{2}] = init_tmp[1];
+                acc[lag0 + size_t{3}] = init_tmp[0];
             }
             acc[kDpOrdConst] = acc48;
         }
@@ -1119,27 +1119,27 @@ namespace takx::detail {
             constexpr int kVecs = kDpOrdConst / 2; // 24 vectors covering lags 0..47
             alignas(16) double init_tmp[2];
             float64x2_t vacc[kVecs];
-            for (int g = 0; g < kVecs; ++g) {
-                int const lag0 = g * 2;
-                init_tmp[0] = acc[static_cast<size_t>(lag0 + 1)];
-                init_tmp[1] = acc[static_cast<size_t>(lag0)];
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
+                size_t const lag0 = g * size_t{2};
+                init_tmp[0] = acc[lag0 + size_t{1}];
+                init_tmp[1] = acc[lag0];
                 vacc[g] = vld1q_f64(init_tmp);
             }
             double acc48 = acc[kDpOrdConst];
             for (int i = i_start; i < i_end; ++i) {
                 double const x_s = xd[i];
                 float64x2_t const xi = vdupq_n_f64(x_s);
-                for (int g = 0; g < kVecs; ++g) {
-                    float64x2_t const xj = vld1q_f64(xd + i - (g * 2) - 1);
+                for (ptrdiff_t g = 0; g < static_cast<ptrdiff_t>(kVecs); ++g) {
+                    float64x2_t const xj = vld1q_f64(xd + i - (g * ptrdiff_t{2}) - ptrdiff_t{1});
                     vacc[g] = vaddq_f64(vacc[g], vmulq_f64(xi, xj));
                 }
                 acc48 += x_s * xd[i - kDpOrdConst];
             }
-            for (int g = 0; g < kVecs; ++g) {
+            for (size_t g = 0; g < static_cast<size_t>(kVecs); ++g) {
                 vst1q_f64(init_tmp, vacc[g]);
-                int const lag0 = g * 2;
-                acc[static_cast<size_t>(lag0)] = init_tmp[1];
-                acc[static_cast<size_t>(lag0 + 1)] = init_tmp[0];
+                size_t const lag0 = g * size_t{2};
+                acc[lag0] = init_tmp[1];
+                acc[lag0 + size_t{1}] = init_tmp[0];
             }
             acc[kDpOrdConst] = acc48;
         }
