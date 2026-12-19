@@ -1,6 +1,6 @@
-# TAKX Audio Codec — 2.2.x–2.8.x Conformance & Hardening Ledger
+# TAKX Audio Codec — 2.2.x–2.10.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), and the 2.8.0 C11 API programme (`V280-01`–`V280-09`), and the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), and the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-04`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), and the 2.8.0 C11 API programme (`V280-01`–`V280-09`), and the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), and the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-08`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.7.0 Complete; 2.8.0 Programme In Progress — 3 Verified, 2 Implemented, 4 Open)
+## Summary Totals (2.9.0 Complete; 2.10.0 Programme In Progress — 6 Verified, 2 Implemented, 0 Open)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -33,7 +33,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.7.0 Testing, Speed-Up & Release Gate (`V270-01`–`V270-06`) | 6 | 6 | 0 | 0 | 0 | 0 |
 | 2.8.0 C11 Interface & Verification Programme (`V280-01`–`V280-09`) | 9 | 9 | 0 | 0 | 0 | 0 |
 | 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
-| 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 3 | 5 | 0 | 0 | 0 |
+| 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 6 | 2 | 0 | 0 | 0 |
 
 ---
 
@@ -44,11 +44,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | V2100-01 | Additive C11 API `1.1.0` (`takx_tag_entry` + `takx_rewrite_tags()` streaming verbatim audio-frame copy with CRC-32 & eager `kMaxSeekTableEntries` check) | `verified` | `c4a65f1` | PR #50 `ce53fd4` (`50450379620` `16/16`) & `main` `c4a65f1` (`50455473654` `16/16`: `takx_tag_suite` + `python_bindings_suite` + `c_api_self_test`) | Zero existing symbols removed or changed |
 | V2100-02 | Standalone strict C11 tag editor `tools/takx_tag.c` using `takx.h` alone (`takx_tag_suite`, `8` checks) | `verified` | `c4a65f1` | PR #50 `ce53fd4` (`50450379620`) & `main` `c4a65f1` (`50455473654`) across all 7 targets + coverage | Installed in `bin/` under `--component takx_mit` |
 | V2100-03 | Zero-dependency Python `ctypes` binding (`bindings/python/`) + `python_bindings_suite` (`38` checks across 35 conformance vectors) on Linux, Windows, macOS | `verified` | `c4a65f1` | PR #50 `ce53fd4` (`50450379620`: Linux `155666929454`, Windows `155666929446`, macOS `155666929477`) & `main` `c4a65f1` (`50455473654`) | Bundled under `bindings/python/` in release archives |
-| V2100-04 | Release `v2.10.0` under release gate (incl. fuzz gate) & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Pending PR #51 merge, tag-commit fuzz + timing runs, tag `v2.10.0`, and digest audit | Format & output bytes unchanged from `2.9.0` |
-| V2100-05 | Fuzz `v2.9.0` (`c67564c`), append dated release-note correction, and enforce fuzz gate in `release.yml` (`tools/verify_release_notes.py`) | `verified` | pending PR #51 | `v2.9.0` fuzz `50460292663` (`10,868` inputs, `249–989` stereo MF/preset, `0` crashes) & `50460295065` (`197,193` runs, `0` crashes); dated correction appended to `v2.9.0` release notes; `verify_release_notes.py --mode self-test` `32/32` on every push in `ci.yml` and `release.yml` | Rejects tags changing fuzzed paths without passing fuzz run |
-| V2100-06 | Record corrections, extended cited-run scan (`CMakeLists.txt`, workflows, JSON assets), and `check_docs.py` `stream_hashes.json` version gate + `--self-test` | `implemented` | pending PR #51 | Pending PR #51 CI (`check_docs.py --self-test`, `verify_release_notes.py --mode self-test`, `cited_only` dry-run) | Failed run IDs removed from non-ledger files |
-| V2100-07 | Bit-identical `-p1` speed restoration (`>= 0.95x` vs `v2.8.0` in two `timing.yml` runs, `0 B` diff vs `2.9.0`) | `implemented` | pending PR #51 | Pending two `timing.yml` runs vs `v2.8.0` + `stream_hash_manifest` `94/94` | Non-FMA AVX2/NEON DP + `thread_local` scratch reuse |
-| V2100-08 | Fuzz `takx_rewrite_tags()` in `fuzz_takx_c_decode` (damaged inputs + grow/shrink/remove rewrites asserting PCM parity) + 4 committed seeds | `implemented` | pending PR #51 | Pending 10-min `fuzz_takx_c_decode` run on `v2.10.0` commit + `fuzz_corpus_replay_takx_c` | Deterministic seeds under `tests/fuzz/corpus/takx_c/` |
+| V2100-04 | Release `v2.10.0` under release gate (incl. fuzz gate) & `SHA256SUMS.txt` asset digest audit | `implemented` | pending tag | Pending PR #52 merge, tag-commit push CI + fuzz + timing runs, tag `v2.10.0`, and digest audit | Format & output bytes unchanged from `2.9.0` |
+| V2100-05 | Fuzz `v2.9.0` (`c67564c`), append dated release-note correction, and enforce fuzz gate in `release.yml` (`tools/verify_release_notes.py`) | `verified` | `fee80a9` | `v2.9.0` fuzz `50460292663` (`10,868` inputs, `249–989` stereo MF/preset, `0` crashes) & `50460295065` (`197,193` runs, `0` crashes); dated correction appended to `v2.9.0` release notes; `5b15b09` (`50467164122`, `50467159106`) & `fee80a9` (`50474452276`) `verify_release_notes.py --mode self-test` `32/32` | Rejects tags changing fuzzed paths without passing fuzz run |
+| V2100-06 | Record corrections, extended cited-run scan (`CMakeLists.txt`, workflows, JSON assets), and `check_docs.py` `stream_hashes.json` version gate + `--self-test` | `verified` | `fee80a9` | `5b15b09` (`50467164122` `check_docs.py --self-test` `4/4`, `50467159106` `cited_only` `564/564` across 19 files) & `fee80a9` (`50474452276`) | Failed run IDs removed from non-ledger files |
+| V2100-07 | Bit-identical `-p1` speed restoration (`>= 0.95x` vs `v2.8.0` in two `timing.yml` runs, `0 B` diff vs `2.9.0`) | `verified` | `fee80a9` | Run #1 `50461815597` (`8cf380a`: `-p1` `1.1027x`), Run #2 `50467162283` (`5b15b09`: `-p1` `1.0681x`), `Bench` `50467164158` & `50474452197` (`0` B diff vs `v2.9.0`), `stream_hash_manifest` `94/94` | Non-FMA AVX2/NEON DP + `thread_local` scratch reuse |
+| V2100-08 | Fuzz `takx_rewrite_tags()` in `fuzz_takx_c_decode` (damaged inputs + grow/shrink/remove rewrites asserting PCM parity) + 4 committed seeds | `implemented` | `fee80a9` | Code & 4 seeds merged in PR #51; pending 10-min `fuzz_takx_c_decode` run on `v2.10.0` commit + `fuzz_corpus_replay_takx_c` | Deterministic seeds under `tests/fuzz/corpus/takx_c/` |
 
 ---
 
