@@ -614,6 +614,72 @@ def generate_notes(
         errors.append(f"Invalid timing_ratios.json from run {timing_run.run_id}: {exc}")
         return None, errors
 
+    # Optional: summarize any passing Scheduled libFuzzer Fuzzing runs on the exact tagged commit.
+    fuzz_lines: list[str] = []
+    all_sha_runs = provider.list_runs_for_sha(repo, target_sha)
+    fuzz_runs = sorted(
+        [r for r in all_sha_runs if r.name == "Scheduled libFuzzer Fuzzing" and r.status == "completed" and r.conclusion == "success"],
+        key=lambda r: (r.created_at, r.run_id),
+    )
+    for fr in fuzz_runs:
+        f_arts = [a.get("name", "") for a in provider.list_artifacts(repo, fr.run_id) if not a.get("expired", False)]
+        enc_arts = sorted(n for n in f_arts if n.startswith("fuzz-log-fuzz_takx_encode"))
+        other_arts = sorted(n for n in f_arts if n.startswith("fuzz-log-") and not n.startswith("fuzz-log-fuzz_takx_encode"))
+        f_dir = work_dir / f"fuzz_{fr.run_id}"
+        parts_desc: list[str] = []
+        if enc_arts:
+            enc_dir = f_dir / "encode"
+            enc_dir.mkdir(parents=True, exist_ok=True)
+            for an in enc_arts:
+                sub = enc_dir / an
+                provider.download_artifact(repo, fr.run_id, an, sub)
+            presets_order = ("p0", "p1", "p2", "p3", "p4", "p4m")
+            sum_mf = {p: 0 for p in presets_order}
+            sum_tot = {p: 0 for p in presets_order}
+            sum_st = {p: 0 for p in presets_order}
+            grand = 0
+            n_logs = 0
+            max_rss = 0
+            for lp in sorted(enc_dir.rglob("fuzz-*.log")):
+                txt = lp.read_text(encoding="utf-8", errors="replace")
+                mf_m = re.search(r"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY\s+total_inputs=(\d+)(.*)", txt)
+                ch_m = re.search(r"FUZZ_TAKX_ENCODE_CHANNELS_SUMMARY(.*)", txt)
+                if not mf_m:
+                    continue
+                n_logs += 1
+                grand += int(mf_m.group(1))
+                for k, a_s, b_s in re.findall(r"\b(p[0-4]m?)=(\d+)/(\d+)", mf_m.group(2)):
+                    sum_mf[k] += int(a_s)
+                    sum_tot[k] += int(b_s)
+                if ch_m:
+                    for k, csv_s in re.findall(r"\b(p[0-4]m?)=([0-9,]+)", ch_m.group(1)):
+                        vals = [int(x) for x in csv_s.split(",")]
+                        sum_st[k] += sum(vals[1:])
+                for rm in re.findall(r"stat::peak_rss_mb:\s*(\d+)", txt):
+                    max_rss = max(max_rss, int(rm))
+            if n_logs > 0:
+                mf_s = ", ".join(f"{p}={sum_mf[p]}/{sum_tot[p]}" for p in presets_order)
+                st_s = ", ".join(f"{p}={sum_st[p]}/{sum_mf[p]}" for p in presets_order)
+                parts_desc.append(
+                    f"`fuzz_takx_encode` ({len(enc_arts)} shard(s), {n_logs} workers, `{grand:,}` inputs, "
+                    f"peak RSS `{max_rss} MB`, `0` crashes; multi-frame: {mf_s}; `>=2`-ch multi-frame: {st_s})"
+                )
+        for an in other_arts:
+            tname = an[len("fuzz-log-"):]
+            sub = f_dir / tname
+            if provider.download_artifact(repo, fr.run_id, an, sub):
+                lp = next(sub.rglob("fuzz_run.log"), None)
+                if lp and lp.is_file():
+                    txt = lp.read_text(encoding="utf-8", errors="replace")
+                    dm = re.search(r"#(\d+)\s+DONE\s+cov:\s*(\d+)\s+ft:\s*(\d+)\s+corp:\s*([^\s]+)(?:.*?exec/s:\s*(\d+))?(?:.*?rss:\s*(\S+))?", txt)
+                    if dm:
+                        parts_desc.append(
+                            f"`{tname}` (`{int(dm.group(1)):,}` runs, `cov: {dm.group(2)}`, `ft: {dm.group(3)}`, "
+                            f"`corp: {dm.group(4)}`, `rss: {dm.group(6) or '?'}`, `0` crashes)"
+                        )
+        if parts_desc:
+            fuzz_lines.append(f"- [`{fr.run_id}`]({fr.html_url}) (`{fr.head_sha[:7]}`): " + "; ".join(parts_desc))
+
     ver = tag[1:] if tag.startswith("v") else tag
     body = extract_changelog_section((repo_root / "CHANGELOG.md").read_text(encoding="utf-8"), ver)
     ci_lines = [f"- **{r.name}**: {r.html_url}" for r in passed_runs]
@@ -621,6 +687,8 @@ def generate_notes(
     body += f"\n- **Release**: {release_run_url}"
     body += "\n\n" + cov_line
     body += "\n\n" + timing_block
+    if fuzz_lines:
+        body += f"\n\n**Tagged-Commit Fuzzing Runs (`{target_sha[:7]}`):**\n" + "\n".join(fuzz_lines)
     body += (
         "\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions "
         f"for the statically linked `takc` binary are published in this repository at tag `{tag}` "
@@ -672,7 +740,12 @@ def run_self_test() -> int:
                 return False
             dest.mkdir(parents=True, exist_ok=True)
             for fn, content in self.files.items():
-                if (name == COV_ARTIFACT and "coverage" in fn) or (name == TIMING_ARTIFACT and "timing" in fn):
+                if (
+                    (name == COV_ARTIFACT and "coverage" in fn)
+                    or (name == TIMING_ARTIFACT and "timing" in fn)
+                    or (name.startswith("fuzz-log-fuzz_takx_encode") and fn.startswith("fuzz-"))
+                    or (name.startswith("fuzz-log-") and not name.startswith("fuzz-log-fuzz_takx_encode") and fn == "fuzz_run.log")
+                ):
                     (dest / fn).write_text(content, encoding="utf-8")
             return True
 
@@ -727,6 +800,39 @@ def run_self_test() -> int:
             print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
 
     run_case("valid_release", lambda *a: None, True)
+
+    def _add_fuzz(ro, r, e, ar, d, t, f):
+        fr1 = RunInfo(48000000010, "Scheduled libFuzzer Fuzzing", "completed", "success", sha, "main", "2026-12-18T00:01:00Z", "https://github.com/o/r/actions/runs/48000000010")
+        fr2 = RunInfo(48000000011, "Scheduled libFuzzer Fuzzing", "completed", "success", sha, "main", "2026-12-18T00:02:00Z", "https://github.com/o/r/actions/runs/48000000011")
+        r.extend([fr1, fr2])
+        e[48000000010] = fr1
+        e[48000000011] = fr2
+        ar[48000000010] = [{"name": "fuzz-log-fuzz_takx_encode-p4m_a", "expired": False}]
+        ar[48000000011] = [{"name": "fuzz-log-fuzz_takx_c_decode", "expired": False}]
+        d.update({"fuzz-log-fuzz_takx_encode-p4m_a", "fuzz-log-fuzz_takx_c_decode"})
+        f["fuzz-w0.log"] = (
+            "stat::peak_rss_mb: 512\n"
+            "FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY total_inputs=200 p0=10/10 p1=10/10 p2=10/10 p3=10/10 p4=10/10 p4m=120/150\n"
+            "FUZZ_TAKX_ENCODE_CHANNELS_SUMMARY p0=2,8,0,0,0,0 p1=2,8,0,0,0,0 p2=2,8,0,0,0,0 p3=2,8,0,0,0,0 p4=2,8,0,0,0,0 p4m=15,105,0,0,0,0\n"
+        )
+        f["fuzz_run.log"] = "#123456 DONE cov: 5200 ft: 17000 corp: 400/900Kb lim: 4096 exec/s: 205 rss: 480Mb\n"
+
+    total += 1
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td) / "repo"
+        (root / "docs").mkdir(parents=True)
+        (root / "CHANGELOG.md").write_text("# CL\n\n## [2.8.0] - 2026-12-18\n- OK on `aaaa111` (run `48000000004`).\n", encoding="utf-8")
+        (root / "README.md").write_text("Bench ([48000000004](https://github.com/o/r/actions/runs/48000000004) on `aaaa111`).\n", encoding="utf-8")
+        (root / "docs" / "VERIFICATION.md").write_text("| 2026-12-18 | `aaaa111` | `Bench` (`48000000004`) | `2/2` | PASS |\n", encoding="utf-8")
+        runs, arts, trees, files = make_base()
+        extra: dict[int, RunInfo] = {}
+        dl_ok = {COV_ARTIFACT, TIMING_ARTIFACT}
+        _add_fuzz(root, runs, extra, arts, dl_ok, trees, files)
+        prov = StubProvider(runs, extra, arts, dl_ok, trees, files)
+        notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
+        assert not errs and notes and "Tagged-Commit Fuzzing Runs" in notes, f"errs={errs}"
+        assert "p4m=105/120" in notes and "`123,456` runs" in notes and "peak RSS `512 MB`" in notes, notes
+        print("  [PASS] fuzz_summary_rendered -> OK")
     run_case("missing_timing_run", lambda ro, r, e, ar, d, t, f: r.pop(), False)
     run_case("missing_bench_run", lambda ro, r, e, ar, d, t, f: r.pop(3), False)
     run_case("failed_build_run", lambda ro, r, e, ar, d, t, f: setattr(r[0], "conclusion", "failure"), False)

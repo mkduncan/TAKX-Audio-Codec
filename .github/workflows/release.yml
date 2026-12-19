@@ -169,41 +169,125 @@ jobs:
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: bash tools/ci_apt_install.sh cmake g++ ${{ matrix.install_extra }}
+        run: bash tools/ci_apt_install.sh cmake g++ pkg-config ${{ matrix.install_extra }}
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DTAKX_BUILD_SHARED=ON -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
 
       - name: Configure (Windows)
         if: runner.os == 'Windows'
-        run: cmake -B build -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
+        run: cmake -B build -DCMAKE_INSTALL_LIBDIR=lib -DTAKX_BUILD_SHARED=ON -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON -DTAKX_BUILD_TESTS=ON -DTAKX_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
       - name: Smoke Test
-        run: ctest --test-dir build -C Release --output-on-failure -R "^(cpp_unit_tests|conformance_vectors|cli_version|cli_formats|library_example|decorrelation_fixtures)$"
+        run: ctest --test-dir build -C Release --output-on-failure -R "^(cpp_unit_tests|c_api_self_test|conformance_vectors|cli_version|cli_formats|library_example|decorrelation_fixtures)$"
 
-      - name: Package (POSIX)
+      - name: Package & Verify Extracted Archive SDK (POSIX)
         if: matrix.archive == 'tar.gz'
         shell: bash
+        env:
+          CC: ${{ matrix.cc }}
         run: |
-          mkdir -p "dist/${{ matrix.asset }}"
-          cp "${{ matrix.takc_bin }}" LICENSE LICENSE-LGPL-2.1 NOTICE README.md "dist/${{ matrix.asset }}/"
+          set -euo pipefail
+          stage="dist/${{ matrix.asset }}"
+          rm -rf "$stage"
+          mkdir -p "$stage/examples"
+          cp "${{ matrix.takc_bin }}" LICENSE LICENSE-LGPL-2.1 NOTICE README.md "$stage/"
+          cmake --install build --component takx_mit --prefix "$PWD/$stage"
+          cp examples/takx_to_wav.c "$stage/examples/"
           tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
 
-      - name: Package (Windows)
+          rm -rf /tmp/stranger_test
+          mkdir -p /tmp/stranger_test
+          tar -C /tmp/stranger_test -xzf "dist/${{ matrix.asset }}.tar.gz"
+          sdk="/tmp/stranger_test/${{ matrix.asset }}"
+          test -f "$sdk/include/takx/takx.h"
+          test -f "$sdk/lib/pkgconfig/takx.pc"
+          test -f "$sdk/examples/takx_to_wav.c"
+          if [ "$(uname -s)" = "Darwin" ]; then
+            test -f "$sdk/lib/libtakx.dylib"
+            command -v pkg-config >/dev/null 2>&1 || brew install pkg-config
+            CC_BIN="cc"
+          else
+            test -f "$sdk/lib/libtakx.so"
+            CC_BIN="${CC:-gcc}"
+          fi
+          EXTRA_CC=""
+          if [ "${{ matrix.asset }}" = "takx-linux-x86" ]; then
+            EXTRA_CC="-m32"
+          fi
+          PKG_CONFIG_PATH="$sdk/lib/pkgconfig" pkg-config --validate takx
+          CFLAGS=$(PKG_CONFIG_PATH="$sdk/lib/pkgconfig" pkg-config --cflags takx)
+          LIBS=$(PKG_CONFIG_PATH="$sdk/lib/pkgconfig" pkg-config --libs takx)
+          echo "Relocatable pkg-config: CFLAGS=[$CFLAGS] LIBS=[$LIBS]"
+          $CC_BIN $EXTRA_CC -std=c11 -Wall -Wextra -Werror "$sdk/examples/takx_to_wav.c" $CFLAGS $LIBS -Wl,-rpath,"$sdk/lib" -o /tmp/stranger_test/takx_to_wav
+          /tmp/stranger_test/takx_to_wav tests/conformance/vectors/feat_decorr_1_5_6_7_postfir.takx /tmp/stranger_test/out.wav
+          "$sdk/takc" -d -noc -overwrite tests/conformance/vectors/feat_decorr_1_5_6_7_postfir.takx /tmp/stranger_test/ref.wav
+          python3 - <<'PY'
+          import pathlib, struct
+          def pcm(b):
+              o = 12
+              while o + 8 <= len(b):
+                  cid = b[o:o+4]; sz = struct.unpack_from("<I", b, o+4)[0]; o += 8
+                  if cid == b"data": return b[o:o+sz]
+                  o += sz + (sz & 1)
+              raise AssertionError("missing data chunk")
+          assert pcm(pathlib.Path("/tmp/stranger_test/out.wav").read_bytes()) == pcm(pathlib.Path("/tmp/stranger_test/ref.wav").read_bytes())
+          print("PASS: extracted archive pkg-config takx_to_wav matches takc PCM byte-for-byte")
+          PY
+
+      - name: Package & Verify Extracted Archive SDK (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $stage = "dist/${{ matrix.asset }}"
-          New-Item -ItemType Directory -Force $stage | Out-Null
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force "$stage/examples" | Out-Null
           Copy-Item "${{ matrix.takc_bin }}", "LICENSE", "LICENSE-LGPL-2.1", "NOTICE", "README.md" $stage
+          cmake --install build --config Release --component takx_mit --prefix "$((Get-Location).Path)/$stage"
+          if ($LASTEXITCODE -ne 0) { throw "cmake --install failed" }
+          Copy-Item "examples/takx_to_wav.c" "$stage/examples/"
           Compress-Archive -Path $stage -DestinationPath "dist/${{ matrix.asset }}.zip" -Force
+
+          $tmp = Join-Path $env:RUNNER_TEMP "stranger_test"
+          if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+          Expand-Archive -Path "dist/${{ matrix.asset }}.zip" -DestinationPath $tmp -Force
+          $sdk = Join-Path $tmp "${{ matrix.asset }}"
+          foreach ($f in @("include/takx/takx.h", "lib/pkgconfig/takx.pc", "bin/takx.dll", "lib/takx.lib", "examples/takx_to_wav.c")) {
+            if (-not (Test-Path (Join-Path $sdk $f))) { throw "Missing SDK file in zip: $f" }
+          }
+          $arch = if ("${{ matrix.asset }}" -eq "takx-windows-x86") { "x86" } else { "x64" }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsall.bat"
+          $cmd = "`"$vcvars`" $arch && cl /nologo /std:c11 /W4 /WX /DTAKX_USE_SHARED /I`"$sdk\include`" `"$sdk\examples\takx_to_wav.c`" /link `"$sdk\lib\takx.lib`" /out:`"$tmp\takx_to_wav.exe`""
+          cmd /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe compile of extracted takx_to_wav.c failed" }
+          Copy-Item "$sdk\bin\takx.dll" "$tmp\takx.dll"
+          & "$tmp\takx_to_wav.exe" "tests\conformance\vectors\feat_decorr_1_5_6_7_postfir.takx" "$tmp\out.wav"
+          if ($LASTEXITCODE -ne 0) { throw "takx_to_wav.exe failed" }
+          & "$sdk\takc.exe" -d -noc -overwrite "tests\conformance\vectors\feat_decorr_1_5_6_7_postfir.takx" "$tmp\ref.wav"
+          if ($LASTEXITCODE -ne 0) { throw "takc.exe failed" }
+          $py = @(
+            'import pathlib, struct, sys'
+            'def pcm(b):'
+            '    o = 12'
+            '    while o + 8 <= len(b):'
+            '        cid = b[o:o+4]; sz = struct.unpack_from("<I", b, o+4)[0]; o += 8'
+            '        if cid == b"data": return b[o:o+sz]'
+            '        o += sz + (sz & 1)'
+            '    raise AssertionError("missing data chunk")'
+            'assert pcm(pathlib.Path(sys.argv[1]).read_bytes()) == pcm(pathlib.Path(sys.argv[2]).read_bytes())'
+            'print("PASS: extracted zip takx_to_wav matches takc PCM byte-for-byte")'
+          ) -join "`n"
+          $py | python - "$tmp\out.wav" "$tmp\ref.wav"
+          if ($LASTEXITCODE -ne 0) { throw "PCM mismatch" }
 
       - name: Upload Release Archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
