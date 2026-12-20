@@ -13,7 +13,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+FROM_WHEEL = "--from-wheel" in sys.argv[1:]
+if FROM_WHEEL:
+    binding_dir = Path(__file__).resolve().parent
+    sys.path = [p for p in sys.path if p != "" and Path(p).resolve() != binding_dir]
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import takx  # noqa: E402
 
@@ -43,20 +48,42 @@ def main() -> int:
     if not takc_bin or not Path(takc_bin).is_file():
         print(f"ERROR: TAKC_BIN not set or missing: {takc_bin!r}", file=sys.stderr)
         return 2
-    if not lib_path or not Path(lib_path).is_file():
-        print(f"ERROR: TAKX_LIBRARY not set or missing: {lib_path!r}", file=sys.stderr)
-        return 2
+    if FROM_WHEEL:
+        if lib_path:
+            print(f"ERROR: TAKX_LIBRARY must be unset in --from-wheel mode (got {lib_path!r})", file=sys.stderr)
+            return 2
+        pkg_file = Path(takx.__file__).resolve()
+        prefix_dir = Path(sys.prefix).resolve()
+        if not pkg_file.is_relative_to(prefix_dir) or pkg_file.is_relative_to((ROOT / "bindings").resolve()):
+            print(f"ERROR: takx did not import from clean venv {prefix_dir}: {pkg_file}", file=sys.stderr)
+            return 2
+        loaded = takx.loaded_library_path()
+        if not loaded:
+            print("ERROR: loaded_library_path() returned empty", file=sys.stderr)
+            return 2
+        loaded_p = Path(loaded).resolve()
+        expected_dir = pkg_file.parent / "_lib"
+        if loaded_p.parent != expected_dir or not loaded_p.is_file():
+            print(f"ERROR: wheel did not load bundled library from {expected_dir}: {loaded_p}", file=sys.stderr)
+            return 2
+        lib_display = str(loaded_p)
+    else:
+        if not lib_path or not Path(lib_path).is_file():
+            print(f"ERROR: TAKX_LIBRARY not set or missing: {lib_path!r}", file=sys.stderr)
+            return 2
+        lib_display = lib_path
 
     api_ver = takx.c_api_version()
     lib_ver = takx.library_version()
     assert api_ver >= (1, 1, 0), f"Unexpected C API version: {api_ver}"
-    print(f"Loaded libtakx from {lib_path} (API v{api_ver[0]}.{api_ver[1]}.{api_ver[2]}, lib {lib_ver})")
+    mode = "wheel" if FROM_WHEEL else "TAKX_LIBRARY"
+    print(f"Loaded libtakx via {mode} from {lib_display} (API v{api_ver[0]}.{api_ver[1]}.{api_ver[2]}, lib {lib_ver})")
 
     vectors = sorted(
         list((ROOT / "tests" / "conformance" / "vectors").glob("*.takx"))
         + list((ROOT / "tests" / "conformance" / "v2_1_1" / "vectors").glob("*.takx"))
     )
-    assert vectors, "No conformance .takx vectors found"
+    assert len(vectors) == 35, f"Expected 35 conformance .takx vectors, found {len(vectors)}"
 
     passed = 0
     with tempfile.TemporaryDirectory() as td:

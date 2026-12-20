@@ -138,6 +138,9 @@ jobs:
             takc_bin: build/bin/takc
             asset: takx-linux-x64
             archive: tar.gz
+            build_wheel: true
+            wheel_lib: build/lib/libtakx.so.1
+            wheel_tag: linux_x86_64
 
           - os: ubuntu-24.04-arm
             cc: gcc
@@ -162,12 +165,18 @@ jobs:
             takc_bin: build/bin/takc
             asset: takx-macos-arm64
             archive: tar.gz
+            build_wheel: true
+            wheel_lib: build/lib/libtakx.1.dylib
+            wheel_tag: auto
 
           - os: windows-2022
             cmake_args: -A x64
             takc_bin: build/bin/Release/takc.exe
             asset: takx-windows-x64
             archive: zip
+            build_wheel: true
+            wheel_lib: build/bin/Release/takx.dll
+            wheel_tag: win_amd64
 
           - os: windows-2022
             cmake_args: -A Win32
@@ -180,7 +189,7 @@ jobs:
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: bash tools/ci_apt_install.sh cmake g++ pkg-config ${{ matrix.install_extra }}
+        run: bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv ${{ matrix.install_extra }}
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
@@ -302,6 +311,46 @@ jobs:
           $py | python - "$tmp\out.wav" "$tmp\ref.wav"
           if ($LASTEXITCODE -ne 0) { throw "PCM mismatch" }
 
+      - name: Build & Verify Python Wheel in Clean Venv (POSIX)
+        if: matrix.build_wheel && runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$PWD"
+          rm -f dist/*.whl
+          rm -rf /tmp/takx_wheel_venv
+          python3 tools/build_wheel.py --lib "${{ matrix.wheel_lib }}" --out-dir dist --platform-tag "${{ matrix.wheel_tag }}"
+          python3 -m venv /tmp/takx_wheel_venv
+          /tmp/takx_wheel_venv/bin/python -m pip install --no-deps --no-index dist/takx-*.whl
+          unset TAKX_LIBRARY
+          (cd /tmp && TAKC_BIN="$repo/${{ matrix.takc_bin }}" /tmp/takx_wheel_venv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
+
+      - name: Build & Verify Python Wheel in Clean Venv (Windows)
+        if: matrix.build_wheel && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = (Get-Location).Path
+          Get-ChildItem dist -Filter "*.whl" -ErrorAction SilentlyContinue | Remove-Item -Force
+          $venv = Join-Path $env:RUNNER_TEMP "takx_wheel_venv"
+          if (Test-Path $venv) { Remove-Item -Recurse -Force $venv }
+          python tools/build_wheel.py --lib "${{ matrix.wheel_lib }}" --out-dir dist --platform-tag "${{ matrix.wheel_tag }}"
+          if ($LASTEXITCODE -ne 0) { throw "build_wheel.py failed" }
+          $whl = (Get-ChildItem dist/takx-*.whl | Select-Object -First 1).FullName
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
+          & "$venv\Scripts\python.exe" -m pip install --no-deps --no-index $whl
+          if ($LASTEXITCODE -ne 0) { throw "pip install wheel failed" }
+          Remove-Item Env:TAKX_LIBRARY -ErrorAction SilentlyContinue
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $env:TAKC_BIN = Join-Path $repo "${{ matrix.takc_bin }}"
+            & "$venv\Scripts\python.exe" (Join-Path $repo "bindings\python\test_takx_python.py") --from-wheel
+            if ($LASTEXITCODE -ne 0) { throw "wheel conformance check failed" }
+          } finally {
+            Pop-Location
+          }
+
       - name: Upload Release Archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -310,6 +359,7 @@ jobs:
           path: |
             dist/${{ matrix.asset }}.tar.gz
             dist/${{ matrix.asset }}.zip
+            dist/*.whl
 
   publish-release:
     name: Publish GitHub Release
@@ -337,7 +387,9 @@ jobs:
       - name: Generate SHA-256 Checksums
         run: |
           cd dist
-          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          test "$(ls -1 *.whl | wc -l)" -eq 3
+          test "$(ls -1 *.tar.gz *.zip | wc -l)" -eq 6
+          sha256sum *.tar.gz *.zip *.whl > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest Release Build Provenance
@@ -346,6 +398,7 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.whl
             dist/SHA256SUMS.txt
 
       - name: Generate and verify release notes (fails on any missing figure or bad cited run)
@@ -372,7 +425,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           test -s dist/RELEASE_NOTES.md
-          gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
+          gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.whl dist/SHA256SUMS.txt \
             --repo "${{ github.repository }}" \
             --title "TAKX Audio Codec $TAG" \
             --notes-file dist/RELEASE_NOTES.md

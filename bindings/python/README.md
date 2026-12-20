@@ -2,12 +2,21 @@
 
 Thin, zero-dependency Python 3 `ctypes` wrapper around the MIT-licensed TAK-X shared library (`libtakx.so.1`, `libtakx.1.dylib`, or `takx.dll`, built with `-DTAKX_BUILD_SHARED=ON`).
 
+## Installing a Wheel
+
+Prebuilt platform wheels bundling the MIT-licensed shared library (`takx/_lib/`) are attached directly to GitHub Releases for Linux x64, Windows x64, and macOS ARM64 (not published to PyPI):
+
+```bash
+pip install takx-<version>-py3-none-linux_x86_64.whl   # or win_amd64 / macosx_*_arm64
+```
+
 ## Usage
 
 ```python
 import takx
 
-# Set TAKX_LIBRARY=/path/to/libtakx.so (or pass library_path=...) if not on the loader search path.
+# Bundled wheel libraries under takx/_lib/ load automatically with no extra env vars.
+# For standalone source checkouts, set TAKX_LIBRARY=/path/to/libtakx.so or pass library_path=.
 info, pcm = takx.decode_file("input.takx")
 
 with takx.Decoder("input.takx") as dec:
@@ -33,5 +42,9 @@ takx.rewrite_tags("output.takx", "retagged.takx", {"TITLE": "Updated"})
 ## Running the test
 
 ```bash
+# Source checkout / CTest mode:
 TAKC_BIN=/path/to/takc TAKX_LIBRARY=/path/to/libtakx.so python3 bindings/python/test_takx_python.py
+
+# Clean virtualenv wheel mode (verifies bundled library loads with TAKX_LIBRARY unset):
+TAKC_BIN=/path/to/takc python3 bindings/python/test_takx_python.py --from-wheel
 ```
