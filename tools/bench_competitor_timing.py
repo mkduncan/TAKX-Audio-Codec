@@ -78,6 +78,23 @@ def _get_version_line(cmd: list[str]) -> str:
     return "unknown"
 
 
+def _get_cpu_model() -> str:
+    if os.name == "nt":
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=10,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip().splitlines()[0].strip()
+        except Exception:
+            pass
+    return platform.processor() or platform.machine()
+
+
 def _build_codec_defs(takc_bin: Path, flac_bin: Path, ref_takc_bin: Path) -> dict[str, dict]:
     takc_s = str(takc_bin.resolve())
     flac_s = str(flac_bin.resolve())
@@ -252,10 +269,16 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
     """Render a ratio-only Markdown table with zero hosted-runner absolute timings."""
     runs = int(doc1["methodology"]["runs"])
     dec_rep = int(doc1["methodology"]["decode_repeats"])
+    comp_enc_rep = int(doc1["methodology"].get("competitor_encode_repeats", 1))
     corpus = doc1["corpus"]
     tracks = int(doc1["tracks"])
     pcm_bytes = int(doc1["total_pcm_bytes"])
     commit_short = str(doc1.get("commit", ""))[:7] or "unknown"
+    enc_desc = (
+        f"`{runs}` encode runs (`{comp_enc_rep}`× averaged for fast competitors)"
+        if comp_enc_rep > 1
+        else f"`{runs}` encode runs"
+    )
 
     if doc2 is None:
         lines = [
@@ -270,7 +293,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
         lines.append("")
         lines.append(
             f"> Measured on Windows x64 CI (`{corpus}`, `{tracks}` tracks, `{pcm_bytes:,}` B PCM, "
-            f"commit `{commit_short}`): rotated interleaved median of `{runs}` encode runs and `{runs}` × `{dec_rep}` "
+            f"commit `{commit_short}`): rotated interleaved median of {enc_desc} and `{runs}` × `{dec_rep}` "
             f"decode passes after `1` verified warmup pass. Ratio = `competitor_median / takx_median` "
             f"(`>1.00x` means TAK-X is faster; `<1.00x` means TAK-X is slower). "
             f"FLAC encodes without `--verify`; decoded PCM is verified bit-exact separately."
@@ -295,7 +318,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
     lines.append("")
     lines.append(
         f"> Measured across two Windows x64 CI runs on commit `{commit_short}` (`{corpus}`, `{tracks}` tracks, "
-        f"`{pcm_bytes:,}` B PCM): rotated interleaved median of `{runs}` encode runs and `{runs}` × `{dec_rep}` "
+        f"`{pcm_bytes:,}` B PCM): rotated interleaved median of {enc_desc} and `{runs}` × `{dec_rep}` "
         f"decode passes after `1` verified warmup pass (no hosted-runner absolute timings reported). "
         f"Ratio = `competitor_median / takx_median` (`>1.00x` means TAK-X is faster; `<1.00x` means TAK-X is slower). "
         f"FLAC encodes without `--verify` (1-thr default); Reference `Takc.exe` runs natively on Windows (`-tn1`); "
@@ -333,6 +356,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "flac": _get_version_line([str(flac_bin), "--version"]),
         "ref_takc": _get_version_line([str(ref_takc_bin), "-version"]),
     }
+    cpu_model = _get_cpu_model()
+    print(f"[competitor-timing] cpu_model={cpu_model}", flush=True)
     print(f"[competitor-timing] tools: {tool_versions}", flush=True)
 
     manifest_path = Path(args.manifest).resolve()
@@ -358,19 +383,23 @@ def run_benchmark(args: argparse.Namespace) -> int:
         for r in range(args.runs):
             order = CODEC_ORDER[r:] + CODEC_ORDER[:r]
             for ck in order:
-                keep = r == 0
-                out_dir = enc_dirs[ck] if keep else (work_dir / f"enc_tmp_{ck}")
-                dt, sizes = _run_encode_pass(ck, codec_defs[ck], tracks, out_dir)
-                enc_times[ck].append(dt)
-                if ck not in expected_sizes:
-                    expected_sizes[ck] = sizes
-                elif sizes != expected_sizes[ck]:
-                    raise RuntimeError(
-                        f"Non-deterministic compressed sizes for {ck} on run {r + 1}: "
-                        f"{sizes} != {expected_sizes[ck]}"
-                    )
-                if not keep:
-                    shutil.rmtree(out_dir, ignore_errors=True)
+                reps = args.competitor_encode_repeats if ck in ("flac_8", "ref_tak_p4m") else 1
+                iter_total = 0.0
+                for rep in range(reps):
+                    keep = r == 0 and rep == 0
+                    out_dir = enc_dirs[ck] if keep else (work_dir / f"enc_tmp_{ck}_r{r}_p{rep}")
+                    dt, sizes = _run_encode_pass(ck, codec_defs[ck], tracks, out_dir)
+                    iter_total += dt
+                    if ck not in expected_sizes:
+                        expected_sizes[ck] = sizes
+                    elif sizes != expected_sizes[ck]:
+                        raise RuntimeError(
+                            f"Non-deterministic compressed sizes for {ck} on run {r + 1} repeat {rep + 1}: "
+                            f"{sizes} != {expected_sizes[ck]}"
+                        )
+                    if not keep:
+                        shutil.rmtree(out_dir, ignore_errors=True)
+                enc_times[ck].append(iter_total / float(reps))
             print(f"[competitor-timing] encode iter {r + 1}/{args.runs} complete (order={order})", flush=True)
 
         # Un-timed warmup decode pass per codec with full bit-exact PCM verification.
@@ -449,11 +478,13 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "commit": args.commit,
         "label": args.label,
         "platform": f"{platform.system()} {platform.machine()}",
+        "cpu_model": cpu_model,
         "cpu_count": os.cpu_count() or 0,
         "verified_bit_exact": True,
         "methodology": {
             "interleaving": "rotated codec order per iteration",
             "runs": args.runs,
+            "competitor_encode_repeats": args.competitor_encode_repeats,
             "decode_repeats": args.decode_repeats,
             "decode_warmup_runs": 1,
             "ratio_definition": "competitor_median_s / takx_median_s (>1.00x means TAK-X is faster)",
@@ -575,6 +606,12 @@ def main() -> int:
     ap.add_argument("--flac", help="Path to pinned reference flac.exe 1.5.0")
     ap.add_argument("--ref-takc", help="Path to pinned native Reference Takc.exe 2.3.3")
     ap.add_argument("--runs", type=int, default=5, help="Rotated interleaved iterations per codec (default: 5)")
+    ap.add_argument(
+        "--competitor-encode-repeats",
+        type=int,
+        default=3,
+        help="Encode passes averaged per iteration for fast competitors flac_8/ref_tak_p4m (default: 3)",
+    )
     ap.add_argument("--decode-repeats", type=int, default=3, help="Decode passes averaged per iteration (default: 3)")
     ap.add_argument("--commit", default="", help="Git commit SHA recorded in output JSON")
     ap.add_argument("--label", default="", help="Display label recorded in output JSON")
@@ -631,8 +668,8 @@ def main() -> int:
         print(f"PASS [competitor-timing agreement]: max_diff={max_seen:.2f}% <= {args.max_diff_pct:.2f}%")
         return 0
 
-    if args.runs < 1 or args.decode_repeats < 1:
-        ap.error("--runs and --decode-repeats must be >= 1")
+    if args.runs < 1 or args.decode_repeats < 1 or args.competitor_encode_repeats < 1:
+        ap.error("--runs, --decode-repeats, and --competitor-encode-repeats must be >= 1")
     return run_benchmark(args)
 
 
