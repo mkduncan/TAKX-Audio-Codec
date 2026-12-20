@@ -376,6 +376,15 @@ jobs:
           mkdir -p build_manylinux
           docker run --rm -v "$repo:/src:ro" -v "$repo/build_manylinux:/out" \
             quay.io/pypa/manylinux_2_28_x86_64 bash -euo pipefail -c '
+              # gcc-toolset-14 hits upstream GCC 14 PR114842 spurious -Wfree-nonheap-object inside std::vector::reserve.
+              # Build with AlmaLinux 8 gcc-toolset-13 so -O3 -DTAKX_WERROR=ON passes with zero warning suppressions.
+              if [ ! -x /opt/rh/gcc-toolset-13/root/usr/bin/g++ ]; then
+                dnf install -y -q gcc-toolset-13-gcc-c++ gcc-toolset-13-libstdc++-devel
+              fi
+              set +u
+              source /opt/rh/gcc-toolset-13/enable
+              set -u
+              g++ --version | head -n 1
               cmake -S /src -B /tmp/ml_build -DCMAKE_BUILD_TYPE=Release \
                 -DTAKX_BUILD_SHARED=ON -DTAKX_BUILD_CLI=OFF -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF \
                 -DTAKX_WERROR=ON -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
