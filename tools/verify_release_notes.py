@@ -824,6 +824,94 @@ def default_doc_sources(repo_root: pathlib.Path, *, include_ledger: bool = True)
     return sources
 
 
+def check_fuzz_gate(
+    repo: str,
+    target_sha: str,
+    tag: str,
+    provider: Provider,
+    runs: list[RunInfo],
+    errors: list[str],
+    *,
+    work_dir: pathlib.Path | None = None,
+) -> list[str]:
+    prev_tag = provider.previous_release_tag(tag)
+    verified: list[str] = []
+    if prev_tag is None:
+        return verified
+    try:
+        changed_paths = provider.changed_files_between(prev_tag, target_sha)
+    except Exception as exc:
+        errors.append(f"Failed to diff {prev_tag}..{target_sha[:12]} for fuzz gate: {exc}")
+        return verified
+    req_fuzz = required_fuzz_targets_for_paths(changed_paths)
+    if not req_fuzz:
+        return verified
+
+    fuzz_runs = sorted(
+        [
+            r
+            for r in runs
+            if r.name == FUZZ_WORKFLOW
+            and r.status == "completed"
+            and r.conclusion == "success"
+            and r.head_sha == target_sha
+        ],
+        key=lambda r: (r.created_at, r.run_id),
+        reverse=True,
+    )
+    art_names_by_run: dict[int, set[str]] = {}
+    for fr in fuzz_runs:
+        art_names_by_run[fr.run_id] = {
+            str(a.get("name", ""))
+            for a in provider.list_artifacts(repo, fr.run_id)
+            if not a.get("expired", False) and str(a.get("name", ""))
+        }
+    tmp_ctx = None
+    fuzz_dest = work_dir / "fuzz_gate" if work_dir is not None else None
+    if fuzz_dest is None:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="takx_fuzz_gate_")
+        fuzz_dest = pathlib.Path(tmp_ctx.name)
+    try:
+        for ft, matched_files in sorted(req_fuzz.items()):
+            sample = ", ".join(matched_files[:5])
+            if len(matched_files) > 5:
+                sample += f", ... (+{len(matched_files) - 5} more)"
+            ok = False
+            reasons: list[str] = []
+            for fr in fuzz_runs:
+                names = art_names_by_run[fr.run_id]
+                if ft == "fuzz_takx_encode":
+                    has_cand = any(
+                        n == "fuzz-log-fuzz_takx_encode" or n.startswith("fuzz-log-fuzz_takx_encode-")
+                        for n in names
+                    )
+                else:
+                    has_cand = f"fuzz-log-{ft}" in names
+                if not has_cand:
+                    continue
+                passed_ft, reason = verify_fuzz_target_on_run(
+                    ft, repo, fr, target_sha, names, provider, fuzz_dest
+                )
+                if passed_ft:
+                    ok = True
+                    verified.append(ft)
+                    break
+                reasons.append(reason)
+            if not ok:
+                detail = "; ".join(reasons) if reasons else (
+                    f"no passing '{FUZZ_WORKFLOW}' run with exact head_sha {target_sha[:12]} "
+                    f"has non-expired log artifact for '{ft}'"
+                )
+                errors.append(
+                    f"Release {tag} changes code covered by '{ft}' since {prev_tag} ({sample}), "
+                    f"but fuzz gate failed: {detail}"
+                )
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+    return verified
+
+
 def check_gate(
     repo: str,
     target_sha: str,
@@ -868,76 +956,7 @@ def check_gate(
                 f"Missing non-expired '{TIMING_ARTIFACT}' artifact on Public Corpus Timing Ratio run {timing_run.run_id}"
             )
 
-    prev_tag = provider.previous_release_tag(tag)
-    if prev_tag is not None:
-        try:
-            changed_paths = provider.changed_files_between(prev_tag, target_sha)
-        except Exception as exc:
-            errors.append(f"Failed to diff {prev_tag}..{target_sha[:12]} for fuzz gate: {exc}")
-            changed_paths = []
-        req_fuzz = required_fuzz_targets_for_paths(changed_paths)
-        if req_fuzz:
-            fuzz_runs = sorted(
-                [
-                    r
-                    for r in runs
-                    if r.name == FUZZ_WORKFLOW
-                    and r.status == "completed"
-                    and r.conclusion == "success"
-                    and r.head_sha == target_sha
-                ],
-                key=lambda r: (r.created_at, r.run_id),
-                reverse=True,
-            )
-            art_names_by_run: dict[int, set[str]] = {}
-            for fr in fuzz_runs:
-                art_names_by_run[fr.run_id] = {
-                    str(a.get("name", ""))
-                    for a in provider.list_artifacts(repo, fr.run_id)
-                    if not a.get("expired", False) and str(a.get("name", ""))
-                }
-            tmp_ctx = None
-            fuzz_dest = work_dir / "fuzz_gate" if work_dir is not None else None
-            if fuzz_dest is None:
-                tmp_ctx = tempfile.TemporaryDirectory(prefix="takx_fuzz_gate_")
-                fuzz_dest = pathlib.Path(tmp_ctx.name)
-            try:
-                for ft, matched_files in sorted(req_fuzz.items()):
-                    sample = ", ".join(matched_files[:5])
-                    if len(matched_files) > 5:
-                        sample += f", ... (+{len(matched_files) - 5} more)"
-                    ok = False
-                    reasons: list[str] = []
-                    for fr in fuzz_runs:
-                        names = art_names_by_run[fr.run_id]
-                        if ft == "fuzz_takx_encode":
-                            has_cand = any(
-                                n == "fuzz-log-fuzz_takx_encode" or n.startswith("fuzz-log-fuzz_takx_encode-")
-                                for n in names
-                            )
-                        else:
-                            has_cand = f"fuzz-log-{ft}" in names
-                        if not has_cand:
-                            continue
-                        passed_ft, reason = verify_fuzz_target_on_run(
-                            ft, repo, fr, target_sha, names, provider, fuzz_dest
-                        )
-                        if passed_ft:
-                            ok = True
-                            break
-                        reasons.append(reason)
-                    if not ok:
-                        detail = "; ".join(reasons) if reasons else (
-                            f"no passing '{FUZZ_WORKFLOW}' run with exact head_sha {target_sha[:12]} "
-                            f"has non-expired log artifact for '{ft}'"
-                        )
-                        errors.append(
-                            f"Release {tag} changes code covered by '{ft}' since {prev_tag} ({sample}), "
-                            f"but fuzz gate failed: {detail}"
-                        )
-            finally:
-                if tmp_ctx is not None:
-                    tmp_ctx.cleanup()
+    check_fuzz_gate(repo, target_sha, tag, provider, runs, errors, work_dir=work_dir)
 
     ver = tag[1:] if tag.startswith("v") else tag
     changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -1682,7 +1701,7 @@ def run_self_test() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=("gate", "cited", "generate", "self-test"), required=True)
+    ap.add_argument("--mode", choices=("gate", "cited", "fuzz", "generate", "self-test"), required=True)
     ap.add_argument("--repo", default=os.environ.get("GH_REPO", ""))
     ap.add_argument("--sha", default=os.environ.get("TARGET_SHA", ""))
     ap.add_argument("--tag", default=os.environ.get("RELEASE_TAG", ""))
@@ -1727,6 +1746,18 @@ def main() -> int:
             print(f"FAIL [cited-runs]: {len(errors)} error(s) across {checked} citation(s).", file=sys.stderr)
             return 1
         print(f"PASS [cited-runs]: all {checked} URL and bare run ID citations verified across {[s[0] for s in sources]}.")
+        return 0
+
+    if args.mode == "fuzz":
+        errors: list[str] = []
+        runs = prov.list_runs_for_sha(args.repo, args.sha)
+        verified = check_fuzz_gate(args.repo, args.sha, args.tag, prov, runs, errors)
+        if errors:
+            for e in errors:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+            print(f"FAIL [fuzz-gate]: {len(errors)} error(s) on {args.sha[:12]}.", file=sys.stderr)
+            return 1
+        print(f"PASS [fuzz-gate]: verified {len(verified)} required fuzz target(s) on {args.sha[:12]}: {verified}.")
         return 0
 
     if args.mode == "gate":

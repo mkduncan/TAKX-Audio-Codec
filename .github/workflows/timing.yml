@@ -15,6 +15,11 @@ on:
         required: false
         default: "5"
         type: string
+      decode_repeats:
+        description: "Decode passes averaged per track per iteration"
+        required: false
+        default: "5"
+        type: string
       presets:
         description: "Comma-separated presets to benchmark"
         required: false
@@ -25,6 +30,11 @@ on:
         required: false
         default: "0"
         type: string
+      self_mode:
+        description: "Time the candidate build against itself and fail if any ratio is outside [0.97, 1.03]"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -59,29 +69,38 @@ jobs:
         run: |
           set -euo pipefail
           CANDIDATE_SHA=$(git rev-parse HEAD)
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            CANDIDATE_LABEL="${GITHUB_REF_NAME}"
+          SELF_MODE="${{ inputs.self_mode || 'false' }}"
+          if [ "$SELF_MODE" = "true" ]; then
+            CANDIDATE_LABEL="self-${CANDIDATE_SHA:0:7}"
+            BASELINE_REF="self-${CANDIDATE_SHA:0:7}"
+            BASELINE_SHA="${CANDIDATE_SHA}"
           else
-            CANDIDATE_LABEL="candidate-${CANDIDATE_SHA:0:7}"
-          fi
-
-          BASELINE_REF="${{ inputs.baseline_ref }}"
-          if [ -z "$BASELINE_REF" ]; then
             if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-              BASELINE_REF=$(git tag --merged HEAD --list 'v*' --sort=-version:refname | grep -Fxv "${GITHUB_REF_NAME}" | head -n 1)
+              CANDIDATE_LABEL="${GITHUB_REF_NAME}"
             else
-              BASELINE_REF=$(git tag --merged HEAD --list 'v*' --sort=-version:refname | head -n 1)
+              CANDIDATE_LABEL="candidate-${CANDIDATE_SHA:0:7}"
             fi
-          fi
-          if [ -z "$BASELINE_REF" ]; then
-            echo "ERROR: could not resolve baseline release tag" >&2
-            exit 1
-          fi
-          BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF}^{commit}")
 
+            BASELINE_REF="${{ inputs.baseline_ref }}"
+            if [ -z "$BASELINE_REF" ]; then
+              if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+                BASELINE_REF=$(git tag --merged HEAD --list 'v*' --sort=-version:refname | grep -Fxv "${GITHUB_REF_NAME}" | head -n 1)
+              else
+                BASELINE_REF=$(git tag --merged HEAD --list 'v*' --sort=-version:refname | head -n 1)
+              fi
+            fi
+            if [ -z "$BASELINE_REF" ]; then
+              echo "ERROR: could not resolve baseline release tag" >&2
+              exit 1
+            fi
+            BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF}^{commit}")
+          fi
+
+          echo "Self mode: ${SELF_MODE}"
           echo "Baseline:  ${BASELINE_REF} (${BASELINE_SHA})"
           echo "Candidate: ${CANDIDATE_LABEL} (${CANDIDATE_SHA})"
           {
+            echo "self_mode=${SELF_MODE}"
             echo "baseline_ref=${BASELINE_REF}"
             echo "baseline_sha=${BASELINE_SHA}"
             echo "candidate_label=${CANDIDATE_LABEL}"
@@ -95,6 +114,7 @@ jobs:
           ./build_candidate/bin/takc --version
 
       - name: Checkout baseline worktree and build baseline takc CLI
+        if: steps.refs.outputs.self_mode != 'true'
         run: |
           git worktree add --detach /tmp/takx_baseline_wt "${{ steps.refs.outputs.baseline_sha }}"
           cmake -S /tmp/takx_baseline_wt -B /tmp/takx_baseline_build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
@@ -110,12 +130,19 @@ jobs:
       - name: Run interleaved median timing benchmark (Corpus v1)
         run: |
           RUNS="${{ inputs.runs || '5' }}"
+          DECODE_REPEATS="${{ inputs.decode_repeats || '5' }}"
           PRESETS="${{ inputs.presets || 'p0,p1,p2,p3,p4,p4m' }}"
           THREADS="${{ inputs.threads || '0' }}"
+          SELF_FLAG=()
+          BASELINE_BIN="/tmp/takx_baseline_build/bin/takc"
+          if [ "${{ steps.refs.outputs.self_mode }}" = "true" ]; then
+            BASELINE_BIN="./build_candidate/bin/takc"
+            SELF_FLAG=(--self-check)
+          fi
           python3 -u tools/bench_timing.py \
             --manifest tools/public_corpus.json \
             --cache-dir bench_corpus_cache \
-            --baseline-takc /tmp/takx_baseline_build/bin/takc \
+            --baseline-takc "${BASELINE_BIN}" \
             --candidate-takc ./build_candidate/bin/takc \
             --baseline-label "${{ steps.refs.outputs.baseline_ref }}" \
             --candidate-label "${{ steps.refs.outputs.candidate_label }}" \
@@ -123,8 +150,10 @@ jobs:
             --candidate-commit "${{ steps.refs.outputs.candidate_sha }}" \
             --presets "${PRESETS}" \
             --runs "${RUNS}" \
+            --decode-repeats "${DECODE_REPEATS}" \
             --threads "${THREADS}" \
-            --json timing_ratios.json
+            --json timing_ratios.json \
+            "${SELF_FLAG[@]}"
 
       - name: Publish ratio summary
         if: success()

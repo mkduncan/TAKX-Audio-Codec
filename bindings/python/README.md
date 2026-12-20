@@ -4,10 +4,10 @@ Thin, zero-dependency Python 3 `ctypes` wrapper around the MIT-licensed TAK-X sh
 
 ## Installing a Wheel
 
-Prebuilt platform wheels bundling the MIT-licensed shared library (`takx/_lib/`) are attached directly to GitHub Releases for Linux x64, Windows x64, and macOS ARM64 (not published to PyPI):
+Prebuilt platform wheels bundling the MIT-licensed shared library (`takx/_lib/`) are built for GitHub Releases starting with `v2.12.0` (not published to PyPI; not attached to `v2.11.1` or earlier):
 
 ```bash
-pip install takx-<version>-py3-none-linux_x86_64.whl   # or win_amd64 / macosx_*_arm64
+pip install takx-<version>-py3-none-manylinux_2_28_x86_64.whl   # or win_amd64 / macosx_14_0_arm64
 ```
 
 ## Usage
