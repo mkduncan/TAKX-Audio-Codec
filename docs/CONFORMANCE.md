@@ -36,16 +36,17 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 8 | 0 | 0 | 0 | 0 |
 | 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
-| 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-02`) | 2 | 0 | 2 | 0 | 0 | 0 |
+| 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-03`) | 3 | 1 | 2 | 0 | 0 | 0 |
 
 ---
 
-## 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-02`)
+## 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-03`)
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| V2112-01 | Corpus v2 `-p4m` no-loss CI gate (`tools/bench_public.py --check-p4m-no-loss`, `--self-test` in `bench.yml` and `ci.yml`) + negative high-preset zero-loss search record (`docs/EXPERIMENTS.md` `E-WI6`) | `implemented` | `bb2cfd0` | PR #64 `d1f73f2` (`50634211884` `16/16`, `50634211709` `2/2`, `50634211694` `4/4`, `50634211792` `1/1`, `50634223700` `cited_only`); awaiting `main` `bb2cfd0` push CI row | Closes `E-WI6` honestly (PR #63 closed unmerged); zero codec output changes |
-| V2112-02 | Platform Python wheels (Linux x64, Windows x64, macOS ARM64) bundling `takx/_lib/` shared library, attached to GitHub Releases (no PyPI) | `implemented` | pending | `tools/build_wheel.py --self-test` `6/6` local PASS; pending CI & `release.yml` clean-venv 35-vector verification | Loads bundled library with `TAKX_LIBRARY` unset; MIT-only purity verified |
+| V2112-01 | Corpus v2 `-p4m` no-loss CI gate (`tools/bench_public.py --check-p4m-no-loss`, `--self-test` in `bench.yml` and `ci.yml`) + negative high-preset zero-loss search record (`docs/EXPERIMENTS.md` `E-WI6`) | `verified` | `bb2cfd0` | PR #64 `d1f73f2` (`50634211884` `16/16`, `50634211709` `2/2`, `50634211694` `4/4`, `50634211792` `1/1`, `50634223700` `cited_only`) & `main` `bb2cfd0` (`50637154652` `16/16`, `50637154743` `2/2`, `50637154737` `4/4`, `50637154662` `1/1`) | Closes `E-WI6` honestly (PR #63 closed unmerged); zero codec output changes |
+| V2112-02 | Platform Python wheels (Linux x64, Windows x64, macOS ARM64) bundling `takx/_lib/` shared library, attached to GitHub Releases (no PyPI) | `implemented` | `7db9bbf` | PR #65 `888488c` (`50637422294` `16/16`, `50637422236` `4/4`, `50637422214` `1/1`, full `release.yml` dry-run `50637419615` `7/7` active); awaiting `main` `7db9bbf` push CI row | Loads bundled library with `TAKX_LIBRARY` unset; MIT-only purity verified |
+| V2112-03 | Deeper `takx_rewrite_tags` fuzzing (`>= 180/210` edges in 10-min `fuzz_takx_c_decode` run with `0` crashes) | `implemented` | pending | Local `fuzz_corpus_replay_takx_c` `replayed=182` PASS; pending 10-min CI `fuzz_takx_c_decode` run | Adds 9 deterministic seeds (seek tables, 32 tags, near-limit, `WaveMeta` after audio, fault sweep, bad frame/WaveMeta) |
 
 ---
 
