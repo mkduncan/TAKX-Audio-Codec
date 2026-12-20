@@ -7,6 +7,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added (Fuzzing)
+- **Deeper `takx_rewrite_tags()` fuzzing (`tests/fuzz/fuzz_takx_c_decode.cpp`, `tests/fuzz/generate_takx_c_seeds.py`, `tests/fuzz/corpus/takx_c/`):** Added `MemReader::fail_after` read-fault injection, full null-callback and null-key invalid-arg checks, long heap-allocated tag keys, up to 24-tag rewrites with duplicates/empty values, 8-offset read/write fault sweeps, `TKX2` trailer-driven `sel` control, and 9 deterministic seeds covering valid seek tables, `WaveMeta`, 32 tags, near-limit tag payloads, `WaveMeta` after audio, malformed CRC-valid `WaveMeta`, and invalid CRC-valid `AudioFrame` sample counts.
+
 ### Added (Python Wheels)
 - **Platform Python wheels (`tools/build_wheel.py`, `bindings/python/takx/__init__.py`, `bindings/python/test_takx_python.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Added a pure-stdlib PEP 427 wheel builder bundling `bindings/python/takx` with the MIT-licensed shared library (`takx/_lib/libtakx.so.1`, `takx.dll`, `libtakx.1.dylib`) for Linux x64, Windows x64, and macOS ARM64 (attached to GitHub Releases with `SHA256SUMS.txt` and SLSA attestations; not published to PyPI). Updated `takx.load_library()` to check package-local `takx/_lib/` before `find_library()`, added `takx.loaded_library_path()`, added `--from-wheel` clean-venv verification (decoding all `35` conformance vectors byte-identically to `takc` with `TAKX_LIBRARY` unset), and added `tools/build_wheel.py --self-test` (`6/6` checks) to `Code Quality`.
 
