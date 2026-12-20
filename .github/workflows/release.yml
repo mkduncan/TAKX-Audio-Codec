@@ -481,6 +481,7 @@ jobs:
             asset: takx-linux-x64
             wheel_glob: takx-*-py3-none-manylinux_2_28_x86_64.whl
             archive: tar.gz
+            build_local_takc: true
           - label: Ubuntu 24.04 x64
             os: ubuntu-24.04
             asset: takx-linux-x64
@@ -491,13 +492,13 @@ jobs:
             asset: takx-windows-x64
             wheel_glob: takx-*-py3-none-win_amd64.whl
             archive: zip
-          - label: macOS 14 ARM64
-            os: macos-14
+          - label: macOS 15 ARM64
+            os: macos-15
             asset: takx-macos-arm64
             wheel_glob: takx-*-py3-none-macosx_14_0_arm64.whl
             archive: tar.gz
-          - label: macOS 15 ARM64
-            os: macos-15
+          - label: macOS 26 ARM64
+            os: macos-26
             asset: takx-macos-arm64
             wheel_glob: takx-*-py3-none-macosx_14_0_arm64.whl
             archive: tar.gz
@@ -510,6 +511,15 @@ jobs:
           name: release-${{ matrix.asset }}
           path: dist
 
+      - name: Build native takc oracle on Ubuntu 22.04 (packaged takc targets glibc 2.38)
+        if: matrix.build_local_takc
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh cmake g++ python3-venv
+          cmake -S . -B /tmp/takc_u22 -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build /tmp/takc_u22 --target takc --parallel
+
       - name: Install wheel in clean venv and verify 35 vectors (POSIX)
         if: matrix.archive == 'tar.gz'
         shell: bash
@@ -518,13 +528,18 @@ jobs:
           repo="$PWD"
           rm -rf /tmp/takx_wverify /tmp/takx_wvenv
           mkdir -p /tmp/takx_wverify
-          tar -C /tmp/takx_wverify -xzf "dist/${{ matrix.asset }}.tar.gz"
+          if [ "${{ matrix.build_local_takc || 'false' }}" = "true" ]; then
+            TAKC_PATH="/tmp/takc_u22/bin/takc"
+          else
+            tar -C /tmp/takx_wverify -xzf "dist/${{ matrix.asset }}.tar.gz"
+            TAKC_PATH="/tmp/takx_wverify/${{ matrix.asset }}/takc"
+          fi
           WHL=$(ls -1 dist/${{ matrix.wheel_glob }})
           echo "Testing wheel: $WHL on $(uname -srm)"
           python3 -m venv /tmp/takx_wvenv
           /tmp/takx_wvenv/bin/python -m pip install --no-deps --no-index "$WHL"
           unset TAKX_LIBRARY
-          (cd /tmp && TAKC_BIN="/tmp/takx_wverify/${{ matrix.asset }}/takc" /tmp/takx_wvenv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
+          (cd /tmp && TAKC_BIN="$TAKC_PATH" /tmp/takx_wvenv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
 
       - name: Install wheel in clean venv and verify 35 vectors (Windows)
         if: matrix.archive == 'zip'
