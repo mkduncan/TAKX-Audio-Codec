@@ -91,8 +91,152 @@ def check_stream_hashes_metadata(ver: str, path: Path, errors: list[str]) -> Non
             )
 
 
+def check_hosted_runner_times_text(label: str, text: str, errors: list[str]) -> None:
+    """Reject absolute hosted-runner wall-clock timings while allowing clip lengths and fuzz budgets."""
+    # Compound durations such as 1h50m, 1h50m44s, 2h12m25s, 44m47s, 11m4s, 5m10s
+    compound_re = re.compile(r"\b\d+h(?:\d+m)?(?:\d+s)?\b|\b\d+m\d+s\b", re.IGNORECASE)
+    # Millisecond tokens (never used for corpus clip lengths or fuzz campaign budgets)
+    ms_re = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?\s*ms\b", re.IGNORECASE)
+    # Before/after or comparison seconds (e.g. "118.80 s -> 126.09 s", "1.76 s vs 85.22 s")
+    cmp_re = re.compile(
+        r"\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds|min|mins|minute|minutes)\s*(?:->|→|vs\.?)\s*\d+(?:\.\d+)?",
+        re.IGNORECASE,
+    )
+    # Individual time tokens; ignore plural CRC-24s / SHA-256s
+    tok_re = re.compile(
+        r"(?<![A-Za-z0-9_-])(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\s*"
+        r"(s|sec|secs|seconds|min|mins|minute|minutes)\b",
+        re.IGNORECASE,
+    )
+    fuzz_ctx_re = re.compile(r"(?:fuzz|libfuzzer|shard|worker|timeout|cron|schedule|campaign|target)", re.IGNORECASE)
+    allowed_fuzz_secs = {30.0, 60.0, 61.0, 120.0, 121.0, 600.0, 601.0, 1800.0}
+    allowed_fuzz_mins = {10.0, 30.0}
+    allowed_clip_secs = {1.5, 5.0, 10.0, 12.0, 15.0, 21.0, 25.0, 30.0, 35.0, 45.0, 60.0, 90.0, 180.0, 380.0}
+    clip_ctx_re = re.compile(
+        r"(?:excerpt|corpus|track|manifest|seek|wav|flac|decode\s+track|sine|synthetic|audio|length|duration|\u00d7|×|:\d|s`?\s+16-bit|s`?\s+24-bit|s`?\s+CC0)",
+        re.IGNORECASE,
+    )
+    manifest_range_re = re.compile(
+        r"(?:Archive\.org|Wikimedia|Musopen|Open Goldberg|generate_test_wavs)",
+        re.IGNORECASE,
+    )
+
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        # Strip URLs so paths don't confuse the matcher
+        scrub = re.sub(r"https?://\S+", "", line)
+        # Skip plural CRC-24s / SHA-256s
+        scrub = re.sub(r"\b(?:CRC-24|SHA-256)s\b", "", scrub, flags=re.IGNORECASE)
+        if compound_re.search(scrub):
+            m = compound_re.search(scrub)
+            errors.append(f"{label}:{lineno}: forbidden hosted-runner absolute duration '{m.group(0)}'")
+            continue
+        if ms_re.search(scrub):
+            m = ms_re.search(scrub)
+            errors.append(f"{label}:{lineno}: forbidden hosted-runner absolute time '{m.group(0)}'")
+            continue
+        if cmp_re.search(scrub):
+            m = cmp_re.search(scrub)
+            errors.append(f"{label}:{lineno}: forbidden hosted-runner timing comparison '{m.group(0)}'")
+            continue
+        in_fuzz = bool(fuzz_ctx_re.search(scrub))
+        in_clip = bool(clip_ctx_re.search(scrub))
+        in_manifest_range = bool(manifest_range_re.search(scrub))
+        for m in tok_re.finditer(scrub):
+            lo_s, hi_s, unit = m.group(1), m.group(2), m.group(3).lower()
+            nums = [float(lo_s)] + ([float(hi_s)] if hi_s is not None else [])
+            raw_tok = m.group(0)
+            is_min = unit.startswith("min")
+            # Fuzz campaign budget allowlist (require "/target" for 30 s budget)
+            if in_fuzz:
+                if is_min and all(v in allowed_fuzz_mins for v in nums):
+                    continue
+                if not is_min and all(v in allowed_fuzz_secs for v in nums):
+                    if nums != [30.0] or "/target" in scrub:
+                        continue
+            # Audio clip / manifest / seek duration allowlist
+            if not is_min and hi_s is None and all(v in allowed_clip_secs for v in nums):
+                if in_clip or "--seek=" in scrub or ("s:" in scrub and raw_tok in scrub):
+                    continue
+            if not is_min and hi_s is not None and in_manifest_range:
+                continue
+            # Check explicit "180.00 s" / "30.00 s" / "380.0 s" corpus lengths
+            if not is_min and lo_s in ("30.0", "30.00", "180.0", "180.00", "380.0", "380.00") and hi_s is None:
+                continue
+            # Check explicit "in N s" or range timings
+            if not is_min and nums == [10.0] and "excerpt" in scrub.lower():
+                continue
+            errors.append(f"{label}:{lineno}: forbidden hosted-runner absolute time '{raw_tok}'")
+
+
+def _strip_readme_laptop_block(text: str) -> str:
+    """Blank out the historical takc 2.1.0 laptop table lines so line numbers stay intact."""
+    start_marker = "#### 1. Studio Music Corpus"
+    end_marker = "</details>"
+    lines = text.splitlines()
+    out: list[str] = []
+    in_block = False
+    for line in lines:
+        if start_marker in line:
+            in_block = True
+        if in_block:
+            out.append("")
+            if end_marker in line:
+                in_block = False
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _extract_verification_ci_sections(text: str) -> str:
+    """Keep CI ledger / branch disposition (before Run 1) and CI Resumed onward, blanking local laptop Runs 1–12."""
+    lines = text.splitlines()
+    out: list[str] = []
+    skipping = False
+    for line in lines:
+        if line.startswith("### Run 1 —"):
+            skipping = True
+        elif line.startswith("## CI Resumed"):
+            skipping = False
+        out.append("" if skipping else line)
+    return "\n".join(out)
+
+
+def _extract_experiments_ci_sections(text: str) -> str:
+    """Keep CI experiment sections (from the public-corpus marker onward), blanking local laptop experiments."""
+    marker = "Every experiment below was measured on the pinned CI public corpus"
+    lines = text.splitlines()
+    out: list[str] = []
+    in_ci = False
+    for line in lines:
+        if marker in line:
+            in_ci = True
+        out.append(line if in_ci else "")
+    return "\n".join(out)
+
+
+def check_no_hosted_runner_times(errors: list[str]) -> None:
+    targets: list[tuple[str, str]] = []
+    cl = ROOT / "CHANGELOG.md"
+    if cl.is_file():
+        targets.append(("CHANGELOG.md", cl.read_text(encoding="utf-8")))
+    rm = ROOT / "README.md"
+    if rm.is_file():
+        targets.append(("README.md", _strip_readme_laptop_block(rm.read_text(encoding="utf-8"))))
+    vm = ROOT / "docs" / "VERIFICATION.md"
+    if vm.is_file():
+        targets.append(("docs/VERIFICATION.md", _extract_verification_ci_sections(vm.read_text(encoding="utf-8"))))
+    cf = ROOT / "docs" / "CONFORMANCE.md"
+    if cf.is_file():
+        targets.append(("docs/CONFORMANCE.md", cf.read_text(encoding="utf-8")))
+    ex = ROOT / "docs" / "EXPERIMENTS.md"
+    if ex.is_file():
+        targets.append(("docs/EXPERIMENTS.md", _extract_experiments_ci_sections(ex.read_text(encoding="utf-8"))))
+    for label, txt in targets:
+        check_hosted_runner_times_text(label, txt, errors)
+
+
 def run_self_test() -> int:
-    """Prove check_stream_hashes_metadata rejects planted version and count mismatches."""
+    """Prove check_stream_hashes_metadata and hosted-runner time lint reject mismatches."""
     entries_9 = {f"tak233/s{i}/p0": {"bytes": 1} for i in range(9)}
     cases = [
         (
@@ -147,6 +291,28 @@ def run_self_test() -> int:
             else:
                 failed += 1
                 print(f"  [FAIL] {label} -> expect_ok={expect_ok}, got errs={errs}", file=sys.stderr)
+
+    time_cases = [
+        ("time_ratio_ok", "Timing ratio vs v2.10.0: `-p4m` `1.4349x` encode, `0.9922x` decode.", True),
+        ("time_fuzz_budget_ok", "Manual 30-min sharded fuzz_takx_encode (1800 s) and 601 s fuzz_takx_c_decode.", True),
+        ("time_corpus_clip_ok", "Public Corpus Manifest (6 × 30.00 s CC0 excerpts = 180.00 s, CRC-24s, SHA-256s).", True),
+        ("time_planted_compound_rejected", "Public Corpus Timing Ratio completed in 1h50m44s.", False),
+        ("time_planted_ms_rejected", "NEON decode: 262.36 ms -> 110.61 ms (2.37x faster).", False),
+        ("time_planted_cmp_rejected", "Elapsed: 118.80 s -> 126.09 s (-5.78%).", False),
+        ("time_planted_single_sec_rejected", "Build finished in 136 s on ubuntu-24.04.", False),
+        ("time_planted_min_rejected", "Build & Test max 15.40 min.", False),
+    ]
+    for label, sample, expect_ok in time_cases:
+        errs = []
+        check_hosted_runner_times_text(label, sample, errs)
+        ok = (len(errs) == 0) if expect_ok else (len(errs) > 0)
+        if ok:
+            passed += 1
+            print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {label} -> expect_ok={expect_ok}, got errs={errs}", file=sys.stderr)
+
     print(f"SUMMARY [check_docs_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
     return 0 if failed == 0 else 1
 
@@ -817,6 +983,7 @@ def main() -> int:
     check_rans_tables(errors)
     check_line_endings(errors)
     check_promotional_phrases(errors)
+    check_no_hosted_runner_times(errors)
     run_subcheck([sys.executable, "tools/generate_chart.py", "--check"], "generate_chart --check", errors)
     run_subcheck([sys.executable, "tests/generate_fixture_wavs.py", "--check"], "generate_fixture_wavs --check", errors)
     run_subcheck(

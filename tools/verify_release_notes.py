@@ -49,11 +49,13 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Callable
 
 _SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
+from check_docs import check_hosted_runner_times_text  # noqa: E402
 from check_fuzz_encode_stats import check_logs as check_encode_fuzz_logs  # noqa: E402
 
 REQUIRED_PUSH_WORKFLOWS = (
@@ -92,6 +94,7 @@ BARE_ID_RE = re.compile(r"(?<![0-9A-Za-z,_])(\d{10,11})(?![0-9A-Za-z,])")
 HEX_SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
 TAG_REF_RE = re.compile(r"\b(v\d+\.\d+\.\d+)\b")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$")
+CHANGELOG_HEADING_DATE_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\]\s*-\s*(\d{4}-\d{2}-\d{2})\b", re.MULTILINE)
 JOB_RATIO_RE = re.compile(r"\b(\d+)/(\d+)\b")
 
 FAILURE_LABEL_RE = re.compile(
@@ -163,6 +166,14 @@ class Provider:
         raise NotImplementedError
 
     def changed_files_between(self, base_ref: str, head_ref: str) -> list[str]:
+        raise NotImplementedError
+
+    def list_releases(self, repo: str) -> dict[str, str]:
+        """Return mapping {tag_name: 'YYYY-MM-DD' UTC publication date} for published GitHub Releases."""
+        raise NotImplementedError
+
+    def utc_today(self) -> str:
+        """Return current UTC date as 'YYYY-MM-DD'."""
         raise NotImplementedError
 
 
@@ -317,6 +328,27 @@ class LiveProvider(Provider):
         if proc.returncode != 0:
             raise RuntimeError(f"git diff --name-only {base_ref}..{head_ref} failed: {proc.stderr.strip()}")
         return [ln.strip().replace("\\", "/") for ln in proc.stdout.splitlines() if ln.strip()]
+
+    def list_releases(self, repo: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        proc = subprocess.run(
+            ["gh", "api", f"repos/{repo}/releases?per_page=100"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"gh api repos/{repo}/releases failed: {proc.stderr.strip()}")
+        for rel in json.loads(proc.stdout):
+            if rel.get("draft"):
+                continue
+            tag = str(rel.get("tag_name", "")).strip()
+            pub = str(rel.get("published_at") or "").strip()
+            if tag and len(pub) >= 10:
+                out[tag] = pub[:10]
+        return out
+
+    def utc_today(self) -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
 def required_fuzz_targets_for_paths(changed_paths: list[str]) -> dict[str, list[str]]:
@@ -493,6 +525,44 @@ def latest_matching_run(runs: list[RunInfo], wf: str, *, require_success: bool) 
     ]
     matching.sort(key=lambda r: (r.created_at, r.run_id), reverse=True)
     return matching[0] if matching else None
+
+
+def check_changelog_dates(
+    repo: str,
+    current_tag: str,
+    changelog_text: str,
+    provider: Provider,
+    errors: list[str],
+) -> None:
+    """Enforce CHANGELOG.md section dates match GitHub Release UTC publication dates (or UTC today if unpublished)."""
+    try:
+        published = provider.list_releases(repo)
+    except Exception as exc:
+        errors.append(f"Failed to query GitHub Releases for changelog date check: {exc}")
+        return
+    today = provider.utc_today()
+    cur_ver = current_tag[1:] if current_tag.startswith("v") else current_tag
+    found_current = False
+    for m in CHANGELOG_HEADING_DATE_RE.finditer(changelog_text):
+        ver, cl_date = m.group(1), m.group(2)
+        tag = f"v{ver}"
+        if tag in published:
+            pub_date = published[tag]
+            if cl_date != pub_date:
+                errors.append(
+                    f"CHANGELOG.md date mismatch for [{ver}]: changelog has {cl_date}, "
+                    f"GitHub Release {tag} published_at UTC date is {pub_date}"
+                )
+        elif ver == cur_ver:
+            if cl_date != today:
+                errors.append(
+                    f"CHANGELOG.md date mismatch for unpublished current release [{ver}]: "
+                    f"changelog has {cl_date}, expected UTC today {today}"
+                )
+        if ver == cur_ver:
+            found_current = True
+    if not found_current:
+        errors.append(f"CHANGELOG.md has no dated heading '## [{cur_ver}] - YYYY-MM-DD'")
 
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
@@ -874,6 +944,7 @@ def check_gate(
     sec = extract_changelog_section(changelog, ver)
     if not sec:
         errors.append(f"CHANGELOG.md has no non-empty '## [{ver}]' section")
+    check_changelog_dates(repo, tag, changelog, provider, errors)
 
     verify_cited_runs(
         repo=repo,
@@ -1046,6 +1117,7 @@ def generate_notes(
     )
 
     check_text_encoding("RELEASE_NOTES.md", body, errors)
+    check_hosted_runner_times_text("RELEASE_NOTES.md", body, errors)
     verify_cited_runs(
         repo=repo,
         target_sha=target_sha,
@@ -1079,6 +1151,8 @@ def run_self_test() -> int:
             prev_tag: str | None = "v2.7.0",
             changed_files: list[str] | None = None,
             dl_files_by_run: dict[tuple[int, str], dict[str, str]] | None = None,
+            releases: dict[str, str] | None = None,
+            today: str = "2026-12-18",
         ):
             self.runs = runs
             self.extra = {**{r.run_id: r for r in runs}, **extra}
@@ -1089,6 +1163,8 @@ def run_self_test() -> int:
             self.prev_tag = prev_tag
             self.changed_files = list(changed_files or [])
             self.dl_files_by_run = dict(dl_files_by_run or {})
+            self.releases = dict(releases or {})
+            self.today = today
 
         def list_runs_for_sha(self, repo: str, s: str) -> list[RunInfo]:
             return list(self.runs) if s == sha else []
@@ -1127,6 +1203,12 @@ def run_self_test() -> int:
         def changed_files_between(self, base_ref: str, head_ref: str) -> list[str]:
             return list(self.changed_files)
 
+        def list_releases(self, repo: str) -> dict[str, str]:
+            return dict(self.releases)
+
+        def utc_today(self) -> str:
+            return self.today
+
     def make_base():
         runs = [
             RunInfo(48000000001, "Build & Test", "completed", "success", sha, "main", "2026-12-18T01:00:00Z", "https://github.com/o/r/actions/runs/48000000001"),
@@ -1153,7 +1235,15 @@ def run_self_test() -> int:
 
     total = 0
 
-    def run_case(label: str, mutate: Callable, expect_ok: bool, *, changed_files: list[str] | None = None) -> None:
+    def run_case(
+        label: str,
+        mutate: Callable,
+        expect_ok: bool,
+        *,
+        changed_files: list[str] | None = None,
+        releases: dict[str, str] | None = None,
+        today: str = "2026-12-18",
+    ) -> None:
         nonlocal total
         total += 1
         with tempfile.TemporaryDirectory() as td:
@@ -1166,7 +1256,18 @@ def run_self_test() -> int:
             extra: dict[int, RunInfo] = {}
             dl_ok = {COV_ARTIFACT, TIMING_ARTIFACT}
             mutate(root, runs, extra, arts, dl_ok, trees, files)
-            prov = StubProvider(runs, extra, arts, dl_ok, trees, files, prev_tag="v2.7.0", changed_files=changed_files)
+            prov = StubProvider(
+                runs,
+                extra,
+                arts,
+                dl_ok,
+                trees,
+                files,
+                prev_tag="v2.7.0",
+                changed_files=changed_files,
+                releases=releases,
+                today=today,
+            )
             notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
             if expect_ok and (errs or not notes or "Tagged-Commit Coverage" not in notes or "Tagged-Commit Timing Ratios" not in notes):
                 raise AssertionError(f"self-test [{label}] expected PASS, got errs={errs}")
@@ -1546,6 +1647,35 @@ def run_self_test() -> int:
         (ad / "coverage_summary.json").write_text(json.dumps({"commit": sha, "ci_run": "https://github.com/o/r/actions/runs/50407028762"}, indent=2), encoding="utf-8")
     run_case("cited_wrong_commit_in_json_asset", bad_asset_json_wrong_commit, False)
 
+    run_case("wrong_current_changelog_date_rejected", lambda *a: None, False, today="2026-12-19")
+
+    def bad_published_date(ro, r, e, ar, d, t, f):
+        (ro / "CHANGELOG.md").write_text(
+            "# CL\n\n## [2.8.0] - 2026-12-18\n- OK on `aaaa111` (run `48000000004`).\n\n"
+            "## [2.7.0] - 2026-12-17\n- Older.\n",
+            encoding="utf-8",
+        )
+    run_case(
+        "wrong_published_changelog_date_rejected",
+        bad_published_date,
+        False,
+        releases={"v2.7.0": "2026-12-18"},
+    )
+    run_case(
+        "published_current_tag_matching_pub_date_ok",
+        lambda *a: None,
+        True,
+        releases={"v2.8.0": "2026-12-18"},
+        today="2026-12-20",
+    )
+
+    def bad_hosted_time_in_release_notes(ro, r, e, ar, d, t, f):
+        (ro / "CHANGELOG.md").write_text(
+            "# CL\n\n## [2.8.0] - 2026-12-18\n- Elapsed 118.80 s -> 126.09 s on `aaaa111`.\n",
+            encoding="utf-8",
+        )
+    run_case("planted_hosted_runner_time_in_release_notes_rejected", bad_hosted_time_in_release_notes, False)
+
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
 
@@ -1590,6 +1720,7 @@ def main() -> int:
         ver = args.tag[1:] if args.tag.startswith("v") else args.tag
         cl = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         check_text_encoding(f"CHANGELOG.md[{ver}]", extract_changelog_section(cl, ver), errors)
+        check_changelog_dates(args.repo, args.tag, cl, prov, errors)
         if errors:
             for e in errors:
                 print(f"  [FAIL] {e}", file=sys.stderr)
