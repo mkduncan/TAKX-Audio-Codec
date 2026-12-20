@@ -12,7 +12,10 @@
 #   previous release tag, and every cited run ID (URL or bare ID)
 #   in `RELEASE_NOTES.md`, `CHANGELOG.md`, `README.md`, `CMakeLists.txt`,
 #   `.github/workflows/*.yml`, top-level `docs/assets/*.json`,
-#   `tools/public_corpus*.json`, and `docs/VERIFICATION.md`, then builds and
+#   `tools/public_corpus*.json`, and `docs/VERIFICATION.md`, enforces that
+#   `CHANGELOG.md` section dates match GitHub Release UTC publication dates (or
+#   UTC today for an unpublished release) and rejects hosted-runner absolute
+#   wall-clock times in generated release notes, then builds and
 #   smoke-tests all 6 release archives, generates SLSA build-provenance attestations,
 #   and publishes the GitHub Release (failing rather than omitting any missing figure).
 # - `workflow_dispatch` runs a non-publishing dry-run (version check + gate self-test
