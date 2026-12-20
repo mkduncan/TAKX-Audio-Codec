@@ -15,6 +15,11 @@ on:
         required: false
         default: "5"
         type: string
+      decode_repeats:
+        description: "Decode passes averaged per track per iteration"
+        required: false
+        default: "5"
+        type: string
       presets:
         description: "Comma-separated presets to benchmark"
         required: false
@@ -125,6 +130,7 @@ jobs:
       - name: Run interleaved median timing benchmark (Corpus v1)
         run: |
           RUNS="${{ inputs.runs || '5' }}"
+          DECODE_REPEATS="${{ inputs.decode_repeats || '5' }}"
           PRESETS="${{ inputs.presets || 'p0,p1,p2,p3,p4,p4m' }}"
           THREADS="${{ inputs.threads || '0' }}"
           SELF_FLAG=()
@@ -144,6 +150,7 @@ jobs:
             --candidate-commit "${{ steps.refs.outputs.candidate_sha }}" \
             --presets "${PRESETS}" \
             --runs "${RUNS}" \
+            --decode-repeats "${DECODE_REPEATS}" \
             --threads "${THREADS}" \
             --json timing_ratios.json \
             "${SELF_FLAG[@]}"

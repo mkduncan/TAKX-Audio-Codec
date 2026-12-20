@@ -44,6 +44,11 @@ on:
         required: false
         default: false
         type: boolean
+      fuzz_only:
+        description: "Dry-run only: run only the fuzz-target release gate (--mode fuzz) on TARGET_SHA"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -89,6 +94,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
           EXPECT_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.expect_gate_fail }}
           CITED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.cited_only }}
+          FUZZ_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.fuzz_only }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
@@ -96,7 +102,11 @@ jobs:
           else
             VER=$(python3 -c 'import re,pathlib; print(re.search(r"TAKX_VERSION_STRING \"([^\"]+)\"", pathlib.Path("include/takx/version.hpp").read_text()).group(1))')
             MODE="gate"
-            if [ "$CITED_ONLY" = "true" ]; then MODE="cited"; fi
+            if [ "$FUZZ_ONLY" = "true" ]; then
+              MODE="fuzz"
+            elif [ "$CITED_ONLY" = "true" ]; then
+              MODE="cited"
+            fi
             set +e
             python3 tools/verify_release_notes.py --mode "$MODE" --repo "$GH_REPO" --sha "$TARGET_SHA" --tag "v${VER}"
             RC=$?
