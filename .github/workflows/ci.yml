@@ -389,7 +389,7 @@ jobs:
         run: |
           mkdir -p build_cov/prof
           ctest --test-dir build_cov -V \
-            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|library_example|conformance_vectors|stream_hash_manifest|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
+            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
             --output-on-failure
 
       - name: Generate llvm-cov report and JSON summary
