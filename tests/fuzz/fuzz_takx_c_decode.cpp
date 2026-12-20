@@ -318,23 +318,84 @@ namespace {
         if (inject_fail) {
             const takx_tag_entry *ent_ptr = entries.empty() ? nullptr : entries.data();
             if (sweep_faults) {
-                const std::array<size_t, 8> offsets = {
+                const std::array<size_t, 8> read_offsets = {
                     0u,
                     16u,
-                    32u,
+                    34u,
                     40u,
                     size / 4u,
                     size / 2u,
                     (size > 60u) ? (size - 60u) : 0u,
                     (size > 16u) ? (size - 16u) : 0u,
                 };
-                for (size_t off : offsets) {
+                for (size_t off : read_offsets) {
                     MemReader rmr{data, size, 0u, off};
                     MemWriter rmw{};
                     takx_decoder_callbacks rcb{mem_read, allow_seek ? mem_seek : nullptr, &rmr};
                     takx_encoder_callbacks wcb{mem_write, nullptr, &rmw};
                     (void)takx_rewrite_tags(&rcb, &wcb, ent_ptr, entries.size());
+                }
 
+                // Derive exact chunk header/payload/CRC write-failure offsets from a clean rewrite pass.
+                std::vector<size_t> write_offsets;
+                write_offsets.reserve(16u);
+                auto add_write_off = [&](size_t off) {
+                    if (write_offsets.size() >= 16u) return;
+                    if (std::find(write_offsets.begin(), write_offsets.end(), off) == write_offsets.end()) {
+                        write_offsets.push_back(off);
+                    }
+                };
+                add_write_off(0u);
+                add_write_off(34u);
+
+                MemReader bmr{data, size, 0u};
+                MemWriter bmw{};
+                takx_decoder_callbacks brcb{mem_read, allow_seek ? mem_seek : nullptr, &bmr};
+                takx_encoder_callbacks bwcb{mem_write, nullptr, &bmw};
+                takx_status const base_st = takx_rewrite_tags(&brcb, &bwcb, ent_ptr, entries.size());
+                if (base_st == TAKX_OK && bmw.buf.size() >= 83u) {
+                    const uint8_t *out = bmw.buf.data();
+                    size_t const out_sz = bmw.buf.size();
+                    bool saw_wm = false;
+                    bool saw_tags = false;
+                    bool saw_af = false;
+                    bool saw_st = false;
+                    size_t pos = 34u;
+                    while (pos < out_sz) {
+                        uint8_t const ctype = out[pos];
+                        if (ctype == 0xFFu) {
+                            add_write_off(pos);
+                            if (pos + 16u < out_sz) add_write_off(pos + 16u);
+                            break;
+                        }
+                        if (pos + 9u > out_sz) break;
+                        uint64_t plen = 0u;
+                        for (size_t k = 0u; k < 8u; ++k) {
+                            plen |= static_cast<uint64_t>(out[pos + 1u + k]) << (8u * k);
+                        }
+                        if (out_sz - pos < 13u || plen > static_cast<uint64_t>(out_sz - pos - 13u)) break;
+                        auto add_chunk_offs = [&]() {
+                            add_write_off(pos);
+                            if (plen > 0u) add_write_off(pos + 9u);
+                            add_write_off(pos + 9u + static_cast<size_t>(plen));
+                        };
+                        if (ctype == 0x01u && !saw_wm) {
+                            saw_wm = true;
+                            add_chunk_offs();
+                        } else if (ctype == 0x03u && !saw_tags) {
+                            saw_tags = true;
+                            add_chunk_offs();
+                        } else if (ctype == 0x10u && !saw_af) {
+                            saw_af = true;
+                            add_chunk_offs();
+                        } else if (ctype == 0x02u && !saw_st) {
+                            saw_st = true;
+                            add_chunk_offs();
+                        }
+                        pos += 13u + static_cast<size_t>(plen);
+                    }
+                }
+                for (size_t off : write_offsets) {
                     MemReader wmr{data, size, 0u};
                     MemWriter wmw{};
                     wmw.fail_after = off;

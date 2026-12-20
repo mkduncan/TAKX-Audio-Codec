@@ -192,6 +192,9 @@ def generate_seeds(repo_root: Path, takc_bin: Path, out_dir: Path) -> None:
     s_afo = assemble_stream(hdr_clean, wave_chunks + bad_af_over, foot_clean, rebuild_seek=False)
     (out_dir / "seed_rewrite_bad_frame_samples_over.bin").write_bytes(wrap_seed(s_afo, sel=0x11))
 
+    # 10. Valid 34-byte header only (0 chunks -> hits ReadResult::Eof at takx_c.cpp:1182)
+    (out_dir / "seed_rewrite_header_only_eof.bin").write_bytes(wrap_seed(hdr_clean, sel=0x11))
+
     for p in sorted(out_dir.glob("seed_rewrite_*.bin")):
         print(f"WROTE {p.name}: {p.stat().st_size:,} bytes")
 
