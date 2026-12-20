@@ -1,6 +1,6 @@
 # TAKX Audio Codec — 2.2.x–2.11.x Conformance & Hardening Ledger
 
-This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), the 2.8.0 C11 API programme (`V280-01`–`V280-09`), the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-08`), and the 2.11.0 high-preset speed & zero-loss compression programme (`V2110-01`–`V2110-03`). It is updated in the same commit as every code, test, or specification change.
+This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformance, and hardening programme (Part A §§1–12, Appendices 1–3, and Round 1 / Round 2 review defects `D1`–`D22`, `S1`–`S12`, and `N1`–`N9`), the 2.3.0 cross-platform determinism and release-audit items (`V230-01`–`V230-04`), the 2.4.0 AArch64 NEON decode parity items (`V240-01`–`V240-04`), the 2.5.0 improvement programme (`V250-01`–`V250-05`), the 2.6.0 improvement programme (`V260-01`–`V260-06`), the 2.7.0 encoder-testing, speed-up, and release-gate programme (`V270-01`–`V270-06`), the 2.8.0 C11 API programme (`V280-01`–`V280-09`), the 2.9.0 size-loss recovery programme (`V290-01`–`V290-04`), the 2.10.0 C-API ecosystem programme (`V2100-01`–`V2100-08`), the 2.11.0 high-preset speed & zero-loss compression programme (`V2110-01`–`V2110-03`), and the 2.11.1 release-gate, pinned output-path, and record-lint programme (`V2111-01`–`V2111-04`). It is updated in the same commit as every code, test, or specification change.
 
 ## Status Legend (Rule 14)
 
@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.11.0 Complete — 3 Verified, 0 Implemented, 0 Open)
+## Summary Totals (2.11.1 Prep — 3 Verified, 1 Implemented, 0 Open)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -35,6 +35,18 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 8 | 0 | 0 | 0 | 0 |
 | 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+| 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 3 | 1 | 0 | 0 | 0 |
+
+---
+
+## 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2111-01 | Strengthen fuzz release gate (`tools/verify_release_notes.py`, `.github/workflows/release.yml`): full 65-file mapping incl. decoders/shared core/SIMD/IO, exact `head_sha == TARGET_SHA`, downloaded log duration & stereo MF floors | `verified` | `8a6ba9e` | PR #58 `cb93f4b` (`50585194877` `16/16`, `50585194882` `4/4`, `50585194889` `1/1`, `50585193108` `cited_only`) & `main` `8a6ba9e` (`50592467698`–`50592467646`, `23/23`); self-test `50/50`; live gate exit `0` on `37adde8`, exit `1` on `9560e01` | Rejects short runs, missing decoder/shared/SIMD/IO targets, low stereo MF, and wrong-commit runs |
+| V2111-02 | Pin output paths from `a0d0573` missed by `stream_hashes.json` on `cd86ec2` (`tests/test_pinned_output_paths.py`, `tests/unit/test_pinned_output_paths.cpp`) | `verified` | `66d0d89` | Revert proof PR #59 `3e65fd1` (`50593157463` failed all 9 test jobs while `stream_hash_manifest` still passed `94/94`); PR #60 `42a8e21` (`24/24` active: `50597284266`–`50597282211`) & `main` `66d0d89` (`23/23`: `50599817514`–`50599817475`, cov `90.83%`/`95.67%`/`88.20%`/`79.17%`) | Pins rANS mode-2 negative escapes and exact IEEE-754 Burg `f_sq` summation order |
+| V2111-03 | UTC publication-date check (`verify_release_notes.py`), hosted-runner absolute-time removal & lint (`check_docs.py`), `v2.10.0` dated correction, and `README.md:557` table split | `verified` | `53635ea` | Planted wrong-date dry-run `50600416236` (`edc880d`) FAIL on `[2.11.0]` date mismatch; planted absolute-time dry-run `50601388001` (`11605df`) FAIL in `check_docs.py`; PR #61 `785376f` (`22/22` active: `50604642604`, `50604642691`, `50604642574`, `50604640905`); `check_docs.py --self-test` `13/13`, `verify_release_notes.py --mode self-test` `54/54` | Dated `2026-12-20` correction appended to `v2.10.0` release notes (`1.0681x` on `5b15b09`) |
+| V2111-04 | Release `v2.11.1` under strengthened release gate (changes no codec output) | `implemented` | pending | Pending PR #62 merge, tag push, fuzz/timing runs, and `release.yml` publication | Format `TKX2` v2.1, C API `1.1.0`, and `stream_hashes.json` values unchanged from `2.11.0` |
 
 ---
 

@@ -1,11 +1,11 @@
 {
   "title": "Source-Based Code Coverage (Linux Clang llvm-cov)",
-  "version": "2.11.0-pre (54f584f)",
-  "commit": "54f584fed5667da8f26f2d09ba285f8a0f93c9b0",
-  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50558288707",
+  "version": "2.11.1-pre (66d0d89)",
+  "commit": "66d0d894b458cabfd62f39ac78b409352ef4dd92",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50599817514",
   "date": "2026-12-20",
   "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
-  "suites": "18/18 CTest suites (cpp_unit_tests, c_api_self_test, library_example, conformance_vectors, c_api_cli_parity, takx_tag_suite, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io,takx_encode,takx_c})",
+  "suites": "19/19 CTest suites (cpp_unit_tests, c_api_self_test, library_example, conformance_vectors, c_api_cli_parity, takx_tag_suite, pinned_output_paths, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io,takx_encode,takx_c})",
   "filter": "-ignore-filename-regex='tests/|examples/'",
   "components": [
     {
@@ -14,7 +14,7 @@
       "license": "MIT",
       "files": 26,
       "lines": {
-        "covered": 20977,
+        "covered": 20984,
         "count": 21933
       },
       "functions": {
@@ -22,11 +22,11 @@
         "count": 585
       },
       "regions": {
-        "covered": 11970,
+        "covered": 11977,
         "count": 12895
       },
       "branches": {
-        "covered": 8232,
+        "covered": 8254,
         "count": 9528
       }
     },
@@ -48,7 +48,7 @@
         "count": 5538
       },
       "branches": {
-        "covered": 3369,
+        "covered": 3380,
         "count": 4228
       }
     },
@@ -92,7 +92,7 @@
         "count": 2438
       },
       "branches": {
-        "covered": 1212,
+        "covered": 1213,
         "count": 1962
       }
     }
@@ -100,7 +100,7 @@
   "totals": {
     "files": 61,
     "lines": {
-      "covered": 34069,
+      "covered": 34076,
       "count": 37518
     },
     "functions": {
@@ -108,11 +108,11 @@
       "count": 1017
     },
     "regions": {
-      "covered": 21616,
+      "covered": 21623,
       "count": 24516
     },
     "branches": {
-      "covered": 14763,
+      "covered": 14797,
       "count": 18690
     }
   }
