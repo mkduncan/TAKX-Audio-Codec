@@ -24,8 +24,13 @@ Used by `.github/workflows/release.yml` to enforce the repository release gate:
    `FAIL`, `cancelled`, `superseded`, `infra cancel`, `attempts/1`, or `k/n`
    with `k < n`).
 4. Where fuzzed source paths changed between the previous release tag and
-   `TARGET_SHA`, a passing `Scheduled libFuzzer Fuzzing` run on `TARGET_SHA`
-   with a non-expired log artifact for every affected fuzz target is required.
+   `TARGET_SHA`, passing `Scheduled libFuzzer Fuzzing` run(s) whose exact
+   `head_sha == TARGET_SHA` must cover every affected fuzz target (including
+   shared core and decoder targets), with downloaded non-expired log artifacts
+   free of crash/timeout/oom/leak files proving real fuzz duration and coverage:
+   >= 1800 s (max worker per shard) plus >= 100 multi-frame and >= 100 stereo/wide
+   (>= 2 ch) multi-frame inputs per preset for `fuzz_takx_encode`, and >= 600 s
+   with a libFuzzer `DONE` line and `runs > 0` for every other mapped target.
 5. Generated release notes are checked for ASCII control characters and common
    UTF-8-as-Latin-1/CP1252 mojibake sequences (e.g. `â€”`).
 
@@ -46,6 +51,11 @@ import tempfile
 from dataclasses import dataclass
 from typing import Callable
 
+_SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+from check_fuzz_encode_stats import check_logs as check_encode_fuzz_logs  # noqa: E402
+
 REQUIRED_PUSH_WORKFLOWS = (
     "Build & Test",
     "TAK 2.3.3 Reference Compatibility",
@@ -58,6 +68,22 @@ FUZZ_WORKFLOW = "Scheduled libFuzzer Fuzzing"
 COV_ARTIFACT = "llvm-cov-report"
 TIMING_ARTIFACT = "public-corpus-timing-ratio-v1"
 SEMVER_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+ALL_FUZZ_TARGETS = (
+    "fuzz_takx_encode",
+    "fuzz_takx_decode",
+    "fuzz_takxc_decode",
+    "fuzz_takx_c_decode",
+    "fuzz_tak_decode",
+    "fuzz_io_containers",
+)
+MIN_FUZZ_SECONDS = 600
+MIN_ENCODE_FUZZ_SECONDS = 1800
+MIN_ENCODE_MULTIFRAME_PER_PRESET = 100
+MIN_ENCODE_STEREO_MULTIFRAME_PER_PRESET = 100
+CRASH_ARTIFACT_TOKENS = ("crash-", "timeout-", "oom-", "leak-")
+FUZZ_DONE_SEC_RE = re.compile(r"\bDone\s+(\d+)\s+runs\s+in\s+(\d+)\s+second\(s\)")
+FUZZ_DONE_LINE_RE = re.compile(r"#\d+\s+DONE\s+.*")
 
 RUN_URL_RE = re.compile(r"https://github\.com/[^/\s)]+/[^/\s)]+/actions/runs/(\d+)(/attempts/(\d+))?")
 BARE_RUN_WORD_RE = re.compile(r"\bruns?\s+[`]?(\d{9,13})[`]?", re.IGNORECASE)
@@ -294,23 +320,167 @@ class LiveProvider(Provider):
 
 
 def required_fuzz_targets_for_paths(changed_paths: list[str]) -> dict[str, list[str]]:
-    """Map changed repository paths to required libFuzzer target names."""
+    """Map every fuzzed repository path (encoders, decoders, C API, IO, harnesses) to libFuzzer targets."""
     reqs: dict[str, list[str]] = {}
 
-    def add(target: str, path: str) -> None:
-        reqs.setdefault(target, []).append(path)
+    def add(targets: tuple[str, ...], path: str) -> None:
+        for target in targets:
+            bucket = reqs.setdefault(target, [])
+            if path not in bucket:
+                bucket.append(path)
 
     for raw in changed_paths:
         p = raw.replace("\\", "/").lstrip("./")
+        if p == "include/takx/version.hpp":
+            continue
         if p in ("include/takx/takx.h", "src/takx/takx_c.cpp"):
-            add("fuzz_takx_c_decode", p)
-        elif (p.startswith("src/takx/") or p.startswith("include/takx/")) and p != "include/takx/version.hpp":
-            add("fuzz_takx_encode", p)
+            add(("fuzz_takx_c_decode",), p)
+        elif p in ("include/takx/takx_rans_decode.hpp", "src/takx/takx_decode.cpp"):
+            add(("fuzz_takx_decode", "fuzz_takxc_decode", "fuzz_takx_c_decode"), p)
+        elif p in (
+            "include/takx/takx_rans_encode.hpp",
+            "include/takx/psycho.hpp",
+            "src/takx/takx_encode.cpp",
+            "src/takx/takx_psycho.cpp",
+        ):
+            add(("fuzz_takx_encode", "fuzz_takx_c_decode"), p)
+        elif p == "include/takx/simd_primitives.hpp":
+            add(
+                (
+                    "fuzz_takx_encode",
+                    "fuzz_takx_decode",
+                    "fuzz_takxc_decode",
+                    "fuzz_takx_c_decode",
+                    "fuzz_tak_decode",
+                ),
+                p,
+            )
+        elif p in ("include/takx/byte_reader.hpp", "include/takx/md5.hpp"):
+            add(
+                (
+                    "fuzz_takx_encode",
+                    "fuzz_takx_decode",
+                    "fuzz_takxc_decode",
+                    "fuzz_takx_c_decode",
+                    "fuzz_io_containers",
+                ),
+                p,
+            )
+        elif p.startswith("include/takx/") or p.startswith("src/takx/"):
+            add(
+                (
+                    "fuzz_takx_encode",
+                    "fuzz_takx_decode",
+                    "fuzz_takxc_decode",
+                    "fuzz_takx_c_decode",
+                ),
+                p,
+            )
         elif p.startswith("include/tak_decoder/") or p.startswith("src/tak_compat/"):
-            add("fuzz_tak_decode", p)
+            add(("fuzz_tak_decode",), p)
         elif p.startswith("include/tak_io/") or p.startswith("src/io/"):
-            add("fuzz_io_containers", p)
+            add(("fuzz_io_containers",), p)
+        elif p.startswith("tests/fuzz/fuzz_") and p.endswith(".cpp"):
+            stem = pathlib.PurePosixPath(p).stem
+            if stem in ALL_FUZZ_TARGETS:
+                add((stem,), p)
     return reqs
+
+
+def _find_crash_artifacts(directory: pathlib.Path) -> list[str]:
+    if not directory.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in directory.rglob("*")
+        if p.is_file() and any(tok in p.name for tok in CRASH_ARTIFACT_TOKENS)
+    )
+
+
+def verify_fuzz_target_on_run(
+    target: str,
+    repo: str,
+    run: RunInfo,
+    target_sha: str,
+    non_expired_art_names: set[str],
+    provider: Provider,
+    dest_dir: pathlib.Path,
+) -> tuple[bool, str]:
+    """Verify a single fuzz target's downloaded log artifacts on one exact-SHA workflow run."""
+    if run.head_sha != target_sha:
+        return False, f"run {run.run_id} head_sha {run.head_sha[:12]} != TARGET_SHA {target_sha[:12]}"
+    if run.status != "completed" or run.conclusion != "success":
+        return False, f"run {run.run_id} did not succeed ({run.status}/{run.conclusion})"
+
+    run_dir = dest_dir / f"{target}_{run.run_id}"
+    if target == "fuzz_takx_encode":
+        exact = "fuzz-log-fuzz_takx_encode"
+        prefix = "fuzz-log-fuzz_takx_encode-"
+        shard_names = sorted(n for n in non_expired_art_names if n == exact or n.startswith(prefix))
+        if not shard_names:
+            return False, f"run {run.run_id} has no non-expired '{exact}' / '{prefix}*' artifact"
+        all_logs: list[pathlib.Path] = []
+        for sname in shard_names:
+            sdir = run_dir / sname
+            if not provider.download_artifact(repo, run.run_id, sname, sdir):
+                return False, f"run {run.run_id} failed to download shard artifact '{sname}'"
+            bad = _find_crash_artifacts(sdir)
+            if bad:
+                return False, f"run {run.run_id} shard '{sname}' contains crash artifact(s): {bad}"
+            shard_logs = sorted(sdir.rglob("fuzz-*.log"))
+            if not shard_logs:
+                return False, f"run {run.run_id} shard '{sname}' contains no fuzz-*.log files"
+            max_shard_sec = -1
+            for lp in shard_logs:
+                txt = lp.read_text(encoding="utf-8", errors="replace")
+                sec_matches = FUZZ_DONE_SEC_RE.findall(txt)
+                if not sec_matches:
+                    return False, f"run {run.run_id} shard '{sname}' log {lp.name} missing 'Done <N> runs in <S> second(s)'"
+                runs_n, secs_n = int(sec_matches[-1][0]), int(sec_matches[-1][1])
+                if runs_n <= 0:
+                    return False, f"run {run.run_id} shard '{sname}' log {lp.name} recorded {runs_n} runs (must be > 0)"
+                max_shard_sec = max(max_shard_sec, secs_n)
+            if max_shard_sec < MIN_ENCODE_FUZZ_SECONDS:
+                return (
+                    False,
+                    f"run {run.run_id} shard '{sname}' max worker duration {max_shard_sec}s < {MIN_ENCODE_FUZZ_SECONDS}s",
+                )
+            all_logs.extend(shard_logs)
+        enc_errs, _ = check_encode_fuzz_logs(
+            all_logs,
+            [run_dir],
+            MIN_ENCODE_MULTIFRAME_PER_PRESET,
+            MIN_ENCODE_STEREO_MULTIFRAME_PER_PRESET,
+            min_expected_logs=1,
+        )
+        if enc_errs:
+            return False, f"run {run.run_id} failed encode fuzz stats: {'; '.join(enc_errs)}"
+        return True, f"run {run.run_id} ({len(shard_names)} shard(s), {len(all_logs)} workers)"
+
+    art_name = f"fuzz-log-{target}"
+    if art_name not in non_expired_art_names:
+        return False, f"run {run.run_id} has no non-expired artifact '{art_name}'"
+    sub = run_dir / target
+    if not provider.download_artifact(repo, run.run_id, art_name, sub):
+        return False, f"run {run.run_id} failed to download artifact '{art_name}'"
+    bad = _find_crash_artifacts(sub)
+    if bad:
+        return False, f"run {run.run_id} artifact '{art_name}' contains crash artifact(s): {bad}"
+    lp = next(sub.rglob("fuzz_run.log"), None)
+    if lp is None or not lp.is_file():
+        return False, f"run {run.run_id} artifact '{art_name}' missing fuzz_run.log"
+    txt = lp.read_text(encoding="utf-8", errors="replace")
+    if not FUZZ_DONE_LINE_RE.search(txt):
+        return False, f"run {run.run_id} artifact '{art_name}' fuzz_run.log missing libFuzzer DONE line"
+    sec_matches = FUZZ_DONE_SEC_RE.findall(txt)
+    if not sec_matches:
+        return False, f"run {run.run_id} artifact '{art_name}' fuzz_run.log missing 'Done <N> runs in <S> second(s)'"
+    runs_n, secs_n = int(sec_matches[-1][0]), int(sec_matches[-1][1])
+    if runs_n <= 0:
+        return False, f"run {run.run_id} artifact '{art_name}' recorded {runs_n} runs (must be > 0)"
+    if secs_n < MIN_FUZZ_SECONDS:
+        return False, f"run {run.run_id} artifact '{art_name}' ran {secs_n}s < {MIN_FUZZ_SECONDS}s"
+    return True, f"run {run.run_id} ({runs_n} runs in {secs_n}s)"
 
 
 def latest_matching_run(runs: list[RunInfo], wf: str, *, require_success: bool) -> RunInfo | None:
@@ -591,6 +761,8 @@ def check_gate(
     repo_root: pathlib.Path,
     provider: Provider,
     errors: list[str],
+    *,
+    work_dir: pathlib.Path | None = None,
 ) -> tuple[RunInfo | None, RunInfo | None, list[RunInfo]]:
     runs = provider.list_runs_for_sha(repo, target_sha)
     cov_run: RunInfo | None = None
@@ -635,30 +807,67 @@ def check_gate(
             changed_paths = []
         req_fuzz = required_fuzz_targets_for_paths(changed_paths)
         if req_fuzz:
-            fuzz_runs = [
-                r
-                for r in runs
-                if r.name == FUZZ_WORKFLOW and r.status == "completed" and r.conclusion == "success"
-            ]
-            fuzz_art_names: set[str] = set()
+            fuzz_runs = sorted(
+                [
+                    r
+                    for r in runs
+                    if r.name == FUZZ_WORKFLOW
+                    and r.status == "completed"
+                    and r.conclusion == "success"
+                    and r.head_sha == target_sha
+                ],
+                key=lambda r: (r.created_at, r.run_id),
+                reverse=True,
+            )
+            art_names_by_run: dict[int, set[str]] = {}
             for fr in fuzz_runs:
-                for a in provider.list_artifacts(repo, fr.run_id):
-                    if not a.get("expired", False):
-                        nm = str(a.get("name", ""))
-                        if nm:
-                            fuzz_art_names.add(nm)
-            for ft, matched_files in sorted(req_fuzz.items()):
-                exact = f"fuzz-log-{ft}"
-                prefix = f"fuzz-log-{ft}-"
-                if not any(n == exact or n.startswith(prefix) for n in fuzz_art_names):
+                art_names_by_run[fr.run_id] = {
+                    str(a.get("name", ""))
+                    for a in provider.list_artifacts(repo, fr.run_id)
+                    if not a.get("expired", False) and str(a.get("name", ""))
+                }
+            tmp_ctx = None
+            fuzz_dest = work_dir / "fuzz_gate" if work_dir is not None else None
+            if fuzz_dest is None:
+                tmp_ctx = tempfile.TemporaryDirectory(prefix="takx_fuzz_gate_")
+                fuzz_dest = pathlib.Path(tmp_ctx.name)
+            try:
+                for ft, matched_files in sorted(req_fuzz.items()):
                     sample = ", ".join(matched_files[:5])
                     if len(matched_files) > 5:
                         sample += f", ... (+{len(matched_files) - 5} more)"
-                    errors.append(
-                        f"Release {tag} changes code covered by '{ft}' since {prev_tag} ({sample}), "
-                        f"but no passing '{FUZZ_WORKFLOW}' run on {target_sha[:12]} has non-expired "
-                        f"log artifact '{exact}' / '{prefix}*'"
-                    )
+                    ok = False
+                    reasons: list[str] = []
+                    for fr in fuzz_runs:
+                        names = art_names_by_run[fr.run_id]
+                        if ft == "fuzz_takx_encode":
+                            has_cand = any(
+                                n == "fuzz-log-fuzz_takx_encode" or n.startswith("fuzz-log-fuzz_takx_encode-")
+                                for n in names
+                            )
+                        else:
+                            has_cand = f"fuzz-log-{ft}" in names
+                        if not has_cand:
+                            continue
+                        passed_ft, reason = verify_fuzz_target_on_run(
+                            ft, repo, fr, target_sha, names, provider, fuzz_dest
+                        )
+                        if passed_ft:
+                            ok = True
+                            break
+                        reasons.append(reason)
+                    if not ok:
+                        detail = "; ".join(reasons) if reasons else (
+                            f"no passing '{FUZZ_WORKFLOW}' run with exact head_sha {target_sha[:12]} "
+                            f"has non-expired log artifact for '{ft}'"
+                        )
+                        errors.append(
+                            f"Release {tag} changes code covered by '{ft}' since {prev_tag} ({sample}), "
+                            f"but fuzz gate failed: {detail}"
+                        )
+            finally:
+                if tmp_ctx is not None:
+                    tmp_ctx.cleanup()
 
     ver = tag[1:] if tag.startswith("v") else tag
     changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -689,7 +898,7 @@ def generate_notes(
     work_dir: pathlib.Path,
 ) -> tuple[str | None, list[str]]:
     errors: list[str] = []
-    cov_run, timing_run, passed_runs = check_gate(repo, target_sha, tag, repo_root, provider, errors)
+    cov_run, timing_run, passed_runs = check_gate(repo, target_sha, tag, repo_root, provider, errors, work_dir=work_dir)
     if errors or cov_run is None or timing_run is None:
         return None, errors
 
@@ -752,7 +961,14 @@ def generate_notes(
     fuzz_lines: list[str] = []
     all_sha_runs = provider.list_runs_for_sha(repo, target_sha)
     fuzz_runs = sorted(
-        [r for r in all_sha_runs if r.name == "Scheduled libFuzzer Fuzzing" and r.status == "completed" and r.conclusion == "success"],
+        [
+            r
+            for r in all_sha_runs
+            if r.name == "Scheduled libFuzzer Fuzzing"
+            and r.status == "completed"
+            and r.conclusion == "success"
+            and r.head_sha == target_sha
+        ],
         key=lambda r: (r.created_at, r.run_id),
     )
     for fr in fuzz_runs:
@@ -862,6 +1078,7 @@ def run_self_test() -> int:
             files: dict[str, str],
             prev_tag: str | None = "v2.7.0",
             changed_files: list[str] | None = None,
+            dl_files_by_run: dict[tuple[int, str], dict[str, str]] | None = None,
         ):
             self.runs = runs
             self.extra = {**{r.run_id: r for r in runs}, **extra}
@@ -871,6 +1088,7 @@ def run_self_test() -> int:
             self.files = files
             self.prev_tag = prev_tag
             self.changed_files = list(changed_files or [])
+            self.dl_files_by_run = dict(dl_files_by_run or {})
 
         def list_runs_for_sha(self, repo: str, s: str) -> list[RunInfo]:
             return list(self.runs) if s == sha else []
@@ -885,6 +1103,11 @@ def run_self_test() -> int:
             if name not in self.dl_ok:
                 return False
             dest.mkdir(parents=True, exist_ok=True)
+            key = (run_id, name)
+            if key in self.dl_files_by_run:
+                for fn, content in self.dl_files_by_run[key].items():
+                    (dest / fn).write_text(content, encoding="utf-8")
+                return True
             for fn, content in self.files.items():
                 if (
                     (name == COV_ARTIFACT and "coverage" in fn)
@@ -961,21 +1184,73 @@ def run_self_test() -> int:
         )
     run_case("changelog_trailing_older_sha_heading_ok", ok_changelog_older_sha_heading, True)
 
-    def _add_fuzz(ro, r, e, ar, d, t, f):
-        fr1 = RunInfo(48000000010, "Scheduled libFuzzer Fuzzing", "completed", "success", sha, "main", "2026-12-18T00:01:00Z", "https://github.com/o/r/actions/runs/48000000010")
-        fr2 = RunInfo(48000000011, "Scheduled libFuzzer Fuzzing", "completed", "success", sha, "main", "2026-12-18T00:02:00Z", "https://github.com/o/r/actions/runs/48000000011")
-        r.extend([fr1, fr2])
-        e[48000000010] = fr1
-        e[48000000011] = fr2
-        ar[48000000010] = [{"name": "fuzz-log-fuzz_takx_encode-p4m_a", "expired": False}]
-        ar[48000000011] = [{"name": "fuzz-log-fuzz_takx_c_decode", "expired": False}]
-        d.update({"fuzz-log-fuzz_takx_encode-p4m_a", "fuzz-log-fuzz_takx_c_decode"})
-        f["fuzz-w0.log"] = (
+    def _make_enc_log(secs: int = 1820, st_p4m: int = 105, mf_p4m: int = 120) -> str:
+        mono = mf_p4m - st_p4m
+        return (
             "stat::peak_rss_mb: 512\n"
-            "FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY total_inputs=200 p0=10/10 p1=10/10 p2=10/10 p3=10/10 p4=10/10 p4m=120/150\n"
-            "FUZZ_TAKX_ENCODE_CHANNELS_SUMMARY p0=2,8,0,0,0,0 p1=2,8,0,0,0,0 p2=2,8,0,0,0,0 p3=2,8,0,0,0,0 p4=2,8,0,0,0,0 p4m=15,105,0,0,0,0\n"
+            f"#200\tDONE   cov: 5000 ft: 15000 corp: 100/10Kb lim: 134 exec/s: 1 rss: 512Mb\n"
+            f"Done 200 runs in {secs} second(s)\n"
+            f"FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY total_inputs=200 p0=100/100 p1=100/100 p2=100/100 p3=100/100 p4=100/100 p4m={mf_p4m}/150\n"
+            f"FUZZ_TAKX_ENCODE_CHANNELS_SUMMARY p0=0,100,0,0,0,0 p1=0,100,0,0,0,0 p2=0,100,0,0,0,0 p3=0,100,0,0,0,0 p4=0,100,0,0,0,0 p4m={mono},{st_p4m},0,0,0,0\n"
         )
-        f["fuzz_run.log"] = "#123456 DONE cov: 5200 ft: 17000 corp: 400/900Kb lim: 4096 exec/s: 205 rss: 480Mb\n"
+
+    def _make_dec_log(secs: int = 601, runs_n: int = 123456) -> str:
+        return (
+            f"#{runs_n}\tDONE   cov: 5200 ft: 17000 corp: 400/900Kb lim: 4096 exec/s: 205 rss: 480Mb\n"
+            f"Done {runs_n} runs in {secs} second(s)\n"
+        )
+
+    def _add_fuzz_targets(
+        r,
+        e,
+        ar,
+        d,
+        f,
+        targets: tuple[str, ...],
+        *,
+        run_sha: str = sha,
+        enc_secs: int = 1820,
+        enc_st_p4m: int = 105,
+        dec_secs: int = 601,
+        dec_runs: int = 123456,
+        base_id: int = 48000000010,
+        dl_by_run: dict[tuple[int, str], dict[str, str]] | None = None,
+    ) -> None:
+        for idx, tname in enumerate(targets):
+            rid = base_id + idx
+            fr = RunInfo(
+                rid,
+                FUZZ_WORKFLOW,
+                "completed",
+                "success",
+                run_sha,
+                "main",
+                f"2026-12-18T00:{10 + idx:02d}:00Z",
+                f"https://github.com/o/r/actions/runs/{rid}",
+            )
+            r.append(fr)
+            e[rid] = fr
+            if tname == "fuzz_takx_encode":
+                an = "fuzz-log-fuzz_takx_encode-p4m_a"
+                ar[rid] = [{"name": an, "expired": False}]
+                d.add(an)
+                body = _make_enc_log(secs=enc_secs, st_p4m=enc_st_p4m)
+                if dl_by_run is not None:
+                    dl_by_run[(rid, an)] = {"fuzz-w0.log": body}
+                else:
+                    f["fuzz-w0.log"] = body
+            else:
+                an = f"fuzz-log-{tname}"
+                ar[rid] = [{"name": an, "expired": False}]
+                d.add(an)
+                body = _make_dec_log(secs=dec_secs, runs_n=dec_runs)
+                if dl_by_run is not None:
+                    dl_by_run[(rid, an)] = {"fuzz_run.log": body}
+                else:
+                    f["fuzz_run.log"] = body
+
+    def _add_fuzz(ro, r, e, ar, d, t, f):
+        _add_fuzz_targets(r, e, ar, d, f, ("fuzz_takx_encode", "fuzz_takx_c_decode"))
 
     total += 1
     with tempfile.TemporaryDirectory() as td:
@@ -1062,31 +1337,181 @@ def run_self_test() -> int:
     run_case("control_char_rejected", bad_ctrl_notes, False)
 
     def _add_only_c_fuzz(ro, r, e, ar, d, t, f):
-        fr = RunInfo(48000000012, FUZZ_WORKFLOW, "completed", "success", sha, "main", "2026-12-18T00:02:00Z", "https://github.com/o/r/actions/runs/48000000012")
-        r.append(fr)
-        e[48000000012] = fr
-        ar[48000000012] = [{"name": "fuzz-log-fuzz_takx_c_decode", "expired": False}]
-        d.add("fuzz-log-fuzz_takx_c_decode")
-        f["fuzz_run.log"] = "#123456 DONE cov: 5200 ft: 17000 corp: 400/900Kb lim: 4096 exec/s: 205 rss: 480Mb\n"
+        _add_fuzz_targets(r, e, ar, d, f, ("fuzz_takx_c_decode",), base_id=48000000012)
 
     def _add_only_enc_fuzz(ro, r, e, ar, d, t, f):
-        fr = RunInfo(48000000013, FUZZ_WORKFLOW, "completed", "success", sha, "main", "2026-12-18T00:02:00Z", "https://github.com/o/r/actions/runs/48000000013")
-        r.append(fr)
-        e[48000000013] = fr
-        ar[48000000013] = [{"name": "fuzz-log-fuzz_takx_encode-p4m_a", "expired": False}]
-        d.add("fuzz-log-fuzz_takx_encode-p4m_a")
-        f["fuzz-w0.log"] = (
-            "stat::peak_rss_mb: 512\n"
-            "FUZZ_TAKX_ENCODE_MULTIFRAME_SUMMARY total_inputs=200 p0=10/10 p1=10/10 p2=10/10 p3=10/10 p4=10/10 p4m=120/150\n"
-            "FUZZ_TAKX_ENCODE_CHANNELS_SUMMARY p0=2,8,0,0,0,0 p1=2,8,0,0,0,0 p2=2,8,0,0,0,0 p3=2,8,0,0,0,0 p4=2,8,0,0,0,0 p4m=15,105,0,0,0,0\n"
+        _add_fuzz_targets(r, e, ar, d, f, ("fuzz_takx_encode",), base_id=48000000013)
+
+    def _add_core_fuzz(ro, r, e, ar, d, t, f):
+        _add_fuzz_targets(
+            r,
+            e,
+            ar,
+            d,
+            f,
+            ("fuzz_takx_encode", "fuzz_takx_decode", "fuzz_takxc_decode", "fuzz_takx_c_decode"),
+            base_id=48000000020,
+        )
+
+    def _add_dec_3_fuzz(ro, r, e, ar, d, t, f):
+        _add_fuzz_targets(
+            r,
+            e,
+            ar,
+            d,
+            f,
+            ("fuzz_takx_decode", "fuzz_takxc_decode", "fuzz_takx_c_decode"),
+            base_id=48000000024,
+        )
+
+    def _add_simd_5_fuzz(ro, r, e, ar, d, t, f):
+        _add_fuzz_targets(
+            r,
+            e,
+            ar,
+            d,
+            f,
+            (
+                "fuzz_takx_encode",
+                "fuzz_takx_decode",
+                "fuzz_takxc_decode",
+                "fuzz_takx_c_decode",
+                "fuzz_tak_decode",
+            ),
+            base_id=48000000030,
         )
 
     run_case("encoder_changed_without_fuzz_rejected", lambda *a: None, False, changed_files=["src/takx/takx_subframe.cpp"])
     run_case("encoder_changed_with_only_c_fuzz_rejected", _add_only_c_fuzz, False, changed_files=["src/takx/takx_subframe.cpp"])
-    run_case("encoder_changed_with_passing_encode_fuzz_ok", _add_only_enc_fuzz, True, changed_files=["src/takx/takx_subframe.cpp"])
+    run_case("shared_core_changed_with_only_enc_fuzz_rejected", _add_only_enc_fuzz, False, changed_files=["src/takx/takx_subframe.cpp"])
+    run_case("shared_core_changed_with_all_4_targets_ok", _add_core_fuzz, True, changed_files=["src/takx/takx_subframe.cpp"])
     run_case("c_api_changed_without_c_fuzz_rejected", lambda *a: None, False, changed_files=["src/takx/takx_c.cpp"])
     run_case("c_api_changed_with_passing_c_fuzz_ok", _add_only_c_fuzz, True, changed_files=["src/takx/takx_c.cpp"])
     run_case("version_only_change_no_fuzz_required_ok", lambda *a: None, True, changed_files=["include/takx/version.hpp", "CHANGELOG.md"])
+    run_case(
+        "decoder_120s_run_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_takx_c_decode",), dec_secs=120, base_id=48000000040),
+        False,
+        changed_files=["src/takx/takx_c.cpp"],
+    )
+    run_case(
+        "encoder_120s_run_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(
+            r, e, ar, d, f, ("fuzz_takx_encode", "fuzz_takx_c_decode"), enc_secs=120, base_id=48000000041
+        ),
+        False,
+        changed_files=["src/takx/takx_encode.cpp"],
+    )
+    run_case(
+        "encoder_600s_run_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(
+            r, e, ar, d, f, ("fuzz_takx_encode", "fuzz_takx_c_decode"), enc_secs=600, base_id=48000000043
+        ),
+        False,
+        changed_files=["src/takx/takx_encode.cpp"],
+    )
+    run_case(
+        "encoder_low_stereo_mf_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(
+            r, e, ar, d, f, ("fuzz_takx_encode", "fuzz_takx_c_decode"), enc_secs=1820, enc_st_p4m=99, base_id=48000000045
+        ),
+        False,
+        changed_files=["src/takx/takx_encode.cpp"],
+    )
+    run_case(
+        "takx_decode_changed_missing_decoder_target_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_takx_encode", "fuzz_takx_c_decode"), base_id=48000000047),
+        False,
+        changed_files=["src/takx/takx_decode.cpp"],
+    )
+    run_case(
+        "takx_decode_changed_all_3_targets_ok",
+        _add_dec_3_fuzz,
+        True,
+        changed_files=["src/takx/takx_decode.cpp"],
+    )
+    run_case(
+        "shared_core_changed_missing_takxc_decode_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(
+            r, e, ar, d, f, ("fuzz_takx_encode", "fuzz_takx_decode", "fuzz_takx_c_decode"), base_id=48000000049
+        ),
+        False,
+        changed_files=["src/takx/takx_subframe.cpp"],
+    )
+    run_case(
+        "simd_changed_missing_tak_decode_rejected",
+        _add_core_fuzz,
+        False,
+        changed_files=["include/takx/simd_primitives.hpp"],
+    )
+    run_case(
+        "simd_changed_all_5_targets_ok",
+        _add_simd_5_fuzz,
+        True,
+        changed_files=["include/takx/simd_primitives.hpp"],
+    )
+    run_case(
+        "byte_reader_changed_missing_io_fuzz_rejected",
+        _add_core_fuzz,
+        False,
+        changed_files=["include/takx/byte_reader.hpp"],
+    )
+    run_case(
+        "fuzz_run_on_other_commit_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(
+            r, e, ar, d, f, ("fuzz_takx_c_decode",), run_sha=old_sha, base_id=48000000054
+        ),
+        False,
+        changed_files=["src/takx/takx_c.cpp"],
+    )
+    run_case(
+        "tak_compat_changed_600s_ok",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_tak_decode",), dec_secs=600, base_id=48000000055),
+        True,
+        changed_files=["src/tak_compat/tak_decoder.cpp"],
+    )
+    run_case(
+        "tak_compat_changed_121s_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_tak_decode",), dec_secs=121, base_id=48000000056),
+        False,
+        changed_files=["src/tak_compat/tak_decoder.cpp"],
+    )
+    run_case(
+        "io_changed_600s_ok",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_io_containers",), dec_secs=600, base_id=48000000057),
+        True,
+        changed_files=["src/io/native_flac.cpp"],
+    )
+    run_case(
+        "io_changed_121s_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_io_containers",), dec_secs=121, base_id=48000000058),
+        False,
+        changed_files=["src/io/native_flac.cpp"],
+    )
+
+    total += 1
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    checked_paths: list[str] = []
+    for sub in ("include/takx", "src/takx", "include/tak_decoder", "src/tak_compat", "include/tak_io", "src/io"):
+        sp = repo_root / sub
+        if sp.is_dir():
+            for fp in sorted(sp.rglob("*")):
+                if fp.is_file() and fp.suffix in (".h", ".hpp", ".cpp"):
+                    rel = fp.relative_to(repo_root).as_posix()
+                    if rel != "include/takx/version.hpp":
+                        checked_paths.append(rel)
+    for tname in ALL_FUZZ_TARGETS:
+        hp = repo_root / "tests" / "fuzz" / f"{tname}.cpp"
+        if hp.is_file():
+            checked_paths.append(hp.relative_to(repo_root).as_posix())
+    assert checked_paths, "expected non-empty list of repository fuzzed files"
+    for rp in checked_paths:
+        mapped = required_fuzz_targets_for_paths([rp])
+        assert mapped, f"unmapped fuzzed file: {rp}"
+        unknown = set(mapped) - set(ALL_FUZZ_TARGETS)
+        assert not unknown, f"unknown fuzz targets {unknown} for {rp}"
+    assert not required_fuzz_targets_for_paths(["include/takx/version.hpp"]), "version.hpp should require no fuzz target"
+    print(f"  [PASS] mapping_covers_all_repo_fuzzed_files -> OK ({len(checked_paths)} files)")
 
     def bad_cmake_run(ro, r, e, ar, d, t, f):
         e[50374309540] = RunInfo(50374309540, "Fuzz", "completed", "failure", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/50374309540")
