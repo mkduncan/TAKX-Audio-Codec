@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import statistics
 import subprocess
@@ -29,6 +30,127 @@ from bench_public import extract_wav_pcm, load_manifest, prepare_excerpts, sha25
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / "tools" / "public_corpus.json"
 VALID_PRESETS = ("p0", "p1", "p2", "p3", "p4", "p4m")
+
+
+def get_cpu_model() -> str:
+    if sys.platform.startswith("linux"):
+        try:
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.lower().startswith("model name"):
+                    parts = line.split(":", 1)
+                    if len(parts) == 2 and parts[1].strip():
+                        return parts[1].strip()
+        except OSError:
+            pass
+    elif os.name == "nt":
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=10,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip().splitlines()[0].strip()
+        except Exception:
+            pass
+    elif sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=10,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip().splitlines()[0].strip()
+        except Exception:
+            pass
+    return platform.processor() or platform.machine() or "unknown"
+
+
+def check_self_ratios(doc: dict, min_ratio: float = 0.97, max_ratio: float = 1.03) -> list[str]:
+    """Validate every preset encode/decode ratio lies within [min_ratio, max_ratio] with 0 B delta."""
+    errors: list[str] = []
+    if not str(doc.get("cpu_model", "")).strip():
+        errors.append("missing non-empty cpu_model")
+    presets = doc.get("presets", [])
+    if not presets:
+        errors.append("presets list is empty")
+        return errors
+    for row in presets:
+        pname = row.get("preset", "?")
+        delta = row.get("delta_bytes")
+        if delta != 0:
+            errors.append(f"-{pname}: delta_bytes={delta!r} != 0 in self-check mode")
+        for field in ("encode_ratio", "decode_ratio"):
+            val = row.get(field)
+            if not isinstance(val, (int, float)):
+                errors.append(f"-{pname}.{field}: invalid ratio {val!r}")
+            elif float(val) < min_ratio or float(val) > max_ratio:
+                errors.append(
+                    f"-{pname}.{field}: {float(val):.4f}x outside [{min_ratio:.2f}x, {max_ratio:.2f}x]"
+                )
+    return errors
+
+
+def run_self_test() -> int:
+    passed = 0
+    failed = 0
+
+    def check(name: str, cond: bool, detail: str) -> None:
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  [PASS] {name}: {detail}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {name}: {detail}", file=sys.stderr)
+
+    cpu = get_cpu_model()
+    check("cpu_model_non_empty", bool(cpu and cpu.strip()), cpu)
+
+    ok_doc = {
+        "cpu_model": "Test CPU",
+        "presets": [
+            {"preset": "p0", "delta_bytes": 0, "encode_ratio": 1.00, "decode_ratio": 0.99},
+            {"preset": "p4m", "delta_bytes": 0, "encode_ratio": 1.03, "decode_ratio": 0.97},
+        ],
+    }
+    check("self_check_in_range_passes", check_self_ratios(ok_doc) == [], "0 errors")
+
+    bad_dec = {
+        "cpu_model": "Test CPU",
+        "presets": [{"preset": "p2", "delta_bytes": 0, "encode_ratio": 1.00, "decode_ratio": 0.92}],
+    }
+    errs = check_self_ratios(bad_dec)
+    check("self_check_low_decode_fails", any("p2.decode_ratio" in e for e in errs), str(errs[:1]))
+
+    bad_enc = {
+        "cpu_model": "Test CPU",
+        "presets": [{"preset": "p4m", "delta_bytes": 0, "encode_ratio": 1.05, "decode_ratio": 1.00}],
+    }
+    errs = check_self_ratios(bad_enc)
+    check("self_check_high_encode_fails", any("p4m.encode_ratio" in e for e in errs), str(errs[:1]))
+
+    bad_delta = {
+        "cpu_model": "Test CPU",
+        "presets": [{"preset": "p1", "delta_bytes": 12, "encode_ratio": 1.00, "decode_ratio": 1.00}],
+    }
+    errs = check_self_ratios(bad_delta)
+    check("self_check_nonzero_delta_fails", any("delta_bytes" in e for e in errs), str(errs[:1]))
+
+    no_cpu = {
+        "cpu_model": "",
+        "presets": [{"preset": "p0", "delta_bytes": 0, "encode_ratio": 1.00, "decode_ratio": 1.00}],
+    }
+    errs = check_self_ratios(no_cpu)
+    check("self_check_missing_cpu_fails", any("cpu_model" in e for e in errs), str(errs[:1]))
+
+    print(f"SUMMARY [bench_timing_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
+    return 0 if failed == 0 else 1
 
 
 def get_takc_version(takc_bin: Path) -> str:
@@ -246,10 +368,12 @@ def render_table_markdown(doc: dict) -> str:
             f"{delta_s} | `{float(r['encode_ratio']):.2f}x` | `{float(r['decode_ratio']):.2f}x` |"
         )
     thr_desc = "-tn0 (auto)" if threads == 0 else f"-tn{threads}"
+    cpu_model = str(doc.get("cpu_model", "")).strip()
+    cpu_note = f", CPU: `{cpu_model}`" if cpu_model else ""
     lines.append("")
     lines.append(
         f"> Measured in one CI job (`{doc['corpus']}`, `{int(doc['tracks'])}` tracks, "
-        f"`{int(doc['total_pcm_bytes']):,}` B PCM, `{thr_desc}`): AB/BA interleaved median of {runs} runs "
+        f"`{int(doc['total_pcm_bytes']):,}` B PCM, `{thr_desc}`{cpu_note}): AB/BA interleaved median of {runs} runs "
         f"(ratio = `baseline_median / candidate_median`; `>1.00x` means `{cand_label}` is faster)."
     )
     return "\n".join(lines)
@@ -271,7 +395,14 @@ def main() -> int:
     parser.add_argument("--smoke-wav", help="Optional single local WAV path for quick local smoke testing")
     parser.add_argument("--json", help="Output JSON path")
     parser.add_argument("--render-table", help="Render ratio-only Markdown table from timing JSON and exit")
+    parser.add_argument("--self-check", action="store_true", help="Fail unless every ratio is within [0.97, 1.03] and delta_bytes == 0")
+    parser.add_argument("--self-check-min", type=float, default=0.97, help="Lower bound for --self-check (default: 0.97)")
+    parser.add_argument("--self-check-max", type=float, default=1.03, help="Upper bound for --self-check (default: 1.03)")
+    parser.add_argument("--self-test", action="store_true", help="Run self-tests for self-check validation and exit")
     args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
 
     if args.render_table:
         doc = json.loads(Path(args.render_table).read_text(encoding="utf-8"))
@@ -297,6 +428,8 @@ def main() -> int:
 
     base_ver = get_takc_version(base_takc)
     cand_ver = get_takc_version(cand_takc)
+    cpu_model = get_cpu_model()
+    print(f"[timing] cpu_model={cpu_model}", flush=True)
     print(f"[timing] baseline={args.baseline_label} ({base_ver}) vs candidate={args.candidate_label} ({cand_ver})", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="takx_timing_") as td_s:
@@ -343,6 +476,7 @@ def main() -> int:
 
     payload = {
         "schema_version": 1,
+        "cpu_model": cpu_model,
         "corpus": corpus_name,
         "manifest": manifest_rel,
         "manifest_sha256": manifest_sha,
@@ -376,6 +510,18 @@ def main() -> int:
 
     print("", flush=True)
     print(render_table_markdown(payload), flush=True)
+    if args.self_check:
+        errs = check_self_ratios(payload, args.self_check_min, args.self_check_max)
+        if errs:
+            print(f"FAIL [timing self-check]: {len(errs)} violation(s):", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(
+            f"PASS [timing self-check]: all {len(results)} preset(s) within "
+            f"[{args.self_check_min:.2f}x, {args.self_check_max:.2f}x] with 0 B delta",
+            flush=True,
+        )
     return 0
 
 

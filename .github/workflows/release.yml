@@ -139,8 +139,9 @@ jobs:
             asset: takx-linux-x64
             archive: tar.gz
             build_wheel: true
-            wheel_lib: build/lib/libtakx.so.1
-            wheel_tag: linux_x86_64
+            build_manylinux: true
+            wheel_lib: build_manylinux/libtakx.so.1
+            wheel_tag: manylinux_2_28_x86_64
 
           - os: ubuntu-24.04-arm
             cc: gcc
@@ -161,13 +162,13 @@ jobs:
             archive: tar.gz
 
           - os: macos-15
-            cmake_args: ""
+            cmake_args: -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
             takc_bin: build/bin/takc
             asset: takx-macos-arm64
             archive: tar.gz
             build_wheel: true
             wheel_lib: build/lib/libtakx.1.dylib
-            wheel_tag: auto
+            wheel_tag: macosx_14_0_arm64
 
           - os: windows-2022
             cmake_args: -A x64
@@ -251,7 +252,7 @@ jobs:
           /tmp/stranger_test/takx_to_wav tests/conformance/vectors/feat_decorr_1_5_6_7_postfir.takx /tmp/stranger_test/out.wav
           "$sdk/takc" -d -noc -overwrite tests/conformance/vectors/feat_decorr_1_5_6_7_postfir.takx /tmp/stranger_test/ref.wav
           python3 - <<'PY'
-          import pathlib, struct
+          import hashlib, json, pathlib, struct, subprocess, time
           def pcm(b):
               o = 12
               while o + 8 <= len(b):
@@ -261,6 +262,28 @@ jobs:
               raise AssertionError("missing data chunk")
           assert pcm(pathlib.Path("/tmp/stranger_test/out.wav").read_bytes()) == pcm(pathlib.Path("/tmp/stranger_test/ref.wav").read_bytes())
           print("PASS: extracted archive pkg-config takx_to_wav matches takc PCM byte-for-byte")
+
+          # Packaged takc user-level encode + decode roundtrip verified against conformance manifest within 60 s.
+          manifest = json.loads(pathlib.Path("tests/conformance/manifest.json").read_text(encoding="utf-8"))
+          entry = next(v for v in manifest["valid"] if v["name"] == "v22_int16_stereo_p2")
+          exp_sha = entry["expected_wav_sha256"]
+          exp_bytes = int(entry["expected_wav_bytes"])
+          sdk_takc = "/tmp/stranger_test/${{ matrix.asset }}/takc"
+          vec_path = str((pathlib.Path("tests/conformance") / entry["takx"]).resolve())
+          src_wav = "/tmp/stranger_test/rt_src.wav"
+          rt_takx = "/tmp/stranger_test/rt_reenc.takx"
+          rt_wav = "/tmp/stranger_test/rt_out.wav"
+          t0 = time.monotonic()
+          subprocess.run([sdk_takc, "-d", "-noc", "-overwrite", vec_path, src_wav], cwd="/tmp", check=True, timeout=60)
+          subprocess.run([sdk_takc, "-e", "-x", "-p2", "-overwrite", src_wav, rt_takx], cwd="/tmp", check=True, timeout=60)
+          subprocess.run([sdk_takc, "-d", "-overwrite", rt_takx, rt_wav], cwd="/tmp", check=True, timeout=60)
+          elapsed = time.monotonic() - t0
+          assert elapsed <= 60.0, f"packaged takc encode/decode exceeded 60 s ({elapsed:.2f} s)"
+          out_bytes = pathlib.Path(rt_wav).read_bytes()
+          got_sha = hashlib.sha256(out_bytes).hexdigest()
+          assert len(out_bytes) == exp_bytes, f"decoded WAV byte count mismatch: {len(out_bytes)} != {exp_bytes}"
+          assert got_sha == exp_sha, f"decoded WAV SHA-256 mismatch: {got_sha} != {exp_sha}"
+          print(f"PASS: packaged takc encode+decode matches manifest {entry['name']} ({got_sha[:12]}..., {len(out_bytes)} B, <=60s)")
           PY
 
       - name: Package & Verify Extracted Archive SDK (Windows)
@@ -297,7 +320,7 @@ jobs:
           & "$sdk\takc.exe" -d -noc -overwrite "tests\conformance\vectors\feat_decorr_1_5_6_7_postfir.takx" "$tmp\ref.wav"
           if ($LASTEXITCODE -ne 0) { throw "takc.exe failed" }
           $py = @(
-            'import pathlib, struct, sys'
+            'import hashlib, json, pathlib, struct, subprocess, sys, time'
             'def pcm(b):'
             '    o = 12'
             '    while o + 8 <= len(b):'
@@ -307,9 +330,72 @@ jobs:
             '    raise AssertionError("missing data chunk")'
             'assert pcm(pathlib.Path(sys.argv[1]).read_bytes()) == pcm(pathlib.Path(sys.argv[2]).read_bytes())'
             'print("PASS: extracted zip takx_to_wav matches takc PCM byte-for-byte")'
+            'manifest = json.loads(pathlib.Path("tests/conformance/manifest.json").read_text(encoding="utf-8"))'
+            'entry = next(v for v in manifest["valid"] if v["name"] == "v22_int16_stereo_p2")'
+            'exp_sha = entry["expected_wav_sha256"]'
+            'exp_bytes = int(entry["expected_wav_bytes"])'
+            'sdk_takc = str(pathlib.Path(sys.argv[3]).resolve())'
+            'tmp = pathlib.Path(sys.argv[4]).resolve()'
+            'vec_path = str((pathlib.Path("tests/conformance") / entry["takx"]).resolve())'
+            'src_wav = str(tmp / "rt_src.wav")'
+            'rt_takx = str(tmp / "rt_reenc.takx")'
+            'rt_wav = str(tmp / "rt_out.wav")'
+            't0 = time.monotonic()'
+            'subprocess.run([sdk_takc, "-d", "-noc", "-overwrite", vec_path, src_wav], cwd=str(tmp), check=True, timeout=60)'
+            'subprocess.run([sdk_takc, "-e", "-x", "-p2", "-overwrite", src_wav, rt_takx], cwd=str(tmp), check=True, timeout=60)'
+            'subprocess.run([sdk_takc, "-d", "-overwrite", rt_takx, rt_wav], cwd=str(tmp), check=True, timeout=60)'
+            'elapsed = time.monotonic() - t0'
+            'assert elapsed <= 60.0, f"packaged takc encode/decode exceeded 60 s ({elapsed:.2f} s)"'
+            'out_bytes = pathlib.Path(rt_wav).read_bytes()'
+            'got_sha = hashlib.sha256(out_bytes).hexdigest()'
+            'assert len(out_bytes) == exp_bytes, f"decoded WAV byte count mismatch: {len(out_bytes)} != {exp_bytes}"'
+            'assert got_sha == exp_sha, f"decoded WAV SHA-256 mismatch: {got_sha} != {exp_sha}"'
+            'vname = entry["name"]'
+            'print(f"PASS: packaged takc encode+decode matches manifest {vname} ({got_sha[:12]}..., {len(out_bytes)} B, <=60s)")'
           ) -join "`n"
-          $py | python - "$tmp\out.wav" "$tmp\ref.wav"
-          if ($LASTEXITCODE -ne 0) { throw "PCM mismatch" }
+          $py | python - "$tmp\out.wav" "$tmp\ref.wav" "$sdk\takc.exe" "$tmp"
+          if ($LASTEXITCODE -ne 0) { throw "PCM or packaged encode/decode manifest mismatch" }
+
+      - name: Build portable manylinux_2_28 libtakx.so.1
+        if: matrix.build_manylinux
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$PWD"
+          rm -rf build_manylinux
+          mkdir -p build_manylinux
+          docker run --rm -v "$repo:/src:ro" -v "$repo/build_manylinux:/out" \
+            quay.io/pypa/manylinux_2_28_x86_64 bash -euo pipefail -c '
+              cmake -S /src -B /tmp/ml_build -DCMAKE_BUILD_TYPE=Release \
+                -DTAKX_BUILD_SHARED=ON -DTAKX_BUILD_CLI=OFF -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF \
+                -DTAKX_WERROR=ON -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+              cmake --build /tmp/ml_build --target takx_shared --parallel
+              cp -L /tmp/ml_build/lib/libtakx.so.1 /out/libtakx.so.1
+              chmod 755 /out/libtakx.so.1
+            '
+          readelf -d build_manylinux/libtakx.so.1 | grep NEEDED || true
+          if readelf -d build_manylinux/libtakx.so.1 | grep -q 'libstdc++\.so'; then
+            echo "ERROR: manylinux libtakx.so.1 unexpectedly links libstdc++.so dynamically" >&2
+            exit 1
+          fi
+          BAD_GLIBC=$(readelf -V build_manylinux/libtakx.so.1 | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 28)' || true)
+          if [ -n "$BAD_GLIBC" ]; then
+            echo "ERROR: manylinux libtakx.so.1 requires glibc > 2.28: $BAD_GLIBC" >&2
+            exit 1
+          fi
+          echo "PASS: manylinux_2_28_x86_64 libtakx.so.1 ABI verified (no dynamic libstdc++, glibc <= 2.28)"
+
+      - name: Verify macOS wheel deployment target (14.0)
+        if: matrix.build_wheel && runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          otool -l "${{ matrix.wheel_lib }}" | grep -A4 LC_BUILD_VERSION
+          if ! otool -l "${{ matrix.wheel_lib }}" | grep -A4 LC_BUILD_VERSION | grep -qE 'minos 14\.0(\.0)?$'; then
+            echo "ERROR: macOS libtakx dylib minos is not 14.0" >&2
+            exit 1
+          fi
+          echo "PASS: macOS wheel dylib targets deployment version 14.0"
 
       - name: Build & Verify Python Wheel in Clean Venv (POSIX)
         if: matrix.build_wheel && runner.os != 'Windows'
@@ -361,9 +447,97 @@ jobs:
             dist/${{ matrix.asset }}.zip
             dist/*.whl
 
+  verify-wheels:
+    name: Verify Wheel (${{ matrix.label }})
+    needs: build-release
+    if: github.event_name != 'workflow_dispatch' || !inputs.skip_builds
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Ubuntu 22.04 x64
+            os: ubuntu-22.04
+            asset: takx-linux-x64
+            wheel_glob: takx-*-py3-none-manylinux_2_28_x86_64.whl
+            archive: tar.gz
+          - label: Ubuntu 24.04 x64
+            os: ubuntu-24.04
+            asset: takx-linux-x64
+            wheel_glob: takx-*-py3-none-manylinux_2_28_x86_64.whl
+            archive: tar.gz
+          - label: Windows x64
+            os: windows-2022
+            asset: takx-windows-x64
+            wheel_glob: takx-*-py3-none-win_amd64.whl
+            archive: zip
+          - label: macOS 14 ARM64
+            os: macos-14
+            asset: takx-macos-arm64
+            wheel_glob: takx-*-py3-none-macosx_14_0_arm64.whl
+            archive: tar.gz
+          - label: macOS 15 ARM64
+            os: macos-15
+            asset: takx-macos-arm64
+            wheel_glob: takx-*-py3-none-macosx_14_0_arm64.whl
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ matrix.asset }}
+          path: dist
+
+      - name: Install wheel in clean venv and verify 35 vectors (POSIX)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$PWD"
+          rm -rf /tmp/takx_wverify /tmp/takx_wvenv
+          mkdir -p /tmp/takx_wverify
+          tar -C /tmp/takx_wverify -xzf "dist/${{ matrix.asset }}.tar.gz"
+          WHL=$(ls -1 dist/${{ matrix.wheel_glob }})
+          echo "Testing wheel: $WHL on $(uname -srm)"
+          python3 -m venv /tmp/takx_wvenv
+          /tmp/takx_wvenv/bin/python -m pip install --no-deps --no-index "$WHL"
+          unset TAKX_LIBRARY
+          (cd /tmp && TAKC_BIN="/tmp/takx_wverify/${{ matrix.asset }}/takc" /tmp/takx_wvenv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
+
+      - name: Install wheel in clean venv and verify 35 vectors (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = (Get-Location).Path
+          $ext = Join-Path $env:RUNNER_TEMP "takx_wverify"
+          $venv = Join-Path $env:RUNNER_TEMP "takx_wvenv"
+          if (Test-Path $ext) { Remove-Item -Recurse -Force $ext }
+          if (Test-Path $venv) { Remove-Item -Recurse -Force $venv }
+          Expand-Archive -Path "dist/${{ matrix.asset }}.zip" -DestinationPath $ext -Force
+          $whl = (Get-ChildItem dist -Filter "${{ matrix.wheel_glob }}" | Select-Object -First 1).FullName
+          if (-not $whl) { throw "Wheel not found matching ${{ matrix.wheel_glob }}" }
+          Write-Host "Testing wheel: $whl"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
+          & "$venv\Scripts\python.exe" -m pip install --no-deps --no-index $whl
+          if ($LASTEXITCODE -ne 0) { throw "pip install wheel failed" }
+          Remove-Item Env:TAKX_LIBRARY -ErrorAction SilentlyContinue
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $env:TAKC_BIN = Join-Path $ext "${{ matrix.asset }}\takc.exe"
+            & "$venv\Scripts\python.exe" (Join-Path $repo "bindings\python\test_takx_python.py") --from-wheel
+            if ($LASTEXITCODE -ne 0) { throw "wheel conformance check failed" }
+          } finally {
+            Pop-Location
+          }
+
   publish-release:
     name: Publish GitHub Release
-    needs: build-release
+    needs: [build-release, verify-wheels]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
