@@ -7,6 +7,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.11.2] - 2026-12-20
+
+> **Maintenance & Ecosystem Release — Corpus v2 `-p4m` No-Loss Gate, Platform Python Wheels, Deeper Tag-Rewriter Fuzzing & Windows CI Competitor Speed Table:** Format (`TKX2`/`TKXC` v2.1), decoders, encoders, C11 ABI (`TAKX_C_API_VERSION` `1.1.0`), `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides across all 7 CI targets), TAK 2.3.3 compatibility mode, and all compressed byte counts across both public corpora (v1 `50,904,000` B PCM, v2 `93,840,000` B PCM) are **unchanged from `2.11.1`** (`0` size or speed regressions). Pre-tag coverage on `66d0d89` (`50599817514`): `90.83%` L (`34,076/37,518`), `95.67%` F (`973/1,017`), `88.20%` R (`21,623/24,516`), `79.17%` B (`14,797/18,690`). Tagged-commit coverage, interleaved timing ratios, and fuzzing results are appended automatically by `.github/workflows/release.yml`.
+
 ### Added (Competitor Timing & Documentation)
 - **Windows x64 CI competitor timing workflow (`.github/workflows/competitor_timing.yml`, `tools/bench_competitor_timing.py`, `.github/workflows/ci.yml`):** Added a reproducible `windows-2025` benchmark timing TAK-X `-p4m` (`-tn1` single-threaded and `-tn0` auto-threaded) encode and decode against pinned reference `FLAC 1.5.0 -8` (1-thr default) and native `Reference TAK 2.3.3 -p4m` (`-tn1`) on Public Corpus v1 (`6 × 30 s`, `50,904,000` B PCM) using rotated interleaved median-of-5 timing (`3×` averaged for fast competitor encodes, `3×` averaged decode passes after `1` verified warmup), `cpu_model` logging, bit-exact PCM verification, and `--check-agreement` / `--self-test` (`7/7` checks).
 - **Replaced README `2.1.0` laptop speed table (`README.md`, `tools/check_docs.py`, `docs/assets/competitor_timing_win64_run{1,2}.json`):** Archived both `windows-2025` runs on `fe681fb` ([`50663112032`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50663112032) on `AMD EPYC 7763 64-Core Processor` and [`50663122305`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50663122305) on `INTEL(R) XEON(R) PLATINUM 8573C`), transparently disclosing `6.07%–16.56%` encode / `3.31%–10.11%` decode cross-CPU variance across heterogeneous hosted Windows runners; removed the retired `2.1.0` laptop speed table and `_strip_readme_laptop_block` exemption so `tools/check_docs.py` now lints all of `README.md`, verifies both archived JSONs and table sync, and rejects retired laptop speed markers.
@@ -401,7 +405,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.1...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.2...HEAD
+[2.11.2]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.1...v2.11.2
 [2.11.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.9.0...v2.10.0
