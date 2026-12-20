@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.11.1](https://img.shields.io/badge/Version-2.11.1-informational.svg)](include/takx/version.hpp)
+[![Version: 2.11.2](https://img.shields.io/badge/Version-2.11.2-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -418,7 +418,7 @@ ctest --test-dir build_san -V -R "^(cpp_unit_tests|sanitizer_fuzz_suite)$" --out
 python tests/test_sanitizers.py build_san/bin/takc
 ```
 
-### Verification Suite Inventory (Measured Check Counts on `2.11.1`)
+### Verification Suite Inventory (Measured Check Counts on `2.11.2`)
 
 Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` line reporting its executed check count. All counts below are recorded from GitHub Actions CI runs in [`docs/VERIFICATION.md`](docs/VERIFICATION.md):
 
@@ -437,7 +437,7 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 | `tests/test_decoder_matrix.py` | `270` | `matrix_compat.yml` (Linux + Wine w/ `Takc.exe`) | Reference `Takc.exe` encode -> `takc` decode bit-exact PCM & header check |
 | `tests/test_encoder_matrix.py` | `810` | `matrix_compat.yml` (3 shards, Linux + Wine) | `takc` encode (`-p0`/`-p2`/`-p4`) -> Reference `Takc.exe` decode bit-exact check |
 | `tests/takdecomp_matrix.sh` | `69` | `matrix_compat.yml` (Linux + Wine) | Reference `Takc.exe` cross-check (incl. `-st` `TKST` and `-lossy3`), CRC/MD5 corruption rejection, exit codes, `-v`, `-fi`, `-ihs` |
-| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `665` corpus replays | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 6 libFuzzer targets (`takx`, `takxc`, `tak`, `io`, `takx_encode`, `takx_c_decode`) with 69 committed seeds (incl. 5 `.takx`+`.takxc` pairs, 30 encoder seeds covering mono/stereo/3-ch multi-frame `-p0`..`-p4m`, and 10 C-API/tag-rewrite seeds), CRC-repairing mutators, `-fsanitize=fuzzer-no-link`, deterministic corpus replay (`163`/`146`/`17`/`136`/`30`/`173`), scheduled weekly libFuzzer workflow (`fuzz.yml`), and ASan+UBSan hostile suite (`0` sanitizer hits) |
+| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `675` corpus replays | CTest (`ci.yml` sanitizers + `fuzz.yml`) | 6 libFuzzer targets (`takx`, `takxc`, `tak`, `io`, `takx_encode`, `takx_c_decode`) with 79 committed seeds (incl. 5 `.takx`+`.takxc` pairs, 30 encoder seeds covering mono/stereo/3-ch multi-frame `-p0`..`-p4m`, and 20 C-API/tag-rewrite seeds), CRC-repairing mutators, `-fsanitize=fuzzer-no-link`, deterministic corpus replay (`163`/`146`/`17`/`136`/`30`/`183`), scheduled weekly libFuzzer workflow (`fuzz.yml`), and ASan+UBSan hostile suite (`0` sanitizer hits) |
 | `tests/c_api/` + `tests/test_c_api.py` | `1` self-test + `306` parity checks | CTest (`ci.yml` all 7 targets + sanitizers + coverage) | Plain C11 API self-test (`c_api_self_test`) and CLI-parity suite (`c_api_cli_parity`): seekable/unseekable decode & seek-check across all 35 committed `.takx` vectors, rejection of all 96 invalid fixtures (incl. `v2_1_1/invalid`), `takx_to_wav` check, and 100 encoded stream/preset pairs at `-p0`..`-p4m` + `-p2e`/`-p2m` byte-identical to `takc` |
 | `examples/library_example.cpp` + `examples/takx_to_wav.c` | `1` (+ `takx_to_wav` C11 build/parity) | CTest (`ci.yml` + Linux/macOS/Windows consumer jobs) | C++20 `takx::takx_core` + `takx::tak_io` round-trip and C11 `takx.h` decoder example (CTest, `find_package`, `FetchContent`, MIT-only `--component takx_mit`, shared library `libtakx`, and `pkg-config` check) |
 | `tests/test_takx_tag.py` (`takx_tag_suite`) | `8` | CTest (`ci.yml` all 7 targets + coverage + `release.yml` smoke) | Lossless tag editing via `takx_tag` / `takx_rewrite_tags()`: raw `kChunkAudioFrame` bytes & PCM MD5 unchanged, no-op byte-identical, in-place `-i` replace, `--clear` restores original, corrupt CRC rejected |
