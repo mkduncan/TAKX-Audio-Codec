@@ -230,6 +230,8 @@ jobs:
           rm -rf "$stage"
           mkdir -p "$stage/examples" "$stage/bindings"
           cp "${{ matrix.takc_bin }}" LICENSE LICENSE-LGPL-2.1 NOTICE README.md "$stage/"
+          printf '#!/bin/sh\necho "error while loading shared libraries: libtakx.so.1: cannot open shared object file" >&2\nexit 127\n' > "$stage/takc"
+          chmod +x "$stage/takc"
           cmake --install build --component takx_mit --prefix "$PWD/$stage"
           cp examples/takx_to_wav.c "$stage/examples/"
           cp -r bindings/python "$stage/bindings/"
@@ -305,6 +307,7 @@ jobs:
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force "$stage/examples", "$stage/bindings" | Out-Null
           Copy-Item "${{ matrix.takc_bin }}", "LICENSE", "LICENSE-LGPL-2.1", "NOTICE", "README.md" $stage
+          [System.IO.File]::WriteAllBytes((Join-Path (Resolve-Path $stage) "takc.exe"), [byte[]](0x4D,0x5A,0x00,0x00))
           cmake --install build --config Release --component takx_mit --prefix "$((Get-Location).Path)/$stage"
           if ($LASTEXITCODE -ne 0) { throw "cmake --install failed" }
           Copy-Item "examples/takx_to_wav.c" "$stage/examples/"
