@@ -873,3 +873,18 @@ Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polis
 | `18_loschoperationen_pensassent_51_16b_44k` | `2,574,644` | `2,570,185` | `-4,459` | |
 | `19_amsterdam_tram_float32_48k` | `1,993,138` | `1,950,230` | `-42,908` | largest gain |
 | `20_aristotle_winds_192k_24b` | `2,427,446` | `2,427,128` | `-318` | |
+
+---
+
+## E-WI6 — High-Preset Zero-Loss Search (`-p3`, `-p4`, `-p4m`) — Negative Result
+
+**Hypothesis.** Widening Huber-NLMS cascade and post-winner coordinate polish (`polish_winner_huber_p4m`) to `-p3` and `-p4` (with `choose_huber_shift_s_hi` and `rc_s`/`rc_l` tuning) inside the existing `TKX2` v2.1 format could close the remaining Corpus v2 competitor losses (`-p4` tracks `07` and `08`, `-p3` track `14`) and widen track `07` `-p4m` margin to `>= 0.1%` while keeping encode speed `>= 0.95x` of `v2.11.0` and `v2.11.1`, `0` grown tracks, and a strict preset ladder.
+
+**Method & Result (`56d865e`, closed unmerged PR #63).**
+- **Benchmark (`50627096402`, `0/2` FAIL on `--check-monotonic` and `--compare`; archived in [`bench_wi6_r1_56d865e_v1_50627096402.json`](assets/experiments/bench_wi6_r1_56d865e_v1_50627096402.json) and [`bench_wi6_r1_56d865e_v2_50627096402.json`](assets/experiments/bench_wi6_r1_56d865e_v2_50627096402.json)):**
+  - Achieved `0/20` competitor losses on Corpus v2 across `-p3`, `-p4`, and `-p4m`: `takx_p3` `43,310,933 -> 43,091,193` B (`-219,740` B; `07` `1,219,890` B / `-258` B vs `mac_c5000`, `14` `388,272` B / `-276` B vs `mac_c4000`), `takx_p4` `43,263,027 -> 43,054,908` B (`-208,119` B; `07` `1,219,239` B / `-909` B vs `mac_c5000`, `08` `2,209,787` B / `-8,667` B vs `compat_p4m`), `takx_p4m` `43,084,695 -> 43,012,115` B (`-72,580` B; `07` `1,218,780` B / `-1,368` B / `-0.1121%` vs `mac_c5000`).
+  - Failed acceptance on Corpus v2 monotonicity and no-growth: track `15` inverted (`p4m 1,819,718` B `> p4 1,819,439` B, `+279` B), and three entries grew (`11_p4` `+27` B, `11_p4m` `+136` B, `16_p4m` `+101` B).
+- **Timing Ratio vs `v2.11.0` (`37adde8`, run [`50627098549`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50627098549), [archived](assets/experiments/timing_wi6_r1_56d865e_vs_v2110_50627098549.json)):** `p3` `-85,866` B, `0.6863x` enc / `0.8556x` dec; `p4` `-71,464` B, `0.8972x` enc / `0.9126x` dec; `p4m` `-23,527` B, `0.9759x` enc / `0.9419x` dec.
+- **Timing Ratio vs `v2.11.1` (`f2fab51`, run [`50627100782`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50627100782), [archived](assets/experiments/timing_wi6_r1_56d865e_vs_v2111_50627100782.json)):** `p3` `-85,866` B, `0.6884x` enc / `0.8665x` dec; `p4` `-71,464` B, `0.9040x` enc / `0.9239x` dec; `p4m` `-23,527` B, `0.9767x` enc / `0.9503x` dec.
+
+**Conclusion (Rejected).** Closing track `07` at `-p3` (`1,227,353` B in `v2.11.1`, `+7,205` B behind `mac_c5000 = 1,220,148` B) required `-p4`-class Huber-NLMS search that missed the `>= 0.95x` encode-speed floor (and also slowed decoding to `0.8556x`–`0.9239x` at `-p3`/`-p4`). Follow-up local ablations confirmed the same `-p3` speed-vs-size Pareto frontier (`07_p3` could not clear `mac_c5000` without heavy multi-direction NLMS search). Codec changes were not merged; only the Corpus v2 `-p4m` no-loss CI check (`tools/bench_public.py --check-p4m-no-loss`, `.github/workflows/bench.yml`, `.github/workflows/ci.yml`) ships separately.

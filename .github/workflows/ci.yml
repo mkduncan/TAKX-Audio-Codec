@@ -321,6 +321,7 @@ jobs:
           python3 tools/check_docs.py --self-test
           python3 tools/verify_release_notes.py --mode self-test
           python3 tools/check_fuzz_encode_stats.py --self-test
+          python3 tools/bench_public.py --self-test
 
       - name: Verify C++ formatting with pinned clang-format (23.1.5)
         run: |
