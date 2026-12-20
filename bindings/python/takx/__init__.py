@@ -225,19 +225,34 @@ def load_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
         names = ["libtakx.1.dylib", "libtakx.dylib"]
     else:
         names = ["libtakx.so.1", "libtakx.so"]
+    last_err: OSError | None = None
+    bundled_dir = Path(__file__).resolve().parent / "_lib"
+    for name in names:
+        cand = bundled_dir / name
+        if cand.is_file():
+            try:
+                _DEFAULT_LIB = _configure_lib(ctypes.CDLL(os.fspath(cand)))
+                return _DEFAULT_LIB
+            except OSError as exc:
+                last_err = exc
+    search_names = list(names)
     found = ctypes.util.find_library("takx")
     if found:
-        names.insert(0, found)
-    last_err: OSError | None = None
-    for name in names:
+        search_names.insert(0, found)
+    for name in search_names:
         try:
             _DEFAULT_LIB = _configure_lib(ctypes.CDLL(name))
             return _DEFAULT_LIB
         except OSError as exc:
             last_err = exc
     raise OSError(
-        f"Could not load TAK-X shared library ({names}); set TAKX_LIBRARY or pass library_path="
+        f"Could not load TAK-X shared library ({search_names}); set TAKX_LIBRARY or pass library_path="
     ) from last_err
+
+
+def loaded_library_path() -> str | None:
+    lib = _DEFAULT_LIB if _DEFAULT_LIB is not None else load_library()
+    return getattr(lib, "_name", None)
 
 
 def _check(lib: ctypes.CDLL, status: int) -> None:

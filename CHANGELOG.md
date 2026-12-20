@@ -7,6 +7,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added (Python Wheels)
+- **Platform Python wheels (`tools/build_wheel.py`, `bindings/python/takx/__init__.py`, `bindings/python/test_takx_python.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Added a pure-stdlib PEP 427 wheel builder bundling `bindings/python/takx` with the MIT-licensed shared library (`takx/_lib/libtakx.so.1`, `takx.dll`, `libtakx.1.dylib`) for Linux x64, Windows x64, and macOS ARM64 (attached to GitHub Releases with `SHA256SUMS.txt` and SLSA attestations; not published to PyPI). Updated `takx.load_library()` to check package-local `takx/_lib/` before `find_library()`, added `takx.loaded_library_path()`, added `--from-wheel` clean-venv verification (decoding all `35` conformance vectors byte-identically to `takc` with `TAKX_LIBRARY` unset), and added `tools/build_wheel.py --self-test` (`6/6` checks) to `Code Quality`.
+
 ### Added (CI Benchmark Gate)
 - **Corpus v2 `-p4m` no-loss gate (`tools/bench_public.py`, `.github/workflows/bench.yml`, `.github/workflows/ci.yml`):** Added `--check-p4m-no-loss` verifying that `takx_p4m` is no larger than `mac_c4000`, `mac_c5000`, `compat_p2`, and `compat_p4m` on every track of Corpus v2 (failing CI on any future per-track loss), plus `--self-test` (`14/14` checks) executed on every push in `ci.yml` and `bench.yml`. See `docs/EXPERIMENTS.md` (`E-WI6`) for the recorded negative high-preset zero-loss search experiment.
 
