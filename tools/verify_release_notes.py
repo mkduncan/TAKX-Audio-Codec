@@ -1104,12 +1104,12 @@ def generate_notes(
     ver = tag[1:] if tag.startswith("v") else tag
     body = extract_changelog_section((repo_root / "CHANGELOG.md").read_text(encoding="utf-8"), ver)
     ci_lines = [f"- **{r.name}**: {r.html_url}" for r in passed_runs]
-    body += f"\n\n---\n\n### Verified CI Runs (`{target_sha[:7]}`)\n\n" + "\n".join(ci_lines)
+    body += f"\n\n---\n\n**Verified CI Runs (`{target_sha[:7]}`):**\n" + "\n".join(ci_lines)
     body += f"\n- **Release**: {release_run_url}"
     body += "\n\n" + cov_line
     body += "\n\n" + timing_block
     if fuzz_lines:
-        body += f"\n\n### Tagged-Commit Fuzzing Runs (`{target_sha[:7]}`)\n\n" + "\n".join(fuzz_lines)
+        body += f"\n\n**Tagged-Commit Fuzzing Runs (`{target_sha[:7]}`):**\n" + "\n".join(fuzz_lines)
     body += (
         "\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions "
         f"for the statically linked `takc` binary are published in this repository at tag `{tag}` "
