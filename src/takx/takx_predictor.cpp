@@ -70,7 +70,7 @@ namespace takx::detail {
             double best_fd0_base = std::numeric_limits<double>::infinity();
             double best_fd1_base = std::numeric_limits<double>::infinity();
             for (uint8_t fd : fd_list) {
-                int const per_fd_keep = (fd <= 1u && preset >= 4 && cfg.max_compression) ? 4 : per_fd_keep_base;
+                int const per_fd_keep = (fd <= 1u && preset >= 3) ? 4 : per_fd_keep_base;
                 std::vector<std::vector<int64_t>> fd_work;
                 if (!apply_frame_diff_fwd(fd, fd_work)) continue;
 
@@ -125,7 +125,7 @@ namespace takx::detail {
                     else if (preset == 2)
                         tap_list = {1, 5, 9, 15};
                     else if (preset == 3)
-                        tap_list = {1, 5, 9, 15, 23};
+                        tap_list = {1, 5, 9, 15, 23, 31};
                     else
                         tap_list = {1, 5, 9, 15, 23, 31};
                     std::vector<std::vector<int64_t>> ms_pair = {M, diff_lr};
@@ -408,8 +408,7 @@ namespace takx::detail {
 
             std::vector<uint8_t> best_bytes;
             FrameStats best_stats{};
-            bool const want_p4m_polish =
-                (preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
+            bool const want_p4m_polish = (preset >= 3 && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
             WinnerFrameState best_winner;
             for (size_t idx : final_indices) {
                 auto &sc = top_cands[idx];
@@ -588,8 +587,7 @@ namespace takx::detail {
                                 : 1;
         std::vector<uint8_t> best_bytes;
         FrameStats best_stats{};
-        bool const want_p4m_polish =
-            (preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
+        bool const want_p4m_polish = (preset >= 3 && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
         WinnerFrameState best_winner;
         for (int i = 0; i < nd_eval; ++i) {
             auto &nc = nd_cands[static_cast<size_t>(i)];

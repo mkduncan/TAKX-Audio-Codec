@@ -86,7 +86,9 @@ jobs:
           fi
 
       - name: Validate public corpus manifest
-        run: python3 tools/bench_public.py --manifest "${{ matrix.manifest }}" --validate-manifest
+        run: |
+          python3 tools/bench_public.py --manifest "${{ matrix.manifest }}" --validate-manifest
+          python3 tools/bench_public.py --self-test
 
       - name: Build takc CLI
         run: |
@@ -252,6 +254,18 @@ jobs:
 
       - name: Verify TAK-X preset ladder monotonicity
         run: python3 tools/bench_public.py --check-monotonic "${{ matrix.out_json }}"
+
+      - name: Verify TAK-X -p4m has no per-track losses on Corpus v2
+        if: matrix.corpus == 'v2'
+        run: |
+          CODECS="${{ inputs.codecs || 'all' }}"
+          if [ "$CODECS" = "all" ]; then
+            python3 tools/bench_public.py --check-p4m-no-loss "${{ matrix.out_json }}"
+          elif python3 -c "import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if any(r.get('key') == 'takx_p4m' for r in d.get('rows', [])) else 1)" "${{ matrix.out_json }}"; then
+            python3 tools/bench_public.py --check-p4m-no-loss "${{ matrix.out_json }}" --baseline "${{ matrix.committed }}"
+          else
+            echo "Skipping -p4m no-loss check for subset '${CODECS}' without takx_p4m"
+          fi
 
       - name: Verify fresh benchmark JSON matches committed JSON
         run: |

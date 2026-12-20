@@ -29,7 +29,7 @@ namespace takx::detail {
         } else if (preset == 2) {
             cand_orders = {0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128};
         } else if (preset == 3) {
-            cand_orders = {0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 160, 192};
+            cand_orders = {0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, 128, 160, 192};
         } else {
             cand_orders = {0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 224};
             if (cfg.max_compression) cand_orders.push_back(252);

@@ -52,6 +52,7 @@ WORK_KEYS = (
 )
 ALLOWED_LICENSES = ("CC0-1.0", "Public Domain Mark 1.0", "Public Domain (PD-USGov-NASA)")
 TAKX_LADDER = ("takx_p0", "takx_p1", "takx_p2", "takx_p3", "takx_p4", "takx_p4m")
+P4M_NO_LOSS_COMPETITORS = ("mac_c4000", "mac_c5000", "compat_p2", "compat_p4m")
 KSDATAFORMAT_SUBTYPE_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 
@@ -912,6 +913,147 @@ def check_preset_monotonicity(doc: dict) -> list[str]:
     return violations
 
 
+def check_p4m_no_loss(doc: dict, baseline_doc: dict | None = None) -> list[str]:
+    """Return violation descriptions if takx_p4m exceeds Monkey's Audio or TAK-compat on any track."""
+    tracks = doc.get("tracks", [])
+    if not tracks:
+        return ["missing or empty tracks list"]
+    row_map = {r["key"]: r for r in doc.get("rows", []) if "key" in r}
+    base_map = {r["key"]: r for r in (baseline_doc or {}).get("rows", []) if "key" in r}
+    p4m_row = row_map.get("takx_p4m")
+    if p4m_row is None:
+        return ["missing required takx_p4m row"]
+    p4m_pt = {p["id"]: p.get("bytes") for p in p4m_row.get("per_track", [])}
+
+    violations: list[str] = []
+    comp_pts: dict[str, dict[str, int | None]] = {}
+    for ck in P4M_NO_LOSS_COMPETITORS:
+        crow = row_map.get(ck)
+        if crow is None and baseline_doc is not None:
+            crow = base_map.get(ck)
+        if crow is None:
+            violations.append(f"missing required competitor row: {ck}")
+            continue
+        comp_pts[ck] = {p["id"]: p.get("bytes") for p in crow.get("per_track", [])}
+
+    for t in tracks:
+        tid = t["id"]
+        pb = p4m_pt.get(tid)
+        if pb is None:
+            violations.append(f"{tid}: takx_p4m missing bytes")
+            continue
+        pbi = int(pb)
+        compared = 0
+        for ck, cpt in comp_pts.items():
+            cb = cpt.get(tid)
+            if cb is None:
+                continue
+            compared += 1
+            cbi = int(cb)
+            if pbi > cbi:
+                violations.append(f"{tid}: takx_p4m ({pbi:,} B) > {ck} ({cbi:,} B) ({pbi - cbi:+,} B)")
+        if comp_pts and compared == 0:
+            violations.append(f"{tid}: no competitor bytes available to compare against takx_p4m")
+    return violations
+
+
+def run_self_tests() -> int:
+    """Self-test benchmark gates against passing and planted-failing inputs."""
+    import copy
+
+    def make_fixture() -> dict:
+        tracks = [{"id": "t01"}, {"id": "t02"}]
+        def mk_row(key: str, b1: int, b2: int | None) -> dict:
+            return {"key": key, "per_track": [{"id": "t01", "bytes": b1}, {"id": "t02", "bytes": b2}]}
+        return {
+            "schema_version": 2,
+            "tracks": tracks,
+            "rows": [
+                mk_row("takx_p0", 1000, 2000),
+                mk_row("takx_p1", 900, 1900),
+                mk_row("takx_p2", 850, 1850),
+                mk_row("takx_p3", 820, 1820),
+                mk_row("takx_p4", 810, 1810),
+                mk_row("takx_p4m", 800, 1800),
+                mk_row("mac_c4000", 810, 1820),
+                mk_row("mac_c5000", 800, 1810),
+                mk_row("compat_p2", 850, None),
+                mk_row("compat_p4m", 805, None),
+            ],
+        }
+
+    checks: list[tuple[str, bool, str]] = []
+
+    def expect(name: str, cond: bool, detail: str = "") -> None:
+        checks.append((name, cond, detail))
+
+    base = make_fixture()
+    v = check_preset_monotonicity(base)
+    expect("monotonic_pass", not v, str(v))
+
+    inv = copy.deepcopy(base)
+    inv["rows"][5]["per_track"][0]["bytes"] = 811
+    v = check_preset_monotonicity(inv)
+    expect("monotonic_inversion_fail", len(v) == 1 and "t01: takx_p4m" in v[0], str(v))
+
+    unsup = copy.deepcopy(base)
+    unsup["rows"][5]["per_track"][1]["bytes"] = None
+    v = check_preset_monotonicity(unsup)
+    expect("monotonic_unsupported_fail", len(v) == 1 and "unsupported" in v[0], str(v))
+
+    v = check_p4m_no_loss(base)
+    expect("p4m_pass_fixture", not v, str(v))
+
+    for ck in ("mac_c5000", "mac_c4000", "compat_p4m"):
+        bad = copy.deepcopy(base)
+        comp_row = next(r for r in bad["rows"] if r["key"] == ck)
+        p4m_row = next(r for r in bad["rows"] if r["key"] == "takx_p4m")
+        p4m_row["per_track"][0]["bytes"] = comp_row["per_track"][0]["bytes"] + 1
+        v = check_p4m_no_loss(bad)
+        expect(f"p4m_fail_plus1_{ck}", any(ck in msg and "t01" in msg for msg in v), str(v))
+
+    no_p4m = copy.deepcopy(base)
+    no_p4m["rows"] = [r for r in no_p4m["rows"] if r["key"] != "takx_p4m"]
+    v = check_p4m_no_loss(no_p4m)
+    expect("p4m_fail_missing_p4m", len(v) == 1 and "takx_p4m" in v[0], str(v))
+
+    no_comp = copy.deepcopy(base)
+    no_comp["rows"] = [r for r in no_comp["rows"] if r["key"] != "mac_c5000"]
+    v = check_p4m_no_loss(no_comp)
+    expect("p4m_fail_missing_comp", any("mac_c5000" in msg for msg in v), str(v))
+
+    no_tracks = copy.deepcopy(base)
+    no_tracks["tracks"] = []
+    v = check_p4m_no_loss(no_tracks)
+    expect("p4m_fail_empty_tracks", len(v) == 1 and "tracks" in v[0], str(v))
+
+    sub_pass = copy.deepcopy(base)
+    sub_pass["rows"] = [r for r in sub_pass["rows"] if r["key"] == "takx_p4m"]
+    v = check_p4m_no_loss(sub_pass, baseline_doc=base)
+    expect("p4m_subset_baseline_pass", not v, str(v))
+
+    sub_fail = copy.deepcopy(sub_pass)
+    sub_fail["rows"][0]["per_track"][0]["bytes"] = 801
+    v = check_p4m_no_loss(sub_fail, baseline_doc=base)
+    expect("p4m_subset_baseline_fail", any("mac_c5000" in msg for msg in v), str(v))
+
+    committed_v2 = ROOT / "docs" / "assets" / "benchmark_public_v2.json"
+    if committed_v2.is_file():
+        v2_doc = json.loads(committed_v2.read_text(encoding="utf-8"))
+        v = check_p4m_no_loss(v2_doc)
+        expect("p4m_pass_committed_v2", not v, str(v))
+        v = check_preset_monotonicity(v2_doc)
+        expect("monotonic_pass_committed_v2", not v, str(v))
+
+    failed = [c for c in checks if not c[1]]
+    if failed:
+        for name, _, detail in failed:
+            print(f"FAIL [bench_public self-test]: {name}: {detail}", file=sys.stderr)
+        return 1
+    print(f"PASS [bench_public self-test]: {len(checks)}/{len(checks)} checks passed")
+    return 0
+
+
 def compare_benchmark_json(fresh_path: Path, committed_path: Path, subset: bool = False) -> int:
     fresh_bytes = fresh_path.read_bytes()
     committed_bytes = committed_path.read_bytes()
@@ -1023,7 +1165,28 @@ def main() -> int:
     ap.add_argument("--compare", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Fail (exit 1) if fresh JSON differs byte-for-byte from committed JSON")
     ap.add_argument("--diff-subset", nargs=2, metavar=("FRESH_JSON", "COMMITTED_JSON"), help="Print before-and-after delta for a codec subset run without failing")
     ap.add_argument("--check-monotonic", metavar="JSON_PATH", help="Verify per-track TAK-X preset ladder monotonicity (p0 >= p1 >= p2 >= p3 >= p4 >= p4m)")
+    ap.add_argument("--check-p4m-no-loss", metavar="JSON_PATH", help="Verify takx_p4m is no larger than Monkey's Audio and TAK-compat on every track")
+    ap.add_argument("--baseline", metavar="JSON_PATH", help="Optional committed benchmark JSON supplying competitor rows for --check-p4m-no-loss subset runs")
+    ap.add_argument("--self-test", action="store_true", help="Run self-tests for benchmark gates and exit")
     args = ap.parse_args()
+
+    if args.self_test:
+        return run_self_tests()
+
+    if args.check_p4m_no_loss:
+        doc = json.loads(Path(args.check_p4m_no_loss).read_text(encoding="utf-8"))
+        baseline_doc = json.loads(Path(args.baseline).read_text(encoding="utf-8")) if args.baseline else None
+        violations = check_p4m_no_loss(doc, baseline_doc=baseline_doc)
+        if violations:
+            print(f"FAIL [bench_public]: {len(violations)} takx_p4m no-loss violation(s) in {args.check_p4m_no_loss}:", file=sys.stderr)
+            for v in violations:
+                print(f"  - {v}", file=sys.stderr)
+            return 1
+        print(
+            f"PASS [bench_public]: takx_p4m is no larger than {', '.join(P4M_NO_LOSS_COMPETITORS)} "
+            f"across {len(doc.get('tracks', []))} tracks"
+        )
+        return 0
 
     if args.check_monotonic:
         doc = json.loads(Path(args.check_monotonic).read_text(encoding="utf-8"))

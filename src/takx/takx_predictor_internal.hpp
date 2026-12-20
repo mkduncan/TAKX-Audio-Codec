@@ -753,6 +753,23 @@ namespace takx::detail {
         return static_cast<int8_t>(sh);
     }
 
+    inline int8_t choose_huber_shift_s_hi(const int64_t *sig, int len, const int64_t *par = nullptr) noexcept {
+        double sum_abs = 0.0;
+        int const step = (len > 4096) ? 2 : 1;
+        int cnt = 0;
+        for (int i = 0; i < len; i += step) {
+            int64_t a = std::abs(sig[i]);
+            if (par != nullptr) a = std::max(a, std::abs(par[i]));
+            sum_abs += static_cast<double>(a);
+            ++cnt;
+        }
+        double const ma = sum_abs / static_cast<double>(std::max(1, cnt));
+        double const target = ma * 4.0;
+        if (target <= 1.0) return -6;
+        int const sh = std::clamp(takx::det::ceil_log2_pos(target) - 12, -8, 24);
+        return static_cast<int8_t>(sh);
+    }
+
     struct SubframeModel {
         std::vector<uint8_t> hdr_bytes;
         double est_rd_bits = 0.0;
