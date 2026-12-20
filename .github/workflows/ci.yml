@@ -370,6 +370,7 @@ jobs:
           python3 tools/check_fuzz_encode_stats.py --self-test
           python3 tools/bench_public.py --self-test
           python3 tools/build_wheel.py --self-test
+          python3 tools/bench_competitor_timing.py --self-test
 
       - name: Verify C++ formatting with pinned clang-format (23.1.5)
         run: |
