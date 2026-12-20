@@ -5,8 +5,11 @@
 #   `TAK 2.3.3 Reference Compatibility`, `CodeQL`, and `Public Corpus Benchmark` on
 #   `main`/`master`) plus `Public Corpus Timing Ratio`, required non-expired artifacts
 #   (`llvm-cov-report` and `public-corpus-timing-ratio-v1`), a passing
-#   `Scheduled libFuzzer Fuzzing` run on `TARGET_SHA` for any fuzzed source paths
-#   changed since the previous release tag, and every cited run ID (URL or bare ID)
+#   `Scheduled libFuzzer Fuzzing` run(s) with exact `head_sha == TARGET_SHA` and
+#   verified downloaded log duration/coverage (600 s per non-encode target; 1800 s
+#   per shard + >= 100 multi-frame and >= 100 stereo/wide multi-frame inputs per
+#   preset for `fuzz_takx_encode`) for every fuzzed source path changed since the
+#   previous release tag, and every cited run ID (URL or bare ID)
 #   in `RELEASE_NOTES.md`, `CHANGELOG.md`, `README.md`, `CMakeLists.txt`,
 #   `.github/workflows/*.yml`, top-level `docs/assets/*.json`,
 #   `tools/public_corpus*.json`, and `docs/VERIFICATION.md`, then builds and
