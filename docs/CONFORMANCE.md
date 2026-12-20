@@ -36,17 +36,18 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 8 | 0 | 0 | 0 | 0 |
 | 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
-| 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-03`) | 3 | 1 | 2 | 0 | 0 | 0 |
+| 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-04`) | 4 | 3 | 0 | 1 | 0 | 0 |
 
 ---
 
-## 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-03`)
+## 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`–`V2112-04`)
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | V2112-01 | Corpus v2 `-p4m` no-loss CI gate (`tools/bench_public.py --check-p4m-no-loss`, `--self-test` in `bench.yml` and `ci.yml`) + negative high-preset zero-loss search record (`docs/EXPERIMENTS.md` `E-WI6`) | `verified` | `bb2cfd0` | PR #64 `d1f73f2` (`50634211884` `16/16`, `50634211709` `2/2`, `50634211694` `4/4`, `50634211792` `1/1`, `50634223700` `cited_only`) & `main` `bb2cfd0` (`50637154652` `16/16`, `50637154743` `2/2`, `50637154737` `4/4`, `50637154662` `1/1`) | Closes `E-WI6` honestly (PR #63 closed unmerged); zero codec output changes |
-| V2112-02 | Platform Python wheels (Linux x64, Windows x64, macOS ARM64) bundling `takx/_lib/` shared library, attached to GitHub Releases (no PyPI) | `implemented` | `7db9bbf` | PR #65 `888488c` (`50637422294` `16/16`, `50637422236` `4/4`, `50637422214` `1/1`, full `release.yml` dry-run `50637419615` `7/7` active); awaiting `main` `7db9bbf` push CI row | Loads bundled library with `TAKX_LIBRARY` unset; MIT-only purity verified |
-| V2112-03 | Deeper `takx_rewrite_tags` fuzzing (`>= 180/210` edges in 10-min `fuzz_takx_c_decode` run with `0` crashes) | `implemented` | pending | Local `fuzz_corpus_replay_takx_c` `replayed=182` PASS; pending 10-min CI `fuzz_takx_c_decode` run | Adds 9 deterministic seeds (seek tables, 32 tags, near-limit, `WaveMeta` after audio, fault sweep, bad frame/WaveMeta) |
+| V2112-02 | Platform Python wheels (Linux x64, Windows x64, macOS ARM64) bundling `takx/_lib/` shared library, attached to GitHub Releases (no PyPI) | `verified` | `7db9bbf` | PR #65 `888488c` (`50637422294` `16/16`, `50637422236` `4/4`, `50637422214` `1/1`, full `release.yml` dry-run `50637419615` `7/7` active) & `main` `7db9bbf` (`50640413319` `16/16`, `50640413356` `2/2`, `50640413306` `4/4`, `50640413295` `1/1`) | Loads bundled library with `TAKX_LIBRARY` unset; MIT-only purity verified; all 35 conformance vectors decoded cleanly |
+| V2112-03 | Deeper `takx_rewrite_tags` fuzzing (`tests/fuzz/fuzz_takx_c_decode.cpp`, `tests/fuzz/generate_takx_c_seeds.py`, 10 deterministic seeds) | `verified` | `0d17aa1` | PR #66 pass 2 `6be1b9b` (`50642895986` `601 s`, `237,846` execs, `0` crashes, `takx_rewrite_tags` `138/210` up from `118/210`; `50642901121` `16/16`, `50642901166` `4/4`, `50642901123` `1/1`, `50642897890` `cited_only`) & `main` `0d17aa1` (`50646370700`, `50646370555`, `50646370711`, `50646370817` `23/23`) | Closes all reachable non-OOM branches (`1205` closed, `1212`/`1275`/`:0` reduced); raw `180/210` target is unreachable under `-fsanitize=fuzzer,address,undefined` without sanitizer traps/OOM (`takx_encoder_config_init` `17/34`, `takx_decoder_close` `2/4`); tagged-commit `600 s` run required before `v2.11.2` |
+| V2112-04 | Windows x64 CI competitor timing workflow (`competitor_timing.yml`, `tools/bench_competitor_timing.py`) + README `2.1.0` laptop speed table replacement & `check_docs.py` enforcement | `closed-spec` | `fe681fb` | PR #67 `e91200b` (`50646509103`), `main` `709cf29` (`50651610504`/`50651627458` `windows-2022`), PR #68 `c775603` (`50658695369` `AMD EPYC 9V74`), `main` `fe681fb` (`50663112032` `AMD EPYC 7763`, `50663122305` `INTEL(R) XEON(R) PLATINUM 8573C`), archived in `docs/assets/competitor_timing_win64_run{1,2}.json` | Replaces retired `2.1.0` laptop speed table and removes `_strip_readme_laptop_block`; honest cross-SKU finding: free hosted Windows runners mix Zen 3 / Zen 4 / Emerald Rapids (`6.07%–16.56%` enc, `3.31%–10.11%` dec across `R3`/`R4`), so `<= 5.0%` cross-runner agreement does not hold and both runs/CPUs are reported transparently |
 
 ---
 

@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "corpus": "public_corpus_v1",
+  "manifest": "tools/public_corpus.json",
+  "manifest_sha256": "7a4b26e18209cfef9f5ec0eb4e304c6563f21085107a92e04f54dcfefc015185",
+  "tracks": 6,
+  "total_duration_s": 180.0,
+  "total_pcm_bytes": 50904000,
+  "commit": "fe681fb92dcaa291f093eda5d84f078b12ec521b",
+  "label": "commit-fe681fb",
+  "platform": "Windows AMD64",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "cpu_count": 4,
+  "verified_bit_exact": true,
+  "methodology": {
+    "interleaving": "rotated codec order per iteration",
+    "runs": 5,
+    "competitor_encode_repeats": 3,
+    "decode_repeats": 3,
+    "decode_warmup_runs": 1,
+    "ratio_definition": "competitor_median_s / takx_median_s (>1.00x means TAK-X is faster)",
+    "cli_flags": {
+      "takx_p4m_1thr": {
+        "enc": "takc -e -x -p4m -tn1 -overwrite -q",
+        "dec": "takc -d -tn1 -overwrite -q"
+      },
+      "takx_p4m_auto": {
+        "enc": "takc -e -x -p4m -tn0 -overwrite -q",
+        "dec": "takc -d -tn0 -overwrite -q"
+      },
+      "flac_8": {
+        "enc": "flac -f -s -8 --no-padding",
+        "dec": "flac -d -f -s"
+      },
+      "ref_tak_p4m": {
+        "enc": "Takc.exe -e -p4m -tn1 -overwrite -silent",
+        "dec": "Takc.exe -d -overwrite -silent"
+      }
+    }
+  },
+  "tool_versions": {
+    "takc": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)",
+    "flac": "flac 1.5.0",
+    "ref_takc": "TAKC 2.3.3"
+  },
+  "codecs": {
+    "takx_p4m_1thr": {
+      "label": "TAK-X -p4m (-tn1)",
+      "total_bytes": 22449015,
+      "per_track_bytes": {
+        "01_chopin_cello_sonata_scherzo_16b_44k": 1939736,
+        "02_chopin_etude_op10_12_16b_48k": 1629002,
+        "03_chopin_polonaise_op53_16b_44k": 1342841,
+        "04_mozart_figaro_overture_24b_48k": 5492919,
+        "05_beethoven_quartet_op18_6_24b_48k": 3939277,
+        "06_bach_open_goldberg_var4_24b_96k": 8105240
+      },
+      "encode_median_s": 343.324354,
+      "encode_runs_s": [
+        350.916441,
+        359.765277,
+        338.827519,
+        339.838556,
+        343.324354
+      ],
+      "decode_median_s": 1.886431,
+      "decode_runs_s": [
+        1.886431,
+        1.876599,
+        1.878244,
+        1.890397,
+        1.892147
+      ]
+    },
+    "takx_p4m_auto": {
+      "label": "TAK-X -p4m (-tn0)",
+      "total_bytes": 22449015,
+      "per_track_bytes": {
+        "01_chopin_cello_sonata_scherzo_16b_44k": 1939736,
+        "02_chopin_etude_op10_12_16b_48k": 1629002,
+        "03_chopin_polonaise_op53_16b_44k": 1342841,
+        "04_mozart_figaro_overture_24b_48k": 5492919,
+        "05_beethoven_quartet_op18_6_24b_48k": 3939277,
+        "06_bach_open_goldberg_var4_24b_96k": 8105240
+      },
+      "encode_median_s": 143.979267,
+      "encode_runs_s": [
+        146.484407,
+        146.832701,
+        141.410687,
+        142.090844,
+        143.979267
+      ],
+      "decode_median_s": 0.847165,
+      "decode_runs_s": [
+        0.876861,
+        0.846699,
+        0.830932,
+        0.847165,
+        0.849264
+      ]
+    },
+    "flac_8": {
+      "label": "FLAC 1.5.0 -8 (1-thr)",
+      "total_bytes": 23429583,
+      "per_track_bytes": {
+        "01_chopin_cello_sonata_scherzo_16b_44k": 2064587,
+        "02_chopin_etude_op10_12_16b_48k": 1783433,
+        "03_chopin_polonaise_op53_16b_44k": 1499450,
+        "04_mozart_figaro_overture_24b_48k": 5633223,
+        "05_beethoven_quartet_op18_6_24b_48k": 4150284,
+        "06_bach_open_goldberg_var4_24b_96k": 8298606
+      },
+      "encode_median_s": 3.830339,
+      "encode_runs_s": [
+        3.773034,
+        3.863493,
+        3.901203,
+        3.761196,
+        3.830339
+      ],
+      "decode_median_s": 0.41491,
+      "decode_runs_s": [
+        0.41491,
+        0.421059,
+        0.410132,
+        0.417295,
+        0.411976
+      ]
+    },
+    "ref_tak_p4m": {
+      "label": "Reference TAK 2.3.3 -p4m (-tn1)",
+      "total_bytes": 22867273,
+      "per_track_bytes": {
+        "01_chopin_cello_sonata_scherzo_16b_44k": 1978192,
+        "02_chopin_etude_op10_12_16b_48k": 1674222,
+        "03_chopin_polonaise_op53_16b_44k": 1388900,
+        "04_mozart_figaro_overture_24b_48k": 5534559,
+        "05_beethoven_quartet_op18_6_24b_48k": 4112485,
+        "06_bach_open_goldberg_var4_24b_96k": 8178915
+      },
+      "encode_median_s": 1.889459,
+      "encode_runs_s": [
+        1.873558,
+        1.899105,
+        1.96335,
+        1.847161,
+        1.889459
+      ],
+      "decode_median_s": 0.484393,
+      "decode_runs_s": [
+        0.490581,
+        0.486993,
+        0.484393,
+        0.47541,
+        0.484003
+      ]
+    }
+  },
+  "ratios": {
+    "takx_p4m_1thr_vs_flac_8": {
+      "takx_key": "takx_p4m_1thr",
+      "competitor_key": "flac_8",
+      "takx_label": "TAK-X `-p4m` (`-tn1`)",
+      "competitor_label": "FLAC 1.5.0 `-8` (1-thr)",
+      "encode_ratio": 0.011157,
+      "decode_ratio": 0.219944
+    },
+    "takx_p4m_1thr_vs_ref_tak_p4m": {
+      "takx_key": "takx_p4m_1thr",
+      "competitor_key": "ref_tak_p4m",
+      "takx_label": "TAK-X `-p4m` (`-tn1`)",
+      "competitor_label": "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
+      "encode_ratio": 0.005503,
+      "decode_ratio": 0.256777
+    },
+    "takx_p4m_auto_vs_flac_8": {
+      "takx_key": "takx_p4m_auto",
+      "competitor_key": "flac_8",
+      "takx_label": "TAK-X `-p4m` (`-tn0` auto)",
+      "competitor_label": "FLAC 1.5.0 `-8` (1-thr)",
+      "encode_ratio": 0.026603,
+      "decode_ratio": 0.489763
+    },
+    "takx_p4m_auto_vs_ref_tak_p4m": {
+      "takx_key": "takx_p4m_auto",
+      "competitor_key": "ref_tak_p4m",
+      "takx_label": "TAK-X `-p4m` (`-tn0` auto)",
+      "competitor_label": "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
+      "encode_ratio": 0.013123,
+      "decode_ratio": 0.571781
+    }
+  }
+}

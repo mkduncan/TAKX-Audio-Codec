@@ -174,25 +174,6 @@ def check_hosted_runner_times_text(label: str, text: str, errors: list[str]) -> 
             errors.append(f"{label}:{lineno}: forbidden hosted-runner absolute time '{raw_tok}'")
 
 
-def _strip_readme_laptop_block(text: str) -> str:
-    """Blank out the historical takc 2.1.0 laptop table lines so line numbers stay intact."""
-    start_marker = "#### 1. Studio Music Corpus"
-    end_marker = "</details>"
-    lines = text.splitlines()
-    out: list[str] = []
-    in_block = False
-    for line in lines:
-        if start_marker in line:
-            in_block = True
-        if in_block:
-            out.append("")
-            if end_marker in line:
-                in_block = False
-        else:
-            out.append(line)
-    return "\n".join(out)
-
-
 def _extract_verification_ci_sections(text: str) -> str:
     """Keep CI ledger / branch disposition (before Run 1) and CI Resumed onward, blanking local laptop Runs 1–12."""
     lines = text.splitlines()
@@ -227,7 +208,7 @@ def check_no_hosted_runner_times(errors: list[str]) -> None:
         targets.append(("CHANGELOG.md", cl.read_text(encoding="utf-8")))
     rm = ROOT / "README.md"
     if rm.is_file():
-        targets.append(("README.md", _strip_readme_laptop_block(rm.read_text(encoding="utf-8"))))
+        targets.append(("README.md", rm.read_text(encoding="utf-8")))
     vm = ROOT / "docs" / "VERIFICATION.md"
     if vm.is_file():
         targets.append(("docs/VERIFICATION.md", _extract_verification_ci_sections(vm.read_text(encoding="utf-8"))))
@@ -312,6 +293,22 @@ def run_self_test() -> int:
     for label, sample, expect_ok in time_cases:
         errs = []
         check_hosted_runner_times_text(label, sample, errs)
+        ok = (len(errs) == 0) if expect_ok else (len(errs) > 0)
+        if ok:
+            passed += 1
+            print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {label} -> expect_ok={expect_ok}, got errs={errs}", file=sys.stderr)
+
+    retired_cases = [
+        ("retired_marker_clean_ok", "Windows x64 CI speed ratios: 0.20x / 0.22x vs FLAC 1.5.0 -8.", True),
+        ("retired_marker_1352_rejected", "Parallel decoding reached 1,352.1x RT on the studio track.", False),
+        ("retired_marker_180s_wav_rejected", "See column 180s WAV Decode (auto) for throughput.", False),
+    ]
+    for label, sample, expect_ok in retired_cases:
+        errs = []
+        check_retired_laptop_markers_text(label, sample, errs)
         ok = (len(errs) == 0) if expect_ok else (len(errs) > 0)
         if ok:
             passed += 1
@@ -417,28 +414,15 @@ def check_benchmarks(errors: list[str]) -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     exp = (ROOT / "docs" / "EXPERIMENTS.md").read_text(encoding="utf-8")
     studio_json = json.loads((ROOT / "docs" / "assets" / "benchmark_studio.json").read_text(encoding="utf-8"))
-
-    t1 = parse_table_after(readme, "### 1. Studio Music Corpus")
-    t1_bytes = check_table_math(
-        "README Table 1",
-        t1,
-        pcm_bytes=22_842_000,
-        decimals=2,
-        ref_name_match="Reference TAK 2.3.3 -p4m",
-        flac_name_match="FLAC -8 (FFmpeg)",
-        errors=errors,
-    )
-
-    json_bytes = {r["codec"]: int(r["bytes"]) for r in studio_json["rows"]}
-    if int(studio_json["pcm_bytes"]) != 22_842_000:
+    if int(studio_json.get("pcm_bytes", -1)) != 22_842_000:
         errors.append("benchmark_studio.json pcm_bytes != 22842000")
-    if t1_bytes != json_bytes:
-        errors.append(f"README Table 1 rows/bytes differ from docs/assets/benchmark_studio.json")
+    if not studio_json.get("rows"):
+        errors.append("benchmark_studio.json missing rows")
 
-    t2 = parse_table_after(readme, "### 2. Reproducible Synthetic Corpus")
-    t2_bytes = check_table_math(
-        "README Table 2",
-        t2,
+    t1 = parse_table_after(readme, "### 1. Reproducible Synthetic Corpus")
+    t1_bytes = check_table_math(
+        "README Historical Table 1",
+        t1,
         pcm_bytes=3_730_860,
         decimals=2,
         ref_name_match="Reference TAK 2.3.3 -p4m",
@@ -457,10 +441,10 @@ def check_benchmarks(errors: list[str]) -> None:
             syn_bytes = {r["codec"]: int(r["bytes"]) for r in syn_corpus["rows"]}
             if int(syn_corpus["pcm_bytes"]) != 3_730_860:
                 errors.append("benchmark_synthetic.json corpus.pcm_bytes != 3730860")
-            if t2_bytes != syn_bytes:
-                errors.append("README Table 2 rows/bytes differ from docs/assets/benchmark_synthetic.json")
+            if t1_bytes != syn_bytes:
+                errors.append("README Historical Table 1 rows/bytes differ from docs/assets/benchmark_synthetic.json")
 
-    t3 = parse_table_after(readme, "### 3. Extended Mastering")
+    t3 = parse_table_after(readme, "### 2. Extended Mastering")
     ext_json_path = ROOT / "docs" / "assets" / "benchmark_extended.json"
     if not ext_json_path.is_file():
         errors.append("Missing docs/assets/benchmark_extended.json")
@@ -650,6 +634,92 @@ def check_public_benchmark_v2(errors: list[str]) -> None:
         errors.append(
             "README.md public corpus v2 benchmark table differs from docs/assets/benchmark_public_v2.json; "
             "run `python tools/bench_public.py --update-readme-v2 docs/assets/benchmark_public_v2.json README.md`"
+        )
+
+
+RETIRED_LAPTOP_SPEED_MARKERS = ("1,352", "1,718 ms", "180s WAV Decode", "Studio Music Corpus (8 Tracks")
+
+
+def check_retired_laptop_markers_text(label: str, text: str, errors: list[str]) -> None:
+    for marker in RETIRED_LAPTOP_SPEED_MARKERS:
+        if marker in text:
+            errors.append(f"{label}: contains retired 2.1.0 laptop speed marker {marker!r}")
+
+
+def check_competitor_timing(errors: list[str]) -> None:
+    p1 = ROOT / "docs" / "assets" / "competitor_timing_win64_run1.json"
+    p2 = ROOT / "docs" / "assets" / "competitor_timing_win64_run2.json"
+    for p in (p1, p2):
+        if not p.is_file():
+            errors.append(f"Missing {p.relative_to(ROOT)}")
+            return
+    try:
+        doc1 = json.loads(p1.read_text(encoding="utf-8"))
+        doc2 = json.loads(p2.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid JSON in competitor timing archive: {exc}")
+        return
+
+    from bench_competitor_timing import CODEC_ORDER, RATIO_SPECS, render_table_markdown
+    from bench_public import load_manifest
+
+    _, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus.json")
+    for idx, doc in ((1, doc1), (2, doc2)):
+        if int(doc.get("schema_version", -1)) != 1:
+            errors.append(f"competitor_timing_win64_run{idx}.json schema_version != 1")
+        if doc.get("verified_bit_exact") is not True:
+            errors.append(f"competitor_timing_win64_run{idx}.json missing verified_bit_exact=true")
+        if not str(doc.get("commit", "")).strip():
+            errors.append(f"competitor_timing_win64_run{idx}.json missing commit")
+        if not str(doc.get("cpu_model", "")).strip():
+            errors.append(f"competitor_timing_win64_run{idx}.json missing cpu_model")
+        if doc.get("manifest_sha256") != manifest_sha:
+            errors.append(
+                f"competitor_timing_win64_run{idx}.json manifest_sha256 does not match tools/public_corpus.json"
+            )
+    if doc1.get("commit") != doc2.get("commit"):
+        errors.append(
+            f"competitor timing commit mismatch: run1={doc1.get('commit')!r} vs run2={doc2.get('commit')!r}"
+        )
+
+    c1 = doc1.get("codecs", {})
+    c2 = doc2.get("codecs", {})
+    for ck in CODEC_ORDER:
+        if ck not in c1 or ck not in c2:
+            errors.append(f"competitor timing missing codec {ck!r}")
+            continue
+        b1 = int(c1[ck].get("total_bytes", -1))
+        b2 = int(c2[ck].get("total_bytes", -2))
+        if b1 <= 0 or b1 != b2:
+            errors.append(f"competitor timing byte mismatch for {ck}: run1={b1} vs run2={b2}")
+
+    r1 = doc1.get("ratios", {})
+    r2 = doc2.get("ratios", {})
+    for rkey, _tk, _ck, _tl, _cl in RATIO_SPECS:
+        if rkey not in r1 or rkey not in r2:
+            errors.append(f"competitor timing missing ratio {rkey!r}")
+            continue
+        for field in ("encode_ratio", "decode_ratio"):
+            v1 = r1[rkey].get(field)
+            v2 = r2[rkey].get(field)
+            if not isinstance(v1, (int, float)) or not isinstance(v2, (int, float)) or v1 <= 0.0 or v2 <= 0.0:
+                errors.append(f"competitor timing invalid ratio {rkey}.{field}: run1={v1!r} run2={v2!r}")
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    check_retired_laptop_markers_text("README.md", readme, errors)
+    start_marker = "<!-- COMPETITOR_TIMING_TABLE_START -->"
+    end_marker = "<!-- COMPETITOR_TIMING_TABLE_END -->"
+    i0 = readme.find(start_marker)
+    i1 = readme.find(end_marker)
+    if i0 < 0 or i1 < 0 or i1 < i0:
+        errors.append(f"README.md missing {start_marker} / {end_marker} markers for competitor timing table")
+        return
+    expected_md = render_table_markdown(doc1, doc2).replace("\r\n", "\n").strip()
+    actual_md = readme[i0 + len(start_marker) : i1].strip()
+    if actual_md != expected_md:
+        errors.append(
+            "README.md competitor timing table differs from docs/assets/competitor_timing_win64_run{1,2}.json; "
+            "run `python tools/bench_competitor_timing.py --render-table ...`"
         )
 
 
@@ -980,6 +1050,7 @@ def main() -> int:
     check_benchmarks(errors)
     check_public_benchmark(errors)
     check_public_benchmark_v2(errors)
+    check_competitor_timing(errors)
     check_coverage(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
