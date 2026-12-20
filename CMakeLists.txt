@@ -352,7 +352,8 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_correctness_and_simd.cpp
             tests/unit/test_conformance_rules_and_kat.cpp
             tests/unit/test_encoder_v260.cpp
-            tests/unit/test_encoder_v290.cpp)
+            tests/unit/test_encoder_v290.cpp
+            tests/unit/test_pinned_output_paths.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
@@ -497,6 +498,12 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stream_hashes.py)
                 set_tests_properties(stream_hash_manifest PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+                add_test(NAME pinned_output_paths
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pinned_output_paths.py)
+                set_tests_properties(pinned_output_paths PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 120)
 
                 add_test(NAME tak_compat_extended
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tak_compat_extended.py)
