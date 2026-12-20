@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
+// proof(never-merge): exercise Item 3 fuzz release gate on decoder source change.
 #include "takx/byte_reader.hpp"
 #include "takx/md5.hpp"
 #include "takx/worker_pool.hpp"
