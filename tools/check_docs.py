@@ -102,6 +102,8 @@ def check_hosted_runner_times_text(label: str, text: str, errors: list[str]) -> 
         r"\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds|min|mins|minute|minutes)\s*(?:->|→|vs\.?)\s*\d+(?:\.\d+)?",
         re.IGNORECASE,
     )
+    # Hosted-runner per-input elapsed seconds (e.g. "max_slowest_s=131", "slowest=30")
+    slowest_re = re.compile(r"\b(?:max_)?slowest(?:_s)?\s*[:=]\s*\d+", re.IGNORECASE)
     # Individual time tokens; ignore plural CRC-24s / SHA-256s
     tok_re = re.compile(
         r"(?<![A-Za-z0-9_-])(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\s*"
@@ -137,6 +139,10 @@ def check_hosted_runner_times_text(label: str, text: str, errors: list[str]) -> 
         if cmp_re.search(scrub):
             m = cmp_re.search(scrub)
             errors.append(f"{label}:{lineno}: forbidden hosted-runner timing comparison '{m.group(0)}'")
+            continue
+        if slowest_re.search(scrub):
+            m = slowest_re.search(scrub)
+            errors.append(f"{label}:{lineno}: forbidden hosted-runner elapsed time '{m.group(0)}'")
             continue
         in_fuzz = bool(fuzz_ctx_re.search(scrub))
         in_clip = bool(clip_ctx_re.search(scrub))
@@ -301,6 +307,7 @@ def run_self_test() -> int:
         ("time_planted_cmp_rejected", "Elapsed: 118.80 s -> 126.09 s (-5.78%).", False),
         ("time_planted_single_sec_rejected", "Build finished in 136 s on ubuntu-24.04.", False),
         ("time_planted_min_rejected", "Build & Test max 15.40 min.", False),
+        ("time_planted_slowest_rejected", "fuzz_takx_encode: max_rss_mb=666, max_slowest_s=133, 0 crashes.", False),
     ]
     for label, sample, expect_ok in time_cases:
         errs = []
