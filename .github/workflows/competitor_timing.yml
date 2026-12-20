@@ -15,6 +15,11 @@ on:
         required: false
         default: "3"
         type: string
+      competitor_encode_repeats:
+        description: "Encode passes averaged per iteration for fast competitors (flac_8, ref_tak_p4m)"
+        required: false
+        default: "3"
+        type: string
   push:
     tags:
       - "v*"
@@ -33,8 +38,8 @@ concurrency:
 
 jobs:
   competitor-timing-win64:
-    name: Competitor Timing Ratio (v1, windows-2022)
-    runs-on: windows-2022
+    name: Competitor Timing Ratio (v1, windows-2025)
+    runs-on: windows-2025
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +55,7 @@ jobs:
       - name: Build takc.exe (Release MSVC x64)
         shell: pwsh
         run: |
-          cmake -B build -G "Visual Studio 17 2022" -A x64 -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake -B build -A x64 -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --target takc --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -61,7 +66,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_tools_win64
-          key: bench-tools-win64-v1-f2c1c765-40d26992
+          key: bench-tools-win2025-v1-f2c1c765-40d26992
 
       - name: Fetch, SHA-256 verify, and build pinned FLAC 1.5.0 and TAK 2.3.3
         shell: pwsh
@@ -129,7 +134,7 @@ jobs:
                   subprocess.run(
                       [
                           "cmake", "-S", str(src), "-B", str(bld),
-                          "-G", "Visual Studio 17 2022", "-A", "x64",
+                          "-A", "x64",
                           "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                           "-DBUILD_SHARED_LIBS=OFF",
                           "-DBUILD_PROGRAMS=ON",
@@ -216,6 +221,7 @@ jobs:
         run: |
           $runs = if ("${{ inputs.runs }}") { "${{ inputs.runs }}" } else { "5" }
           $decRep = if ("${{ inputs.decode_repeats }}") { "${{ inputs.decode_repeats }}" } else { "3" }
+          $compEncRep = if ("${{ inputs.competitor_encode_repeats }}") { "${{ inputs.competitor_encode_repeats }}" } else { "3" }
           $label = if ("${{ github.ref }}" -like "refs/tags/v*") { "${{ github.ref_name }}" } else { "commit-$($env:GITHUB_SHA.Substring(0,7))" }
           python -u tools/bench_competitor_timing.py `
             --manifest tools/public_corpus.json `
@@ -225,6 +231,7 @@ jobs:
             --flac ./bench_tools_win64/bin/flac.exe `
             --ref-takc ./bench_tools_win64/tak233/Takc.exe `
             --runs $runs `
+            --competitor-encode-repeats $compEncRep `
             --decode-repeats $decRep `
             --commit "$env:GITHUB_SHA" `
             --label $label `
