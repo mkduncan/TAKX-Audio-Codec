@@ -7,8 +7,6 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-- Planted proof: elapsed 118.80 s -> 126.09 s.
-
 ### Changed (Release Gate)
 - **Strengthened fuzz release gate (`tools/verify_release_notes.py`, `.github/workflows/release.yml`):** Mapped every fuzzed source, header, and harness file (including decoders, shared core headers, `simd_primitives.hpp`, `byte_reader.hpp`, and `md5.hpp`) to all affected libFuzzer targets; required exact `head_sha == TARGET_SHA` on candidate `Scheduled libFuzzer Fuzzing` runs; and downloaded non-expired log artifacts to enforce zero crash/timeout/oom/leak files, `>= 600` s with a libFuzzer `DONE` line and `runs > 0` for non-encode targets, and `>= 1800` s (max worker per shard) plus `>= 100` multi-frame and `>= 100` stereo/wide (`>= 2` ch) multi-frame inputs per preset for `fuzz_takx_encode`. Expanded `--mode self-test` to cover short runs, low stereo multi-frame counts, missing decoder/shared-core/SIMD/IO targets, wrong-commit runs, and full repository file-mapping coverage.
 
