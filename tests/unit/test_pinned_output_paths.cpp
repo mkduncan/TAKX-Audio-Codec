@@ -188,38 +188,38 @@ namespace {
 
 } // namespace
 
-// Pins exact byte output of the two code paths missed by stream_hashes.json on cd86ec2:
-//   1. Cross-channel stereo rANS mode-2 negative escapes (int16_t esc_tab in takx_rans_encode.hpp).
-//   2. Sequential IEEE-754 Burg f_sq summation order (simd_primitives.hpp & compute_closed_loop_burg).
-TEST_CASE("pinned_output_paths_a0d0573") {
-    // 1. End-to-end C11 API byte-level pin for rANS mode-2 negative escapes (-p4 and -p4m).
-    {
-        std::vector<uint8_t> const pcm = build_neg_esc_pcm24_stereo();
-        static constexpr std::array<size_t, 2> kExpBytes = {7688u, 7415u};
-        static constexpr std::array<const char *, 2> kExpMd5 = {"2b5f256832626db0862baf27ebe1734b",
-                                                                "818b38437906b3a36ffdefc317e124b4"};
-        for (int idx = 0; idx < 2; ++idx) {
-            std::vector<uint8_t> simd_stream;
-            std::vector<uint8_t> scal_stream;
-            {
-                ScopedTakxSimd const g(false);
-                simd_stream = encode_c_api_pcm24(pcm, idx);
-            }
-            {
-                ScopedTakxSimd const g(true);
-                scal_stream = encode_c_api_pcm24(pcm, idx);
-            }
-            CHECK_EQ(simd_stream.size(), scal_stream.size());
-            CHECK(simd_stream == scal_stream);
-            std::vector<uint8_t> const decoded = decode_c_api_all(simd_stream, pcm.size());
-            CHECK(decoded == pcm);
-            std::string const got_md5 = md5_hex(simd_stream);
-            CHECK_EQ(simd_stream.size(), kExpBytes[static_cast<size_t>(idx)]);
-            CHECK_EQ(got_md5, std::string(kExpMd5[static_cast<size_t>(idx)]));
+// Pins exact byte output of cross-channel stereo rANS mode-2 negative escapes
+// (int16_t esc_tab in takx_rans_encode.hpp), missed by stream_hashes.json on cd86ec2.
+TEST_CASE("pinned_rans_mod2_negative_escapes") {
+    std::vector<uint8_t> const pcm = build_neg_esc_pcm24_stereo();
+    static constexpr std::array<size_t, 2> kExpBytes = {7688u, 7415u};
+    static constexpr std::array<const char *, 2> kExpMd5 = {"2b5f256832626db0862baf27ebe1734b",
+                                                            "818b38437906b3a36ffdefc317e124b4"};
+    for (int idx = 0; idx < 2; ++idx) {
+        std::vector<uint8_t> simd_stream;
+        std::vector<uint8_t> scal_stream;
+        {
+            ScopedTakxSimd const g(false);
+            simd_stream = encode_c_api_pcm24(pcm, idx);
         }
+        {
+            ScopedTakxSimd const g(true);
+            scal_stream = encode_c_api_pcm24(pcm, idx);
+        }
+        CHECK_EQ(simd_stream.size(), scal_stream.size());
+        CHECK(simd_stream == scal_stream);
+        std::vector<uint8_t> const decoded = decode_c_api_all(simd_stream, pcm.size());
+        CHECK(decoded == pcm);
+        std::string const got_md5 = md5_hex(simd_stream);
+        CHECK_EQ(simd_stream.size(), kExpBytes[static_cast<size_t>(idx)]);
+        CHECK_EQ(got_md5, std::string(kExpMd5[static_cast<size_t>(idx)]));
     }
+}
 
-    // 2. Exact IEEE-754 raw uint64_t bit-pattern pins for Burg f_sq summation order (n = 259).
+// Pins exact sequential IEEE-754 Burg f_sq summation order (simd_primitives.hpp &
+// compute_closed_loop_burg), missed by stream_hashes.json on cd86ec2.
+TEST_CASE("pinned_burg_fsq_summation_order") {
+    // 1. Exact IEEE-754 raw uint64_t bit-pattern pins for Burg f_sq summation order (n = 259).
     // A large transient at index 0 followed by small alternating values makes sequential
     // accumulation diverge from 4-lane (s0+s1)+(s2+s3) accumulation across all targets.
     {
@@ -289,7 +289,7 @@ TEST_CASE("pinned_output_paths_a0d0573") {
         }
     }
 
-    // 3. Exact IEEE-754 raw uint64_t pins for compute_closed_loop_burg E_by_order[1..16] and q[0..15].
+    // 2. Exact IEEE-754 raw uint64_t pins for compute_closed_loop_burg E_by_order[1..16] and q[0..15].
     {
         constexpr int kLen = 512;
         constexpr int kOrd = 16;
