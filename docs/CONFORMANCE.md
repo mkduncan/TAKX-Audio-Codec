@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.11.1 Prep — 3 Verified, 1 Implemented, 0 Open)
+## Summary Totals (2.11.2 In Progress — 2.11.1 4/4 Verified)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -35,7 +35,16 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.9.0 Size-Loss Recovery Programme (`V290-01`–`V290-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.10.0 Gates, Records, `-p1` Speed, Tag Editor & Python Binding (`V2100-01`–`V2100-08`) | 8 | 8 | 0 | 0 | 0 | 0 |
 | 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
-| 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 3 | 1 | 0 | 0 | 0 |
+| 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
+| 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`) | 1 | 0 | 1 | 0 | 0 | 0 |
+
+---
+
+## 2.11.2 CI Gates, Wheels, Tag-Rewriter Fuzz & CI Competitor Timing (`V2112-01`)
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2112-01 | Corpus v2 `-p4m` no-loss CI gate (`tools/bench_public.py --check-p4m-no-loss`, `--self-test` in `bench.yml` and `ci.yml`) + negative high-preset zero-loss search record (`docs/EXPERIMENTS.md` `E-WI6`) | `implemented` | pending | Pending PR CI green (`bench_public.py --self-test` `14/14` local PASS) | Closes `E-WI6` honestly (PR #63 closed unmerged); zero codec output changes |
 
 ---
 
@@ -46,7 +55,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | V2111-01 | Strengthen fuzz release gate (`tools/verify_release_notes.py`, `.github/workflows/release.yml`): full 65-file mapping incl. decoders/shared core/SIMD/IO, exact `head_sha == TARGET_SHA`, downloaded log duration & stereo MF floors | `verified` | `8a6ba9e` | PR #58 `cb93f4b` (`50585194877` `16/16`, `50585194882` `4/4`, `50585194889` `1/1`, `50585193108` `cited_only`) & `main` `8a6ba9e` (`50592467698`–`50592467646`, `23/23`); self-test `50/50`; live gate exit `0` on `37adde8`, exit `1` on `9560e01` | Rejects short runs, missing decoder/shared/SIMD/IO targets, low stereo MF, and wrong-commit runs |
 | V2111-02 | Pin output paths from `a0d0573` missed by `stream_hashes.json` on `cd86ec2` (`tests/test_pinned_output_paths.py`, `tests/unit/test_pinned_output_paths.cpp`) | `verified` | `66d0d89` | Revert proof PR #59 `3e65fd1` (`50593157463` failed all 9 test jobs while `stream_hash_manifest` still passed `94/94`); PR #60 `42a8e21` (`24/24` active: `50597284266`–`50597282211`) & `main` `66d0d89` (`23/23`: `50599817514`–`50599817475`, cov `90.83%`/`95.67%`/`88.20%`/`79.17%`) | Pins rANS mode-2 negative escapes and exact IEEE-754 Burg `f_sq` summation order |
 | V2111-03 | UTC publication-date check (`verify_release_notes.py`), hosted-runner absolute-time removal & lint (`check_docs.py`), `v2.10.0` dated correction, and `README.md:557` table split | `verified` | `53635ea` | Planted wrong-date dry-run `50600416236` (`edc880d`) FAIL on `[2.11.0]` date mismatch; planted absolute-time dry-run `50601388001` (`11605df`) FAIL in `check_docs.py`; PR #61 `785376f` (`22/22` active: `50604642604`, `50604642691`, `50604642574`, `50604640905`); `check_docs.py --self-test` `13/13`, `verify_release_notes.py --mode self-test` `54/54` | Dated `2026-12-20` correction appended to `v2.10.0` release notes (`1.0681x` on `5b15b09`) |
-| V2111-04 | Release `v2.11.1` under strengthened release gate (changes no codec output) | `implemented` | pending | Pending PR #62 merge, tag push, fuzz/timing runs, and `release.yml` publication | Format `TKX2` v2.1, C API `1.1.0`, and `stream_hashes.json` values unchanged from `2.11.0` |
+| V2111-04 | Release `v2.11.1` under strengthened release gate (changes no codec output) | `verified` | `f2fab51` | `main` push CI `23/23` (`50611993230` cov `90.82%`/`95.67%`/`88.17%`/`79.10%`, `50611993193`, `50611993217`, `50611993227`); `timing.yml` `50612002749` & `50617430744` (`0` B delta); 6 fuzz runs `50612004656`–`50612014101`; dry-run `50616992402` PASS; `Release` `50617430842` (`8/8` att 1, published `2026-12-20T11:16:30Z`, `6/6` digests verified) | Format `TKX2` v2.1, C API `1.1.0`, and `stream_hashes.json` values unchanged from `2.11.0` |
 
 ---
 

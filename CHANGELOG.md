@@ -7,6 +7,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added (CI Benchmark Gate)
+- **Corpus v2 `-p4m` no-loss gate (`tools/bench_public.py`, `.github/workflows/bench.yml`, `.github/workflows/ci.yml`):** Added `--check-p4m-no-loss` verifying that `takx_p4m` is no larger than `mac_c4000`, `mac_c5000`, `compat_p2`, and `compat_p4m` on every track of Corpus v2 (failing CI on any future per-track loss), plus `--self-test` (`14/14` checks) executed on every push in `ci.yml` and `bench.yml`. See `docs/EXPERIMENTS.md` (`E-WI6`) for the recorded negative high-preset zero-loss search experiment.
+
 ## [2.11.1] - 2026-12-20
 
 > **Maintenance Release — Strengthened Fuzz Release Gate, Pinned Output-Path Tests & Records/Date/Time Lints:** Format (`TKX2`/`TKXC` v2.1), decoders, encoders, C11 ABI (`TAKX_C_API_VERSION` `1.1.0`), `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides across all 7 CI targets), TAK 2.3.3 compatibility mode, and all compressed byte counts across both public corpora (v1 `50,904,000` B PCM, v2 `93,840,000` B PCM) are **unchanged from `2.11.0`** (`0` size or speed regressions). Pre-tag coverage on `66d0d89` (`50599817514`): `90.83%` L (`34,076/37,518`), `95.67%` F (`973/1,017`), `88.20%` R (`21,623/24,516`), `79.17%` B (`14,797/18,690`). Tagged-commit coverage, interleaved timing ratios, and fuzzing results are appended automatically by `.github/workflows/release.yml`.
