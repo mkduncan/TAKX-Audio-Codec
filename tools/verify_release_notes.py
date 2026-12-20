@@ -817,12 +817,12 @@ def generate_notes(
     ver = tag[1:] if tag.startswith("v") else tag
     body = extract_changelog_section((repo_root / "CHANGELOG.md").read_text(encoding="utf-8"), ver)
     ci_lines = [f"- **{r.name}**: {r.html_url}" for r in passed_runs]
-    body += f"\n\n---\n\n**Verified CI Runs (`{target_sha[:7]}`):**\n" + "\n".join(ci_lines)
+    body += f"\n\n---\n\n### Verified CI Runs (`{target_sha[:7]}`)\n\n" + "\n".join(ci_lines)
     body += f"\n- **Release**: {release_run_url}"
     body += "\n\n" + cov_line
     body += "\n\n" + timing_block
     if fuzz_lines:
-        body += f"\n\n**Tagged-Commit Fuzzing Runs (`{target_sha[:7]}`):**\n" + "\n".join(fuzz_lines)
+        body += f"\n\n### Tagged-Commit Fuzzing Runs (`{target_sha[:7]}`)\n\n" + "\n".join(fuzz_lines)
     body += (
         "\n\n**LGPL-2.1 §6 source notice**: Complete corresponding source code and build instructions "
         f"for the statically linked `takc` binary are published in this repository at tag `{tag}` "
@@ -952,6 +952,14 @@ def run_self_test() -> int:
             print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
 
     run_case("valid_release", lambda *a: None, True)
+
+    def ok_changelog_older_sha_heading(ro, r, e, ar, d, t, f):
+        (ro / "CHANGELOG.md").write_text(
+            "# CL\n\n## [2.8.0] - 2026-12-18\n- OK on `aaaa111` (run `48000000004`).\n\n"
+            "### Changed (Pre-tag Commit, `bbbb111`)\n- Detail.\n",
+            encoding="utf-8",
+        )
+    run_case("changelog_trailing_older_sha_heading_ok", ok_changelog_older_sha_heading, True)
 
     def _add_fuzz(ro, r, e, ar, d, t, f):
         fr1 = RunInfo(48000000010, "Scheduled libFuzzer Fuzzing", "completed", "success", sha, "main", "2026-12-18T00:01:00Z", "https://github.com/o/r/actions/runs/48000000010")
