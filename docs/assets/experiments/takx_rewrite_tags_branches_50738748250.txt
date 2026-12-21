@@ -1,0 +1,8 @@
+takx_rewrite_tags sanitizer edges: 139/210 (floor=180)
+takx_rewrite_tags corpus-replay llvm-cov branches: 106/110 (96.36%, floor=90.00%)
+takx_rewrite_tags uncovered branch outcomes (4):
+  L1145:17 FALSE-only (T=0, F=113): if (static_cast<uint64_t>(tags_payload.size()) > kMaxFrameChunkBytes) {
+  L1199:25 FALSE-only (T=0, F=41): if (seek_entries.size() > static_cast<size_t>(kMaxSeekTableEntries)) {
+  L1245:22 TRUE-only  (T=40, F=0): (!payload.empty() && !cb_write_all(*out_cb, payload.data(), payload.size())) ||
+  L1265:25 FALSE-only (T=0, F=299): if (seek_entries.size() >= static_cast<size_t>(kMaxSeekTableEntries)) {
+PASS (fallback): sanitizer edges 139/210 < 180 with PC audit present, and corpus-replay branch coverage 96.36% >= 90.00%.

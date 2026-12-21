@@ -564,7 +564,11 @@ jobs:
           fi
           WHL=$(ls -1 dist/${{ matrix.wheel_glob }})
           echo "Testing wheel: $WHL on $(uname -srm)"
-          python3 -m venv /tmp/takx_wvenv
+          if ! python3 -m venv /tmp/takx_wvenv; then
+            bash tools/ci_apt_install.sh python3-venv
+            rm -rf /tmp/takx_wvenv
+            python3 -m venv /tmp/takx_wvenv
+          fi
           /tmp/takx_wvenv/bin/python -m pip install --no-deps --no-index "$WHL"
           unset TAKX_LIBRARY
           (cd /tmp && TAKC_BIN="$TAKC_PATH" /tmp/takx_wvenv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)

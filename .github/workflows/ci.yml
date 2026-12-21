@@ -53,11 +53,15 @@ jobs:
             os: ubuntu-24.04-arm
             cc: gcc
             cxx: g++
-            apt_packages: cmake g++ ffmpeg
+            cmake_args: -DTAKX_BUILD_SHARED=ON
+            apt_packages: cmake g++ ffmpeg python3-venv
             takc_bin: build/bin/takc
             run_tests: true
             run_scalar_check: true
             run_arm64_decode_bench: true
+            build_wheel: true
+            wheel_lib: build/lib/libtakx.so.1
+            wheel_tag: linux_aarch64
             asset: takx-linux-arm64
 
           - name: Linux x86 32-bit (GCC)
