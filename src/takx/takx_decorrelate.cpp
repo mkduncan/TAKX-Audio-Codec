@@ -1396,6 +1396,7 @@ namespace takx::detail {
                 double added_macs = 0.0;
                 size_t new_ggd = 0;
             };
+            StageMemo memo_p4_short;
             StageMemo memo_p4_long;
             StageMemo memo_p4_mid;
 
@@ -1747,7 +1748,10 @@ namespace takx::detail {
                                 c1.push_back({tc, mc, 1u, false, sh, 4u, 4u});
                             }
                         }
-                        (void)run_stage_search(c1);
+                        bool const is_base_state = (buf_gen == 0ULL && st_out.empty() && !used_cross);
+                        StageMemo *store_s = (!long_to_short && is_base_state) ? &memo_p4_short : nullptr;
+                        const StageMemo *load_s = (long_to_short && is_base_state) ? &memo_p4_short : nullptr;
+                        (void)run_stage_search(c1, store_s, load_s);
                     };
                     auto run_p4_mid = [&]() {
                         int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
@@ -2162,6 +2166,18 @@ namespace takx::detail {
                 std::memcpy(tl_best_ch.data(), init_p, static_cast<size_t>(n) * sizeof(int64_t));
             }
 
+            auto huber_stage_eq = [](const HuberNlmsStage &a, const HuberNlmsStage &b) noexcept -> bool {
+                return a.tap_code == b.tap_code && a.mu_code == b.mu_code && a.batch_code == b.batch_code &&
+                       a.leak == b.leak && a.shift_s == b.shift_s && a.huber_code == b.huber_code &&
+                       a.init_reg_code == b.init_reg_code;
+            };
+            HuberNlmsStage tested[4][64]{};
+            int n_tested[4]{};
+            for (size_t k = 0u; k < cur_sts.size(); ++k) {
+                tested[k][0] = cur_sts[k];
+                n_tested[k] = 1;
+            }
+
             bool any_stage_changed = false;
             int const max_passes = 2;
             for (int pass = 0; pass < max_passes; ++pass) {
@@ -2171,6 +2187,10 @@ namespace takx::detail {
                     bool si_changed = false;
 
                     auto try_cand = [&](const HuberNlmsStage &cand) -> bool {
+                        for (int ti = 0; ti < n_tested[si]; ++ti) {
+                            if (huber_stage_eq(tested[si][ti], cand)) return false;
+                        }
+                        if (n_tested[si] < 64) tested[si][n_tested[si]++] = cand;
                         HuberNlmsStage const saved = cur_sts[si];
                         cur_sts[si] = cand;
                         int64_t *pp = nullptr;
@@ -2288,7 +2308,17 @@ namespace takx::detail {
                         if (!rebuild_probe_stage_ins(cur_sts, si + 1u)) {
                             cur_sts[si] = orig_si;
                             (void)rebuild_probe_stage_ins(cur_sts, si + 1u);
+                            for (size_t k = 0u; k < cur_sts.size(); ++k) {
+                                tested[k][0] = cur_sts[k];
+                                n_tested[k] = 1;
+                            }
                         } else {
+                            for (size_t k = 0u; k < cur_sts.size(); ++k) {
+                                if (k != si) {
+                                    tested[k][0] = cur_sts[k];
+                                    n_tested[k] = 1;
+                                }
+                            }
                             any_stage_changed = true;
                             pass_changed = true;
                         }

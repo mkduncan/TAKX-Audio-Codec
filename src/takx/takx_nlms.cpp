@@ -278,8 +278,10 @@ namespace takx::detail {
             R_ptr = precomp_autocorr->data();
         }
 
-        std::vector<std::pair<double, int>> lag_scores;
-        lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
+        thread_local std::vector<std::pair<double, int>> tl_lag_scores;
+        tl_lag_scores.clear();
+        tl_lag_scores.reserve(static_cast<size_t>(max_lag) - static_cast<size_t>(start_lag) + size_t{1});
+        auto &lag_scores = tl_lag_scores;
         uint64_t sp_macs = 0;
         for (int d = start_lag; d <= max_lag; ++d) {
             if (ltp.active && std::abs(d - static_cast<int>(ltp.lag)) <= 2) continue;
@@ -384,8 +386,12 @@ namespace takx::detail {
 
             chosen_lags.push_back(best_d);
             int const K = static_cast<int>(chosen_lags.size());
-            std::vector<double> G(static_cast<size_t>(K * K), 0.0);
-            std::vector<double> rhs(static_cast<size_t>(K), 0.0);
+            thread_local std::vector<double> tl_G;
+            thread_local std::vector<double> tl_rhs;
+            tl_G.assign(static_cast<size_t>(K * K), 0.0);
+            tl_rhs.assign(static_cast<size_t>(K), 0.0);
+            auto &G = tl_G;
+            auto &rhs = tl_rhs;
             int const i0 = *std::max_element(chosen_lags.begin(), chosen_lags.end());
 #if TAK_X86_SIMD
             if (use_avx2 && K <= 8) {
@@ -416,7 +422,9 @@ namespace takx::detail {
             for (int r = 0; r < K; ++r)
                 G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(r)] += ridge;
 
-            std::vector<double> w;
+            thread_local std::vector<double> tl_w;
+            tl_w.clear();
+            auto &w = tl_w;
             if (!solve_linear_system(G, rhs, K, w)) {
                 chosen_lags.pop_back();
                 break;
@@ -1991,13 +1999,60 @@ namespace takx::detail {
         run_huber_nlms_scalar(is_encode, in_sig, out_sig, len, st, parent_e);
     }
 
+    namespace {
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void prepare_huber_nlms_reg_pos_avx2(const int64_t *__restrict src_sig, int len, int shift_s,
+                                             int16_t *__restrict dst) noexcept {
+            __m256i const vsign = _mm256_set1_epi64x(std::numeric_limits<int64_t>::min());
+            __m256i const vsign_sh = _mm256_set1_epi64x((shift_s > 0) ? (1LL << (63 - shift_s)) : 0LL);
+            __m256i const v_lo = _mm256_set1_epi64x(-16383LL);
+            __m256i const v_hi = _mm256_set1_epi64x(16383LL);
+            int i = 0;
+            for (; i + 7 < len; i += 8) {
+                __m256i v0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src_sig + i));
+                __m256i v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src_sig + i + 4));
+                if (shift_s > 0) {
+                    v0 = _mm256_sub_epi64(_mm256_srli_epi64(_mm256_xor_si256(v0, vsign), shift_s), vsign_sh);
+                    v1 = _mm256_sub_epi64(_mm256_srli_epi64(_mm256_xor_si256(v1, vsign), shift_s), vsign_sh);
+                }
+                v0 = _mm256_blendv_epi8(v0, v_lo, _mm256_cmpgt_epi64(v_lo, v0));
+                v0 = _mm256_blendv_epi8(v0, v_hi, _mm256_cmpgt_epi64(v0, v_hi));
+                v1 = _mm256_blendv_epi8(v1, v_lo, _mm256_cmpgt_epi64(v_lo, v1));
+                v1 = _mm256_blendv_epi8(v1, v_hi, _mm256_cmpgt_epi64(v1, v_hi));
+                __m256i const s0 = _mm256_shuffle_epi32(v0, 0x08);
+                __m128i const p0 = _mm_unpacklo_epi64(_mm256_castsi256_si128(s0), _mm256_extracti128_si256(s0, 1));
+                __m256i const s1 = _mm256_shuffle_epi32(v1, 0x08);
+                __m128i const p1 = _mm_unpacklo_epi64(_mm256_castsi256_si128(s1), _mm256_extracti128_si256(s1, 1));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + i), _mm_packs_epi32(p0, p1));
+            }
+            for (; i < len; ++i) {
+                dst[i] = scale_reg16_bi(src_sig[i], shift_s);
+            }
+        }
+#endif
+    } // namespace
+
     void prepare_huber_nlms_reg(const int64_t *src_sig, int len, int T, bool is_cross, int shift_s,
                                 std::vector<int16_t> &reg_out, uint64_t &init_E_out) {
         size_t const need = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
-        reg_out.assign(need, 0);
+        if (reg_out.size() < need) reg_out.resize(need);
         int const offset = is_cross ? (T / 2) : T;
-        for (int idx = 0; idx < len; ++idx) {
-            reg_out[static_cast<size_t>(offset) + static_cast<size_t>(idx)] = scale_reg16_bi(src_sig[idx], shift_s);
+        size_t const off_u = static_cast<size_t>(offset);
+        size_t const len_u = static_cast<size_t>(std::max(0, len));
+        std::memset(reg_out.data(), 0, off_u * sizeof(int16_t));
+        std::memset(reg_out.data() + off_u + len_u, 0, (need - off_u - len_u) * sizeof(int16_t));
+#if TAK_X86_SIMD
+        if (shift_s >= 0 && len > 0 && takx::simd::cpu_supports_avx2()) {
+            prepare_huber_nlms_reg_pos_avx2(src_sig, len, shift_s, reg_out.data() + off_u);
+        } else
+#endif
+        {
+            for (int idx = 0; idx < len; ++idx) {
+                reg_out[off_u + static_cast<size_t>(idx)] = scale_reg16_bi(src_sig[idx], shift_s);
+            }
         }
         uint64_t init_E = 0ULL;
         if (is_cross) {
@@ -2212,10 +2267,13 @@ namespace takx::detail {
             __m256i const g47 = huber_clamp_i64_avx2(
                 huber_srai_i64_avx2(_mm256_mul_epi32(rc47, v_inv), bw, vsign, vsign_bw), v_glo, v_ghi);
             any_nz_out = (_mm256_testz_si256(_mm256_or_si256(g03, g47), _mm256_or_si256(g03, g47)) == 0) ? 1 : 0;
-            alignas(32) int64_t ga[8];
-            _mm256_store_si256(reinterpret_cast<__m256i *>(ga), g03);
-            _mm256_store_si256(reinterpret_cast<__m256i *>(ga + 4), g47);
-            for (int k = 0; k < 8; ++k) g_blk[k] = static_cast<int16_t>(ga[k]);
+            __m256i const g03_sh = _mm256_shuffle_epi32(g03, 0x08);
+            __m128i const g03_32 =
+                _mm_unpacklo_epi64(_mm256_castsi256_si128(g03_sh), _mm256_extracti128_si256(g03_sh, 1));
+            __m256i const g47_sh = _mm256_shuffle_epi32(g47, 0x08);
+            __m128i const g47_32 =
+                _mm_unpacklo_epi64(_mm256_castsi256_si128(g47_sh), _mm256_extracti128_si256(g47_sh, 1));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(g_blk), _mm_packs_epi32(g03_32, g47_32));
         }
 
         TAKX_NLMS_AVX2_INLINE void huber_step_b4_fast_avx2(const int64_t *__restrict in_p, int64_t *__restrict out_p,
@@ -2252,9 +2310,10 @@ namespace takx::detail {
             __m256i const g03 = huber_clamp_i64_avx2(
                 huber_srai_i64_avx2(_mm256_mul_epi32(rc03, v_inv), bw, vsign, vsign_bw), v_glo, v_ghi);
             any_nz_out = (_mm256_testz_si256(g03, g03) == 0) ? 1 : 0;
-            alignas(32) int64_t ga[4];
-            _mm256_store_si256(reinterpret_cast<__m256i *>(ga), g03);
-            for (int k = 0; k < 4; ++k) g_blk[k] = static_cast<int16_t>(ga[k]);
+            __m256i const g03_sh = _mm256_shuffle_epi32(g03, 0x08);
+            __m128i const g03_32 =
+                _mm_unpacklo_epi64(_mm256_castsi256_si128(g03_sh), _mm256_extracti128_si256(g03_sh, 1));
+            _mm_storel_epi64(reinterpret_cast<__m128i *>(g_blk), _mm_packs_epi32(g03_32, g03_32));
         }
 
         template <bool FastShift, bool HasHuber, bool Leak>
@@ -2937,10 +2996,12 @@ namespace takx::detail {
                                                          pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
                                                          out_sig[i + 3], abs_sum, g_blk[3], any_nz);
                         }
-                        for (int k = 0; k < 4; ++k) {
-                            int64_t const xi = reg[i + T + k], xo = r0[k];
-                            E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
-                        }
+                        __m128i const v_in = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(reg + i + T));
+                        __m128i const v_out = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0));
+                        __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
+                        __m128i const ed64 = _mm_cvtepi32_epi64(ed);
+                        __m128i const ed1 = _mm_add_epi64(ed64, _mm_srli_si128(ed64, 8));
+                        E = static_cast<uint64_t>(static_cast<int64_t>(E) + _mm_cvtsi128_si64(ed1));
                         if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
                     }
 
@@ -3148,10 +3209,12 @@ namespace takx::detail {
                                                      pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
                                                      out_sig[i + 3], abs_sum, g_blk[3], any_nz);
                     }
-                    for (int k = 0; k < 4; ++k) {
-                        int64_t const xi = reg[i + T + k], xo = r0[k];
-                        E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
-                    }
+                    __m128i const v_in = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(reg + i + T));
+                    __m128i const v_out = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0));
+                    __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
+                    __m128i const ed64 = _mm_cvtepi32_epi64(ed);
+                    __m128i const ed1 = _mm_add_epi64(ed64, _mm_srli_si128(ed64, 8));
+                    E = static_cast<uint64_t>(static_cast<int64_t>(E) + _mm_cvtsi128_si64(ed1));
                     if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
                 }
 
@@ -3561,10 +3624,12 @@ namespace takx::detail {
                     step_k(1, p1);
                     step_k(2, p2);
                     step_k(3, p3);
-                    for (int k = 0; k < 4; ++k) {
-                        int64_t const xi = reg[i + T + k], xo = r0[k];
-                        E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
-                    }
+                    __m128i const v_in = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(reg + i + T));
+                    __m128i const v_out = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0));
+                    __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
+                    __m128i const ed64 = _mm_cvtepi32_epi64(ed);
+                    __m128i const ed1 = _mm_add_epi64(ed64, _mm_srli_si128(ed64, 8));
+                    E = static_cast<uint64_t>(static_cast<int64_t>(E) + _mm_cvtsi128_si64(ed1));
                     if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
                 }
                 if (leak || any_nz != 0) {

@@ -3708,13 +3708,232 @@ namespace takx::detail {
     }
 
 #if TAK_X86_SIMD
+    template <int NBlocks, bool SumFits>
+    TAKX_LPC_AVX2_INLINE void lpc_dot8_i16_hoisted_avx2(const int16_t *__restrict r0, __m256i vf0, __m256i vf1,
+                                                        __m256i vf2, __m256i vf3, __m256i &out03,
+                                                        __m256i &out47) noexcept {
+        __m256i a0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0)), vf0);
+        __m256i a1 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1)), vf0);
+        __m256i a2 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2)), vf0);
+        __m256i a3 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3)), vf0);
+        __m256i a4 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 4)), vf0);
+        __m256i a5 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 5)), vf0);
+        __m256i a6 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 6)), vf0);
+        __m256i a7 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 7)), vf0);
+        if constexpr (NBlocks >= 2) {
+            const int16_t *r1 = r0 + 16;
+            a0 = _mm256_add_epi32(
+                a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 0)), vf1));
+            a1 = _mm256_add_epi32(
+                a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 1)), vf1));
+            a2 = _mm256_add_epi32(
+                a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 2)), vf1));
+            a3 = _mm256_add_epi32(
+                a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 3)), vf1));
+            a4 = _mm256_add_epi32(
+                a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 4)), vf1));
+            a5 = _mm256_add_epi32(
+                a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 5)), vf1));
+            a6 = _mm256_add_epi32(
+                a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 6)), vf1));
+            a7 = _mm256_add_epi32(
+                a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 7)), vf1));
+        }
+        if constexpr (NBlocks >= 3) {
+            const int16_t *r2 = r0 + 32;
+            a0 = _mm256_add_epi32(
+                a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 0)), vf2));
+            a1 = _mm256_add_epi32(
+                a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 1)), vf2));
+            a2 = _mm256_add_epi32(
+                a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 2)), vf2));
+            a3 = _mm256_add_epi32(
+                a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 3)), vf2));
+            a4 = _mm256_add_epi32(
+                a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 4)), vf2));
+            a5 = _mm256_add_epi32(
+                a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 5)), vf2));
+            a6 = _mm256_add_epi32(
+                a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 6)), vf2));
+            a7 = _mm256_add_epi32(
+                a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r2 + 7)), vf2));
+        }
+        if constexpr (NBlocks >= 4) {
+            const int16_t *r3 = r0 + 48;
+            a0 = _mm256_add_epi32(
+                a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 0)), vf3));
+            a1 = _mm256_add_epi32(
+                a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 1)), vf3));
+            a2 = _mm256_add_epi32(
+                a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 2)), vf3));
+            a3 = _mm256_add_epi32(
+                a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 3)), vf3));
+            a4 = _mm256_add_epi32(
+                a4, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 4)), vf3));
+            a5 = _mm256_add_epi32(
+                a5, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 5)), vf3));
+            a6 = _mm256_add_epi32(
+                a6, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 6)), vf3));
+            a7 = _mm256_add_epi32(
+                a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r3 + 7)), vf3));
+        }
+        if constexpr (SumFits) {
+            out03 = hadd4_i32_to_i64_avx2(a0, a1, a2, a3);
+            out47 = hadd4_i32_to_i64_avx2(a4, a5, a6, a7);
+        } else {
+            __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+            __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
+            madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
+            madd_accum4_i64_avx2(a4, a5, a6, a7, u45, u67);
+            out03 = madd_extract4_vec_i64_avx2(u01, u23);
+            out47 = madd_extract4_vec_i64_avx2(u45, u67);
+        }
+    }
+
+    template <int NBlocks>
+    TAKX_LPC_AVX2_INLINE void lpc_dot4_i16_pair_hoisted_avx2(const int16_t *__restrict r0, __m256i vfa0, __m256i vfb0,
+                                                             __m256i vfa1, __m256i vfb1, bool fit_a, bool fit_b,
+                                                             __m256i &out_a, __m256i &out_b) noexcept {
+        __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0));
+        __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 1));
+        __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 2));
+        __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 3));
+        __m256i a0 = _mm256_madd_epi16(x0, vfa0);
+        __m256i b0 = _mm256_madd_epi16(x0, vfb0);
+        __m256i a1 = _mm256_madd_epi16(x1, vfa0);
+        __m256i b1 = _mm256_madd_epi16(x1, vfb0);
+        __m256i a2 = _mm256_madd_epi16(x2, vfa0);
+        __m256i b2 = _mm256_madd_epi16(x2, vfb0);
+        __m256i a3 = _mm256_madd_epi16(x3, vfa0);
+        __m256i b3 = _mm256_madd_epi16(x3, vfb0);
+        if constexpr (NBlocks >= 2) {
+            const int16_t *r1 = r0 + 16;
+            __m256i const y0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 0));
+            __m256i const y1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 1));
+            __m256i const y2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 2));
+            __m256i const y3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r1 + 3));
+            a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(y0, vfa1));
+            b0 = _mm256_add_epi32(b0, _mm256_madd_epi16(y0, vfb1));
+            a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(y1, vfa1));
+            b1 = _mm256_add_epi32(b1, _mm256_madd_epi16(y1, vfb1));
+            a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(y2, vfa1));
+            b2 = _mm256_add_epi32(b2, _mm256_madd_epi16(y2, vfb1));
+            a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(y3, vfa1));
+            b3 = _mm256_add_epi32(b3, _mm256_madd_epi16(y3, vfb1));
+        }
+        if (fit_a) {
+            out_a = hadd4_i32_to_i64_avx2(a0, a1, a2, a3);
+        } else {
+            __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+            madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
+            out_a = madd_extract4_vec_i64_avx2(u01, u23);
+        }
+        if (fit_b) {
+            out_b = hadd4_i32_to_i64_avx2(b0, b1, b2, b3);
+        } else {
+            __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+            madd_accum4_i64_avx2(b0, b1, b2, b3, u01, u23);
+            out_b = madd_extract4_vec_i64_avx2(u01, u23);
+        }
+    }
+
+    template <bool HasClamp, int NBlocks, bool SumFits>
+    TAKX_LPC_AVX2_INLINE void
+    lpc_fwd_probe_bits_i16_hoisted_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                           int b_start, const PreparedLpcInput &prep, int P, const int16_t *fpad,
+                                           int rshift, __m256i vbias, __m256i vsign, __m256i vsign_sh, __m256i vclo,
+                                           __m256i vchi, __m256i v_2p38, __m256i v_lim_xor, __m256i &vovf,
+                                           int seg_base, ProbeSegAccum &accum) noexcept {
+        __m256i const vf0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 0));
+        __m256i const vf1 =
+            (NBlocks >= 2) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 16)) : _mm256_setzero_si256();
+        __m256i const vf2 =
+            (NBlocks >= 3) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 32)) : _mm256_setzero_si256();
+        __m256i const vf3 =
+            (NBlocks >= 4) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 48)) : _mm256_setzero_si256();
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            const int16_t *__restrict hist_x16 = prep.x16.data() + static_cast<size_t>(bpos - P - prep.base);
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor = _mm256_setzero_si256();
+            __m256i vsum = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 7 < blen; i += 8) {
+                __m256i d03, d47;
+                lpc_dot8_i16_hoisted_avx2<NBlocks, SumFits>(hist_x16 + i, vf0, vf1, vf2, vf3, d03, d47);
+                __m256i const p03 = _mm256_add_epi64(vbias, d03);
+                __m256i const p47 = _mm256_add_epi64(vbias, d47);
+                emit_res4_accum_avx2<HasClamp>(p03, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf, vor, vsum);
+                emit_res4_accum_avx2<HasClamp>(p47, raw_x + i + 4, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                               v_lim_xor, vovf, vor, vsum);
+                if (i + 8 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
+            }
+            if (((seg_base + blen) & 127) != 0) {
+                accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
+                accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+            }
+            seg_base += blen;
+        }
+    }
+
+    template <bool HasClamp, int NBlocks, bool HiSumFits, bool LoSumFits>
+    TAKX_LPC_AVX2_INLINE void
+    lpc_fwd_probe_bits_split12_hoisted_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                               int b_start, const PreparedLpcInput &prep, int P, const int16_t *fpad,
+                                               int rshift, __m256i vbias, __m256i vsign, __m256i vsign_sh, __m256i vclo,
+                                               __m256i vchi, __m256i v_2p38, __m256i v_lim_xor, __m256i &vovf,
+                                               int seg_base, ProbeSegAccum &accum) noexcept {
+        __m256i const vf0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 0));
+        __m256i const vf1 =
+            (NBlocks >= 2) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 16)) : _mm256_setzero_si256();
+        __m256i const vf2 =
+            (NBlocks >= 3) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 32)) : _mm256_setzero_si256();
+        __m256i const vf3 =
+            (NBlocks >= 4) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fpad + 48)) : _mm256_setzero_si256();
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            size_t const off = static_cast<size_t>(bpos - P - prep.base);
+            const int16_t *__restrict hist_hi = prep.x16_hi.data() + off;
+            const int16_t *__restrict hist_lo = prep.x16_lo.data() + off;
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor = _mm256_setzero_si256();
+            __m256i vsum = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 7 < blen; i += 8) {
+                __m256i vh03, vh47, vl03, vl47;
+                lpc_dot8_i16_hoisted_avx2<NBlocks, HiSumFits>(hist_hi + i, vf0, vf1, vf2, vf3, vh03, vh47);
+                lpc_dot8_i16_hoisted_avx2<NBlocks, LoSumFits>(hist_lo + i, vf0, vf1, vf2, vf3, vl03, vl47);
+                __m256i const p03 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh03, 12)), vl03);
+                __m256i const p47 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh47, 12)), vl47);
+                emit_res4_accum_avx2<HasClamp>(p03, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf, vor, vsum);
+                emit_res4_accum_avx2<HasClamp>(p47, raw_x + i + 4, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                               v_lim_xor, vovf, vor, vsum);
+                if (i + 8 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
+            }
+            if (((seg_base + blen) & 127) != 0) {
+                accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
+                accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+            }
+            seg_base += blen;
+        }
+    }
+
     template <bool HasClamp>
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    bool lpc_fwd_probe_bits_i16_avx2(const int16_t *__restrict hist_x16, const int64_t *__restrict raw_x, int count,
-                                     const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp, int seg_base,
-                                     ProbeSegAccum &accum, int32_t max_ab = 32768) noexcept {
+    bool lpc_fwd_probe_bits_i16_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                        int b_start, const PreparedLpcInput &prep, const ExpandedLpc &lpc, int dshift,
+                                        const RangeClamp &clamp, int seg_base, ProbeSegAccum &accum,
+                                        int32_t max_ab = 32768) noexcept {
         int const P = lpc.order;
         int const qbits = lpc.qbits;
         bool const use_c_split = lpc.fits_c_split;
@@ -3751,44 +3970,116 @@ namespace takx::detail {
         __m256i const v_2p38 = _mm256_set1_epi64x(1LL << 38);
         __m256i const v_lim_xor = _mm256_set1_epi64x(static_cast<int64_t>((2ULL << 38) ^ 0x8000000000000000ULL));
         __m256i vovf = _mm256_setzero_si256();
-        __m256i vor = _mm256_setzero_si256();
-        __m256i vsum = _mm256_setzero_si256();
-        int cur_seg = seg_base >> 7;
-        int cur_end = ((cur_seg + 1) << 7) - seg_base;
 
-        for (int i = 0; i + 7 < count; i += 8) {
-            const int16_t *r0 = hist_x16 + i;
-            __m256i d03, d47;
-            lpc_dot8_i16_avx2(r0, fpad, p_pad, lchunks, n_lchunks, sum_fits_i32, lane_fits_i32, d03, d47);
-            __m256i p03 = _mm256_add_epi64(vbias, d03);
-            __m256i p47 = _mm256_add_epi64(vbias, d47);
-            if (hi_mask != 0u) {
-                __m256i h03, h47;
-                lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, max_ab, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, h03,
-                                         h47);
-                p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(h03, 15));
-                p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(h47, 15));
-            } else if (n_ovf > 0) {
-                for (int u = 0; u < n_ovf; ++u) {
-                    int const oi = lpc.ovf_idx[static_cast<size_t>(u)];
-                    __m256i const vrem = _mm256_set1_epi64x(static_cast<int64_t>(lpc.ovf_rem[static_cast<size_t>(u)]));
-                    const int16_t *rp = r0 + oi;
-                    __m256i const x03 = _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(rp)));
-                    __m256i const x47 =
-                        _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(rp + 4)));
-                    p03 = _mm256_add_epi64(p03, _mm256_mul_epi32(vrem, x03));
-                    p47 = _mm256_add_epi64(p47, _mm256_mul_epi32(vrem, x47));
+        if (hi_mask == 0u && n_ovf == 0 && (sum_fits_i32 || lane_fits_i32 || n_lchunks == 1) && p_pad <= 64) {
+            if (sum_fits_i32) {
+                switch (p_pad) {
+                case 16:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 1, true>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                              rshift, vbias, vsign, vsign_sh, vclo,
+                                                                              vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                              accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 32:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 2, true>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                              rshift, vbias, vsign, vsign_sh, vclo,
+                                                                              vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                              accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 48:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 3, true>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                              rshift, vbias, vsign, vsign_sh, vclo,
+                                                                              vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                              accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 64:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 4, true>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                              rshift, vbias, vsign, vsign_sh, vclo,
+                                                                              vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                              accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                default:
+                    break;
+                }
+            } else {
+                switch (p_pad) {
+                case 16:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 1, false>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                               rshift, vbias, vsign, vsign_sh, vclo,
+                                                                               vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                               accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 32:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 2, false>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                               rshift, vbias, vsign, vsign_sh, vclo,
+                                                                               vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                               accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 48:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 3, false>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                               rshift, vbias, vsign, vsign_sh, vclo,
+                                                                               vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                               accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 64:
+                    lpc_fwd_probe_bits_i16_hoisted_mb_avx2<HasClamp, 4, false>(full_x, pos, lay, b_start, prep, P, fpad,
+                                                                               rshift, vbias, vsign, vsign_sh, vclo,
+                                                                               vchi, v_2p38, v_lim_xor, vovf, seg_base,
+                                                                               accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                default:
+                    break;
                 }
             }
-            emit_res4_accum_avx2<HasClamp>(p03, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor, vovf,
-                                           vor, vsum);
-            emit_res4_accum_avx2<HasClamp>(p47, raw_x + i + 4, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                           vovf, vor, vsum);
-            if (i + 8 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
         }
-        if (((seg_base + count) & 127) != 0) {
-            accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
-            accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            const int16_t *__restrict hist_x16 = prep.x16.data() + static_cast<size_t>(bpos - P - prep.base);
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor = _mm256_setzero_si256();
+            __m256i vsum = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 7 < blen; i += 8) {
+                const int16_t *r0 = hist_x16 + i;
+                __m256i d03, d47;
+                lpc_dot8_i16_avx2(r0, fpad, p_pad, lchunks, n_lchunks, sum_fits_i32, lane_fits_i32, d03, d47);
+                __m256i p03 = _mm256_add_epi64(vbias, d03);
+                __m256i p47 = _mm256_add_epi64(vbias, d47);
+                if (hi_mask != 0u) {
+                    __m256i h03, h47;
+                    lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, max_ab, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16,
+                                             h03, h47);
+                    p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(h03, 15));
+                    p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(h47, 15));
+                } else if (n_ovf > 0) {
+                    for (int u = 0; u < n_ovf; ++u) {
+                        int const oi = lpc.ovf_idx[static_cast<size_t>(u)];
+                        __m256i const vrem =
+                            _mm256_set1_epi64x(static_cast<int64_t>(lpc.ovf_rem[static_cast<size_t>(u)]));
+                        const int16_t *rp = r0 + oi;
+                        __m256i const x03 =
+                            _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(rp)));
+                        __m256i const x47 =
+                            _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(rp + 4)));
+                        p03 = _mm256_add_epi64(p03, _mm256_mul_epi32(vrem, x03));
+                        p47 = _mm256_add_epi64(p47, _mm256_mul_epi32(vrem, x47));
+                    }
+                }
+                emit_res4_accum_avx2<HasClamp>(p03, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf, vor, vsum);
+                emit_res4_accum_avx2<HasClamp>(p47, raw_x + i + 4, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                               v_lim_xor, vovf, vor, vsum);
+                if (i + 8 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
+            }
+            if (((seg_base + blen) & 127) != 0) {
+                accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
+                accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+            }
+            seg_base += blen;
         }
         return _mm256_testz_si256(vovf, vovf) != 0;
     }
@@ -3797,10 +4088,10 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    bool lpc_fwd_probe_bits_split12_avx2(const int16_t *__restrict hist_hi, const int16_t *__restrict hist_lo,
-                                         int count, const ExpandedLpc &lpc, const int64_t *__restrict raw_x, int dshift,
-                                         const RangeClamp &clamp, int32_t max_hi, int seg_base,
-                                         ProbeSegAccum &accum) noexcept {
+    bool lpc_fwd_probe_bits_split12_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                            int b_start, const PreparedLpcInput &prep, const ExpandedLpc &lpc,
+                                            int dshift, const RangeClamp &clamp, int32_t max_hi, int seg_base,
+                                            ProbeSegAccum &accum) noexcept {
         int const P = lpc.order;
         int const qbits = lpc.qbits;
         int const p_pad = (P + 15) & ~15;
@@ -3832,64 +4123,176 @@ namespace takx::detail {
         __m256i const v_2p38 = _mm256_set1_epi64x(1LL << 38);
         __m256i const v_lim_xor = _mm256_set1_epi64x(static_cast<int64_t>((2ULL << 38) ^ 0x8000000000000000ULL));
         __m256i vovf = _mm256_setzero_si256();
-        __m256i vor = _mm256_setzero_si256();
-        __m256i vsum = _mm256_setzero_si256();
-        int cur_seg = seg_base >> 7;
-        int cur_end = ((cur_seg + 1) << 7) - seg_base;
 
-        for (int i = 0; i + 7 < count; i += 8) {
-            const int16_t *rh0 = hist_hi + i;
-            const int16_t *rl0 = hist_lo + i;
-            __m256i vh03, vh47, vl03, vl47;
-            lpc_dot8_i16_avx2(rh0, fpad, p_pad, lchunks, n_lchunks, hi_fits_i32, hi_lane_fits, vh03, vh47);
-            lpc_dot8_i16_avx2(rl0, fpad, p_pad, lchunks, n_lchunks, lo_fits_i32, lo_lane_fits, vl03, vl47);
-            __m256i p03 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh03, 12)), vl03);
-            __m256i p47 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh47, 12)), vl47);
-            if (hi_mask != 0u) {
-                __m256i hh03, hh47, hl03, hl47;
-                lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, max_hi, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, hh03,
-                                         hh47);
-                p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hh03, 27));
-                p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hh47, 27));
-                lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, 2048, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, hl03,
-                                         hl47);
-                p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hl03, 15));
-                p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hl47, 15));
+        if (hi_mask == 0u && (hi_fits_i32 || hi_lane_fits || n_lchunks == 1) &&
+            (lo_fits_i32 || lo_lane_fits || n_lchunks == 1) && p_pad <= 64) {
+            if (hi_fits_i32 && lo_fits_i32) {
+                switch (p_pad) {
+                case 16:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 1, true, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 32:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 2, true, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 48:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 3, true, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 64:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 4, true, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                default:
+                    break;
+                }
+            } else if (!hi_fits_i32 && lo_fits_i32) {
+                switch (p_pad) {
+                case 16:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 1, false, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 32:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 2, false, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 48:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 3, false, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                case 64:
+                    lpc_fwd_probe_bits_split12_hoisted_mb_avx2<HasClamp, 4, false, true>(
+                        full_x, pos, lay, b_start, prep, P, fpad, rshift, vbias, vsign, vsign_sh, vclo, vchi, v_2p38,
+                        v_lim_xor, vovf, seg_base, accum);
+                    return _mm256_testz_si256(vovf, vovf) != 0;
+                default:
+                    break;
+                }
             }
-            emit_res4_accum_avx2<HasClamp>(p03, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor, vovf,
-                                           vor, vsum);
-            emit_res4_accum_avx2<HasClamp>(p47, raw_x + i + 4, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                           vovf, vor, vsum);
-            if (i + 8 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
         }
-        if (((seg_base + count) & 127) != 0) {
-            accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
-            accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            size_t const off = static_cast<size_t>(bpos - P - prep.base);
+            const int16_t *__restrict hist_hi = prep.x16_hi.data() + off;
+            const int16_t *__restrict hist_lo = prep.x16_lo.data() + off;
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor = _mm256_setzero_si256();
+            __m256i vsum = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 7 < blen; i += 8) {
+                const int16_t *rh0 = hist_hi + i;
+                const int16_t *rl0 = hist_lo + i;
+                __m256i vh03, vh47, vl03, vl47;
+                lpc_dot8_i16_avx2(rh0, fpad, p_pad, lchunks, n_lchunks, hi_fits_i32, hi_lane_fits, vh03, vh47);
+                lpc_dot8_i16_avx2(rl0, fpad, p_pad, lchunks, n_lchunks, lo_fits_i32, lo_lane_fits, vl03, vl47);
+                __m256i p03 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh03, 12)), vl03);
+                __m256i p47 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh47, 12)), vl47);
+                if (hi_mask != 0u) {
+                    __m256i hh03, hh47, hl03, hl47;
+                    lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, max_hi, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16,
+                                             hh03, hh47);
+                    p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hh03, 27));
+                    p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hh47, 27));
+                    lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, 2048, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16,
+                                             hl03, hl47);
+                    p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hl03, 15));
+                    p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hl47, 15));
+                }
+                emit_res4_accum_avx2<HasClamp>(p03, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf, vor, vsum);
+                emit_res4_accum_avx2<HasClamp>(p47, raw_x + i + 4, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                               v_lim_xor, vovf, vor, vsum);
+                if (i + 8 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
+            }
+            if (((seg_base + blen) & 127) != 0) {
+                accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
+                accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+            }
+            seg_base += blen;
         }
         return _mm256_testz_si256(vovf, vovf) != 0;
+    }
+
+    template <bool HasClamp, int NBlocks>
+    TAKX_LPC_AVX2_INLINE void lpc_fwd_probe_bits_i16_pair_hoisted_mb_avx2(
+        const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay, int b_start, const PreparedLpcInput &prep,
+        int P_max, const int16_t *fa, const int16_t *fb, bool fit_a, bool fit_b, int rshift, __m256i vbias,
+        __m256i vsign, __m256i vsign_sh, __m256i vclo, __m256i vchi, __m256i v_2p38, __m256i v_lim_xor,
+        __m256i &vovf_a, __m256i &vovf_b, int seg_base, ProbeSegAccum &accum_a, ProbeSegAccum &accum_b) noexcept {
+        __m256i const vfa0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + 0));
+        __m256i const vfb0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + 0));
+        __m256i const vfa1 =
+            (NBlocks >= 2) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + 16)) : _mm256_setzero_si256();
+        __m256i const vfb1 =
+            (NBlocks >= 2) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + 16)) : _mm256_setzero_si256();
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            const int16_t *__restrict hist_x16 = prep.x16.data() + static_cast<size_t>(bpos - P_max - prep.base);
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
+            __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 3 < blen; i += 4) {
+                __m256i da, db;
+                lpc_dot4_i16_pair_hoisted_avx2<NBlocks>(hist_x16 + i, vfa0, vfb0, vfa1, vfb1, fit_a, fit_b, da, db);
+                __m256i const pa = _mm256_add_epi64(vbias, da);
+                __m256i const pb = _mm256_add_epi64(vbias, db);
+                emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_a, vor_a, vsum_a);
+                emit_res4_accum_avx2<HasClamp>(pb, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_b, vor_b, vsum_b);
+                if (i + 4 == cur_end) {
+                    accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                    accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                    accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                    accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+                    vor_a = _mm256_setzero_si256();
+                    vsum_a = _mm256_setzero_si256();
+                    vor_b = _mm256_setzero_si256();
+                    vsum_b = _mm256_setzero_si256();
+                    ++cur_seg;
+                    cur_end += 128;
+                }
+            }
+            if (((seg_base + blen) & 127) != 0) {
+                accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+            }
+            seg_base += blen;
+        }
     }
 
     template <bool HasClamp>
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    void lpc_fwd_probe_bits_i16_pair_avx2(const int16_t *__restrict hist_x16, const int64_t *__restrict raw_x,
-                                          int count, const ExpandedLpc &lpc_a, const ExpandedLpc &lpc_b, int dshift,
-                                          const RangeClamp &clamp, int32_t max_ab, int seg_base,
-                                          ProbeSegAccum &accum_a, ProbeSegAccum &accum_b, bool &ok_a,
-                                          bool &ok_b) noexcept {
-        int const P = lpc_a.order;
-        int const p_pad = (P + 15) & ~15;
+    void lpc_fwd_probe_bits_i16_pair_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                             int b_start, const PreparedLpcInput &prep, const ExpandedLpc &lpc_a,
+                                             const ExpandedLpc &lpc_b, const int16_t *fa, const int16_t *fb, int P_max,
+                                             uint16_t hm_a, uint16_t hm_b, bool fit_a, bool fit_b, bool allow_ovf_hi,
+                                             int dshift, const RangeClamp &clamp, int32_t max_ab, int seg_base,
+                                             ProbeSegAccum &accum_a, ProbeSegAccum &accum_b, bool &ok_a,
+                                             bool &ok_b) noexcept {
+        int const p_pad = (P_max + 15) & ~15;
         bool const use_split_a = lpc_a.fits_c_split;
         bool const use_split_b = lpc_b.fits_c_split;
-        uint16_t const hm_a = use_split_a ? lpc_a.c_hi_blk_mask : uint16_t{0u};
-        uint16_t const hm_b = use_split_b ? lpc_b.c_hi_blk_mask : uint16_t{0u};
-        const int16_t *fa = use_split_a ? lpc_a.c_lo16.data() : lpc_a.c_rev16.data();
-        const int16_t *fb = use_split_b ? lpc_b.c_lo16.data() : lpc_b.c_rev16.data();
-        int64_t const sum_a = use_split_a ? lpc_a.sum_abs_clo16 : lpc_a.sum_abs_c16;
-        int64_t const sum_b = use_split_b ? lpc_b.sum_abs_clo16 : lpc_b.sum_abs_c16;
-        bool const fit_a = (static_cast<int64_t>(max_ab) * sum_a <= 2140000000LL);
-        bool const fit_b = (static_cast<int64_t>(max_ab) * sum_b <= 2140000000LL);
         int const rshift = lpc_a.qbits - dshift;
         int64_t const bias = lpc_round_bias(lpc_a.qbits, dshift);
         __m256i const vbias = _mm256_set1_epi64x(bias);
@@ -3900,121 +4303,204 @@ namespace takx::detail {
         __m256i const v_2p38 = _mm256_set1_epi64x(1LL << 38);
         __m256i const v_lim_xor = _mm256_set1_epi64x(static_cast<int64_t>((2ULL << 38) ^ 0x8000000000000000ULL));
         __m256i vovf_a = _mm256_setzero_si256(), vovf_b = _mm256_setzero_si256();
-        __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
-        __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
-        int cur_seg = seg_base >> 7;
-        int cur_end = ((cur_seg + 1) << 7) - seg_base;
 
-        for (int i = 0; i + 3 < count; i += 4) {
-            const int16_t *r0 = hist_x16 + i;
-            __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
-            __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
-            __m256i b0 = _mm256_setzero_si256(), b1 = _mm256_setzero_si256();
-            __m256i b2 = _mm256_setzero_si256(), b3 = _mm256_setzero_si256();
-            for (int j = 0; j < p_pad; j += 16) {
-                __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + j));
-                __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + j));
-                const int16_t *rj = r0 + j;
-                __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
-                __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
-                __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
-                __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
-                a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(x0, vfa));
-                b0 = _mm256_add_epi32(b0, _mm256_madd_epi16(x0, vfb));
-                a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(x1, vfa));
-                b1 = _mm256_add_epi32(b1, _mm256_madd_epi16(x1, vfb));
-                a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(x2, vfa));
-                b2 = _mm256_add_epi32(b2, _mm256_madd_epi16(x2, vfb));
-                a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(x3, vfa));
-                b3 = _mm256_add_epi32(b3, _mm256_madd_epi16(x3, vfb));
-            }
-            __m256i pa, pb;
-            if (fit_a) {
-                pa = _mm256_add_epi64(vbias, hadd4_i32_to_i64_avx2(a0, a1, a2, a3));
+        bool const no_ovf =
+            (hm_a == 0u && hm_b == 0u) && (!allow_ovf_hi || (((!use_split_a && lpc_a.n_ovf == 0) || use_split_a) &&
+                                                             ((!use_split_b && lpc_b.n_ovf == 0) || use_split_b)));
+        if (no_ovf && (p_pad == 16 || p_pad == 32)) {
+            if (p_pad == 16) {
+                lpc_fwd_probe_bits_i16_pair_hoisted_mb_avx2<HasClamp, 1>(
+                    full_x, pos, lay, b_start, prep, P_max, fa, fb, fit_a, fit_b, rshift, vbias, vsign, vsign_sh, vclo,
+                    vchi, v_2p38, v_lim_xor, vovf_a, vovf_b, seg_base, accum_a, accum_b);
             } else {
-                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
-                pa = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
+                lpc_fwd_probe_bits_i16_pair_hoisted_mb_avx2<HasClamp, 2>(
+                    full_x, pos, lay, b_start, prep, P_max, fa, fb, fit_a, fit_b, rshift, vbias, vsign, vsign_sh, vclo,
+                    vchi, v_2p38, v_lim_xor, vovf_a, vovf_b, seg_base, accum_a, accum_b);
             }
-            if (fit_b) {
-                pb = _mm256_add_epi64(vbias, hadd4_i32_to_i64_avx2(b0, b1, b2, b3));
-            } else {
-                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                madd_accum4_i64_avx2(b0, b1, b2, b3, u01, u23);
-                pb = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
-            }
-            if (hm_a != 0u) {
-                __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_a.c_hi16.data(), hm_a, max_ab,
-                                                             lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                pa = _mm256_add_epi64(pa, _mm256_slli_epi64(h03, 15));
-            } else if (!use_split_a && lpc_a.n_ovf > 0) {
-                for (int u = 0; u < lpc_a.n_ovf; ++u) {
-                    int const oi = lpc_a.ovf_idx[static_cast<size_t>(u)];
-                    __m256i const vrem = _mm256_set1_epi64x(static_cast<int64_t>(lpc_a.ovf_rem[static_cast<size_t>(u)]));
-                    __m256i const x03 =
-                        _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
-                    pa = _mm256_add_epi64(pa, _mm256_mul_epi32(vrem, x03));
+            if (_mm256_testz_si256(vovf_a, vovf_a) == 0) ok_a = false;
+            if (_mm256_testz_si256(vovf_b, vovf_b) == 0) ok_b = false;
+            return;
+        }
+
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            const int16_t *__restrict hist_x16 = prep.x16.data() + static_cast<size_t>(bpos - P_max - prep.base);
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
+            __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 3 < blen; i += 4) {
+                const int16_t *r0 = hist_x16 + i;
+                __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
+                __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
+                __m256i b0 = _mm256_setzero_si256(), b1 = _mm256_setzero_si256();
+                __m256i b2 = _mm256_setzero_si256(), b3 = _mm256_setzero_si256();
+                for (int j = 0; j < p_pad; j += 16) {
+                    __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + j));
+                    __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + j));
+                    const int16_t *rj = r0 + j;
+                    __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
+                    __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
+                    __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
+                    __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
+                    a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(x0, vfa));
+                    b0 = _mm256_add_epi32(b0, _mm256_madd_epi16(x0, vfb));
+                    a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(x1, vfa));
+                    b1 = _mm256_add_epi32(b1, _mm256_madd_epi16(x1, vfb));
+                    a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(x2, vfa));
+                    b2 = _mm256_add_epi32(b2, _mm256_madd_epi16(x2, vfb));
+                    a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(x3, vfa));
+                    b3 = _mm256_add_epi32(b3, _mm256_madd_epi16(x3, vfb));
+                }
+                __m256i pa, pb;
+                if (fit_a) {
+                    pa = _mm256_add_epi64(vbias, hadd4_i32_to_i64_avx2(a0, a1, a2, a3));
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
+                    pa = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
+                }
+                if (fit_b) {
+                    pb = _mm256_add_epi64(vbias, hadd4_i32_to_i64_avx2(b0, b1, b2, b3));
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(b0, b1, b2, b3, u01, u23);
+                    pb = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
+                }
+                if (allow_ovf_hi) {
+                    if (hm_a != 0u) {
+                        __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_a.c_hi16.data(), hm_a, max_ab,
+                                                                     lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
+                        pa = _mm256_add_epi64(pa, _mm256_slli_epi64(h03, 15));
+                    } else if (!use_split_a && lpc_a.n_ovf > 0) {
+                        for (int u = 0; u < lpc_a.n_ovf; ++u) {
+                            int const oi = lpc_a.ovf_idx[static_cast<size_t>(u)];
+                            __m256i const vrem =
+                                _mm256_set1_epi64x(static_cast<int64_t>(lpc_a.ovf_rem[static_cast<size_t>(u)]));
+                            __m256i const x03 =
+                                _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
+                            pa = _mm256_add_epi64(pa, _mm256_mul_epi32(vrem, x03));
+                        }
+                    }
+                    if (hm_b != 0u) {
+                        __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_b.c_hi16.data(), hm_b, max_ab,
+                                                                     lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
+                        pb = _mm256_add_epi64(pb, _mm256_slli_epi64(h03, 15));
+                    } else if (!use_split_b && lpc_b.n_ovf > 0) {
+                        for (int u = 0; u < lpc_b.n_ovf; ++u) {
+                            int const oi = lpc_b.ovf_idx[static_cast<size_t>(u)];
+                            __m256i const vrem =
+                                _mm256_set1_epi64x(static_cast<int64_t>(lpc_b.ovf_rem[static_cast<size_t>(u)]));
+                            __m256i const x03 =
+                                _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
+                            pb = _mm256_add_epi64(pb, _mm256_mul_epi32(vrem, x03));
+                        }
+                    }
+                }
+                emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_a, vor_a, vsum_a);
+                emit_res4_accum_avx2<HasClamp>(pb, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_b, vor_b, vsum_b);
+                if (i + 4 == cur_end) {
+                    accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                    accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                    accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                    accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+                    vor_a = _mm256_setzero_si256();
+                    vsum_a = _mm256_setzero_si256();
+                    vor_b = _mm256_setzero_si256();
+                    vsum_b = _mm256_setzero_si256();
+                    ++cur_seg;
+                    cur_end += 128;
                 }
             }
-            if (hm_b != 0u) {
-                __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_b.c_hi16.data(), hm_b, max_ab,
-                                                             lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                pb = _mm256_add_epi64(pb, _mm256_slli_epi64(h03, 15));
-            } else if (!use_split_b && lpc_b.n_ovf > 0) {
-                for (int u = 0; u < lpc_b.n_ovf; ++u) {
-                    int const oi = lpc_b.ovf_idx[static_cast<size_t>(u)];
-                    __m256i const vrem = _mm256_set1_epi64x(static_cast<int64_t>(lpc_b.ovf_rem[static_cast<size_t>(u)]));
-                    __m256i const x03 =
-                        _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
-                    pb = _mm256_add_epi64(pb, _mm256_mul_epi32(vrem, x03));
-                }
-            }
-            emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                           vovf_a, vor_a, vsum_a);
-            emit_res4_accum_avx2<HasClamp>(pb, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                           vovf_b, vor_b, vsum_b);
-            if (i + 4 == cur_end) {
+            if (((seg_base + blen) & 127) != 0) {
                 accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
                 accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
                 accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
                 accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
-                vor_a = _mm256_setzero_si256();
-                vsum_a = _mm256_setzero_si256();
-                vor_b = _mm256_setzero_si256();
-                vsum_b = _mm256_setzero_si256();
-                ++cur_seg;
-                cur_end += 128;
             }
-        }
-        if (((seg_base + count) & 127) != 0) {
-            accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
-            accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
-            accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
-            accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+            seg_base += blen;
         }
         if (_mm256_testz_si256(vovf_a, vovf_a) == 0) ok_a = false;
         if (_mm256_testz_si256(vovf_b, vovf_b) == 0) ok_b = false;
     }
 
+    template <bool HasClamp, int NBlocks>
+    TAKX_LPC_AVX2_INLINE void lpc_fwd_probe_bits_split12_pair_hoisted_mb_avx2(
+        const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay, int b_start, const PreparedLpcInput &prep,
+        int P_max, const int16_t *fa, const int16_t *fb, bool hi_fit_a, bool hi_fit_b, bool lo_fit_a, bool lo_fit_b,
+        int rshift, __m256i vbias, __m256i vsign, __m256i vsign_sh, __m256i vclo, __m256i vchi, __m256i v_2p38,
+        __m256i v_lim_xor, __m256i &vovf_a, __m256i &vovf_b, int seg_base, ProbeSegAccum &accum_a,
+        ProbeSegAccum &accum_b) noexcept {
+        __m256i const vfa0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + 0));
+        __m256i const vfb0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + 0));
+        __m256i const vfa1 =
+            (NBlocks >= 2) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + 16)) : _mm256_setzero_si256();
+        __m256i const vfb1 =
+            (NBlocks >= 2) ? _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + 16)) : _mm256_setzero_si256();
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            size_t const off = static_cast<size_t>(bpos - P_max - prep.base);
+            const int16_t *__restrict hist_hi = prep.x16_hi.data() + off;
+            const int16_t *__restrict hist_lo = prep.x16_lo.data() + off;
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
+            __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 3 < blen; i += 4) {
+                __m256i vha, vhb, vla, vlb;
+                lpc_dot4_i16_pair_hoisted_avx2<NBlocks>(hist_hi + i, vfa0, vfb0, vfa1, vfb1, hi_fit_a, hi_fit_b, vha,
+                                                        vhb);
+                lpc_dot4_i16_pair_hoisted_avx2<NBlocks>(hist_lo + i, vfa0, vfb0, vfa1, vfb1, lo_fit_a, lo_fit_b, vla,
+                                                        vlb);
+                __m256i const pa = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vha, 12)), vla);
+                __m256i const pb = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vhb, 12)), vlb);
+                emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_a, vor_a, vsum_a);
+                emit_res4_accum_avx2<HasClamp>(pb, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_b, vor_b, vsum_b);
+                if (i + 4 == cur_end) {
+                    accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                    accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                    accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                    accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+                    vor_a = _mm256_setzero_si256();
+                    vsum_a = _mm256_setzero_si256();
+                    vor_b = _mm256_setzero_si256();
+                    vsum_b = _mm256_setzero_si256();
+                    ++cur_seg;
+                    cur_end += 128;
+                }
+            }
+            if (((seg_base + blen) & 127) != 0) {
+                accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+            }
+            seg_base += blen;
+        }
+    }
+
     template <bool HasClamp>
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    void lpc_fwd_probe_bits_split12_pair_avx2(const int16_t *__restrict hist_hi, const int16_t *__restrict hist_lo,
-                                              const int64_t *__restrict raw_x, int count, const ExpandedLpc &lpc_a,
-                                              const ExpandedLpc &lpc_b, int dshift, const RangeClamp &clamp,
-                                              int32_t max_hi, int seg_base, ProbeSegAccum &accum_a,
-                                              ProbeSegAccum &accum_b, bool &ok_a, bool &ok_b) noexcept {
-        int const P = lpc_a.order;
-        int const p_pad = (P + 15) & ~15;
-        uint16_t const hm_a = lpc_a.c_hi_blk_mask;
-        uint16_t const hm_b = lpc_b.c_hi_blk_mask;
-        const int16_t *fa = lpc_a.c_lo16.data();
-        const int16_t *fb = lpc_b.c_lo16.data();
-        bool const hi_fit_a = (static_cast<int64_t>(max_hi) * lpc_a.sum_abs_clo16 <= 2140000000LL);
-        bool const hi_fit_b = (static_cast<int64_t>(max_hi) * lpc_b.sum_abs_clo16 <= 2140000000LL);
-        bool const lo_fit_a = (2048LL * lpc_a.sum_abs_clo16 <= 2140000000LL);
-        bool const lo_fit_b = (2048LL * lpc_b.sum_abs_clo16 <= 2140000000LL);
+    void lpc_fwd_probe_bits_split12_pair_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                                 int b_start, const PreparedLpcInput &prep, const ExpandedLpc &lpc_a,
+                                                 const ExpandedLpc &lpc_b, const int16_t *fa, const int16_t *fb,
+                                                 int P_max, uint16_t hm_a, uint16_t hm_b, bool hi_fit_a, bool hi_fit_b,
+                                                 bool lo_fit_a, bool lo_fit_b, int dshift, const RangeClamp &clamp,
+                                                 int32_t max_hi, int seg_base, ProbeSegAccum &accum_a,
+                                                 ProbeSegAccum &accum_b, bool &ok_a, bool &ok_b) noexcept {
+        int const p_pad = (P_max + 15) & ~15;
         int const rshift = lpc_a.qbits - dshift;
         int64_t const bias = lpc_round_bias(lpc_a.qbits, dshift);
         __m256i const vbias = _mm256_set1_epi64x(bias);
@@ -4025,128 +4511,153 @@ namespace takx::detail {
         __m256i const v_2p38 = _mm256_set1_epi64x(1LL << 38);
         __m256i const v_lim_xor = _mm256_set1_epi64x(static_cast<int64_t>((2ULL << 38) ^ 0x8000000000000000ULL));
         __m256i vovf_a = _mm256_setzero_si256(), vovf_b = _mm256_setzero_si256();
-        __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
-        __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
-        int cur_seg = seg_base >> 7;
-        int cur_end = ((cur_seg + 1) << 7) - seg_base;
 
-        for (int i = 0; i + 3 < count; i += 4) {
-            const int16_t *rh0 = hist_hi + i;
-            const int16_t *rl0 = hist_lo + i;
-            __m256i ah0 = _mm256_setzero_si256(), ah1 = _mm256_setzero_si256();
-            __m256i ah2 = _mm256_setzero_si256(), ah3 = _mm256_setzero_si256();
-            __m256i bh0 = _mm256_setzero_si256(), bh1 = _mm256_setzero_si256();
-            __m256i bh2 = _mm256_setzero_si256(), bh3 = _mm256_setzero_si256();
-            for (int j = 0; j < p_pad; j += 16) {
-                __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + j));
-                __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + j));
-                const int16_t *rj = rh0 + j;
-                __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
-                __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
-                __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
-                __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
-                ah0 = _mm256_add_epi32(ah0, _mm256_madd_epi16(x0, vfa));
-                bh0 = _mm256_add_epi32(bh0, _mm256_madd_epi16(x0, vfb));
-                ah1 = _mm256_add_epi32(ah1, _mm256_madd_epi16(x1, vfa));
-                bh1 = _mm256_add_epi32(bh1, _mm256_madd_epi16(x1, vfb));
-                ah2 = _mm256_add_epi32(ah2, _mm256_madd_epi16(x2, vfa));
-                bh2 = _mm256_add_epi32(bh2, _mm256_madd_epi16(x2, vfb));
-                ah3 = _mm256_add_epi32(ah3, _mm256_madd_epi16(x3, vfa));
-                bh3 = _mm256_add_epi32(bh3, _mm256_madd_epi16(x3, vfb));
-            }
-            __m256i vha, vhb;
-            if (hi_fit_a) {
-                vha = hadd4_i32_to_i64_avx2(ah0, ah1, ah2, ah3);
+        if (hm_a == 0u && hm_b == 0u && (p_pad == 16 || p_pad == 32)) {
+            if (p_pad == 16) {
+                lpc_fwd_probe_bits_split12_pair_hoisted_mb_avx2<HasClamp, 1>(
+                    full_x, pos, lay, b_start, prep, P_max, fa, fb, hi_fit_a, hi_fit_b, lo_fit_a, lo_fit_b, rshift,
+                    vbias, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor, vovf_a, vovf_b, seg_base, accum_a, accum_b);
             } else {
-                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                madd_accum4_i64_avx2(ah0, ah1, ah2, ah3, u01, u23);
-                vha = madd_extract4_vec_i64_avx2(u01, u23);
+                lpc_fwd_probe_bits_split12_pair_hoisted_mb_avx2<HasClamp, 2>(
+                    full_x, pos, lay, b_start, prep, P_max, fa, fb, hi_fit_a, hi_fit_b, lo_fit_a, lo_fit_b, rshift,
+                    vbias, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor, vovf_a, vovf_b, seg_base, accum_a, accum_b);
             }
-            if (hi_fit_b) {
-                vhb = hadd4_i32_to_i64_avx2(bh0, bh1, bh2, bh3);
-            } else {
-                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                madd_accum4_i64_avx2(bh0, bh1, bh2, bh3, u01, u23);
-                vhb = madd_extract4_vec_i64_avx2(u01, u23);
-            }
+            if (_mm256_testz_si256(vovf_a, vovf_a) == 0) ok_a = false;
+            if (_mm256_testz_si256(vovf_b, vovf_b) == 0) ok_b = false;
+            return;
+        }
 
-            __m256i al0 = _mm256_setzero_si256(), al1 = _mm256_setzero_si256();
-            __m256i al2 = _mm256_setzero_si256(), al3 = _mm256_setzero_si256();
-            __m256i bl0 = _mm256_setzero_si256(), bl1 = _mm256_setzero_si256();
-            __m256i bl2 = _mm256_setzero_si256(), bl3 = _mm256_setzero_si256();
-            for (int j = 0; j < p_pad; j += 16) {
-                __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + j));
-                __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + j));
-                const int16_t *rj = rl0 + j;
-                __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
-                __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
-                __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
-                __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
-                al0 = _mm256_add_epi32(al0, _mm256_madd_epi16(x0, vfa));
-                bl0 = _mm256_add_epi32(bl0, _mm256_madd_epi16(x0, vfb));
-                al1 = _mm256_add_epi32(al1, _mm256_madd_epi16(x1, vfa));
-                bl1 = _mm256_add_epi32(bl1, _mm256_madd_epi16(x1, vfb));
-                al2 = _mm256_add_epi32(al2, _mm256_madd_epi16(x2, vfa));
-                bl2 = _mm256_add_epi32(bl2, _mm256_madd_epi16(x2, vfb));
-                al3 = _mm256_add_epi32(al3, _mm256_madd_epi16(x3, vfa));
-                bl3 = _mm256_add_epi32(bl3, _mm256_madd_epi16(x3, vfb));
-            }
-            __m256i vla, vlb;
-            if (lo_fit_a) {
-                vla = hadd4_i32_to_i64_avx2(al0, al1, al2, al3);
-            } else {
-                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                madd_accum4_i64_avx2(al0, al1, al2, al3, u01, u23);
-                vla = madd_extract4_vec_i64_avx2(u01, u23);
-            }
-            if (lo_fit_b) {
-                vlb = hadd4_i32_to_i64_avx2(bl0, bl1, bl2, bl3);
-            } else {
-                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                madd_accum4_i64_avx2(bl0, bl1, bl2, bl3, u01, u23);
-                vlb = madd_extract4_vec_i64_avx2(u01, u23);
-            }
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            size_t const off = static_cast<size_t>(bpos - P_max - prep.base);
+            const int16_t *__restrict hist_hi = prep.x16_hi.data() + off;
+            const int16_t *__restrict hist_lo = prep.x16_lo.data() + off;
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
+            __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 3 < blen; i += 4) {
+                const int16_t *rh0 = hist_hi + i;
+                const int16_t *rl0 = hist_lo + i;
+                __m256i ah0 = _mm256_setzero_si256(), ah1 = _mm256_setzero_si256();
+                __m256i ah2 = _mm256_setzero_si256(), ah3 = _mm256_setzero_si256();
+                __m256i bh0 = _mm256_setzero_si256(), bh1 = _mm256_setzero_si256();
+                __m256i bh2 = _mm256_setzero_si256(), bh3 = _mm256_setzero_si256();
+                for (int j = 0; j < p_pad; j += 16) {
+                    __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + j));
+                    __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + j));
+                    const int16_t *rj = rh0 + j;
+                    __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
+                    __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
+                    __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
+                    __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
+                    ah0 = _mm256_add_epi32(ah0, _mm256_madd_epi16(x0, vfa));
+                    bh0 = _mm256_add_epi32(bh0, _mm256_madd_epi16(x0, vfb));
+                    ah1 = _mm256_add_epi32(ah1, _mm256_madd_epi16(x1, vfa));
+                    bh1 = _mm256_add_epi32(bh1, _mm256_madd_epi16(x1, vfb));
+                    ah2 = _mm256_add_epi32(ah2, _mm256_madd_epi16(x2, vfa));
+                    bh2 = _mm256_add_epi32(bh2, _mm256_madd_epi16(x2, vfb));
+                    ah3 = _mm256_add_epi32(ah3, _mm256_madd_epi16(x3, vfa));
+                    bh3 = _mm256_add_epi32(bh3, _mm256_madd_epi16(x3, vfb));
+                }
+                __m256i vha, vhb;
+                if (hi_fit_a) {
+                    vha = hadd4_i32_to_i64_avx2(ah0, ah1, ah2, ah3);
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(ah0, ah1, ah2, ah3, u01, u23);
+                    vha = madd_extract4_vec_i64_avx2(u01, u23);
+                }
+                if (hi_fit_b) {
+                    vhb = hadd4_i32_to_i64_avx2(bh0, bh1, bh2, bh3);
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(bh0, bh1, bh2, bh3, u01, u23);
+                    vhb = madd_extract4_vec_i64_avx2(u01, u23);
+                }
 
-            __m256i pa = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vha, 12)), vla);
-            __m256i pb = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vhb, 12)), vlb);
-            if (hm_a != 0u) {
-                __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_a.c_hi16.data(), hm_a, max_hi,
-                                                              lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hh03, 27));
-                __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_a.c_hi16.data(), hm_a, 2048,
-                                                              lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hl03, 15));
+                __m256i al0 = _mm256_setzero_si256(), al1 = _mm256_setzero_si256();
+                __m256i al2 = _mm256_setzero_si256(), al3 = _mm256_setzero_si256();
+                __m256i bl0 = _mm256_setzero_si256(), bl1 = _mm256_setzero_si256();
+                __m256i bl2 = _mm256_setzero_si256(), bl3 = _mm256_setzero_si256();
+                for (int j = 0; j < p_pad; j += 16) {
+                    __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(fa + j));
+                    __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(fb + j));
+                    const int16_t *rj = rl0 + j;
+                    __m256i const x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
+                    __m256i const x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
+                    __m256i const x2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
+                    __m256i const x3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
+                    al0 = _mm256_add_epi32(al0, _mm256_madd_epi16(x0, vfa));
+                    bl0 = _mm256_add_epi32(bl0, _mm256_madd_epi16(x0, vfb));
+                    al1 = _mm256_add_epi32(al1, _mm256_madd_epi16(x1, vfa));
+                    bl1 = _mm256_add_epi32(bl1, _mm256_madd_epi16(x1, vfb));
+                    al2 = _mm256_add_epi32(al2, _mm256_madd_epi16(x2, vfa));
+                    bl2 = _mm256_add_epi32(bl2, _mm256_madd_epi16(x2, vfb));
+                    al3 = _mm256_add_epi32(al3, _mm256_madd_epi16(x3, vfa));
+                    bl3 = _mm256_add_epi32(bl3, _mm256_madd_epi16(x3, vfb));
+                }
+                __m256i vla, vlb;
+                if (lo_fit_a) {
+                    vla = hadd4_i32_to_i64_avx2(al0, al1, al2, al3);
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(al0, al1, al2, al3, u01, u23);
+                    vla = madd_extract4_vec_i64_avx2(u01, u23);
+                }
+                if (lo_fit_b) {
+                    vlb = hadd4_i32_to_i64_avx2(bl0, bl1, bl2, bl3);
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(bl0, bl1, bl2, bl3, u01, u23);
+                    vlb = madd_extract4_vec_i64_avx2(u01, u23);
+                }
+
+                __m256i pa = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vha, 12)), vla);
+                __m256i pb = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vhb, 12)), vlb);
+                if (hm_a != 0u) {
+                    __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_a.c_hi16.data(), hm_a, max_hi,
+                                                                  lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
+                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hh03, 27));
+                    __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_a.c_hi16.data(), hm_a, 2048,
+                                                                  lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
+                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hl03, 15));
+                }
+                if (hm_b != 0u) {
+                    __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_b.c_hi16.data(), hm_b, max_hi,
+                                                                  lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
+                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hh03, 27));
+                    __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_b.c_hi16.data(), hm_b, 2048,
+                                                                  lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
+                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hl03, 15));
+                }
+                emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_a, vor_a, vsum_a);
+                emit_res4_accum_avx2<HasClamp>(pb, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
+                                               vovf_b, vor_b, vsum_b);
+                if (i + 4 == cur_end) {
+                    accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                    accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                    accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                    accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+                    vor_a = _mm256_setzero_si256();
+                    vsum_a = _mm256_setzero_si256();
+                    vor_b = _mm256_setzero_si256();
+                    vsum_b = _mm256_setzero_si256();
+                    ++cur_seg;
+                    cur_end += 128;
+                }
             }
-            if (hm_b != 0u) {
-                __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_b.c_hi16.data(), hm_b, max_hi,
-                                                              lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hh03, 27));
-                __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_b.c_hi16.data(), hm_b, 2048,
-                                                              lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hl03, 15));
-            }
-            emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                           vovf_a, vor_a, vsum_a);
-            emit_res4_accum_avx2<HasClamp>(pb, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                           vovf_b, vor_b, vsum_b);
-            if (i + 4 == cur_end) {
+            if (((seg_base + blen) & 127) != 0) {
                 accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
                 accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
                 accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
                 accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
-                vor_a = _mm256_setzero_si256();
-                vsum_a = _mm256_setzero_si256();
-                vor_b = _mm256_setzero_si256();
-                vsum_b = _mm256_setzero_si256();
-                ++cur_seg;
-                cur_end += 128;
             }
-        }
-        if (((seg_base + count) & 127) != 0) {
-            accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
-            accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
-            accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
-            accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+            seg_base += blen;
         }
         if (_mm256_testz_si256(vovf_a, vovf_a) == 0) ok_a = false;
         if (_mm256_testz_si256(vovf_b, vovf_b) == 0) ok_b = false;
@@ -4389,9 +4900,9 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    bool lpc_fwd_probe_bits_i32_avx2(const int32_t *__restrict hist_x32, const int64_t *__restrict raw_x, int count,
-                                     const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp, int seg_base,
-                                     ProbeSegAccum &accum) noexcept {
+    bool lpc_fwd_probe_bits_i32_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                        int b_start, const PreparedLpcInput &prep, const ExpandedLpc &lpc, int dshift,
+                                        const RangeClamp &clamp, int seg_base, ProbeSegAccum &accum) noexcept {
         int const P = lpc.order;
         const int32_t *__restrict cr = lpc.c_rev32.data();
         int const rshift = lpc.qbits - dshift;
@@ -4404,55 +4915,62 @@ namespace takx::detail {
         __m256i const v_2p38 = _mm256_set1_epi64x(1LL << 38);
         __m256i const v_lim_xor = _mm256_set1_epi64x(static_cast<int64_t>((2ULL << 38) ^ 0x8000000000000000ULL));
         __m256i vovf = _mm256_setzero_si256();
-        __m256i vor = _mm256_setzero_si256();
-        __m256i vsum = _mm256_setzero_si256();
-        int cur_seg = seg_base >> 7;
-        int cur_end = ((cur_seg + 1) << 7) - seg_base;
-
-        for (int i = 0; i + 15 < count; i += 16) {
-            const int32_t *__restrict r0 = hist_x32 + i;
-            __m256i ae0 = vbias, ao0 = vbias;
-            __m256i ae1 = vbias, ao1 = vbias;
-            if (P > 0) {
-                __m256i w0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0));
-                __m256i w1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 8));
-                int j = 0;
-                for (; j + 1 < P; j += 2) {
-                    __m256i const vc0 = _mm256_set1_epi32(cr[j]);
-                    __m256i const vc1 = _mm256_set1_epi32(cr[j + 1]);
-                    __m256i const o0 = _mm256_srli_epi64(w0, 32);
-                    __m256i const o1 = _mm256_srli_epi64(w1, 32);
-                    const int32_t *rjn = r0 + j + 2;
-                    __m256i const wn0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rjn + 0));
-                    __m256i const wn1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rjn + 8));
-                    ae0 = _mm256_add_epi64(
-                        ae0, _mm256_add_epi64(_mm256_mul_epi32(w0, vc0), _mm256_mul_epi32(o0, vc1)));
-                    ao0 = _mm256_add_epi64(
-                        ao0, _mm256_add_epi64(_mm256_mul_epi32(o0, vc0), _mm256_mul_epi32(wn0, vc1)));
-                    ae1 = _mm256_add_epi64(
-                        ae1, _mm256_add_epi64(_mm256_mul_epi32(w1, vc0), _mm256_mul_epi32(o1, vc1)));
-                    ao1 = _mm256_add_epi64(
-                        ao1, _mm256_add_epi64(_mm256_mul_epi32(o1, vc0), _mm256_mul_epi32(wn1, vc1)));
-                    w0 = wn0;
-                    w1 = wn1;
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            const int32_t *__restrict hist_x32 = prep.x32.data() + static_cast<size_t>(bpos - P - prep.base);
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor = _mm256_setzero_si256();
+            __m256i vsum = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 15 < blen; i += 16) {
+                const int32_t *__restrict r0 = hist_x32 + i;
+                __m256i ae0 = vbias, ao0 = vbias;
+                __m256i ae1 = vbias, ao1 = vbias;
+                if (P > 0) {
+                    __m256i w0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0));
+                    __m256i w1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 8));
+                    int j = 0;
+                    for (; j + 1 < P; j += 2) {
+                        __m256i const vc0 = _mm256_set1_epi32(cr[j]);
+                        __m256i const vc1 = _mm256_set1_epi32(cr[j + 1]);
+                        __m256i const o0 = _mm256_srli_epi64(w0, 32);
+                        __m256i const o1 = _mm256_srli_epi64(w1, 32);
+                        const int32_t *rjn = r0 + j + 2;
+                        __m256i const wn0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rjn + 0));
+                        __m256i const wn1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rjn + 8));
+                        ae0 = _mm256_add_epi64(
+                            ae0, _mm256_add_epi64(_mm256_mul_epi32(w0, vc0), _mm256_mul_epi32(o0, vc1)));
+                        ao0 = _mm256_add_epi64(
+                            ao0, _mm256_add_epi64(_mm256_mul_epi32(o0, vc0), _mm256_mul_epi32(wn0, vc1)));
+                        ae1 = _mm256_add_epi64(
+                            ae1, _mm256_add_epi64(_mm256_mul_epi32(w1, vc0), _mm256_mul_epi32(o1, vc1)));
+                        ao1 = _mm256_add_epi64(
+                            ao1, _mm256_add_epi64(_mm256_mul_epi32(o1, vc0), _mm256_mul_epi32(wn1, vc1)));
+                        w0 = wn0;
+                        w1 = wn1;
+                    }
+                    if (j < P) {
+                        __m256i const vc = _mm256_set1_epi32(cr[j]);
+                        ae0 = _mm256_add_epi64(ae0, _mm256_mul_epi32(w0, vc));
+                        ao0 = _mm256_add_epi64(ao0, _mm256_mul_epi32(_mm256_srli_epi64(w0, 32), vc));
+                        ae1 = _mm256_add_epi64(ae1, _mm256_mul_epi32(w1, vc));
+                        ao1 = _mm256_add_epi64(ao1, _mm256_mul_epi32(_mm256_srli_epi64(w1, 32), vc));
+                    }
                 }
-                if (j < P) {
-                    __m256i const vc = _mm256_set1_epi32(cr[j]);
-                    ae0 = _mm256_add_epi64(ae0, _mm256_mul_epi32(w0, vc));
-                    ao0 = _mm256_add_epi64(ao0, _mm256_mul_epi32(_mm256_srli_epi64(w0, 32), vc));
-                    ae1 = _mm256_add_epi64(ae1, _mm256_mul_epi32(w1, vc));
-                    ao1 = _mm256_add_epi64(ao1, _mm256_mul_epi32(_mm256_srli_epi64(w1, 32), vc));
-                }
+                emit_pair8_accum_avx2<HasClamp>(ae0, ao0, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                                v_lim_xor, vovf, vor, vsum);
+                emit_pair8_accum_avx2<HasClamp>(ae1, ao1, raw_x + i + 8, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                                v_lim_xor, vovf, vor, vsum);
+                if (i + 16 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
             }
-            emit_pair8_accum_avx2<HasClamp>(ae0, ao0, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
-                                            vovf, vor, vsum);
-            emit_pair8_accum_avx2<HasClamp>(ae1, ao1, raw_x + i + 8, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
-                                            v_lim_xor, vovf, vor, vsum);
-            if (i + 16 == cur_end) flush_probe_seg_avx2(accum, cur_seg, cur_end, vor, vsum);
-        }
-        if (((seg_base + count) & 127) != 0) {
-            accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
-            accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+            if (((seg_base + blen) & 127) != 0) {
+                accum.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor);
+                accum.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum);
+            }
+            seg_base += blen;
         }
         return _mm256_testz_si256(vovf, vovf) != 0;
     }
@@ -4461,15 +4979,13 @@ namespace takx::detail {
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
-    void lpc_fwd_probe_bits_i32_pair_avx2(const int32_t *__restrict hist_x32, const int64_t *__restrict raw_x,
-                                          int count, const ExpandedLpc &lpc_a, const ExpandedLpc &lpc_b, int dshift,
-                                          const RangeClamp &clamp, int seg_base, ProbeSegAccum &accum_a,
-                                          ProbeSegAccum &accum_b, bool &ok_a, bool &ok_b) noexcept {
-        int const P = lpc_a.order;
-        const int32_t *__restrict ca = lpc_a.c_rev32.data();
-        const int32_t *__restrict cb = lpc_b.c_rev32.data();
-        int const rshift = lpc_a.qbits - dshift;
-        int64_t const bias = lpc_round_bias(lpc_a.qbits, dshift);
+    void lpc_fwd_probe_bits_i32_pair_mb_avx2(const int64_t *__restrict full_x, int pos, const LpcProbeLayout &lay,
+                                             int b_start, const PreparedLpcInput &prep, const int32_t *__restrict ca,
+                                             const int32_t *__restrict cb, int P_max, int qbits, int dshift,
+                                             const RangeClamp &clamp, int seg_base, ProbeSegAccum &accum_a,
+                                             ProbeSegAccum &accum_b, bool &ok_a, bool &ok_b) noexcept {
+        int const rshift = qbits - dshift;
+        int64_t const bias = lpc_round_bias(qbits, dshift);
         __m256i const vbias = _mm256_set1_epi64x(bias);
         __m256i const vsign = _mm256_set1_epi64x(std::numeric_limits<int64_t>::min());
         __m256i const vsign_sh = _mm256_set1_epi64x((rshift > 0) ? (1LL << (63 - rshift)) : 0LL);
@@ -4478,67 +4994,67 @@ namespace takx::detail {
         __m256i const v_2p38 = _mm256_set1_epi64x(1LL << 38);
         __m256i const v_lim_xor = _mm256_set1_epi64x(static_cast<int64_t>((2ULL << 38) ^ 0x8000000000000000ULL));
         __m256i vovf_a = _mm256_setzero_si256(), vovf_b = _mm256_setzero_si256();
-        __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
-        __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
-        int cur_seg = seg_base >> 7;
-        int cur_end = ((cur_seg + 1) << 7) - seg_base;
-
-        for (int i = 0; i + 7 < count; i += 8) {
-            const int32_t *__restrict r0 = hist_x32 + i;
-            __m256i ae_a = vbias, ao_a = vbias;
-            __m256i ae_b = vbias, ao_b = vbias;
-            if (P > 0) {
-                __m256i w0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0));
-                int j = 0;
-                for (; j + 1 < P; j += 2) {
-                    __m256i const vca0 = _mm256_set1_epi32(ca[j]);
-                    __m256i const vca1 = _mm256_set1_epi32(ca[j + 1]);
-                    __m256i const vcb0 = _mm256_set1_epi32(cb[j]);
-                    __m256i const vcb1 = _mm256_set1_epi32(cb[j + 1]);
-                    __m256i const o0 = _mm256_srli_epi64(w0, 32);
-                    __m256i const wn0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + j + 2));
-                    ae_a = _mm256_add_epi64(
-                        ae_a, _mm256_add_epi64(_mm256_mul_epi32(w0, vca0), _mm256_mul_epi32(o0, vca1)));
-                    ao_a = _mm256_add_epi64(
-                        ao_a, _mm256_add_epi64(_mm256_mul_epi32(o0, vca0), _mm256_mul_epi32(wn0, vca1)));
-                    ae_b = _mm256_add_epi64(
-                        ae_b, _mm256_add_epi64(_mm256_mul_epi32(w0, vcb0), _mm256_mul_epi32(o0, vcb1)));
-                    ao_b = _mm256_add_epi64(
-                        ao_b, _mm256_add_epi64(_mm256_mul_epi32(o0, vcb0), _mm256_mul_epi32(wn0, vcb1)));
-                    w0 = wn0;
-                }
-                if (j < P) {
+        int const nb = lay.n_blocks;
+        int const blen = lay.block_len;
+        for (int b = b_start; b < nb; ++b) {
+            int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+            const int32_t *__restrict hist_x32 = prep.x32.data() + static_cast<size_t>(bpos - P_max - prep.base);
+            const int64_t *__restrict raw_x = full_x + bpos;
+            __m256i vor_a = _mm256_setzero_si256(), vsum_a = _mm256_setzero_si256();
+            __m256i vor_b = _mm256_setzero_si256(), vsum_b = _mm256_setzero_si256();
+            int cur_seg = seg_base >> 7;
+            int cur_end = ((cur_seg + 1) << 7) - seg_base;
+            for (int i = 0; i + 15 < blen; i += 16) {
+                const int32_t *__restrict r0 = hist_x32 + i;
+                __m256i ae_a0 = vbias, ao_a0 = vbias;
+                __m256i ae_a1 = vbias, ao_a1 = vbias;
+                __m256i ae_b0 = vbias, ao_b0 = vbias;
+                __m256i ae_b1 = vbias, ao_b1 = vbias;
+                for (int j = 0; j < P_max; ++j) {
                     __m256i const vca = _mm256_set1_epi32(ca[j]);
                     __m256i const vcb = _mm256_set1_epi32(cb[j]);
+                    const int32_t *rj = r0 + j;
+                    __m256i const w0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
+                    __m256i const w1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 8));
                     __m256i const o0 = _mm256_srli_epi64(w0, 32);
-                    ae_a = _mm256_add_epi64(ae_a, _mm256_mul_epi32(w0, vca));
-                    ao_a = _mm256_add_epi64(ao_a, _mm256_mul_epi32(o0, vca));
-                    ae_b = _mm256_add_epi64(ae_b, _mm256_mul_epi32(w0, vcb));
-                    ao_b = _mm256_add_epi64(ao_b, _mm256_mul_epi32(o0, vcb));
+                    __m256i const o1 = _mm256_srli_epi64(w1, 32);
+                    ae_a0 = _mm256_add_epi64(ae_a0, _mm256_mul_epi32(w0, vca));
+                    ao_a0 = _mm256_add_epi64(ao_a0, _mm256_mul_epi32(o0, vca));
+                    ae_a1 = _mm256_add_epi64(ae_a1, _mm256_mul_epi32(w1, vca));
+                    ao_a1 = _mm256_add_epi64(ao_a1, _mm256_mul_epi32(o1, vca));
+                    ae_b0 = _mm256_add_epi64(ae_b0, _mm256_mul_epi32(w0, vcb));
+                    ao_b0 = _mm256_add_epi64(ao_b0, _mm256_mul_epi32(o0, vcb));
+                    ae_b1 = _mm256_add_epi64(ae_b1, _mm256_mul_epi32(w1, vcb));
+                    ao_b1 = _mm256_add_epi64(ao_b1, _mm256_mul_epi32(o1, vcb));
+                }
+                emit_pair8_accum_avx2<HasClamp>(ae_a0, ao_a0, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                                v_lim_xor, vovf_a, vor_a, vsum_a);
+                emit_pair8_accum_avx2<HasClamp>(ae_a1, ao_a1, raw_x + i + 8, rshift, vsign, vsign_sh, vclo, vchi,
+                                                v_2p38, v_lim_xor, vovf_a, vor_a, vsum_a);
+                emit_pair8_accum_avx2<HasClamp>(ae_b0, ao_b0, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
+                                                v_lim_xor, vovf_b, vor_b, vsum_b);
+                emit_pair8_accum_avx2<HasClamp>(ae_b1, ao_b1, raw_x + i + 8, rshift, vsign, vsign_sh, vclo, vchi,
+                                                v_2p38, v_lim_xor, vovf_b, vor_b, vsum_b);
+                if (i + 16 == cur_end) {
+                    accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
+                    accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
+                    accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
+                    accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+                    vor_a = _mm256_setzero_si256();
+                    vsum_a = _mm256_setzero_si256();
+                    vor_b = _mm256_setzero_si256();
+                    vsum_b = _mm256_setzero_si256();
+                    ++cur_seg;
+                    cur_end += 128;
                 }
             }
-            emit_pair8_accum_avx2<HasClamp>(ae_a, ao_a, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
-                                            v_lim_xor, vovf_a, vor_a, vsum_a);
-            emit_pair8_accum_avx2<HasClamp>(ae_b, ao_b, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38,
-                                            v_lim_xor, vovf_b, vor_b, vsum_b);
-            if (i + 8 == cur_end) {
+            if (((seg_base + blen) & 127) != 0) {
                 accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
                 accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
                 accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
                 accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
-                vor_a = _mm256_setzero_si256();
-                vsum_a = _mm256_setzero_si256();
-                vor_b = _mm256_setzero_si256();
-                vsum_b = _mm256_setzero_si256();
-                ++cur_seg;
-                cur_end += 128;
             }
-        }
-        if (((seg_base + count) & 127) != 0) {
-            accum_a.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_a);
-            accum_a.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_a);
-            accum_b.seg_or[cur_seg] |= hreduce_or_u64_avx2(vor_b);
-            accum_b.seg_sum[cur_seg] += hreduce_sum_u64_avx2(vsum_b);
+            seg_base += blen;
         }
         if (_mm256_testz_si256(vovf_a, vovf_a) == 0) ok_a = false;
         if (_mm256_testz_si256(vovf_b, vovf_b) == 0) ok_b = false;
@@ -4581,36 +5097,44 @@ namespace takx::detail {
                 auto run_all = [&](auto clamp_tag) {
                     constexpr bool kClamp = decltype(clamp_tag)::value;
                     int seg_base = 0;
-                    for (int b = 0; b < nb; ++b) {
+                    int b = 0;
+                    for (; b < nb; ++b) {
                         int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
-                        if (bpos < P || bpos - P < prep->base) {
-                            if (!apply_expanded_lpc_fwd_at(full_x, bpos, blen, lpc, dshift, clamp, blk_tmp, prep)) {
+                        if (bpos >= P && bpos - P >= prep->base) break;
+                        if (!apply_expanded_lpc_fwd_at(full_x, bpos, blen, lpc, dshift, clamp, blk_tmp, prep)) {
+                            return false;
+                        }
+                        accum_probe_block_scalar(blk_tmp, blen, seg_base, accum);
+                        seg_base += blen;
+                    }
+                    if (b < nb) {
+                        if (mode == 1) {
+                            if (!lpc_fwd_probe_bits_i16_mb_avx2<kClamp>(full_x, pos, lay, b, *prep, lpc, dshift, clamp,
+                                                                        seg_base, accum, max_ab_i32)) {
                                 return false;
                             }
-                            accum_probe_block_scalar(blk_tmp, blen, seg_base, accum);
-                            seg_base += blen;
-                            continue;
-                        }
-                        size_t const off = static_cast<size_t>(bpos - P - prep->base);
-                        bool ok = false;
-                        if (mode == 1) {
-                            ok = lpc_fwd_probe_bits_i16_avx2<kClamp>(prep->x16.data() + off, full_x + bpos, blen, lpc,
-                                                                     dshift, clamp, seg_base, accum, max_ab_i32);
                         } else if (mode == 4) {
-                            ok = lpc_fwd_probe_bits_split12_avx2<kClamp>(prep->x16_hi.data() + off,
-                                                                         prep->x16_lo.data() + off, blen, lpc,
-                                                                         full_x + bpos, dshift, clamp, prep->max_hi,
-                                                                         seg_base, accum);
-                        } else if (mode == 2) {
-                            ok = lpc_fwd_probe_bits_split15_avx2<kClamp>(
-                                prep->x16_hi.data() + off, prep->x16_lo.data() + off, prep->x32.data() + off,
-                                full_x + bpos, blen, lpc, dshift, clamp, prep->max_hi, seg_base, accum);
+                            if (!lpc_fwd_probe_bits_split12_mb_avx2<kClamp>(full_x, pos, lay, b, *prep, lpc, dshift,
+                                                                            clamp, prep->max_hi, seg_base, accum)) {
+                                return false;
+                            }
+                        } else if (mode == 3) {
+                            if (!lpc_fwd_probe_bits_i32_mb_avx2<kClamp>(full_x, pos, lay, b, *prep, lpc, dshift, clamp,
+                                                                        seg_base, accum)) {
+                                return false;
+                            }
                         } else {
-                            ok = lpc_fwd_probe_bits_i32_avx2<kClamp>(prep->x32.data() + off, full_x + bpos, blen, lpc,
-                                                                     dshift, clamp, seg_base, accum);
+                            for (; b < nb; ++b) {
+                                int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
+                                size_t const off = static_cast<size_t>(bpos - P - prep->base);
+                                if (!lpc_fwd_probe_bits_split15_avx2<kClamp>(
+                                        prep->x16_hi.data() + off, prep->x16_lo.data() + off, prep->x32.data() + off,
+                                        full_x + bpos, blen, lpc, dshift, clamp, prep->max_hi, seg_base, accum)) {
+                                    return false;
+                                }
+                                seg_base += blen;
+                            }
                         }
-                        if (!ok) return false;
-                        seg_base += blen;
                     }
                     bits_out = accum.finish_bits();
                     return true;
@@ -4643,86 +5167,145 @@ namespace takx::detail {
         }
 #if TAK_X86_SIMD
         int const blen = lay.block_len;
-        int const P = lpc_a.order;
-        if (P > 0 && P == lpc_b.order && lpc_a.qbits == lpc_b.qbits && lpc_a.sum_abs > 0 && lpc_b.sum_abs > 0 &&
-            prep != nullptr && prep->dshift == dshift && (blen & 15) == 0 &&
+        int const P_a = lpc_a.order;
+        int const P_b = lpc_b.order;
+        int const P_max = std::max(P_a, P_b);
+        if (P_a > 0 && P_b > 0 && P_max <= kMaxLpcOrder && lpc_a.qbits == lpc_b.qbits && lpc_a.sum_abs > 0 &&
+            lpc_b.sum_abs > 0 && prep != nullptr && prep->dshift == dshift && (blen & 15) == 0 &&
             (blen == 128 || blen == 192 || blen == 256) && lay.total_samples <= ProbeSegAccum::kMaxSegs * 128 &&
             pos + lay.offsets[static_cast<size_t>(nb - 1)] + blen <= prep->end && takx::simd::cpu_supports_avx2()) {
+            bool const same_ord = (P_a == P_b);
             int32_t const max_ab_chk = static_cast<int32_t>(std::max<int64_t>(1, prep->max_ab));
+            bool const use_split_a = lpc_a.fits_c_split;
+            bool const use_split_b = lpc_b.fits_c_split;
+            uint16_t const hm_a = use_split_a ? lpc_a.c_hi_blk_mask : uint16_t{0u};
+            uint16_t const hm_b = use_split_b ? lpc_b.c_hi_blk_mask : uint16_t{0u};
+            int64_t const sum_a16 = use_split_a ? lpc_a.sum_abs_clo16 : lpc_a.sum_abs_c16;
+            int64_t const sum_b16 = use_split_b ? lpc_b.sum_abs_clo16 : lpc_b.sum_abs_c16;
+            bool const fit_a16 = (static_cast<int64_t>(max_ab_chk) * sum_a16 <= 2140000000LL);
+            bool const fit_b16 = (static_cast<int64_t>(max_ab_chk) * sum_b16 <= 2140000000LL);
             bool const i16_pair_ok =
-                prep->has_i16 && (lpc_a.fits_c_split || lpc_a.fits_i16) && (lpc_b.fits_c_split || lpc_b.fits_i16) &&
-                ((lpc_a.fits_c_split ? lpc_a.n_clo_lane_chunks : lpc_a.n_lane_chunks) == 1 ||
-                 static_cast<int64_t>(max_ab_chk) *
-                         (lpc_a.fits_c_split ? lpc_a.max_lane_sum_clo16 : lpc_a.sum_abs_c16) <=
-                     2140000000LL) &&
-                ((lpc_b.fits_c_split ? lpc_b.n_clo_lane_chunks : lpc_b.n_lane_chunks) == 1 ||
-                 static_cast<int64_t>(max_ab_chk) *
-                         (lpc_b.fits_c_split ? lpc_b.max_lane_sum_clo16 : lpc_b.sum_abs_c16) <=
-                     2140000000LL);
+                prep->has_i16 && (use_split_a || lpc_a.fits_i16) && (use_split_b || lpc_b.fits_i16) &&
+                (same_ord
+                     ? (((use_split_a ? lpc_a.n_clo_lane_chunks : lpc_a.n_lane_chunks) == 1 ||
+                         static_cast<int64_t>(max_ab_chk) *
+                                 (use_split_a ? lpc_a.max_lane_sum_clo16 : lpc_a.sum_abs_c16) <=
+                             2140000000LL) &&
+                        ((use_split_b ? lpc_b.n_clo_lane_chunks : lpc_b.n_lane_chunks) == 1 ||
+                         static_cast<int64_t>(max_ab_chk) *
+                                 (use_split_b ? lpc_b.max_lane_sum_clo16 : lpc_b.sum_abs_c16) <=
+                             2140000000LL))
+                     : (hm_a == 0u && hm_b == 0u && lpc_a.n_ovf == 0 && lpc_b.n_ovf == 0 && fit_a16 && fit_b16));
+            bool const hi_fit_a = (static_cast<int64_t>(prep->max_hi) * lpc_a.sum_abs_clo16 <= 2140000000LL);
+            bool const hi_fit_b = (static_cast<int64_t>(prep->max_hi) * lpc_b.sum_abs_clo16 <= 2140000000LL);
+            bool const lo_fit_a = (2048LL * lpc_a.sum_abs_clo16 <= 2140000000LL);
+            bool const lo_fit_b = (2048LL * lpc_b.sum_abs_clo16 <= 2140000000LL);
             bool const s12_pair_ok =
                 !i16_pair_ok && prep->has_split12 && split12_faster_than_i32(lpc_a) && split12_faster_than_i32(lpc_b) &&
                 prep->max_ab <= 2147483647LL &&
                 static_cast<uint64_t>(prep->max_ab) <= (uint64_t{1} << 60) / static_cast<uint64_t>(lpc_a.sum_abs) &&
                 static_cast<uint64_t>(prep->max_ab) <= (uint64_t{1} << 60) / static_cast<uint64_t>(lpc_b.sum_abs) &&
-                (lpc_a.n_clo_lane_chunks == 1 ||
-                 (static_cast<int64_t>(prep->max_hi) * lpc_a.max_lane_sum_clo16 <= 2140000000LL &&
-                  2048LL * lpc_a.max_lane_sum_clo16 <= 2140000000LL)) &&
-                (lpc_b.n_clo_lane_chunks == 1 ||
-                 (static_cast<int64_t>(prep->max_hi) * lpc_b.max_lane_sum_clo16 <= 2140000000LL &&
-                  2048LL * lpc_b.max_lane_sum_clo16 <= 2140000000LL));
+                (same_ord
+                     ? ((lpc_a.n_clo_lane_chunks == 1 ||
+                         (static_cast<int64_t>(prep->max_hi) * lpc_a.max_lane_sum_clo16 <= 2140000000LL &&
+                          2048LL * lpc_a.max_lane_sum_clo16 <= 2140000000LL)) &&
+                        (lpc_b.n_clo_lane_chunks == 1 ||
+                         (static_cast<int64_t>(prep->max_hi) * lpc_b.max_lane_sum_clo16 <= 2140000000LL &&
+                          2048LL * lpc_b.max_lane_sum_clo16 <= 2140000000LL)))
+                     : (hm_a == 0u && hm_b == 0u && hi_fit_a && hi_fit_b && lo_fit_a && lo_fit_b));
             bool const i32_pair_ok =
                 !i16_pair_ok && !s12_pair_ok && prep->max_ab <= 2147483647LL &&
                 static_cast<uint64_t>(prep->max_ab) <= (uint64_t{1} << 61) / static_cast<uint64_t>(lpc_a.sum_abs) &&
                 static_cast<uint64_t>(prep->max_ab) <= (uint64_t{1} << 61) / static_cast<uint64_t>(lpc_b.sum_abs);
             if (i16_pair_ok || s12_pair_ok || i32_pair_ok) {
+                alignas(32) int16_t fa16_pad[256];
+                alignas(32) int16_t fb16_pad[256];
+                alignas(32) int32_t ca32_pad[kMaxLpcOrder];
+                alignas(32) int32_t cb32_pad[kMaxLpcOrder];
+                const int16_t *fa16 = nullptr;
+                const int16_t *fb16 = nullptr;
+                const int32_t *ca32 = nullptr;
+                const int32_t *cb32 = nullptr;
+                if (i16_pair_ok || s12_pair_ok) {
+                    const int16_t *src_a =
+                        (s12_pair_ok || use_split_a) ? lpc_a.c_lo16.data() : lpc_a.c_rev16.data();
+                    const int16_t *src_b =
+                        (s12_pair_ok || use_split_b) ? lpc_b.c_lo16.data() : lpc_b.c_rev16.data();
+                    if (same_ord) {
+                        fa16 = src_a;
+                        fb16 = src_b;
+                    } else {
+                        int const p_pad = (P_max + 15) & ~15;
+                        int const d_a = P_max - P_a;
+                        int const d_b = P_max - P_b;
+                        std::memset(fa16_pad, 0, static_cast<size_t>(p_pad) * sizeof(int16_t));
+                        std::memset(fb16_pad, 0, static_cast<size_t>(p_pad) * sizeof(int16_t));
+                        std::memcpy(fa16_pad + d_a, src_a, static_cast<size_t>(P_a) * sizeof(int16_t));
+                        std::memcpy(fb16_pad + d_b, src_b, static_cast<size_t>(P_b) * sizeof(int16_t));
+                        fa16 = fa16_pad;
+                        fb16 = fb16_pad;
+                    }
+                } else {
+                    if (same_ord) {
+                        ca32 = lpc_a.c_rev32.data();
+                        cb32 = lpc_b.c_rev32.data();
+                    } else {
+                        int const d_a = P_max - P_a;
+                        int const d_b = P_max - P_b;
+                        std::memset(ca32_pad, 0, static_cast<size_t>(P_max) * sizeof(int32_t));
+                        std::memset(cb32_pad, 0, static_cast<size_t>(P_max) * sizeof(int32_t));
+                        std::memcpy(ca32_pad + d_a, lpc_a.c_rev32.data(), static_cast<size_t>(P_a) * sizeof(int32_t));
+                        std::memcpy(cb32_pad + d_b, lpc_b.c_rev32.data(), static_cast<size_t>(P_b) * sizeof(int32_t));
+                        ca32 = ca32_pad;
+                        cb32 = cb32_pad;
+                    }
+                }
                 ProbeSegAccum accum_a{};
                 ProbeSegAccum accum_b{};
                 accum_a.total_len = lay.total_samples;
                 accum_b.total_len = lay.total_samples;
                 ok_a = true;
                 ok_b = true;
-                int32_t const max_ab_i32 = max_ab_chk;
                 int64_t blk_tmp[256];
                 auto run_all = [&](auto clamp_tag) {
                     constexpr bool kClamp = decltype(clamp_tag)::value;
                     int seg_base = 0;
-                    for (int b = 0; b < nb; ++b) {
+                    int b = 0;
+                    for (; b < nb; ++b) {
                         int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
-                        if (bpos < P || bpos - P < prep->base) {
-                            if (ok_a) {
-                                if (!apply_expanded_lpc_fwd_at(full_x, bpos, blen, lpc_a, dshift, clamp, blk_tmp,
-                                                               prep)) {
-                                    ok_a = false;
-                                } else {
-                                    accum_probe_block_scalar(blk_tmp, blen, seg_base, accum_a);
-                                }
+                        if (bpos >= P_max && bpos - P_max >= prep->base) break;
+                        if (ok_a) {
+                            if (!apply_expanded_lpc_fwd_at(full_x, bpos, blen, lpc_a, dshift, clamp, blk_tmp, prep)) {
+                                ok_a = false;
+                            } else {
+                                accum_probe_block_scalar(blk_tmp, blen, seg_base, accum_a);
                             }
-                            if (ok_b) {
-                                if (!apply_expanded_lpc_fwd_at(full_x, bpos, blen, lpc_b, dshift, clamp, blk_tmp,
-                                                               prep)) {
-                                    ok_b = false;
-                                } else {
-                                    accum_probe_block_scalar(blk_tmp, blen, seg_base, accum_b);
-                                }
-                            }
-                            seg_base += blen;
-                            continue;
                         }
-                        size_t const off = static_cast<size_t>(bpos - P - prep->base);
-                        if (i16_pair_ok) {
-                            lpc_fwd_probe_bits_i16_pair_avx2<kClamp>(prep->x16.data() + off, full_x + bpos, blen, lpc_a,
-                                                                     lpc_b, dshift, clamp, max_ab_i32, seg_base,
-                                                                     accum_a, accum_b, ok_a, ok_b);
-                        } else if (s12_pair_ok) {
-                            lpc_fwd_probe_bits_split12_pair_avx2<kClamp>(
-                                prep->x16_hi.data() + off, prep->x16_lo.data() + off, full_x + bpos, blen, lpc_a, lpc_b,
-                                dshift, clamp, prep->max_hi, seg_base, accum_a, accum_b, ok_a, ok_b);
-                        } else {
-                            lpc_fwd_probe_bits_i32_pair_avx2<kClamp>(prep->x32.data() + off, full_x + bpos, blen, lpc_a,
-                                                                     lpc_b, dshift, clamp, seg_base, accum_a, accum_b,
-                                                                     ok_a, ok_b);
+                        if (ok_b) {
+                            if (!apply_expanded_lpc_fwd_at(full_x, bpos, blen, lpc_b, dshift, clamp, blk_tmp, prep)) {
+                                ok_b = false;
+                            } else {
+                                accum_probe_block_scalar(blk_tmp, blen, seg_base, accum_b);
+                            }
                         }
                         seg_base += blen;
+                    }
+                    if (b < nb) {
+                        if (i16_pair_ok) {
+                            lpc_fwd_probe_bits_i16_pair_mb_avx2<kClamp>(
+                                full_x, pos, lay, b, *prep, lpc_a, lpc_b, fa16, fb16, P_max, same_ord ? hm_a : uint16_t{0u},
+                                same_ord ? hm_b : uint16_t{0u}, fit_a16, fit_b16, same_ord, dshift, clamp, max_ab_chk,
+                                seg_base, accum_a, accum_b, ok_a, ok_b);
+                        } else if (s12_pair_ok) {
+                            lpc_fwd_probe_bits_split12_pair_mb_avx2<kClamp>(
+                                full_x, pos, lay, b, *prep, lpc_a, lpc_b, fa16, fb16, P_max, same_ord ? hm_a : uint16_t{0u},
+                                same_ord ? hm_b : uint16_t{0u}, hi_fit_a, hi_fit_b, lo_fit_a, lo_fit_b, dshift, clamp,
+                                prep->max_hi, seg_base, accum_a, accum_b, ok_a, ok_b);
+                        } else {
+                            lpc_fwd_probe_bits_i32_pair_mb_avx2<kClamp>(full_x, pos, lay, b, *prep, ca32, cb32, P_max,
+                                                                        lpc_a.qbits, dshift, clamp, seg_base, accum_a,
+                                                                        accum_b, ok_a, ok_b);
+                        }
                     }
                 };
                 if (clamp.active) {
@@ -6197,55 +6780,96 @@ namespace takx::detail {
                 for (int k = 0; k < tail_take; ++k) tail_taps.push_back(tail[static_cast<size_t>(k)].second);
             }
 
+            uint32_t q_epoch = 1u;
+            std::array<uint32_t, kMaxLpcOrder> tried_m_epoch{};
+            std::array<uint32_t, kMaxLpcOrder> tried_p_epoch{};
+
             auto try_tap_deltas = [&](int m, const LevinsonState *prefix) -> bool {
-                int32_t const orig = q[static_cast<size_t>(m)];
+                size_t const ms = static_cast<size_t>(m);
+                int32_t const orig = q[ms];
                 int32_t const lim = parcor_code_limit(m, grid_mode);
                 int32_t const nv_m = orig - 1;
                 int32_t const nv_p = orig + 1;
-                bool const in_m = (nv_m >= -lim && nv_m <= lim);
-                bool const in_p = (nv_p >= -lim && nv_p <= lim);
+                bool const in_m = (nv_m >= -lim && nv_m <= lim) && (tried_m_epoch[ms] != q_epoch);
+                bool const in_p = (nv_p >= -lim && nv_p <= lim) && (tried_p_epoch[ms] != q_epoch);
+                if (!in_m && !in_p) return false;
                 if (!use_ggd_cost && probe.n_blocks > 0 && in_m && in_p) {
-                    q[static_cast<size_t>(m)] = nv_m;
+                    q[ms] = nv_m;
                     bool const ex_m =
                         try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc, qbits, prefix, nullptr, 0);
-                    q[static_cast<size_t>(m)] = nv_p;
+                    q[ms] = nv_p;
                     bool const ex_p =
                         try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc_alt, qbits, prefix, nullptr, 0);
-                    q[static_cast<size_t>(m)] = orig;
+                    q[ms] = orig;
                     if (ex_m && ex_p) {
                         bool ok_m = false, ok_p = false;
                         double bits_m = 0.0, bits_p = 0.0;
                         eval_expanded_lpc_fwd_probe_bits_pair(full_x, pos, probe, exp_lpc, exp_lpc_alt, dshift, clamp,
                                                               prep, ok_m, bits_m, ok_p, bits_p);
-                        q[static_cast<size_t>(m)] = nv_m;
-                        if (eval_cur_q_pre(exp_lpc, true, ok_m, bits_m, 0.5, p_gate)) return true;
-                        q[static_cast<size_t>(m)] = nv_p;
-                        if (eval_cur_q_pre(exp_lpc_alt, true, ok_p, bits_p, 0.5, p_gate)) return true;
-                        q[static_cast<size_t>(m)] = orig;
+                        q[ms] = nv_m;
+                        if (eval_cur_q_pre(exp_lpc, true, ok_m, bits_m, 0.5, p_gate)) {
+                            ++q_epoch;
+                            tried_p_epoch[ms] = q_epoch;
+                            return true;
+                        }
+                        tried_m_epoch[ms] = q_epoch;
+                        q[ms] = nv_p;
+                        if (eval_cur_q_pre(exp_lpc_alt, true, ok_p, bits_p, 0.5, p_gate)) {
+                            ++q_epoch;
+                            tried_m_epoch[ms] = q_epoch;
+                            return true;
+                        }
+                        tried_p_epoch[ms] = q_epoch;
+                        q[ms] = orig;
                         return false;
                     }
                     if (ex_m) {
-                        q[static_cast<size_t>(m)] = nv_m;
-                        if (eval_cur_q(0.5, p_gate)) return true;
-                        q[static_cast<size_t>(m)] = orig;
+                        q[ms] = nv_m;
+                        if (eval_cur_q(0.5, p_gate)) {
+                            ++q_epoch;
+                            tried_p_epoch[ms] = q_epoch;
+                            return true;
+                        }
+                        q[ms] = orig;
                     }
+                    tried_m_epoch[ms] = q_epoch;
                     if (ex_p) {
-                        q[static_cast<size_t>(m)] = nv_p;
-                        if (eval_cur_q_pre(exp_lpc_alt, false, false, 0.0, 0.5, p_gate)) return true;
-                        q[static_cast<size_t>(m)] = orig;
+                        q[ms] = nv_p;
+                        if (eval_cur_q_pre(exp_lpc_alt, false, false, 0.0, 0.5, p_gate)) {
+                            ++q_epoch;
+                            tried_m_epoch[ms] = q_epoch;
+                            return true;
+                        }
+                        q[ms] = orig;
                     }
+                    tried_p_epoch[ms] = q_epoch;
                     return false;
                 }
                 for (int32_t delta : {-1, 1}) {
-                    int32_t const nv = orig + delta;
-                    if (nv < -lim || nv > lim) continue;
-                    q[static_cast<size_t>(m)] = nv;
+                    bool const is_neg = (delta < 0);
+                    if (is_neg ? !in_m : !in_p) continue;
+                    q[ms] = orig + delta;
                     if (!try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc, qbits, prefix, nullptr, 0)) {
-                        q[static_cast<size_t>(m)] = orig;
+                        q[ms] = orig;
+                        if (is_neg)
+                            tried_m_epoch[ms] = q_epoch;
+                        else
+                            tried_p_epoch[ms] = q_epoch;
                         continue;
                     }
-                    if (eval_cur_q(0.5, p_gate)) return true;
-                    q[static_cast<size_t>(m)] = orig;
+                    if (eval_cur_q(0.5, p_gate)) {
+                        ++q_epoch;
+                        if (is_neg)
+                            tried_p_epoch[ms] = q_epoch;
+                        else
+                            tried_m_epoch[ms] = q_epoch;
+                        return true;
+                    }
+                    if (is_neg)
+                        tried_m_epoch[ms] = q_epoch;
+                    else
+                        tried_p_epoch[ms] = q_epoch;
+                    q[ms] = orig;
                 }
                 return false;
             };
@@ -6261,15 +6885,24 @@ namespace takx::detail {
                 LevinsonState lead_prefix{};
                 bool lead_ok = (pos != 0);
                 for (int m = 0; m < k_lim; ++m) {
-                    const LevinsonState *lp_ptr = nullptr;
-                    if (lead_ok) {
-                        if (advance_levinson_state_vec(q, grid_mode, m, lead_prefix)) {
-                            lp_ptr = (lead_prefix.stage > 0) ? &lead_prefix : nullptr;
-                        } else {
-                            lead_ok = false;
+                    size_t const ms = static_cast<size_t>(m);
+                    int32_t const orig_m = q[ms];
+                    int32_t const lim_m = parcor_code_limit(m, grid_mode);
+                    bool const need_m = (orig_m - 1 >= -lim_m && orig_m - 1 <= lim_m) && (tried_m_epoch[ms] != q_epoch);
+                    bool const need_p = (orig_m + 1 >= -lim_m && orig_m + 1 <= lim_m) && (tried_p_epoch[ms] != q_epoch);
+                    bool did_imp = false;
+                    if (need_m || need_p) {
+                        const LevinsonState *lp_ptr = nullptr;
+                        if (lead_ok) {
+                            if (advance_levinson_state_vec(q, grid_mode, m, lead_prefix)) {
+                                lp_ptr = (lead_prefix.stage > 0) ? &lead_prefix : nullptr;
+                            } else {
+                                lead_ok = false;
+                            }
                         }
+                        did_imp = try_tap_deltas(m, lp_ptr);
                     }
-                    if (try_tap_deltas(m, lp_ptr)) {
+                    if (did_imp) {
                         improved = true;
                         no_imp_streak = 0;
                     } else {
@@ -6295,51 +6928,138 @@ namespace takx::detail {
             }
         }
 
-        LevinsonState grp_prefix{};
-        bool grp_ok = (pos != 0);
-        for (int g = 4; g < P; g += 4) {
+        auto prep_squeeze_group = [&](int g, int &cnt_out, int32_t saved_out[4], int32_t clamped_out[4]) -> bool {
             int const cnt = std::min(4, P - g);
             int max_bw = 0;
-            int32_t saved[4]{};
             for (int j = 0; j < cnt; ++j) {
-                saved[j] = q[static_cast<size_t>(g) + static_cast<size_t>(j)];
-                max_bw = std::max(max_bw, req_signed_bits(saved[j]));
+                saved_out[j] = q[static_cast<size_t>(g) + static_cast<size_t>(j)];
+                max_bw = std::max(max_bw, req_signed_bits(saved_out[j]));
             }
-            if (max_bw == 0) continue;
+            if (max_bw == 0) return false;
             int const target_bw = (max_bw <= 2) ? 0 : (max_bw - 1);
-            int32_t clamped_vals[4]{};
             int touched_cnt = 0;
-            bool big_delta = false;
             for (int j = 0; j < cnt; ++j) {
                 int32_t clamped = 0;
                 if (target_bw >= 2) {
                     int32_t const lo = -(1 << (target_bw - 1));
                     int32_t const hi = (1 << (target_bw - 1)) - 1;
-                    clamped = std::clamp(saved[j], lo, hi);
+                    clamped = std::clamp(saved_out[j], lo, hi);
                 }
-                clamped_vals[j] = clamped;
-                if (clamped != saved[j]) {
+                clamped_out[j] = clamped;
+                if (clamped != saved_out[j]) {
                     int const max_sq_delta = (max_polish_taps == 8) ? 2 : 4;
-                    if (std::abs(saved[j] - clamped) > max_sq_delta) {
-                        big_delta = true;
-                        break;
-                    }
+                    if (std::abs(saved_out[j] - clamped) > max_sq_delta) return false;
                     ++touched_cnt;
                 }
             }
-            if (big_delta || touched_cnt == 0) continue;
-            const LevinsonState *gp_ptr = nullptr;
-            if (grp_ok) {
-                if (advance_levinson_state_vec(q, grid_mode, g, grp_prefix)) {
-                    gp_ptr = &grp_prefix;
+            if (touched_cnt == 0) return false;
+            cnt_out = cnt;
+            return true;
+        };
+
+        LevinsonState grp_prefix{};
+        bool grp_ok = (pos != 0);
+        if (!use_ggd_cost && probe.n_blocks > 0) {
+            LevinsonState grp_prefix_1{};
+            int g = 4;
+            while (g < P) {
+                int cnt0 = 0;
+                int32_t saved0[4]{}, clamped0[4]{};
+                if (!prep_squeeze_group(g, cnt0, saved0, clamped0)) {
+                    g += 4;
+                    continue;
+                }
+                const LevinsonState *gp0 = nullptr;
+                if (grp_ok) {
+                    if (advance_levinson_state_vec(q, grid_mode, g, grp_prefix)) {
+                        gp0 = &grp_prefix;
+                    } else {
+                        grp_ok = false;
+                    }
+                }
+                for (int j = 0; j < cnt0; ++j) q[static_cast<size_t>(g + j)] = clamped0[j];
+                bool const ex0 =
+                    try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc, qbits, gp0, nullptr, 0);
+                for (int j = 0; j < cnt0; ++j) q[static_cast<size_t>(g + j)] = saved0[j];
+                if (!ex0) {
+                    g += 4;
+                    continue;
+                }
+
+                int g1 = g + 4;
+                int cnt1 = 0;
+                int32_t saved1[4]{}, clamped1[4]{};
+                bool has_g1 = false;
+                while (g1 < P) {
+                    if (prep_squeeze_group(g1, cnt1, saved1, clamped1)) {
+                        has_g1 = true;
+                        break;
+                    }
+                    g1 += 4;
+                }
+                bool ex1 = false;
+                bool grp1_ok = false;
+                if (has_g1) {
+                    const LevinsonState *gp1 = nullptr;
+                    if (grp_ok) {
+                        grp_prefix_1 = grp_prefix;
+                        if (advance_levinson_state_vec(q, grid_mode, g1, grp_prefix_1)) {
+                            gp1 = &grp_prefix_1;
+                            grp1_ok = true;
+                        }
+                    }
+                    for (int j = 0; j < cnt1; ++j) q[static_cast<size_t>(g1 + j)] = clamped1[j];
+                    ex1 = try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc_alt, qbits, gp1, nullptr, 0);
+                    for (int j = 0; j < cnt1; ++j) q[static_cast<size_t>(g1 + j)] = saved1[j];
+                }
+                if (has_g1 && ex1) {
+                    bool ok0 = false, ok1 = false;
+                    double bits0 = 0.0, bits1 = 0.0;
+                    eval_expanded_lpc_fwd_probe_bits_pair(full_x, pos, probe, exp_lpc, exp_lpc_alt, dshift, clamp,
+                                                          prep, ok0, bits0, ok1, bits1);
+                    for (int j = 0; j < cnt0; ++j) q[static_cast<size_t>(g + j)] = clamped0[j];
+                    if (eval_cur_q_pre(exp_lpc, true, ok0, bits0, 0.0, sq_gate)) {
+                        g += 4;
+                        continue;
+                    }
+                    for (int j = 0; j < cnt0; ++j) q[static_cast<size_t>(g + j)] = saved0[j];
+                    for (int j = 0; j < cnt1; ++j) q[static_cast<size_t>(g1 + j)] = clamped1[j];
+                    if (!eval_cur_q_pre(exp_lpc_alt, true, ok1, bits1, 0.0, sq_gate)) {
+                        for (int j = 0; j < cnt1; ++j) q[static_cast<size_t>(g1 + j)] = saved1[j];
+                    }
+                    if (grp1_ok) {
+                        grp_prefix = grp_prefix_1;
+                        grp_ok = true;
+                    }
+                    g = g1 + 4;
                 } else {
-                    grp_ok = false;
+                    for (int j = 0; j < cnt0; ++j) q[static_cast<size_t>(g + j)] = clamped0[j];
+                    if (eval_cur_q(0.0, sq_gate)) {
+                        g += 4;
+                    } else {
+                        for (int j = 0; j < cnt0; ++j) q[static_cast<size_t>(g + j)] = saved0[j];
+                        g = has_g1 ? (g1 + 4) : P;
+                    }
                 }
             }
-            for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
-            if (!try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc, qbits, gp_ptr, nullptr, 0) ||
-                !eval_cur_q(0.0, sq_gate)) {
-                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
+        } else {
+            for (int g = 4; g < P; g += 4) {
+                int cnt = 0;
+                int32_t saved[4]{}, clamped_vals[4]{};
+                if (!prep_squeeze_group(g, cnt, saved, clamped_vals)) continue;
+                const LevinsonState *gp_ptr = nullptr;
+                if (grp_ok) {
+                    if (advance_levinson_state_vec(q, grid_mode, g, grp_prefix)) {
+                        gp_ptr = &grp_prefix;
+                    } else {
+                        grp_ok = false;
+                    }
+                }
+                for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = clamped_vals[j];
+                if (!try_expand_parcor_levinson_impl(q, grid_mode, pos == 0, exp_lpc, qbits, gp_ptr, nullptr, 0) ||
+                    !eval_cur_q(0.0, sq_gate)) {
+                    for (int j = 0; j < cnt; ++j) q[static_cast<size_t>(g) + static_cast<size_t>(j)] = saved[j];
+                }
             }
         }
     }
