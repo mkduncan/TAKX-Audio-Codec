@@ -569,8 +569,9 @@ def check_changelog_dates(
 
     When `require_current_dated=True` (release gate / generation), `current_tag` must have a dated
     heading matching its GitHub Release UTC date (or UTC today if unpublished). When `False`
-    (`--mode cited` during development), `current_tag` may use an undated heading `## [ver]`, while
-    any date on an unpublished non-current version (other than legacy 2.0.0 / 2.2.0) is rejected.
+    (`--mode cited` during development), `current_tag` must use an undated heading `## [ver]` if
+    unpublished, and any date on an unpublished version (current or non-current, other than legacy
+    2.0.0 / 2.2.0) is rejected.
     """
     try:
         published = provider.list_releases(repo)
@@ -591,7 +592,12 @@ def check_changelog_dates(
                     f"GitHub Release {tag} published_at UTC date is {pub_date}"
                 )
         elif ver == cur_ver:
-            if cl_date != today:
+            if not require_current_dated:
+                errors.append(
+                    f"CHANGELOG.md has a date '{cl_date}' on unpublished current version [{ver}] "
+                    f"(no GitHub Release {tag})"
+                )
+            elif cl_date != today:
                 errors.append(
                     f"CHANGELOG.md date mismatch for unpublished current release [{ver}]: "
                     f"changelog has {cl_date}, expected UTC today {today}"
@@ -935,6 +941,36 @@ def default_doc_sources(repo_root: pathlib.Path, *, include_ledger: bool = True)
         if vm_path.is_file():
             sources.append(("docs/VERIFICATION.md", vm_path.read_text(encoding="utf-8"), True, True))
     return sources
+
+
+def parse_semver_tag(tag: str) -> tuple[int, int, int] | None:
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", tag.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def discover_published_tags(repo: str, provider: Provider, min_tag: str, errors: list[str]) -> list[str]:
+    """Return sorted published GitHub Release tags with semver >= `min_tag`."""
+    min_ver = parse_semver_tag(min_tag)
+    if min_ver is None:
+        errors.append(f"Invalid --min-published-tag value: {min_tag!r} (expected vX.Y.Z)")
+        return []
+    try:
+        published = provider.list_releases(repo)
+    except Exception as exc:
+        errors.append(f"Failed to list GitHub Releases for dynamic published-notes discovery: {exc}")
+        return []
+    matched: list[tuple[tuple[int, int, int], str]] = []
+    for tag in published:
+        sv = parse_semver_tag(tag)
+        if sv is not None and sv >= min_ver:
+            matched.append((sv, tag))
+    matched.sort(key=lambda item: item[0])
+    tags = [tag for _, tag in matched]
+    if not tags:
+        errors.append(f"No published GitHub Releases found >= {min_tag} in {repo}")
+    return tags
 
 
 def verify_published_release_notes(
@@ -1851,6 +1887,22 @@ def run_self_test() -> int:
         raise AssertionError(f"self-test [undated_current_changelog_ok_in_cited_mode] expected PASS, got errs={_cl_errs}")
     print("  [PASS] undated_current_changelog_ok_in_cited_mode -> OK")
 
+    total += 1
+    _cur_dated_errs: list[str] = []
+    check_changelog_dates(
+        "o/r",
+        "v2.8.0",
+        "# CL\n\n## [2.8.0] - 2026-12-19\n- Premature date.\n",
+        _cl_prov,
+        _cur_dated_errs,
+        require_current_dated=False,
+    )
+    if not _cur_dated_errs or "unpublished current version" not in _cur_dated_errs[0]:
+        raise AssertionError(
+            f"self-test [dated_unpublished_current_rejected_in_cited_mode] expected FAIL, got errs={_cur_dated_errs}"
+        )
+    print(f"  [PASS] dated_unpublished_current_rejected_in_cited_mode -> REJECTED: {_cur_dated_errs[0]}")
+
     def undated_current_cl(ro, r, e, ar, d, t, f):
         (ro / "CHANGELOG.md").write_text(
             "# CL\n\n## [2.8.0]\n- OK on `aaaa111` (run `48000000004`).\n",
@@ -1947,6 +1999,58 @@ def run_self_test() -> int:
         False,
     )
 
+    # Dynamic published-tag discovery self-tests.
+    def _run_discover_case(label: str, releases: dict[str, str], min_tag: str, bodies: dict[str, str], expect_tags: list[str], expect_ok: bool) -> None:
+        nonlocal total
+        total += 1
+        runs, arts, trees, files = make_base()
+        for tg in releases:
+            trees[tg] = tree_a
+        prov = StubProvider(runs, {}, arts, {COV_ARTIFACT, TIMING_ARTIFACT}, trees, files, releases=releases, release_bodies=bodies)
+        errs: list[str] = []
+        tags = discover_published_tags("o/r", prov, min_tag, errs)
+        if tags != expect_tags:
+            raise AssertionError(f"self-test [{label}] expected tags={expect_tags}, got {tags} (errs={errs})")
+        if tags:
+            verify_published_release_notes("o/r", tags, prov, errs)
+        if expect_ok and errs:
+            raise AssertionError(f"self-test [{label}] expected PASS, got errs={errs}")
+        if not expect_ok and not errs:
+            raise AssertionError(f"self-test [{label}] expected FAIL, got PASS")
+        print(f"  [PASS] {label} -> {'OK ' + str(tags) if expect_ok else 'REJECTED: ' + errs[0]}")
+
+    _run_discover_case(
+        "published_notes_discover_includes_v2120",
+        {"v2.10.0": "2026-12-19", "v2.11.0": "2026-12-20", "v2.11.1": "2026-12-20", "v2.12.0": "2026-12-22"},
+        "v2.11.0",
+        {
+            "v2.11.0": "Release run 48000000004.\n",
+            "v2.11.1": "Release run 48000000004.\n",
+            "v2.12.0": "Release run 48000000004.\n",
+        },
+        ["v2.11.0", "v2.11.1", "v2.12.0"],
+        True,
+    )
+    _run_discover_case(
+        "published_notes_discover_rejects_bad_v2120",
+        {"v2.11.0": "2026-12-20", "v2.12.0": "2026-12-22"},
+        "v2.11.0",
+        {
+            "v2.11.0": "Release run 48000000004.\n",
+            "v2.12.0": "Bad \u00e2\u20ac\u201d dash with run 48000000004.\n",
+        },
+        ["v2.11.0", "v2.12.0"],
+        False,
+    )
+    _run_discover_case(
+        "published_notes_discover_empty_rejected",
+        {"v2.10.0": "2026-12-19"},
+        "v2.11.0",
+        {},
+        [],
+        False,
+    )
+
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
 
@@ -1958,6 +2062,7 @@ def main() -> int:
     ap.add_argument("--sha", default=os.environ.get("TARGET_SHA", ""))
     ap.add_argument("--tag", default=os.environ.get("RELEASE_TAG", ""))
     ap.add_argument("--published-tag", action="append", default=[], help="Published release tag(s) for --mode published-notes")
+    ap.add_argument("--min-published-tag", default="", help="Discover all published GitHub Releases >= this semver tag (e.g. v2.11.0)")
     ap.add_argument("--notes-file", default="", help="Optional local notes file for --mode published-notes (single tag)")
     ap.add_argument("--release-run-url", default=os.environ.get("RELEASE_RUN_URL", ""))
     ap.add_argument("--release-run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
@@ -1970,14 +2075,26 @@ def main() -> int:
         return run_self_test()
 
     if args.mode == "published-notes":
-        tags = list(args.published_tag) if args.published_tag else ([args.tag] if args.tag else [])
-        if not args.repo or not tags:
-            print("ERROR: --repo and at least one --published-tag (or --tag) are required", file=sys.stderr)
-            return 2
         root = pathlib.Path(args.repo_root).resolve()
+        if not args.repo:
+            print("ERROR: --repo is required for --mode published-notes", file=sys.stderr)
+            return 2
         prov = LiveProvider(root, args.repo)
+        errors: list[str] = []
+        if args.published_tag:
+            tags = list(args.published_tag)
+        elif args.min_published_tag:
+            tags = discover_published_tags(args.repo, prov, args.min_published_tag, errors)
+        elif args.tag:
+            tags = [args.tag]
+        else:
+            print("ERROR: --published-tag, --min-published-tag, or --tag is required", file=sys.stderr)
+            return 2
+        if errors:
+            for e in errors:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+            return 1
         nf = pathlib.Path(args.notes_file) if args.notes_file else None
-        errors = []
         checked = verify_published_release_notes(args.repo, tags, prov, errors, notes_file=nf)
         if errors:
             for e in errors:

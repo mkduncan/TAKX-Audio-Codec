@@ -6,15 +6,19 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 FUNC_NAME = "takx_rewrite_tags"
 COVERED_FUNC_RE = re.compile(
     r"COVERED_FUNC:\s*hits:\s*\d+\s+edges:\s*(\d+)/(\d+)\s+" + FUNC_NAME + r"(?:\s|$)"
 )
+HEX_PC_RE = re.compile(r"0x[0-9a-fA-F]+")
+SYMBOLIZED_LOC_RE = re.compile(r"UNCOVERED_PC:\s+(.+?):(\d+)(?::\d+)?\s*$")
 SHOW_BRANCH_RE = re.compile(r"Branch\s+\((\d+):(\d+)\):\s*\[True:\s*(\d+),\s*False:\s*(\d+)\]")
 SHOW_LINE_RE = re.compile(r"^\s*(\d+)\|")
 
@@ -25,6 +29,116 @@ def parse_fuzz_log_edges(log_text: str) -> tuple[int, int] | None:
     for m in COVERED_FUNC_RE.finditer(log_text):
         match = (int(m.group(1)), int(m.group(2)))
     return match
+
+
+def extract_uncovered_pc_lines(log_text: str) -> tuple[str | None, list[str]]:
+    """Return (header_line, uncovered_pc_lines) belonging strictly to takx_rewrite_tags."""
+    header: str | None = None
+    uncovered: list[str] = []
+    in_func = False
+    for ln in log_text.splitlines():
+        if "COVERED_FUNC:" in ln:
+            in_func = bool(COVERED_FUNC_RE.search(ln))
+            if in_func:
+                header = ln
+                uncovered = []
+        elif "UNCOVERED_FUNC:" in ln:
+            in_func = False
+        elif in_func and "UNCOVERED_PC:" in ln:
+            uncovered.append(ln)
+    return header, uncovered
+
+
+def _default_symbolize(fuzz_bin: pathlib.Path, pcs: list[str]) -> tuple[int, str, str]:
+    proc = subprocess.run(
+        ["llvm-symbolizer", f"--obj={fuzz_bin}", "--no-inlines"],
+        input="\n".join(pcs) + "\n",
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def audit_uncovered_pcs(
+    log_text: str,
+    src_path: pathlib.Path,
+    *,
+    fuzz_bin: pathlib.Path | None = None,
+    symbolize_fn=None,
+) -> tuple[bool, str, str]:
+    """Validate and summarize every UNCOVERED_PC inside takx_rewrite_tags.
+
+    Supports both already-symbolized `UNCOVERED_PC: /path/file.cpp:line` entries emitted by libFuzzer
+    and hex `UNCOVERED_PC: 0x...` addresses (resolved with `llvm-symbolizer --no-inlines` and exit-code check).
+    Returns (ok, audit_report_text, error_message).
+    """
+    edges = parse_fuzz_log_edges(log_text)
+    if edges is None:
+        return False, "", f"'{FUNC_NAME}' COVERED_FUNC line not found in libFuzzer log"
+    cov_e, tot_e = edges
+    missing_edges = max(0, tot_e - cov_e)
+    header, raw_lines = extract_uncovered_pc_lines(log_text)
+    src_lines = src_path.read_text(encoding="utf-8", errors="replace").splitlines() if src_path.is_file() else []
+    src_name = src_path.name
+
+    out: list[str] = [header or f"COVERED_FUNC: edges: {cov_e}/{tot_e} {FUNC_NAME}"]
+    if missing_edges == 0 and not raw_lines:
+        out.append("All takx_rewrite_tags edges covered; 0 UNCOVERED_PC entries logged.")
+        return True, "\n".join(out) + "\n", ""
+    if missing_edges > 0 and not raw_lines:
+        return False, "", f"expected {missing_edges} UNCOVERED_PC entries for {cov_e}/{tot_e} edges, found 0"
+
+    resolved: list[tuple[str, int]] = []
+    hex_pcs: list[str] = []
+    for ln in raw_lines:
+        out.append(ln)
+        ms = SYMBOLIZED_LOC_RE.search(ln)
+        if ms:
+            resolved.append((ms.group(1), int(ms.group(2))))
+            continue
+        mh = HEX_PC_RE.search(ln)
+        if mh:
+            hex_pcs.append(mh.group(0))
+            continue
+        return False, "", f"unrecognized UNCOVERED_PC line format: {ln.strip()}"
+
+    if hex_pcs:
+        if fuzz_bin is None and symbolize_fn is None:
+            return False, "", f"found {len(hex_pcs)} hex UNCOVERED_PC entries but no --fuzz-bin provided for symbolization"
+        sym = symbolize_fn or _default_symbolize
+        rc, sym_out, sym_err = sym(fuzz_bin, hex_pcs)
+        if rc != 0:
+            detail = (sym_err or sym_out).strip().splitlines()[0] if (sym_err or sym_out).strip() else "no output"
+            return False, "", f"llvm-symbolizer failed (exit {rc}): {detail}"
+        out.append("\n--- llvm-symbolizer output ---")
+        out.append(sym_out.strip())
+        # Parse llvm-symbolizer output (one location line per address block: <file>:<line>:<col>).
+        for block in [b.strip() for b in sym_out.strip().split("\n\n") if b.strip()]:
+            blines = [x.strip() for x in block.splitlines() if x.strip()]
+            loc_ln = blines[-1]
+            ml = re.match(r"^(.+?):(\d+)(?::\d+)?$", loc_ln)
+            if not ml:
+                return False, "", f"could not parse llvm-symbolizer location line: {loc_ln}"
+            resolved.append((ml.group(1), int(ml.group(2))))
+
+    if missing_edges > 0 and len(resolved) != missing_edges:
+        return (
+            False,
+            "",
+            f"resolved {len(resolved)} uncovered edge location(s), expected {missing_edges} ({cov_e}/{tot_e})",
+        )
+
+    counts = collections.Counter(resolved)
+    out.append(f"\n--- Uncovered edge summary ({len(resolved)} edge(s) across {len(counts)} location(s)) ---")
+    for (fpath, lineno), cnt in sorted(counts.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        short = f"{pathlib.PurePosixPath(fpath).name}:{lineno}"
+        snippet = ""
+        if pathlib.PurePosixPath(fpath).name == src_name and 1 <= lineno <= len(src_lines):
+            snippet = f" | {src_lines[lineno - 1].strip()}"
+        out.append(f"  {cnt}x {short}{snippet}")
+
+    return True, "\n".join(out) + "\n", ""
 
 
 def parse_branches_from_export(export_json: dict, src_path: pathlib.Path) -> list[dict]:
@@ -75,7 +189,8 @@ def evaluate(
     *,
     edges: tuple[int, int] | None,
     branches: list[dict],
-    pc_audit_nonempty: bool,
+    pc_audit_ok: bool,
+    pc_audit_error: str = "",
     min_edges: int = 180,
     min_branch_pct: float = 90.0,
 ) -> tuple[bool, str]:
@@ -107,9 +222,9 @@ def evaluate(
     if cov_e >= min_edges:
         lines.append(f"PASS: sanitizer edge floor met ({cov_e}/{tot_e} >= {min_edges}).")
         return True, "\n".join(lines)
-    if total_b > 0 and pct >= min_branch_pct and pc_audit_nonempty:
+    if total_b > 0 and pct >= min_branch_pct and pc_audit_ok:
         lines.append(
-            f"PASS (fallback): sanitizer edges {cov_e}/{tot_e} < {min_edges} with PC audit present, "
+            f"PASS (fallback): sanitizer edges {cov_e}/{tot_e} < {min_edges} with validated edge audit, "
             f"and corpus-replay branch coverage {pct:.2f}% >= {min_branch_pct:.2f}%."
         )
         return True, "\n".join(lines)
@@ -121,8 +236,8 @@ def evaluate(
         reasons.append("no llvm-cov branches extracted")
     elif pct < min_branch_pct:
         reasons.append(f"branch coverage {pct:.2f}% < {min_branch_pct:.2f}%")
-    if not pc_audit_nonempty:
-        reasons.append("PC audit file is missing or empty")
+    if not pc_audit_ok:
+        reasons.append(f"PC audit failed: {pc_audit_error or 'missing or invalid edge audit'}")
     lines.append("FAIL: " + "; ".join(reasons))
     return False, "\n".join(lines)
 
@@ -159,25 +274,25 @@ def run_self_test() -> int:
         return {"line": line, "col": col, "true": t, "false": f, "snippet": snip}
 
     # 1. Direct edge pass
-    ok1, r1 = evaluate(edges=(180, 210), branches=[], pc_audit_nonempty=False)
+    ok1, r1 = evaluate(edges=(180, 210), branches=[], pc_audit_ok=False)
     cases.append(("pcs_180_pass", ok1 and "PASS:" in r1, r1))
 
-    # 2. Fallback branch >= 90% pass with PC audit
+    # 2. Fallback branch >= 90% pass with validated audit
     b_92 = [br(1150 + i, 5, 1, 1) for i in range(11)] + [br(1199, 5, 1, 0, "if (over)")]  # 23/24 = 95.83%
-    ok2, r2 = evaluate(edges=(138, 210), branches=b_92, pc_audit_nonempty=True)
+    ok2, r2 = evaluate(edges=(138, 210), branches=b_92, pc_audit_ok=True)
     cases.append(("pcs_low_branch_90_pass", ok2 and "L1199:5" in r2 and "if (over)" in r2, r2))
 
     # 3. Fallback branch < 90% fail
     b_85 = [br(1150 + i, 5, 1, 1) for i in range(7)] + [br(1200 + i, 5, 1, 0) for i in range(3)]  # 17/20 = 85.0%
-    ok3, r3 = evaluate(edges=(138, 210), branches=b_85, pc_audit_nonempty=True)
+    ok3, r3 = evaluate(edges=(138, 210), branches=b_85, pc_audit_ok=True)
     cases.append(("pcs_low_branch_85_fail", not ok3 and "FAIL:" in r3, r3))
 
     # 4. Fallback branch >= 90% without PC audit fail
-    ok4, r4 = evaluate(edges=(138, 210), branches=b_92, pc_audit_nonempty=False)
+    ok4, r4 = evaluate(edges=(138, 210), branches=b_92, pc_audit_ok=False, pc_audit_error="found 0")
     cases.append(("pcs_low_branch_90_no_audit_fail", not ok4 and "PC audit" in r4, r4))
 
     # 5. Missing COVERED_FUNC fail
-    ok5, r5 = evaluate(edges=None, branches=b_92, pc_audit_nonempty=True)
+    ok5, r5 = evaluate(edges=None, branches=b_92, pc_audit_ok=True)
     cases.append(("missing_func_fail", not ok5 and "not found" in r5, r5))
 
     # 6. Log parser sanity
@@ -191,6 +306,43 @@ def run_self_test() -> int:
     )
     parsed_l = parse_fuzz_log_edges(lambda_log)
     cases.append(("ignore_lambda_overload_match", parsed_l == (138, 210), str(parsed_l)))
+
+    # 8. Symbolized UNCOVERED_PC audit matches exact missing edge count
+    sym_log = (
+        "COVERED_FUNC: hits: 50 edges: 18/20 takx_rewrite_tags /repo/src/takx/takx_c.cpp:1127\n"
+        "  UNCOVERED_PC: /repo/src/takx/takx_c.cpp:1145\n"
+        "  UNCOVERED_PC: /repo/src/takx/takx_c.cpp:1145\n"
+        "COVERED_FUNC: hits: 10 edges: 5/6 other_func /repo/src/takx/takx_c.cpp:10\n"
+        "  UNCOVERED_PC: /repo/src/takx/takx_c.cpp:12\n"
+    )
+    ok8, txt8, err8 = audit_uncovered_pcs(sym_log, pathlib.Path("src/takx/takx_c.cpp"))
+    cases.append(("symbolized_audit_ok", ok8 and "2x takx_c.cpp:1145" in txt8 and "2 edge(s)" in txt8, err8 or txt8))
+
+    # 9. Hex UNCOVERED_PC audit with valid mocked symbolizer
+    hex_log = (
+        "COVERED_FUNC: hits: 50 edges: 18/20 takx_rewrite_tags\n"
+        "  UNCOVERED_PC: 0x1000\n"
+        "  UNCOVERED_PC: 0x1004\n"
+    )
+    ok9, txt9, err9 = audit_uncovered_pcs(
+        hex_log,
+        pathlib.Path("src/takx/takx_c.cpp"),
+        symbolize_fn=lambda _b, _p: (0, "takx_rewrite_tags\n/repo/src/takx/takx_c.cpp:1145:17\n\ntakx_rewrite_tags\n/repo/src/takx/takx_c.cpp:1199:25\n", ""),
+    )
+    cases.append(("hex_audit_symbolized_ok", ok9 and "1x takx_c.cpp:1145" in txt9 and "1x takx_c.cpp:1199" in txt9, err9 or txt9))
+
+    # 10. Hex UNCOVERED_PC audit rejects nonzero symbolizer exit code
+    ok10, _txt10, err10 = audit_uncovered_pcs(
+        hex_log,
+        pathlib.Path("src/takx/takx_c.cpp"),
+        symbolize_fn=lambda _b, _p: (1, "", "Unknown command line argument '--inlines=false'"),
+    )
+    cases.append(("hex_audit_symbolizer_error_rejected", not ok10 and "exit 1" in err10, err10))
+
+    # 11. Missing UNCOVERED_PC lines when edges < total fails audit
+    miss_log = "COVERED_FUNC: hits: 50 edges: 18/20 takx_rewrite_tags\n"
+    ok11, _txt11, err11 = audit_uncovered_pcs(miss_log, pathlib.Path("src/takx/takx_c.cpp"))
+    cases.append(("missing_uncovered_pcs_rejected", not ok11 and "found 0" in err11, err11))
 
     failed = 0
     for name, ok, msg in cases:
@@ -208,10 +360,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--fuzz-log", type=pathlib.Path)
+    ap.add_argument("--fuzz-bin", type=pathlib.Path, help="Fuzz executable for symbolizing hex UNCOVERED_PC entries")
     ap.add_argument("--cov-json", type=pathlib.Path)
     ap.add_argument("--cov-show", type=pathlib.Path)
     ap.add_argument("--src", type=pathlib.Path, default=pathlib.Path("src/takx/takx_c.cpp"))
-    ap.add_argument("--pc-audit", type=pathlib.Path)
+    ap.add_argument("--pc-audit", type=pathlib.Path, help="Output path for validated uncovered-edge audit text")
     ap.add_argument("--out", type=pathlib.Path)
     ap.add_argument("--min-edges", type=int, default=180)
     ap.add_argument("--min-branch-pct", type=float, default=90.0)
@@ -226,6 +379,11 @@ def main() -> int:
 
     log_text = args.fuzz_log.read_text(encoding="utf-8", errors="replace")
     edges = parse_fuzz_log_edges(log_text)
+    audit_ok, audit_text, audit_err = audit_uncovered_pcs(log_text, args.src, fuzz_bin=args.fuzz_bin)
+    if args.pc_audit and audit_text:
+        args.pc_audit.parent.mkdir(parents=True, exist_ok=True)
+        args.pc_audit.write_text(audit_text, encoding="utf-8")
+
     branches: list[dict] = []
     if args.cov_json and args.cov_json.is_file():
         export_doc = json.loads(args.cov_json.read_text(encoding="utf-8"))
@@ -234,11 +392,11 @@ def main() -> int:
         s_line, e_line = find_func_span(args.src)
         branches = parse_branches_from_show(args.cov_show.read_text(encoding="utf-8", errors="replace"), args.src, s_line, e_line)
 
-    audit_ok = bool(args.pc_audit and args.pc_audit.is_file() and args.pc_audit.stat().st_size > 0)
     ok, report = evaluate(
         edges=edges,
         branches=branches,
-        pc_audit_nonempty=audit_ok,
+        pc_audit_ok=audit_ok,
+        pc_audit_error=audit_err,
         min_edges=args.min_edges,
         min_branch_pct=args.min_branch_pct,
     )
