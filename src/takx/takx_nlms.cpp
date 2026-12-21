@@ -3251,7 +3251,9 @@ namespace takx::detail {
                         if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
                     }
 
-                    if (Leak || any_nz != 0) {
+                    bool do_update = (any_nz != 0);
+                    if constexpr (Leak) do_update = true;
+                    if (do_update) {
                         int nz_cnt = 0;
                         int64_t delta_max = 0;
                         for (int k = 0; k < B; ++k) {
@@ -3264,18 +3266,6 @@ namespace takx::detail {
                         }
                         int64_t const next_ub = total_sum_w + static_cast<int64_t>(T) * delta_max;
                         bool const need_track = !always_safe_sum && (next_ub > static_cast<int64_t>(kMaxSafeSumW));
-                        int nz_off[B];
-                        __m256i nz_vg[B];
-                        if (nz_cnt > 0 && nz_cnt < B) {
-                            int idx = 0;
-                            for (int k = 0; k < B; ++k) {
-                                if (g_blk[k] != 0) {
-                                    nz_off[idx] = k;
-                                    nz_vg[idx] = _mm256_set1_epi16(g_blk[k]);
-                                    ++idx;
-                                }
-                            }
-                        }
                         __m256i vlane_u = _mm256_setzero_si256();
                         if (nz_cnt == B) {
                             if constexpr (B == 4) {
@@ -3383,6 +3373,16 @@ namespace takx::detail {
                                 }
                             }
                         } else if (nz_cnt > 0) {
+                            int nz_off[B]{};
+                            __m256i nz_vg[B]{};
+                            int idx = 0;
+                            for (int k = 0; k < B; ++k) {
+                                if (g_blk[k] != 0) {
+                                    nz_off[idx] = k;
+                                    nz_vg[idx] = _mm256_set1_epi16(g_blk[k]);
+                                    ++idx;
+                                }
+                            }
                             for (int v = 0; v < kVecs; ++v) {
                                 if constexpr (Leak) vw[v] = _mm256_sub_epi16(vw[v], _mm256_srai_epi16(vw[v], 10));
                                 vw[v] = _mm256_adds_epi16(vw[v],
@@ -3599,7 +3599,9 @@ namespace takx::detail {
                     if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
                 }
 
-                if (Leak || any_nz != 0) {
+                bool do_update = (any_nz != 0);
+                if constexpr (Leak) do_update = true;
+                if (do_update) {
                     // Sparse non-zero g_blk compaction: |mulhrs(r, g)| <= 2048 so sum of <= 8 terms fits int16_t.
                     int nz_cnt = 0;
                     int64_t delta_max = 0;
@@ -3613,8 +3615,8 @@ namespace takx::detail {
                     }
                     int64_t const next_ub = w_tracker.total_sum_w + static_cast<int64_t>(T) * delta_max;
                     bool const lazy_fast_ok = always_fast_i32 || (next_ub <= static_cast<int64_t>(kMaxSafeSumW));
-                    int nz_off[B];
-                    __m256i nz_vg[B];
+                    int nz_off[B]{};
+                    __m256i nz_vg[B]{};
                     if (nz_cnt > 0 && nz_cnt < B) {
                         int idx = 0;
                         for (int k = 0; k < B; ++k) {
@@ -3897,7 +3899,7 @@ namespace takx::detail {
                 int16x8_t const vx1 = vld1q_s16(reg + i + 8);
                 int32x4_t acc = vmlal_high_s16(vmull_s16(vget_low_s16(vw0), vget_low_s16(vx0)), vw0, vx0);
                 acc = vmlal_high_s16(vmlal_s16(acc, vget_low_s16(vw1), vget_low_s16(vx1)), vw1, vx1);
-                int64_t const dot = static_cast<int64_t>(vaddvq_s32(acc));
+                int64_t const dot = vaddvq_s64(vpaddlq_s32(acc));
                 int64_t const pred = FastShift ? ((dot + fast_rbias) >> fast_rsh) : scale_pred_q15_bi(dot, shift_s);
                 int64_t const r_val = in_sig[i] - pred;
                 out_sig[i] = r_val;
