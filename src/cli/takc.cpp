@@ -46,38 +46,17 @@ static void print_version() {
               << "TAKX Audio Codec " << takx::kVersionString << ", " << (sizeof(void *) * 8) << " bit\n";
 }
 
-static void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tags,
-                                 const std::map<std::string, std::string> &src_tags) {
-    auto ieq = [](const std::string &a, const std::string &b) {
-        if (a.size() != b.size()) return false;
-        for (size_t i = 0; i < a.size(); ++i) {
-            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-                return false;
-        }
-        return true;
-    };
-    for (const auto &[k, v] : src_tags) {
-        bool exists = false;
-        for (const auto &[dk, dv] : dst_cli_tags) {
-            (void)dv;
-            if (ieq(dk, k)) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) dst_cli_tags[k] = v;
-    }
-}
-
 static void print_help(const char *prog_name) {
     std::cout
         << "TAKX Audio Codec " << takx::kVersionString << " (TAKC 2.3.3 Compat + TAK-X " << takx::kFormatVersionString
         << " & Multi-Format Transcoder)\n"
         << "\n"
-        << "Usage: " << prog_name << " [options] <input|-> [output|-]\n"
+        << "Usage: " << prog_name << " [options] <input|folder|-> [output|out_folder|-]\n"
         << "\n"
         << "Core Mode & Codec Options:\n"
-        << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.)\n"
+        << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.;\n"
+        << "                    when <input> is a folder, recursively encodes, verifies, and skips up-to-date "
+           "outputs)\n"
         << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc)\n"
         << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
         << "  -t                Test mode: decode and verify, write no audio\n"
@@ -467,6 +446,39 @@ static int run_takc_main(int argc, char **argv) {
     if (from_stdin && !want_file_info && !force_encode && !force_decode) {
         std::cerr << "Error: specify -e, -d, -t, or -fi when reading from stdin ('-').\n";
         return 1;
+    }
+
+    if (!from_stdin) {
+        std::error_code dir_ec;
+        if (std::filesystem::is_directory(path_from_utf8(input_file), dir_ec) && !dir_ec) {
+            if (want_file_info || force_decode || test_only || recover_damaged) {
+                std::cerr << "Error: folder input is supported in encode mode (-e) only.\n";
+                return 1;
+            }
+            if (output_file == "-") {
+                std::cerr << "Error: cannot write folder conversion output to stdout ('-').\n";
+                return 1;
+            }
+            if (cfg.write_correction && cfg.lossy_quality >= 0) {
+                std::cerr << "Error: hybrid correction sidecar (-c) is not supported in folder conversion mode.\n";
+                return 1;
+            }
+            FolderConvertOptions fopts;
+            fopts.input_dir = input_file;
+            fopts.output_dir = output_file;
+            fopts.cfg = cfg;
+            fopts.topts = topts;
+            fopts.topts.preset = cfg.preset;
+            fopts.use_takx = !force_tak && (force_takx || topts.out_format_hint != "tak");
+            fopts.topts.target_is_tak233 = !fopts.use_takx;
+            fopts.topts.target_is_lossy_tak = (cfg.lossy_quality >= 0);
+            fopts.takx_no_pitch = takx_no_pitch;
+            fopts.takx_no_sparse = takx_no_sparse;
+            fopts.takx_no_nlms = takx_no_nlms;
+            fopts.takx_no_adaptive = takx_no_adaptive;
+            fopts.quiet = quiet;
+            return do_folder_convert(fopts);
+        }
     }
 
     auto pause_if_requested = [&cfg, from_stdin](bool stdout_piped) {

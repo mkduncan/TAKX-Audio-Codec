@@ -192,6 +192,7 @@ if(TAKX_BUILD_CLI)
         src/cli/takc.cpp
         src/cli/takc_compat_decode.cpp
         src/cli/takc_compat_encode.cpp
+        src/cli/takc_folder.cpp
         src/cli/takc_takx.cpp)
     if(WIN32)
         if(MSVC)
@@ -524,6 +525,12 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_multiformat.py)
                 set_tests_properties(multiformat_cli_suite PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+                add_test(NAME folder_convert_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_convert.py)
+                set_tests_properties(folder_convert_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 180)
 
                 add_test(NAME loud_stereo_suite
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loud_stereo.py)
