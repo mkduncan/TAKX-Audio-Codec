@@ -161,6 +161,7 @@ jobs:
             archive: tar.gz
             build_wheel: true
             build_manylinux: true
+            manylinux_image: quay.io/pypa/manylinux_2_28_x86_64
             wheel_lib: build_manylinux/libtakx.so.1
             wheel_tag: manylinux_2_28_x86_64
 
@@ -172,6 +173,11 @@ jobs:
             takc_bin: build/bin/takc
             asset: takx-linux-arm64
             archive: tar.gz
+            build_wheel: true
+            build_manylinux: true
+            manylinux_image: quay.io/pypa/manylinux_2_28_aarch64
+            wheel_lib: build_manylinux/libtakx.so.1
+            wheel_tag: manylinux_2_28_aarch64
 
           - os: ubuntu-24.04
             cc: gcc
@@ -386,7 +392,7 @@ jobs:
           rm -rf build_manylinux
           mkdir -p build_manylinux
           docker run --rm -v "$repo:/src:ro" -v "$repo/build_manylinux:/out" \
-            quay.io/pypa/manylinux_2_28_x86_64 bash -euo pipefail -c '
+            ${{ matrix.manylinux_image }} bash -euo pipefail -c '
               # gcc-toolset-14 hits upstream GCC 14 PR114842 spurious -Wfree-nonheap-object inside std::vector::reserve.
               # Build with AlmaLinux 8 gcc-toolset-13 so -O3 -DTAKX_WERROR=ON passes with zero warning suppressions.
               if [ ! -x /opt/rh/gcc-toolset-13/root/usr/bin/g++ ]; then
@@ -413,7 +419,7 @@ jobs:
             echo "ERROR: manylinux libtakx.so.1 requires glibc > 2.28: $BAD_GLIBC" >&2
             exit 1
           fi
-          echo "PASS: manylinux_2_28_x86_64 libtakx.so.1 ABI verified (no dynamic libstdc++, glibc <= 2.28)"
+          echo "PASS: ${{ matrix.wheel_tag }} libtakx.so.1 ABI verified (no dynamic libstdc++, glibc <= 2.28)"
 
       - name: Verify macOS wheel deployment target (14.0)
         if: matrix.build_wheel && runner.os == 'macOS'
@@ -498,6 +504,17 @@ jobs:
             asset: takx-linux-x64
             wheel_glob: takx-*-py3-none-manylinux_2_28_x86_64.whl
             archive: tar.gz
+          - label: Ubuntu 22.04 ARM64
+            os: ubuntu-22.04-arm
+            asset: takx-linux-arm64
+            wheel_glob: takx-*-py3-none-manylinux_2_28_aarch64.whl
+            archive: tar.gz
+            build_local_takc: true
+          - label: Ubuntu 24.04 ARM64
+            os: ubuntu-24.04-arm
+            asset: takx-linux-arm64
+            wheel_glob: takx-*-py3-none-manylinux_2_28_aarch64.whl
+            archive: tar.gz
           - label: Windows x64
             os: windows-2022
             asset: takx-windows-x64
@@ -547,7 +564,11 @@ jobs:
           fi
           WHL=$(ls -1 dist/${{ matrix.wheel_glob }})
           echo "Testing wheel: $WHL on $(uname -srm)"
-          python3 -m venv /tmp/takx_wvenv
+          if ! python3 -m venv /tmp/takx_wvenv; then
+            bash tools/ci_apt_install.sh python3-venv
+            rm -rf /tmp/takx_wvenv
+            python3 -m venv /tmp/takx_wvenv
+          fi
           /tmp/takx_wvenv/bin/python -m pip install --no-deps --no-index "$WHL"
           unset TAKX_LIBRARY
           (cd /tmp && TAKC_BIN="$TAKC_PATH" /tmp/takx_wvenv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
@@ -606,7 +627,7 @@ jobs:
       - name: Generate SHA-256 Checksums
         run: |
           cd dist
-          test "$(ls -1 *.whl | wc -l)" -eq 3
+          test "$(ls -1 *.whl | wc -l)" -eq 4
           test "$(ls -1 *.tar.gz *.zip | wc -l)" -eq 6
           sha256sum *.tar.gz *.zip *.whl > SHA256SUMS.txt
           cat SHA256SUMS.txt
