@@ -731,8 +731,8 @@ namespace takx::simd {
                 __m256d const fn_sq_a = _mm256_mul_pd(fn_sh_a, fn_sh_a);
                 fsq_acc0 = _mm256_add_pd(fsq_acc0, fn_sq_a);
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w_a, fn_sh_a), bn_prev));
-                d_acc = _mm256_add_pd(
-                    d_acc, _mm256_mul_pd(w_a, _mm256_add_pd(fn_sq_a, _mm256_mul_pd(bn_prev, bn_prev))));
+                d_acc =
+                    _mm256_add_pd(d_acc, _mm256_mul_pd(w_a, _mm256_add_pd(fn_sq_a, _mm256_mul_pd(bn_prev, bn_prev))));
 
                 __m256d const w_b = _mm256_loadu_pd(wp_next + j);
                 __m256d const blend_b = _mm256_permute2f128_pd(fn_a, fn_b, 0x21);
@@ -759,8 +759,8 @@ namespace takx::simd {
                 __m256d const fn_sq_sh = _mm256_mul_pd(fn_sh, fn_sh);
                 fsq_acc0 = _mm256_add_pd(fsq_acc0, fn_sq_sh);
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, fn_sh), bn_prev));
-                d_acc = _mm256_add_pd(
-                    d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
+                d_acc =
+                    _mm256_add_pd(d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
 
                 fn_prev = fn_cur;
                 bn_prev = bn_cur;
@@ -795,8 +795,8 @@ namespace takx::simd {
             } else {
                 __m256d const w0 = _mm256_loadu_pd(wp_next + (j_done - 4));
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, fn_sh), bn_prev));
-                d_acc = _mm256_add_pd(
-                    d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
+                d_acc =
+                    _mm256_add_pd(d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
             }
             dot_i = j_done;
         }
@@ -945,8 +945,8 @@ namespace takx::simd {
                 __m256d const fn_sq_a = _mm256_mul_pd(fn_sh_a, fn_sh_a);
                 fsq_acc0 = _mm256_add_pd(fsq_acc0, fn_sq_a);
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w_a, fn_sh_a), bn_prev));
-                d_acc = _mm256_add_pd(
-                    d_acc, _mm256_mul_pd(w_a, _mm256_add_pd(fn_sq_a, _mm256_mul_pd(bn_prev, bn_prev))));
+                d_acc =
+                    _mm256_add_pd(d_acc, _mm256_mul_pd(w_a, _mm256_add_pd(fn_sq_a, _mm256_mul_pd(bn_prev, bn_prev))));
 
                 __m256d const w_b = _mm256_loadu_pd(wp_next + j);
                 __m256d const blend_b = _mm256_permute2f128_pd(fn_a, fn_b, 0x21);
@@ -975,8 +975,8 @@ namespace takx::simd {
                 __m256d const fn_sq_sh = _mm256_mul_pd(fn_sh, fn_sh);
                 fsq_acc0 = _mm256_add_pd(fsq_acc0, fn_sq_sh);
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, fn_sh), bn_prev));
-                d_acc = _mm256_add_pd(
-                    d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
+                d_acc =
+                    _mm256_add_pd(d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
 
                 fn_prev = fn_cur;
                 bn_prev = bn_cur;
@@ -1017,8 +1017,8 @@ namespace takx::simd {
             } else {
                 __m256d const w0 = _mm256_loadu_pd(wp_next + (j_done - 4));
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, fn_sh), bn_prev));
-                d_acc = _mm256_add_pd(
-                    d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
+                d_acc =
+                    _mm256_add_pd(d_acc, _mm256_mul_pd(w0, _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev))));
             }
             dot_i = j_done;
         }
@@ -1820,8 +1820,8 @@ namespace takx::simd {
         }
 #endif
         fn0_out = f_inout[0] + k * b_inout[0];
-        double const f_sq = burg_update_and_dot_inplace_d_simd<false>(f_inout, b_inout, wp_next, n, k, next_num_out,
-                                                                      next_den_out);
+        double const f_sq =
+            burg_update_and_dot_inplace_d_simd<false>(f_inout, b_inout, wp_next, n, k, next_num_out, next_den_out);
         if (n > 1) {
             std::memmove(f_inout, f_inout + 1, static_cast<size_t>(n - 1) * sizeof(double));
         }

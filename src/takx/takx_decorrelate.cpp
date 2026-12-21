@@ -821,8 +821,7 @@ namespace takx::detail {
                 h2 = (h2 ^ static_cast<uint64_t>(p[i + 2])) * kC2;
                 h3 = (h3 ^ static_cast<uint64_t>(p[i + 3])) * kC3;
             }
-            uint64_t h = h0 ^ ((h1 << 13u) | (h1 >> 51u)) ^ ((h2 << 29u) | (h2 >> 35u)) ^
-                         ((h3 << 43u) | (h3 >> 21u));
+            uint64_t h = h0 ^ ((h1 << 13u) | (h1 >> 51u)) ^ ((h2 << 29u) | (h2 >> 35u)) ^ ((h3 << 43u) | (h3 >> 21u));
             for (; i < n; ++i) {
                 h = (h ^ static_cast<uint64_t>(p[i])) * kC0;
             }
@@ -1287,8 +1286,7 @@ namespace takx::detail {
                 bool evaluated_raw = false;
                 for (int k = 0; k < n_deep; ++k) {
                     if (!ch_specs[static_cast<size_t>(k)].is_diff) evaluated_raw = true;
-                    eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig,
-                                         ch_specs[static_cast<size_t>(k)].sig_id,
+                    eval_channel_variant(*ch_specs[static_cast<size_t>(k)].sig, ch_specs[static_cast<size_t>(k)].sig_id,
                                          ch_specs[static_cast<size_t>(k)].is_diff, no_clamp,
                                          ch_specs[static_cast<size_t>(k)].sf_lens, false);
                 }
@@ -1334,9 +1332,9 @@ namespace takx::detail {
                     sm = fit_subframe_model(vec.data(), 0, n_samples, cfg, sp.range_clamp, sp.lpc_residuals.data(),
                                             false, 24);
                     if (cache != nullptr) {
-                        cache->subframe_fits.push_back(ChannelPlanCache::SubframeFitCacheEntry{
-                            vec_sig_id, sp.range_clamp.active, sp_lo, sp_hi, 0, n_samples, false, 24, sm,
-                            sp.lpc_residuals});
+                        cache->subframe_fits.push_back(
+                            ChannelPlanCache::SubframeFitCacheEntry{vec_sig_id, sp.range_clamp.active, sp_lo, sp_hi, 0,
+                                                                    n_samples, false, 24, sm, sp.lpc_residuals});
                     }
                 }
                 sp.sf_headers = std::move(sm.hdr_bytes);
@@ -1510,9 +1508,8 @@ namespace takx::detail {
                 if (a.size() != b.size()) return false;
                 for (size_t i = 0; i < a.size(); ++i) {
                     if (a[i].tap_code != b[i].tap_code || a[i].mu_code != b[i].mu_code ||
-                        a[i].batch_code != b[i].batch_code || a[i].leak != b[i].leak ||
-                        a[i].shift_s != b[i].shift_s || a[i].huber_code != b[i].huber_code ||
-                        a[i].init_reg_code != b[i].init_reg_code) {
+                        a[i].batch_code != b[i].batch_code || a[i].leak != b[i].leak || a[i].shift_s != b[i].shift_s ||
+                        a[i].huber_code != b[i].huber_code || a[i].init_reg_code != b[i].init_reg_code) {
                         return false;
                     }
                 }

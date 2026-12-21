@@ -423,9 +423,8 @@ namespace takx::detail {
         const std::array<int32_t, kMaxLpcOrder> *prog_rev_base = nullptr;
         int prog_rev_base_end = 0; // Rows [1 .. prog_rev_base_end] come from prog_rev_base when non-null
         inline const int32_t *prog_rev_row(int gi) const noexcept {
-            return (gi <= prog_rev_base_end && prog_rev_base != nullptr)
-                       ? prog_rev_base[gi].data()
-                       : prog_rev[static_cast<size_t>(gi)].data();
+            return (gi <= prog_rev_base_end && prog_rev_base != nullptr) ? prog_rev_base[gi].data()
+                                                                         : prog_rev[static_cast<size_t>(gi)].data();
         }
     };
 #if defined(_MSC_VER)
@@ -536,14 +535,12 @@ namespace takx::detail {
         if (ok_c_split && P > 0) {
             if (hi_mask == 0u && ok_i16) {
                 out.n_clo_lane_chunks = out.n_lane_chunks;
-                std::copy_n(out.lane_chunks.data(), static_cast<size_t>(out.n_lane_chunks),
-                            out.clo_lane_chunks.data());
+                std::copy_n(out.lane_chunks.data(), static_cast<size_t>(out.n_lane_chunks), out.clo_lane_chunks.data());
             } else if (max_clo_l <= 65500LL) {
                 out.n_clo_lane_chunks = 1;
                 out.clo_lane_chunks[0] = {0, p_pad};
             } else {
-                out.n_clo_lane_chunks =
-                    build_lpc_i16_lane_chunks(out.c_lo16.data(), p_pad, out.clo_lane_chunks.data());
+                out.n_clo_lane_chunks = build_lpc_i16_lane_chunks(out.c_lo16.data(), p_pad, out.clo_lane_chunks.data());
             }
         } else {
             out.n_clo_lane_chunks = 0;
@@ -672,6 +669,19 @@ namespace takx::detail {
     }
 
 #if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline int64_t extract_lo_i64_avx2(__m128i v) noexcept {
+#if defined(__x86_64__) || defined(_M_X64)
+        return _mm_cvtsi128_si64(v);
+#else
+        alignas(16) int64_t a[2];
+        _mm_store_si128(reinterpret_cast<__m128i *>(a), v);
+        return a[0];
+#endif
+    }
+
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
@@ -1021,13 +1031,12 @@ namespace takx::detail {
                                                const ExpandedLpc &lpc_a, const ExpandedLpc &lpc_b, int dshift,
                                                const RangeClamp &clamp, const PreparedLpcInput *prep, bool &ok_a_out,
                                                double &bits_a_out, bool &ok_b_out, double &bits_b_out);
-    bool eval_expanded_lpc_fwd_full_bits(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc,
-                                         int dshift, const RangeClamp &clamp, const PreparedLpcInput *prep,
-                                         double &bits_out);
+    bool eval_expanded_lpc_fwd_full_bits(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
+                                         const RangeClamp &clamp, const PreparedLpcInput *prep, double &bits_out);
     void eval_expanded_lpc_fwd_full_bits_pair(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc_a,
                                               const ExpandedLpc &lpc_b, int dshift, const RangeClamp &clamp,
-                                              const PreparedLpcInput *prep, bool &ok_a, double &bits_a_out,
-                                              bool &ok_b, double &bits_b_out);
+                                              const PreparedLpcInput *prep, bool &ok_a, double &bits_a_out, bool &ok_b,
+                                              double &bits_b_out);
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> *E_by_order_out,
                                   std::vector<double> *guide_err_out = nullptr);

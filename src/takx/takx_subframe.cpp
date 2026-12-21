@@ -301,7 +301,8 @@ namespace takx::detail {
                 uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(lpc.order) ^
                              (static_cast<uint64_t>(lpc.qbits) << 16) ^ (static_cast<uint64_t>(dsh) << 24);
                 for (int j = 0; j < lpc.order; ++j) {
-                    uint64_t const v = static_cast<uint64_t>(static_cast<uint32_t>(lpc.c_rev32[static_cast<size_t>(j)]));
+                    uint64_t const v =
+                        static_cast<uint64_t>(static_cast<uint32_t>(lpc.c_rev32[static_cast<size_t>(j)]));
                     h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
                 }
                 return h;
@@ -350,10 +351,10 @@ namespace takx::detail {
             uint64_t const h = ProbeEvalCache::hash_lpc(lpc, dsh);
             bool ok = false;
             if (tl_probe_cache.lookup(lpc, dsh, h, ok, res_bits_out)) return ok;
-            ok = use_probe
-                     ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, lpc, dsh, clamp, prep_for(dsh),
-                                                        res_bits_out)
-                     : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, lpc, dsh, clamp, prep_for(dsh), res_bits_out);
+            ok =
+                use_probe
+                    ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, lpc, dsh, clamp, prep_for(dsh), res_bits_out)
+                    : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, lpc, dsh, clamp, prep_for(dsh), res_bits_out);
             tl_probe_cache.insert(lpc, dsh, h, ok, res_bits_out);
             return ok;
         };
@@ -369,11 +370,10 @@ namespace takx::detail {
                 if (ha == hb && la.order == lb.order && la.qbits == lb.qbits &&
                     (la.order == 0 || std::memcmp(la.c_rev32.data(), lb.c_rev32.data(),
                                                   static_cast<size_t>(la.order) * sizeof(int32_t)) == 0)) {
-                    ok_a = use_probe
-                               ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, la, dsh, clamp, prep_for(dsh),
-                                                                  bits_a)
-                               : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, la, dsh, clamp, prep_for(dsh),
-                                                                 bits_a);
+                    ok_a = use_probe ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, la, dsh, clamp,
+                                                                        prep_for(dsh), bits_a)
+                                     : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, la, dsh, clamp, prep_for(dsh),
+                                                                       bits_a);
                     tl_probe_cache.insert(la, dsh, ha, ok_a, bits_a);
                 } else {
                     if (use_probe) {
@@ -559,8 +559,7 @@ namespace takx::detail {
                 }
                 return out_map;
             };
-            auto find_prefix = [](const std::vector<std::pair<int, LevinsonState>> &m,
-                                  int o) -> const LevinsonState * {
+            auto find_prefix = [](const std::vector<std::pair<int, LevinsonState>> &m, int o) -> const LevinsonState * {
                 for (const auto &kv : m) {
                     if (kv.first == o) return (kv.second.stage > 0) ? &kv.second : nullptr;
                 }
@@ -577,8 +576,7 @@ namespace takx::detail {
                 }
                 for (int k = 0; k < n_take; ++k) {
                     int const o = ord_scores[static_cast<size_t>(k)].second;
-                    if (families.size() - n_primary == 2u &&
-                        static_cast<int>(families[n_primary].q.size()) >= o &&
+                    if (families.size() - n_primary == 2u && static_cast<int>(families[n_primary].q.size()) >= o &&
                         static_cast<int>(families[n_primary + 1u].q.size()) >= o) {
                         const auto &fa = families[n_primary];
                         const auto &fb = families[n_primary + 1u];
@@ -627,11 +625,12 @@ namespace takx::detail {
                             size_t const main_idx = (ig == 3u) ? size_t{0} : size_t{1};
                             size_t const alt_idx = size_t{1} - main_idx;
                             auto irls_main_pfx = build_prefix_map(irls_qs[main_idx], ig, n_take);
-                            auto irls_alt_pfx = (preset >= 3) ? build_prefix_map(irls_qs[alt_idx], irls_grids[alt_idx], n_take)
-                                                              : std::vector<std::pair<int, LevinsonState>>{};
-                            auto irls_g1_pfx = (preset >= 3)
-                                                   ? build_prefix_map(irls_qs[2], 1u, std::min(n_take, (preset >= 4) ? 3 : 2))
-                                                   : std::vector<std::pair<int, LevinsonState>>{};
+                            auto irls_alt_pfx = (preset >= 3)
+                                                    ? build_prefix_map(irls_qs[alt_idx], irls_grids[alt_idx], n_take)
+                                                    : std::vector<std::pair<int, LevinsonState>>{};
+                            auto irls_g1_pfx = (preset >= 3) ? build_prefix_map(irls_qs[2], 1u,
+                                                                                std::min(n_take, (preset >= 4) ? 3 : 2))
+                                                             : std::vector<std::pair<int, LevinsonState>>{};
                             if (preset >= 3 && n_take >= 2) {
                                 int const o0 = ord_scores[0].second;
                                 int const o1 = ord_scores[1].second;
@@ -650,8 +649,7 @@ namespace takx::detail {
                                 int const o = ord_scores[static_cast<size_t>(k)].second;
                                 if (preset >= 3 && o > 0 && o <= static_cast<int>(irls_qs[main_idx].size()) &&
                                     o <= static_cast<int>(irls_qs[alt_idx].size())) {
-                                    std::vector<int32_t> sqa(irls_qs[main_idx].begin(),
-                                                             irls_qs[main_idx].begin() + o);
+                                    std::vector<int32_t> sqa(irls_qs[main_idx].begin(), irls_qs[main_idx].begin() + o);
                                     std::vector<int32_t> sqb(irls_qs[alt_idx].begin(), irls_qs[alt_idx].begin() + o);
                                     const LevinsonState *pa = find_prefix(irls_main_pfx, o);
                                     const LevinsonState *pb = find_prefix(irls_alt_pfx, o);
@@ -937,10 +935,10 @@ namespace takx::detail {
                         compute_closed_loop_burg(sh_x.data(), est_len, win_ord, 3u, nullptr, q_sh1, nullptr, nullptr);
                     }
                     {
-                        bool const oky = try_expand_parcor_levinson_with_prefix(q_yw3, 3u, pos == 0, pair_exp_a,
-                                                                                seed_qb, nullptr);
-                        bool const ok0 = try_expand_parcor_levinson_with_prefix(q_sh0, 0u, pos == 0, pair_exp_b,
-                                                                                seed_qb, nullptr);
+                        bool const oky =
+                            try_expand_parcor_levinson_with_prefix(q_yw3, 3u, pos == 0, pair_exp_a, seed_qb, nullptr);
+                        bool const ok0 =
+                            try_expand_parcor_levinson_with_prefix(q_sh0, 0u, pos == 0, pair_exp_b, seed_qb, nullptr);
                         if (oky && ok0) prefetch_probe_pair(pair_exp_a, pair_exp_b, best_dshift);
                         if (oky) try_parcor(q_yw3, 3u, seed_qb, best_dshift, nullptr, nullptr, &pair_exp_a);
                         if (ok0) try_parcor(q_sh0, 0u, seed_qb, best_dshift, nullptr, nullptr, &pair_exp_b);
@@ -1455,18 +1453,18 @@ namespace takx::detail {
             rv[0] = _mm256_load_pd(r0_arr);
             for (int lag = 1; lag <= kDpOrdConst; lag += 4) {
                 if (lag + 3 <= kDpOrdConst) {
-                    __m256d const d0 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[0] + lag),
-                                                                   _mm256_loadu_pd(pa_ptr[0] + lag)),
-                                                     _mm256_loadu_pd(br_ptr[0] + lag));
-                    __m256d const d1 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[1] + lag),
-                                                                   _mm256_loadu_pd(pa_ptr[1] + lag)),
-                                                     _mm256_loadu_pd(br_ptr[1] + lag));
-                    __m256d const d2 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[2] + lag),
-                                                                   _mm256_loadu_pd(pa_ptr[2] + lag)),
-                                                     _mm256_loadu_pd(br_ptr[2] + lag));
-                    __m256d const d3 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[3] + lag),
-                                                                   _mm256_loadu_pd(pa_ptr[3] + lag)),
-                                                     _mm256_loadu_pd(br_ptr[3] + lag));
+                    __m256d const d0 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[0] + lag), _mm256_loadu_pd(pa_ptr[0] + lag)),
+                                      _mm256_loadu_pd(br_ptr[0] + lag));
+                    __m256d const d1 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[1] + lag), _mm256_loadu_pd(pa_ptr[1] + lag)),
+                                      _mm256_loadu_pd(br_ptr[1] + lag));
+                    __m256d const d2 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[2] + lag), _mm256_loadu_pd(pa_ptr[2] + lag)),
+                                      _mm256_loadu_pd(br_ptr[2] + lag));
+                    __m256d const d3 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[3] + lag), _mm256_loadu_pd(pa_ptr[3] + lag)),
+                                      _mm256_loadu_pd(br_ptr[3] + lag));
                     __m256d const t0 = _mm256_unpacklo_pd(d0, d1);
                     __m256d const t1 = _mm256_unpackhi_pd(d0, d1);
                     __m256d const t2 = _mm256_unpacklo_pd(d2, d3);
@@ -2008,9 +2006,9 @@ namespace takx::detail {
         if ((stride & size_t{511}) == 0u) stride += size_t{16};
         size_t const need = stride + len_u + size_t{16};
         if (tl_fb.size() < need) tl_fb.resize(need);
-        uintptr_t const raw_addr = reinterpret_cast<uintptr_t>(tl_fb.data());
-        uintptr_t const aligned_addr = (raw_addr + uintptr_t{63}) & ~uintptr_t{63};
-        double *f = reinterpret_cast<double *>(aligned_addr);
+        size_t const raw_mod = (reinterpret_cast<uintptr_t>(tl_fb.data()) & uintptr_t{63}) >> 3;
+        size_t const align_skip = (size_t{8} - raw_mod) & size_t{7};
+        double *f = tl_fb.data() + align_skip;
         double *b = f + stride;
         double E = 0.0;
         double const x0 = static_cast<double>(x[0]);

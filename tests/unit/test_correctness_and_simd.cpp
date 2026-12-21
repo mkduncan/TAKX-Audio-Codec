@@ -2629,7 +2629,8 @@ TEST_CASE("item9_round1_simd_and_cache_bit_exact") {
     }
 
     // 3. Fused run_huber_nlms_encode_range (T in {16..512}, B in {4, 8}, Leak, FastShift/slow, nz_cnt 0..8).
-    for (uint8_t const tc : {uint8_t{0}, uint8_t{1}, uint8_t{2}, uint8_t{3}, uint8_t{4}, uint8_t{5}, uint8_t{6}, uint8_t{7}}) {
+    for (uint8_t const tc :
+         {uint8_t{0}, uint8_t{1}, uint8_t{2}, uint8_t{3}, uint8_t{4}, uint8_t{5}, uint8_t{6}, uint8_t{7}}) {
         int const T = kHuberTaps[tc];
         bool const is_cross = (tc >= 6u);
         int const len = 165;
@@ -2808,13 +2809,13 @@ TEST_CASE("item9_round2_simd_probe_nlms_burg_rans_bit_exact") {
                 for (double const k_q : {-0.995, -0.37, 0.0, 0.72, 0.995}) {
                     std::vector<double> fa = f0, ba = b0, fb = f0, bb = b0;
                     double na = 0.0, da = 0.0, nb = 0.0, db = 0.0;
-                    double ra = takx::simd::burg_update_and_dot_inplace_d_simd<false>(fa.data(), ba.data(), wp, n, k_q,
-                                                                                      na, da);
-                    double rb = takx::simd::burg_update_and_dot_inplace_fast_d_simd(fb.data(), bb.data(), wp, n, k_q,
-                                                                                    nb, db);
+                    double ra =
+                        takx::simd::burg_update_and_dot_inplace_d_simd<false>(fa.data(), ba.data(), wp, n, k_q, na, da);
+                    double rb =
+                        takx::simd::burg_update_and_dot_inplace_fast_d_simd(fb.data(), bb.data(), wp, n, k_q, nb, db);
                     CHECK(std::abs(ra - rb) <= 1e-12 * std::max(1.0, std::abs(ra)));
-                    CHECK_EQ(std::memcmp(&na, &nb, sizeof(double)), 0);
-                    CHECK_EQ(std::memcmp(&da, &db, sizeof(double)), 0);
+                    CHECK_EQ(std::bit_cast<uint64_t>(na), std::bit_cast<uint64_t>(nb));
+                    CHECK_EQ(std::bit_cast<uint64_t>(da), std::bit_cast<uint64_t>(db));
                     CHECK_EQ(std::memcmp(fa.data(), fb.data(), static_cast<size_t>(n) * sizeof(double)), 0);
                     CHECK_EQ(std::memcmp(ba.data(), bb.data(), static_cast<size_t>(n) * sizeof(double)), 0);
                 }
@@ -2948,7 +2949,7 @@ TEST_CASE("item9_round2_simd_probe_nlms_burg_rans_bit_exact") {
                         ok_c = eval_expanded_lpc_fwd_probe_bits(x.data(), pos, lay, lpc, 0, cl, &prep, b_scal);
                     }
                     CHECK_EQ(ok_s, ok_c);
-                    if (ok_s) CHECK_EQ(std::memcmp(&b_simd, &b_scal, sizeof(double)), 0);
+                    if (ok_s) CHECK_EQ(std::bit_cast<uint64_t>(b_simd), std::bit_cast<uint64_t>(b_scal));
                 }
             }
             // Also check pos < P fallback and > 2^38 overflow rejection.
@@ -2973,10 +2974,10 @@ TEST_CASE("item9_round2_simd_probe_nlms_burg_rans_bit_exact") {
                     okc = eval_expanded_lpc_fwd_probe_bits(x.data(), 8, lay, lpc, 0, {}, &prep, bc);
                 }
                 CHECK_EQ(oks, okc);
-                if (oks) CHECK_EQ(std::memcmp(&bs, &bc, sizeof(double)), 0);
+                if (oks) CHECK_EQ(std::bit_cast<uint64_t>(bs), std::bit_cast<uint64_t>(bc));
 
                 std::vector<int64_t> x_ovf = x;
-                x_ovf[static_cast<size_t>(pos + lay.offsets[0] + 4)] = (int64_t{1} << 40);
+                x_ovf[static_cast<size_t>(pos) + static_cast<size_t>(lay.offsets[0]) + size_t{4}] = (int64_t{1} << 40);
                 fill_prepared_lpc_input(x_ovf.data(), pos - 32, pos + sf_len, 0, prep);
                 {
                     ScopedTakxSimd const g(false);
@@ -3017,8 +3018,8 @@ TEST_CASE("item9_round2_simd_probe_nlms_burg_rans_bit_exact") {
             std::vector<int64_t> e_init(kSfLen, 0);
             PreparedLpcInput prep = prepare_lpc_input(full_x.data(), 0, kPos + kSfLen, 0);
             CHECK(apply_expanded_lpc_fwd_at(full_x.data(), kPos, kSfLen, init_lpc, 0, {}, e_init.data(), &prep));
-            double const rd_init =
-                estimate_residual_bits(e_init.data(), kSfLen) + static_cast<double>(estimate_parcor_pack_bits(q_init, 1u));
+            double const rd_init = estimate_residual_bits(e_init.data(), kSfLen) +
+                                   static_cast<double>(estimate_parcor_pack_bits(q_init, 1u));
 
             std::vector<int32_t> qa = q_init, qb = q_init;
             std::vector<int64_t> ea = e_init, eb = e_init;
@@ -3033,7 +3034,7 @@ TEST_CASE("item9_round2_simd_probe_nlms_burg_rans_bit_exact") {
             }
             CHECK(qa == qb);
             CHECK(ea == eb);
-            CHECK_EQ(std::memcmp(&rda, &rdb, sizeof(double)), 0);
+            CHECK_EQ(std::bit_cast<uint64_t>(rda), std::bit_cast<uint64_t>(rdb));
         }
     }
 
@@ -3092,8 +3093,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
             // Range inside [-134209536, 134209536] -> triggers split12 on x86 AVX2.
             x[i] = static_cast<int64_t>(static_cast<int32_t>(rng) >> 5);
         }
-        x[static_cast<size_t>(pos + 1)] = 134209536LL;
-        x[static_cast<size_t>(pos + 2)] = -134209536LL;
+        x[static_cast<size_t>(pos) + size_t{1}] = 134209536LL;
+        x[static_cast<size_t>(pos) + size_t{2}] = -134209536LL;
 
         for (int const n_hi : {0, 10, 40, 80}) {
             int const P = (n_hi >= 40) ? 128 : 64;
@@ -3145,7 +3146,7 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
                         okc = eval_expanded_lpc_fwd_probe_bits(x.data(), p_start, lay, lpc, 0, cl, &prep, bc);
                     }
                     CHECK_EQ(oks, okc);
-                    if (oks) CHECK_EQ(std::memcmp(&bs, &bc, sizeof(double)), 0);
+                    if (oks) CHECK_EQ(std::bit_cast<uint64_t>(bs), std::bit_cast<uint64_t>(bc));
                 }
             }
         }
@@ -3200,8 +3201,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
             }
             CHECK_EQ(ok_a, ref_oa);
             CHECK_EQ(ok_b, ref_ob);
-            if (ok_a) CHECK_EQ(std::memcmp(&ba, &ref_ba, sizeof(double)), 0);
-            if (ok_b) CHECK_EQ(std::memcmp(&bb, &ref_bb, sizeof(double)), 0);
+            if (ok_a) CHECK_EQ(std::bit_cast<uint64_t>(ba), std::bit_cast<uint64_t>(ref_ba));
+            if (ok_b) CHECK_EQ(std::bit_cast<uint64_t>(bb), std::bit_cast<uint64_t>(ref_bb));
         }
 
         // One candidate overflows via giant c_rev32[0] on a large sample while the other succeeds.
@@ -3215,8 +3216,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
         l_bad.max_abs = 1000000;
         build_lpc_i16_split(l_bad, false);
         std::vector<int64_t> x_edge = x;
-        x_edge[static_cast<size_t>(pos + 10)] = (int64_t{1} << 20);
-        x_edge[static_cast<size_t>(pos + 11)] = 0;
+        x_edge[static_cast<size_t>(pos) + size_t{10}] = (int64_t{1} << 20);
+        x_edge[static_cast<size_t>(pos) + size_t{11}] = 0;
         fill_prepared_lpc_input(x_edge.data(), 0, static_cast<int>(x_edge.size()), 0, prep);
         bool ok_a = true, ok_b = true, ref_oa = true, ref_ob = true;
         double ba = 0.0, bb = 0.0, ref_ba = 0.0, ref_bb = 0.0;
@@ -3232,8 +3233,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
         }
         CHECK_EQ(ok_a, ref_oa);
         CHECK_EQ(ok_b, ref_ob);
-        if (ok_a) CHECK_EQ(std::memcmp(&ba, &ref_ba, sizeof(double)), 0);
-        if (ok_b) CHECK_EQ(std::memcmp(&bb, &ref_bb, sizeof(double)), 0);
+        if (ok_a) CHECK_EQ(std::bit_cast<uint64_t>(ba), std::bit_cast<uint64_t>(ref_ba));
+        if (ok_b) CHECK_EQ(std::bit_cast<uint64_t>(bb), std::bit_cast<uint64_t>(ref_bb));
     }
 
     // 3. run_huber_nlms_encode_range FastShift=true, B=8, T=16..512, small & large max_reg.
@@ -3303,7 +3304,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
                 compute_autocorr_fft(xd.data(), len, max_lag, rc.data());
             }
             for (int k = 0; k <= max_lag; ++k) {
-                CHECK_EQ(std::memcmp(&rs[static_cast<size_t>(k)], &rc[static_cast<size_t>(k)], sizeof(double)), 0);
+                CHECK_EQ(std::bit_cast<uint64_t>(rs[static_cast<size_t>(k)]),
+                         std::bit_cast<uint64_t>(rc[static_cast<size_t>(k)]));
             }
             for (int const wm : {0, 1, 2}) {
                 std::vector<std::vector<int32_t>> qa, qb;
@@ -3408,7 +3410,7 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
             okc = eval_expanded_lpc_fwd_probe_bits(x.data(), pos, lay, lpc, 0, {}, &prep, bc);
         }
         CHECK_EQ(oks, okc);
-        if (oks) CHECK_EQ(std::memcmp(&bs, &bc, sizeof(double)), 0);
+        if (oks) CHECK_EQ(std::bit_cast<uint64_t>(bs), std::bit_cast<uint64_t>(bc));
     }
 
     // 7. Round 4 lpc_fwd_probe_bits_i32_pair_avx2 (both dense hi_mask and max_ab > 134M + one overflow).
@@ -3465,8 +3467,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
         }
         CHECK_EQ(oa, ra);
         CHECK_EQ(ob, rb);
-        if (oa) CHECK_EQ(std::memcmp(&ba, &rba, sizeof(double)), 0);
-        if (ob) CHECK_EQ(std::memcmp(&bb, &rbb, sizeof(double)), 0);
+        if (oa) CHECK_EQ(std::bit_cast<uint64_t>(ba), std::bit_cast<uint64_t>(rba));
+        if (ob) CHECK_EQ(std::bit_cast<uint64_t>(bb), std::bit_cast<uint64_t>(rbb));
 
         ExpandedLpc lbad = lb;
         lbad.c_rev32.fill(0);
@@ -3489,8 +3491,8 @@ TEST_CASE("item9_round3_split12_pair_nlms_fft_rans_bit_exact") {
         }
         CHECK_EQ(oa, ra);
         CHECK_EQ(ob, rb);
-        if (oa) CHECK_EQ(std::memcmp(&ba, &rba, sizeof(double)), 0);
-        if (ob) CHECK_EQ(std::memcmp(&bb, &rbb, sizeof(double)), 0);
+        if (oa) CHECK_EQ(std::bit_cast<uint64_t>(ba), std::bit_cast<uint64_t>(rba));
+        if (ob) CHECK_EQ(std::bit_cast<uint64_t>(bb), std::bit_cast<uint64_t>(rbb));
     }
 
     // 8. Round 4 fit_sparse_lpc SIMD vs scalar exact 0-ULP parity (scan_step=1 and scan_step=2).
@@ -3634,8 +3636,8 @@ TEST_CASE("item9_round5_multiblock_pair_mismatch_polish_reg_bit_exact") {
                         }
                         CHECK_EQ(oka, ref_oa);
                         CHECK_EQ(okb, ref_ob);
-                        if (oka) CHECK_EQ(std::memcmp(&ba, &ref_ba, sizeof(double)), 0);
-                        if (okb) CHECK_EQ(std::memcmp(&bb, &ref_bb, sizeof(double)), 0);
+                        if (oka) CHECK_EQ(std::bit_cast<uint64_t>(ba), std::bit_cast<uint64_t>(ref_ba));
+                        if (okb) CHECK_EQ(std::bit_cast<uint64_t>(bb), std::bit_cast<uint64_t>(ref_bb));
                     }
                 }
             }
@@ -3681,7 +3683,7 @@ TEST_CASE("item9_round5_multiblock_pair_mismatch_polish_reg_bit_exact") {
                 okc = eval_expanded_lpc_fwd_probe_bits(x.data(), pos, lay, lpc, 0, {}, &prep, bc);
             }
             CHECK_EQ(oks, okc);
-            if (oks) CHECK_EQ(std::memcmp(&bs, &bc, sizeof(double)), 0);
+            if (oks) CHECK_EQ(std::bit_cast<uint64_t>(bs), std::bit_cast<uint64_t>(bc));
         }
     }
 
@@ -3716,7 +3718,7 @@ TEST_CASE("item9_round5_multiblock_pair_mismatch_polish_reg_bit_exact") {
                     ScopedTakxSimd const g(true);
                     prepare_huber_nlms_reg(src.data(), len, T, is_cross, sh, reg_c, ec);
                 }
-                size_t const need = static_cast<size_t>(len + T + 16);
+                size_t const need = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
                 CHECK_EQ(es, ec);
                 CHECK(std::memcmp(reg_s.data(), reg_c.data(), need * sizeof(int16_t)) == 0);
             }
@@ -3757,7 +3759,7 @@ TEST_CASE("item9_round5_multiblock_pair_mismatch_polish_reg_bit_exact") {
         }
         CHECK(q_s == q_c);
         CHECK(e_s == e_c);
-        CHECK_EQ(std::memcmp(&rd_s, &rd_c, sizeof(double)), 0);
+        CHECK_EQ(std::bit_cast<uint64_t>(rd_s), std::bit_cast<uint64_t>(rd_c));
     }
 #endif
 }
@@ -3816,22 +3818,26 @@ TEST_CASE("item9_round6_full_bits_nlms_vlane_burg_shift_rans_dp_bit_exact") {
                         double ref_ba = 0.0, ref_bb = 0.0;
                         {
                             ScopedTakxSimd const g(true);
-                            ref_oa = apply_expanded_lpc_fwd_at(x.data(), p_start, sf_len, la, 0, cl, tmp_a.data(), &prep);
+                            ref_oa =
+                                apply_expanded_lpc_fwd_at(x.data(), p_start, sf_len, la, 0, cl, tmp_a.data(), &prep);
                             if (ref_oa) ref_ba = takx::rans::estimate_residual_bits(tmp_a.data(), sf_len);
-                            ref_ob = apply_expanded_lpc_fwd_at(x.data(), p_start, sf_len, lb, 0, cl, tmp_b.data(), &prep);
+                            ref_ob =
+                                apply_expanded_lpc_fwd_at(x.data(), p_start, sf_len, lb, 0, cl, tmp_b.data(), &prep);
                             if (ref_ob) ref_bb = takx::rans::estimate_residual_bits(tmp_b.data(), sf_len);
                         }
                         bool simd_oa = false, simd_ob = false;
                         double simd_ba = 0.0, simd_bb = 0.0;
                         {
                             ScopedTakxSimd const g(false);
-                            simd_oa = eval_expanded_lpc_fwd_full_bits(x.data(), p_start, sf_len, la, 0, cl, &prep, simd_ba);
-                            simd_ob = eval_expanded_lpc_fwd_full_bits(x.data(), p_start, sf_len, lb, 0, cl, &prep, simd_bb);
+                            simd_oa =
+                                eval_expanded_lpc_fwd_full_bits(x.data(), p_start, sf_len, la, 0, cl, &prep, simd_ba);
+                            simd_ob =
+                                eval_expanded_lpc_fwd_full_bits(x.data(), p_start, sf_len, lb, 0, cl, &prep, simd_bb);
                         }
                         CHECK_EQ(simd_oa, ref_oa);
                         CHECK_EQ(simd_ob, ref_ob);
-                        if (simd_oa) CHECK_EQ(std::memcmp(&simd_ba, &ref_ba, sizeof(double)), 0);
-                        if (simd_ob) CHECK_EQ(std::memcmp(&simd_bb, &ref_bb, sizeof(double)), 0);
+                        if (simd_oa) CHECK_EQ(std::bit_cast<uint64_t>(simd_ba), std::bit_cast<uint64_t>(ref_ba));
+                        if (simd_ob) CHECK_EQ(std::bit_cast<uint64_t>(simd_bb), std::bit_cast<uint64_t>(ref_bb));
 
                         bool pair_oa = false, pair_ob = false;
                         double pair_ba = 0.0, pair_bb = 0.0;
@@ -3842,8 +3848,8 @@ TEST_CASE("item9_round6_full_bits_nlms_vlane_burg_shift_rans_dp_bit_exact") {
                         }
                         CHECK_EQ(pair_oa, ref_oa);
                         CHECK_EQ(pair_ob, ref_ob);
-                        if (pair_oa) CHECK_EQ(std::memcmp(&pair_ba, &ref_ba, sizeof(double)), 0);
-                        if (pair_ob) CHECK_EQ(std::memcmp(&pair_bb, &ref_bb, sizeof(double)), 0);
+                        if (pair_oa) CHECK_EQ(std::bit_cast<uint64_t>(pair_ba), std::bit_cast<uint64_t>(ref_ba));
+                        if (pair_ob) CHECK_EQ(std::bit_cast<uint64_t>(pair_bb), std::bit_cast<uint64_t>(ref_bb));
                     }
                 }
             }
@@ -3920,17 +3926,19 @@ TEST_CASE("item9_round6_full_bits_nlms_vlane_burg_shift_rans_dp_bit_exact") {
             }
             {
                 ScopedTakxSimd const g(true);
-                fsq_r = takx::simd::burg_update_and_dot_inplace_fast_d_simd(fr.data(), br.data(), wp, n, k, num_r,
-                                                                            den_r);
+                fsq_r =
+                    takx::simd::burg_update_and_dot_inplace_fast_d_simd(fr.data(), br.data(), wp, n, k, num_r, den_r);
             }
             double const fn0_r = fr[0];
-            CHECK_EQ(std::memcmp(&fn0_s, &fn0_r, sizeof(double)), 0);
-            CHECK_EQ(std::memcmp(&num_s, &num_r, sizeof(double)), 0);
-            CHECK_EQ(std::memcmp(&den_s, &den_r, sizeof(double)), 0);
+            CHECK_EQ(std::bit_cast<uint64_t>(fn0_s), std::bit_cast<uint64_t>(fn0_r));
+            CHECK_EQ(std::bit_cast<uint64_t>(num_s), std::bit_cast<uint64_t>(num_r));
+            CHECK_EQ(std::bit_cast<uint64_t>(den_s), std::bit_cast<uint64_t>(den_r));
             CHECK(std::abs(fsq_s - fsq_r) <= 1e-9 * std::max(1.0, std::abs(fsq_r)));
             for (int i = 0; i < n - 1; ++i) {
-                CHECK_EQ(std::memcmp(&fs[static_cast<size_t>(i)], &fr[static_cast<size_t>(i + 1)], sizeof(double)), 0);
-                CHECK_EQ(std::memcmp(&bs[static_cast<size_t>(i)], &br[static_cast<size_t>(i)], sizeof(double)), 0);
+                CHECK_EQ(std::bit_cast<uint64_t>(fs[static_cast<size_t>(i)]),
+                         std::bit_cast<uint64_t>(fr[static_cast<size_t>(i + 1)]));
+                CHECK_EQ(std::bit_cast<uint64_t>(bs[static_cast<size_t>(i)]),
+                         std::bit_cast<uint64_t>(br[static_cast<size_t>(i)]));
             }
         }
     }
@@ -4042,22 +4050,22 @@ TEST_CASE("item9_round7_polish_pair_nlms_b4_fused_quick_cost_bit_exact") {
             double rd_s_def = rd_init, rd_c_def = rd_init, rd_s_mat = rd_init;
             {
                 ScopedTakxSimd const g(false);
-                polish_parcor_codes(x.data(), kPos, sf_len, q_s_def, 0u, 15, 0, {}, P, 2, false, e_s_def, rd_s_def,
-                                    0.0, &prep, true);
-                polish_parcor_codes(x.data(), kPos, sf_len, q_s_mat, 0u, 15, 0, {}, P, 2, false, e_s_mat, rd_s_mat,
-                                    0.0, &prep, false);
+                polish_parcor_codes(x.data(), kPos, sf_len, q_s_def, 0u, 15, 0, {}, P, 2, false, e_s_def, rd_s_def, 0.0,
+                                    &prep, true);
+                polish_parcor_codes(x.data(), kPos, sf_len, q_s_mat, 0u, 15, 0, {}, P, 2, false, e_s_mat, rd_s_mat, 0.0,
+                                    &prep, false);
             }
             {
                 ScopedTakxSimd const g(true);
-                polish_parcor_codes(x.data(), kPos, sf_len, q_c_def, 0u, 15, 0, {}, P, 2, false, e_c_def, rd_c_def,
-                                    0.0, &prep, true);
+                polish_parcor_codes(x.data(), kPos, sf_len, q_c_def, 0u, 15, 0, {}, P, 2, false, e_c_def, rd_c_def, 0.0,
+                                    &prep, true);
             }
             CHECK(q_s_def == q_c_def);
             CHECK(e_s_def == e_c_def);
-            CHECK_EQ(std::memcmp(&rd_s_def, &rd_c_def, sizeof(double)), 0);
+            CHECK_EQ(std::bit_cast<uint64_t>(rd_s_def), std::bit_cast<uint64_t>(rd_c_def));
             CHECK(q_s_def == q_s_mat);
             CHECK(e_s_def == e_s_mat);
-            CHECK_EQ(std::memcmp(&rd_s_def, &rd_s_mat, sizeof(double)), 0);
+            CHECK_EQ(std::bit_cast<uint64_t>(rd_s_def), std::bit_cast<uint64_t>(rd_s_mat));
         }
     }
 
@@ -4127,12 +4135,12 @@ TEST_CASE("item9_round7_polish_pair_nlms_b4_fused_quick_cost_bit_exact") {
                 }
                 CHECK_EQ(pair_poa, ref_poa);
                 CHECK_EQ(pair_pob, ref_pob);
-                if (pair_poa) CHECK_EQ(std::memcmp(&pair_pba, &ref_pba, sizeof(double)), 0);
-                if (pair_pob) CHECK_EQ(std::memcmp(&pair_pbb, &ref_pbb, sizeof(double)), 0);
+                if (pair_poa) CHECK_EQ(std::bit_cast<uint64_t>(pair_pba), std::bit_cast<uint64_t>(ref_pba));
+                if (pair_pob) CHECK_EQ(std::bit_cast<uint64_t>(pair_pbb), std::bit_cast<uint64_t>(ref_pbb));
                 CHECK_EQ(pair_foa, ref_foa);
                 CHECK_EQ(pair_fob, ref_fob);
-                if (pair_foa) CHECK_EQ(std::memcmp(&pair_fba, &ref_fba, sizeof(double)), 0);
-                if (pair_fob) CHECK_EQ(std::memcmp(&pair_fbb, &ref_fbb, sizeof(double)), 0);
+                if (pair_foa) CHECK_EQ(std::bit_cast<uint64_t>(pair_fba), std::bit_cast<uint64_t>(ref_fba));
+                if (pair_fob) CHECK_EQ(std::bit_cast<uint64_t>(pair_fbb), std::bit_cast<uint64_t>(ref_fbb));
             }
         }
     }
@@ -4212,7 +4220,7 @@ TEST_CASE("item9_round7_polish_pair_nlms_b4_fused_quick_cost_bit_exact") {
             ScopedTakxSimd const g(true);
             cc = quick_channel_cost(sig.data(), len);
         }
-        CHECK_EQ(std::memcmp(&cs, &cc, sizeof(double)), 0);
+        CHECK_EQ(std::bit_cast<uint64_t>(cs), std::bit_cast<uint64_t>(cc));
     }
 #endif
 }
@@ -4367,12 +4375,12 @@ TEST_CASE("item9_round8_cache_nlms_hiblk_shortlist_bit_exact") {
                 }
                 CHECK_EQ(pair_poa, ref_poa);
                 CHECK_EQ(pair_pob, ref_pob);
-                if (pair_poa) CHECK_EQ(std::memcmp(&pair_pba, &ref_pba, sizeof(double)), 0);
-                if (pair_pob) CHECK_EQ(std::memcmp(&pair_pbb, &ref_pbb, sizeof(double)), 0);
+                if (pair_poa) CHECK_EQ(std::bit_cast<uint64_t>(pair_pba), std::bit_cast<uint64_t>(ref_pba));
+                if (pair_pob) CHECK_EQ(std::bit_cast<uint64_t>(pair_pbb), std::bit_cast<uint64_t>(ref_pbb));
                 CHECK_EQ(pair_foa, ref_foa);
                 CHECK_EQ(pair_fob, ref_fob);
-                if (pair_foa) CHECK_EQ(std::memcmp(&pair_fba, &ref_fba, sizeof(double)), 0);
-                if (pair_fob) CHECK_EQ(std::memcmp(&pair_fbb, &ref_fbb, sizeof(double)), 0);
+                if (pair_foa) CHECK_EQ(std::bit_cast<uint64_t>(pair_fba), std::bit_cast<uint64_t>(ref_fba));
+                if (pair_fob) CHECK_EQ(std::bit_cast<uint64_t>(pair_fbb), std::bit_cast<uint64_t>(ref_fbb));
             }
         }
     }
@@ -4517,8 +4525,8 @@ TEST_CASE("item9_round9_prog_levinson_warmup_nlms_lazy_dp_bit_exact") {
         }
         CHECK_EQ(pair_oa, ref_oa);
         CHECK_EQ(pair_ob, ref_ob);
-        if (pair_oa) CHECK_EQ(std::memcmp(&pair_ba, &ref_ba, sizeof(double)), 0);
-        if (pair_ob) CHECK_EQ(std::memcmp(&pair_bb, &ref_bb, sizeof(double)), 0);
+        if (pair_oa) CHECK_EQ(std::bit_cast<uint64_t>(pair_ba), std::bit_cast<uint64_t>(ref_ba));
+        if (pair_ob) CHECK_EQ(std::bit_cast<uint64_t>(pair_bb), std::bit_cast<uint64_t>(ref_bb));
         // Also test swapped order (ok_a == true, ok_b == false).
         bool ref_oa2 = ref_ob, ref_ob2 = ref_oa;
         double ref_ba2 = ref_bb, ref_bb2 = ref_ba;
@@ -4531,8 +4539,8 @@ TEST_CASE("item9_round9_prog_levinson_warmup_nlms_lazy_dp_bit_exact") {
         }
         CHECK_EQ(pair_oa2, ref_oa2);
         CHECK_EQ(pair_ob2, ref_ob2);
-        if (pair_oa2) CHECK_EQ(std::memcmp(&pair_ba2, &ref_ba2, sizeof(double)), 0);
-        if (pair_ob2) CHECK_EQ(std::memcmp(&pair_bb2, &ref_bb2, sizeof(double)), 0);
+        if (pair_oa2) CHECK_EQ(std::bit_cast<uint64_t>(pair_ba2), std::bit_cast<uint64_t>(ref_ba2));
+        if (pair_ob2) CHECK_EQ(std::bit_cast<uint64_t>(pair_bb2), std::bit_cast<uint64_t>(ref_bb2));
     }
 
     // 2. pos == 0 polish_parcor_codes at P = 48 and P = 160 (SIMD vs scalar bit-exact q, best_e1, best_rd).
@@ -4566,7 +4574,7 @@ TEST_CASE("item9_round9_prog_levinson_warmup_nlms_lazy_dp_bit_exact") {
         }
         CHECK(qs == qc);
         CHECK(e1_s == e1_c);
-        CHECK_EQ(std::memcmp(&rd_s, &rd_c, sizeof(double)), 0);
+        CHECK_EQ(std::bit_cast<uint64_t>(rd_s), std::bit_cast<uint64_t>(rd_c));
     }
 
     // 3. Huber-NLMS lazy vlane tracking across kMaxSafeSumW for T = 16..512, B = 1/4/8, Leak true/false, quiet & loud.
