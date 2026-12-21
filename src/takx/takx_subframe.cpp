@@ -278,6 +278,7 @@ namespace takx::detail {
             int order = 0;
             int qbits = 0;
             int dsh = 0;
+            int prog_len = 0;
             bool ok = false;
             double res_bits = 0.0;
             size_t coeff_off = 0u;
@@ -285,38 +286,98 @@ namespace takx::detail {
         constexpr size_t kProbeCacheSlots = 256u;
         struct ProbeEvalCache {
             uint32_t gen = 0u;
+            int cur_pos = 0;
             std::array<ProbeEvalSlot, kProbeCacheSlots> slots{};
             std::vector<int32_t> coeff_pool;
 
-            void begin_subframe() noexcept {
+            void begin_subframe(int pos_in) noexcept {
                 ++gen;
                 if (gen == 0u) {
                     slots.fill(ProbeEvalSlot{});
                     gen = 1u;
                 }
+                cur_pos = pos_in;
                 coeff_pool.clear();
             }
 
-            static uint64_t hash_lpc(const ExpandedLpc &lpc, int dsh) noexcept {
-                uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(lpc.order) ^
-                             (static_cast<uint64_t>(lpc.qbits) << 16) ^ (static_cast<uint64_t>(dsh) << 24);
-                for (int j = 0; j < lpc.order; ++j) {
-                    uint64_t const v =
-                        static_cast<uint64_t>(static_cast<uint32_t>(lpc.c_rev32[static_cast<size_t>(j)]));
+            static int active_prog_len(const ExpandedLpc &lpc, int pos_in) noexcept {
+                int const lim = std::min(lpc.order, lpc.prog_len);
+                return (pos_in < lim && lim > 1) ? lim : 0;
+            }
+
+            static uint64_t hash_i32_span(uint64_t h, const int32_t *data, int n) noexcept {
+                int j = 0;
+                for (; j + 1 < n; j += 2) {
+                    uint64_t const v = static_cast<uint64_t>(static_cast<uint32_t>(data[j])) |
+                                       (static_cast<uint64_t>(static_cast<uint32_t>(data[j + 1])) << 32);
+                    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+                }
+                if (j < n) {
+                    uint64_t const v = static_cast<uint64_t>(static_cast<uint32_t>(data[j]));
                     h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
                 }
                 return h;
             }
 
+            static uint64_t hash_lpc(const ExpandedLpc &lpc, int dsh, int pos_in) noexcept {
+                int const plen = active_prog_len(lpc, pos_in);
+                uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(lpc.order) ^
+                             (static_cast<uint64_t>(lpc.qbits) << 16) ^ (static_cast<uint64_t>(dsh) << 24) ^
+                             (static_cast<uint64_t>(plen) << 32);
+                h = hash_i32_span(h, lpc.c_rev32.data(), lpc.order);
+                if (plen > 0) {
+                    int const pstart = std::max(1, pos_in);
+                    for (int gi = pstart; gi < plen; ++gi) {
+                        h = hash_i32_span(h, lpc.prog_rev_row(gi), gi);
+                    }
+                }
+                return h;
+            }
+
+            static bool prog_rows_equal(const int32_t *stored, const ExpandedLpc &lpc, int pstart, int plen) noexcept {
+                for (int gi = pstart; gi < plen; ++gi) {
+                    if (std::memcmp(stored, lpc.prog_rev_row(gi), static_cast<size_t>(gi) * sizeof(int32_t)) != 0) {
+                        return false;
+                    }
+                    stored += gi;
+                }
+                return true;
+            }
+
+            static bool same_lpc(const ExpandedLpc &la, const ExpandedLpc &lb, int pos_in) noexcept {
+                if (la.order != lb.order || la.qbits != lb.qbits) return false;
+                int const plen = active_prog_len(la, pos_in);
+                if (plen != active_prog_len(lb, pos_in)) return false;
+                if (la.order > 0 && std::memcmp(la.c_rev32.data(), lb.c_rev32.data(),
+                                                static_cast<size_t>(la.order) * sizeof(int32_t)) != 0) {
+                    return false;
+                }
+                if (plen > 0) {
+                    int const pstart = std::max(1, pos_in);
+                    for (int gi = pstart; gi < plen; ++gi) {
+                        if (std::memcmp(la.prog_rev_row(gi), lb.prog_rev_row(gi),
+                                        static_cast<size_t>(gi) * sizeof(int32_t)) != 0) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+
             bool lookup(const ExpandedLpc &lpc, int dsh, uint64_t h, bool &ok_out, double &bits_out) const noexcept {
+                int const plen = active_prog_len(lpc, cur_pos);
+                int const pstart = std::max(1, cur_pos);
                 size_t const mask = kProbeCacheSlots - 1u;
                 size_t idx = static_cast<size_t>(h) & mask;
                 for (size_t step = 0; step < 8u; ++step) {
                     auto const &sl = slots[idx];
                     if (sl.gen != gen) return false;
                     if (sl.hash == h && sl.order == lpc.order && sl.qbits == lpc.qbits && sl.dsh == dsh &&
+                        sl.prog_len == plen &&
                         (lpc.order == 0 || std::memcmp(coeff_pool.data() + sl.coeff_off, lpc.c_rev32.data(),
-                                                       static_cast<size_t>(lpc.order) * sizeof(int32_t)) == 0)) {
+                                                       static_cast<size_t>(lpc.order) * sizeof(int32_t)) == 0) &&
+                        (plen == 0 || prog_rows_equal(coeff_pool.data() + sl.coeff_off + static_cast<size_t>(lpc.order),
+                                                      lpc, pstart, plen))) {
                         ok_out = sl.ok;
                         bits_out = sl.res_bits;
                         return true;
@@ -327,6 +388,8 @@ namespace takx::detail {
             }
 
             void insert(const ExpandedLpc &lpc, int dsh, uint64_t h, bool ok, double bits) {
+                int const plen = active_prog_len(lpc, cur_pos);
+                int const pstart = std::max(1, cur_pos);
                 size_t const mask = kProbeCacheSlots - 1u;
                 size_t idx = static_cast<size_t>(h) & mask;
                 size_t dst = idx;
@@ -338,17 +401,31 @@ namespace takx::detail {
                     idx = (idx + 1u) & mask;
                 }
                 size_t const off = coeff_pool.size();
+                size_t const ord_u = static_cast<size_t>(lpc.order);
+                size_t const prog_elems =
+                    (plen > pstart) ? (static_cast<size_t>(plen - pstart) * static_cast<size_t>(pstart + plen - 1)) / 2u
+                                    : 0u;
+                coeff_pool.resize(off + ord_u + prog_elems);
+                int32_t *out_p = coeff_pool.data() + off;
                 if (lpc.order > 0) {
-                    coeff_pool.insert(coeff_pool.end(), lpc.c_rev32.data(), lpc.c_rev32.data() + lpc.order);
+                    std::memcpy(out_p, lpc.c_rev32.data(), ord_u * sizeof(int32_t));
+                    out_p += ord_u;
                 }
-                slots[dst] = ProbeEvalSlot{gen, h, lpc.order, lpc.qbits, dsh, ok, bits, off};
+                if (plen > pstart) {
+                    for (int gi = pstart; gi < plen; ++gi) {
+                        size_t const gi_u = static_cast<size_t>(gi);
+                        std::memcpy(out_p, lpc.prog_rev_row(gi), gi_u * sizeof(int32_t));
+                        out_p += gi_u;
+                    }
+                }
+                slots[dst] = ProbeEvalSlot{gen, h, lpc.order, lpc.qbits, dsh, plen, ok, bits, off};
             }
         };
         thread_local ProbeEvalCache tl_probe_cache;
-        tl_probe_cache.begin_subframe();
+        tl_probe_cache.begin_subframe(pos);
 
         auto eval_probe_cached = [&](const ExpandedLpc &lpc, int dsh, double &res_bits_out) -> bool {
-            uint64_t const h = ProbeEvalCache::hash_lpc(lpc, dsh);
+            uint64_t const h = ProbeEvalCache::hash_lpc(lpc, dsh, pos);
             bool ok = false;
             if (tl_probe_cache.lookup(lpc, dsh, h, ok, res_bits_out)) return ok;
             ok =
@@ -360,16 +437,14 @@ namespace takx::detail {
         };
 
         auto prefetch_probe_pair = [&](const ExpandedLpc &la, const ExpandedLpc &lb, int dsh) {
-            uint64_t const ha = ProbeEvalCache::hash_lpc(la, dsh);
-            uint64_t const hb = ProbeEvalCache::hash_lpc(lb, dsh);
+            uint64_t const ha = ProbeEvalCache::hash_lpc(la, dsh, pos);
+            uint64_t const hb = ProbeEvalCache::hash_lpc(lb, dsh, pos);
             bool ok_a = false, ok_b = false;
             double bits_a = 0.0, bits_b = 0.0;
             bool const hit_a = tl_probe_cache.lookup(la, dsh, ha, ok_a, bits_a);
             bool const hit_b = tl_probe_cache.lookup(lb, dsh, hb, ok_b, bits_b);
             if (!hit_a && !hit_b) {
-                if (ha == hb && la.order == lb.order && la.qbits == lb.qbits &&
-                    (la.order == 0 || std::memcmp(la.c_rev32.data(), lb.c_rev32.data(),
-                                                  static_cast<size_t>(la.order) * sizeof(int32_t)) == 0)) {
+                if (ha == hb && ProbeEvalCache::same_lpc(la, lb, pos)) {
                     ok_a = use_probe ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, la, dsh, clamp,
                                                                         prep_for(dsh), bits_a)
                                      : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, la, dsh, clamp, prep_for(dsh),

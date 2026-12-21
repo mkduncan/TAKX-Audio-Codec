@@ -4736,3 +4736,101 @@ TEST_CASE("item9_round9_prog_levinson_warmup_nlms_lazy_dp_bit_exact") {
     }
 #endif
 }
+
+TEST_CASE("pr83_probe_eval_cache_prog_rev") {
+    using namespace takx::detail;
+    auto fnv1a_i64 = [](const std::vector<int64_t> &v) noexcept -> uint64_t {
+        uint64_t h = 14695981039346656037ULL;
+        for (int64_t const x : v) {
+            uint64_t u = static_cast<uint64_t>(x);
+            for (int b = 0; b < 8; ++b) {
+                h ^= (u & 0xFFULL);
+                h *= 1099511628211ULL;
+                u >>= 8;
+            }
+        }
+        return h;
+    };
+    auto fnv1a_u8 = [](const std::vector<uint8_t> &v) noexcept -> uint64_t {
+        uint64_t h = 14695981039346656037ULL;
+        for (uint8_t const b : v) {
+            h ^= b;
+            h *= 1099511628211ULL;
+        }
+        return h;
+    };
+#if TAK_X86_SIMD
+    struct ScopedTakxSimd {
+        bool prev;
+        explicit ScopedTakxSimd(bool disable) noexcept : prev(takx::simd::simd_disabled()) {
+            takx::simd::set_simd_disabled(disable);
+        }
+        ~ScopedTakxSimd() noexcept { takx::simd::set_simd_disabled(prev); }
+    };
+#endif
+
+    takx::TakxConfig cfg{};
+    cfg.preset = 4;
+    cfg.max_compression = true;
+    cfg.decode_complexity_lambda = 0.0;
+
+    auto verify_case = [&](const std::vector<int64_t> &sig, const std::vector<uint8_t> &exp_hdr, uint64_t exp_res_fnv,
+                           size_t exp_frame_len, uint64_t exp_frame_fnv) {
+        int const kLen = static_cast<int>(sig.size());
+        std::vector<int64_t> res(static_cast<size_t>(kLen), 0);
+        SubframeModel const m = fit_subframe_model(sig.data(), 0, kLen, cfg, RangeClamp{}, res.data(), false, 0);
+        CHECK(m.hdr_bytes == exp_hdr);
+        CHECK_EQ(fnv1a_i64(res), exp_res_fnv);
+
+        std::vector<std::vector<int64_t>> const w{sig};
+        std::vector<uint8_t> const frame = encode_int_frame(w, kLen, cfg, nullptr);
+        CHECK_EQ(frame.size(), exp_frame_len);
+        CHECK_EQ(fnv1a_u8(frame), exp_frame_fnv);
+
+        std::vector<std::vector<int64_t>> dec;
+        decode_int_frame(frame, 1, kLen, dec);
+        CHECK_EQ(dec.size(), size_t{1});
+        CHECK(dec[0] == sig);
+
+#if TAK_X86_SIMD
+        std::vector<int64_t> res_sc(static_cast<size_t>(kLen), 0);
+        SubframeModel m_sc{};
+        std::vector<uint8_t> frame_sc;
+        {
+            ScopedTakxSimd const g(true);
+            m_sc = fit_subframe_model(sig.data(), 0, kLen, cfg, RangeClamp{}, res_sc.data(), false, 0);
+            frame_sc = encode_int_frame(w, kLen, cfg, nullptr);
+        }
+        CHECK(m_sc.hdr_bytes == m.hdr_bytes);
+        CHECK(res_sc == res);
+        CHECK(frame_sc == frame);
+#endif
+    };
+
+    // Subtest A: exact 256-sample alternating 200/700 signal from PR #83 review comment 5006294521.
+    // Must match v2.11.1 bytes exactly.
+    std::vector<int64_t> alt(256, 0);
+    for (int i = 0; i < 256; ++i) {
+        alt[static_cast<size_t>(i)] = ((i & 1) == 0) ? 200LL : 700LL;
+    }
+    verify_case(alt, {0x20, 0x02, 0x03, 0xc9, 0x74, 0x80}, 0x184e6c79e6056be8ULL, 48u, 0x92921d84d93f2239ULL);
+
+    // Subtest B: 256-sample alternating 200/700 + deterministic +/-2 jitter where omitting prog_rev from
+    // ProbeEvalCache swaps prog1=17376 with an earlier c=[32752,8] candidate (cached 1131.42 vs fresh 1131.25 bits),
+    // changing fit_subframe_model hdr_bytes/residuals and encode_int_frame output away from v2.11.1.
+    uint32_t rng = 0x51A7B001u;
+    std::vector<int64_t> alt_jit(256, 0);
+    for (int t = 0; t <= 290; ++t) {
+        int64_t const sc = static_cast<int64_t>(1 + (t % 5));
+        int64_t const a = 200LL * sc;
+        int64_t const b = 700LL * sc;
+        for (int i = 0; i < 256; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            int64_t const jit = static_cast<int64_t>(rng % static_cast<uint32_t>(sc * 4LL + 1LL)) - (sc * 2LL);
+            if (t == 290) {
+                alt_jit[static_cast<size_t>(i)] = (((i & 1) == 0) ? a : b) + jit;
+            }
+        }
+    }
+    verify_case(alt_jit, {0x20, 0x02, 0x03, 0xb9, 0x74, 0x80}, 0xdeef06a54258738eULL, 149u, 0x153e405e60de309fULL);
+}
