@@ -6,10 +6,10 @@
   "tracks": 6,
   "total_duration_s": 180.0,
   "total_pcm_bytes": 50904000,
-  "commit": "fe681fb92dcaa291f093eda5d84f078b12ec521b",
-  "label": "commit-fe681fb",
+  "commit": "b2037a293bb9d1637bd499b54930a5ff7951a67b",
+  "label": "commit-b2037a2",
   "platform": "Windows AMD64",
-  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
   "cpu_count": 4,
   "verified_bit_exact": true,
   "methodology": {
@@ -39,7 +39,7 @@
     }
   },
   "tool_versions": {
-    "takc": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)",
+    "takc": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.2)",
     "flac": "flac 1.5.0",
     "ref_takc": "TAKC 2.3.3"
   },
@@ -55,21 +55,21 @@
         "05_beethoven_quartet_op18_6_24b_48k": 3939277,
         "06_bach_open_goldberg_var4_24b_96k": 8105240
       },
-      "encode_median_s": 343.324354,
+      "encode_median_s": 371.715528,
       "encode_runs_s": [
-        350.916441,
-        359.765277,
-        338.827519,
-        339.838556,
-        343.324354
+        372.121273,
+        364.160638,
+        373.36713,
+        371.715528,
+        368.981892
       ],
-      "decode_median_s": 1.886431,
+      "decode_median_s": 2.111734,
       "decode_runs_s": [
-        1.886431,
-        1.876599,
-        1.878244,
-        1.890397,
-        1.892147
+        2.140127,
+        2.113445,
+        2.107095,
+        2.10307,
+        2.111734
       ]
     },
     "takx_p4m_auto": {
@@ -83,21 +83,21 @@
         "05_beethoven_quartet_op18_6_24b_48k": 3939277,
         "06_bach_open_goldberg_var4_24b_96k": 8105240
       },
-      "encode_median_s": 143.979267,
+      "encode_median_s": 148.902915,
       "encode_runs_s": [
-        146.484407,
-        146.832701,
-        141.410687,
-        142.090844,
-        143.979267
+        149.005964,
+        148.802977,
+        149.300694,
+        148.902915,
+        148.006223
       ],
-      "decode_median_s": 0.847165,
+      "decode_median_s": 0.938022,
       "decode_runs_s": [
-        0.876861,
-        0.846699,
-        0.830932,
-        0.847165,
-        0.849264
+        0.954814,
+        0.937961,
+        0.92807,
+        0.938022,
+        0.938104
       ]
     },
     "flac_8": {
@@ -111,21 +111,21 @@
         "05_beethoven_quartet_op18_6_24b_48k": 4150284,
         "06_bach_open_goldberg_var4_24b_96k": 8298606
       },
-      "encode_median_s": 3.830339,
+      "encode_median_s": 4.598479,
       "encode_runs_s": [
-        3.773034,
-        3.863493,
-        3.901203,
-        3.761196,
-        3.830339
+        4.597327,
+        4.598479,
+        4.584162,
+        4.621663,
+        4.621179
       ],
-      "decode_median_s": 0.41491,
+      "decode_median_s": 0.427254,
       "decode_runs_s": [
-        0.41491,
-        0.421059,
-        0.410132,
-        0.417295,
-        0.411976
+        0.430529,
+        0.427254,
+        0.420301,
+        0.423971,
+        0.428373
       ]
     },
     "ref_tak_p4m": {
@@ -139,21 +139,21 @@
         "05_beethoven_quartet_op18_6_24b_48k": 4112485,
         "06_bach_open_goldberg_var4_24b_96k": 8178915
       },
-      "encode_median_s": 1.889459,
+      "encode_median_s": 2.156465,
       "encode_runs_s": [
-        1.873558,
-        1.899105,
-        1.96335,
-        1.847161,
-        1.889459
+        2.156465,
+        2.143992,
+        2.121261,
+        2.164226,
+        2.170005
       ],
-      "decode_median_s": 0.484393,
+      "decode_median_s": 0.518126,
       "decode_runs_s": [
-        0.490581,
-        0.486993,
-        0.484393,
-        0.47541,
-        0.484003
+        0.526606,
+        0.52056,
+        0.51323,
+        0.516083,
+        0.518126
       ]
     }
   },
@@ -163,32 +163,32 @@
       "competitor_key": "flac_8",
       "takx_label": "TAK-X `-p4m` (`-tn1`)",
       "competitor_label": "FLAC 1.5.0 `-8` (1-thr)",
-      "encode_ratio": 0.011157,
-      "decode_ratio": 0.219944
+      "encode_ratio": 0.012371,
+      "decode_ratio": 0.202324
     },
     "takx_p4m_1thr_vs_ref_tak_p4m": {
       "takx_key": "takx_p4m_1thr",
       "competitor_key": "ref_tak_p4m",
       "takx_label": "TAK-X `-p4m` (`-tn1`)",
       "competitor_label": "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
-      "encode_ratio": 0.005503,
-      "decode_ratio": 0.256777
+      "encode_ratio": 0.005801,
+      "decode_ratio": 0.245356
     },
     "takx_p4m_auto_vs_flac_8": {
       "takx_key": "takx_p4m_auto",
       "competitor_key": "flac_8",
       "takx_label": "TAK-X `-p4m` (`-tn0` auto)",
       "competitor_label": "FLAC 1.5.0 `-8` (1-thr)",
-      "encode_ratio": 0.026603,
-      "decode_ratio": 0.489763
+      "encode_ratio": 0.030882,
+      "decode_ratio": 0.455484
     },
     "takx_p4m_auto_vs_ref_tak_p4m": {
       "takx_key": "takx_p4m_auto",
       "competitor_key": "ref_tak_p4m",
       "takx_label": "TAK-X `-p4m` (`-tn0` auto)",
       "competitor_label": "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
-      "encode_ratio": 0.013123,
-      "decode_ratio": 0.571781
+      "encode_ratio": 0.014482,
+      "decode_ratio": 0.55236
     }
   }
 }
