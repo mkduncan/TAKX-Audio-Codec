@@ -7,7 +7,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-## [2.12.0]
+## [2.12.0] - 2026-12-21
 
 > **Unreleased — Under Development (no publication date until tagged):** Incorporates the untagged `2.11.2` work below. Current `main` leaves format (`TKX2`/`TKXC` v2.1), decoders, encoders, C11 ABI (`TAKX_C_API_VERSION` `1.1.0`), `tests/conformance/stream_hashes.json` (`94/94`, `0` overrides across all 7 CI targets), TAK 2.3.3 compatibility mode, and all compressed byte counts across both public corpora (v1 `50,904,000` B PCM, v2 `93,840,000` B PCM) unchanged from `2.11.1`. Tagged-commit coverage, interleaved timing ratios, all size/speed regressions vs `2.11.1`, and fuzzing results will be verified and appended at release time.
 
