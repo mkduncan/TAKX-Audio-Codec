@@ -1933,7 +1933,7 @@ namespace takx::detail {
         }
         bool const is_p4m = cfg.max_compression;
 
-        int const n_probe = is_p4m ? ((n > 10240) ? 8192 : n) : ((n > 8192) ? 8192 : n);
+        int const n_probe = is_p4m ? ((n > 36864) ? 12288 : ((n > 10240) ? 8192 : n)) : ((n > 4096) ? 4096 : n);
         bool const use_probe = (n_probe < n);
 
         // Reusable thread-local scratch buffers (zero per-trial heap allocations).
@@ -2041,7 +2041,7 @@ namespace takx::detail {
         };
 
         auto polish_channel_plan = [&](ChannelPlan &pl, const int64_t *par_lpc) -> bool {
-            if (pl.all_zero || pl.huber_stages.empty() || pl.huber_stages.size() > 4u) return false;
+            if (pl.all_zero || pl.huber_stages.size() > 4u) return false;
 
             std::vector<HuberNlmsStage> cur_sts = pl.huber_stages;
             auto rebuild_probe_stage_ins = [&](const std::vector<HuberNlmsStage> &sts, size_t start_si) -> bool {
@@ -2058,7 +2058,13 @@ namespace takx::detail {
                 return true;
             };
 
-            if (!rebuild_probe_stage_ins(cur_sts, 0u)) return false;
+            ensure_len(tl_stage_in[0], n_probe);
+            if (cur_sts.empty()) {
+                std::memcpy(tl_stage_in[0].data(), pl.lpc_residuals.data(),
+                            static_cast<size_t>(n_probe) * sizeof(int64_t));
+            } else if (!rebuild_probe_stage_ins(cur_sts, 0u)) {
+                return false;
+            }
 
             int64_t *init_p = nullptr;
             if (!run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n_probe, init_p, false)) return false;
@@ -2070,7 +2076,7 @@ namespace takx::detail {
 
             bool any_stage_changed = false;
             int const max_passes = is_p4m ? 2 : 1;
-            for (int pass = 0; pass < max_passes; ++pass) {
+            for (int pass = 0; !cur_sts.empty() && pass < max_passes; ++pass) {
                 bool pass_changed = false;
                 for (size_t si = 0u; si < cur_sts.size(); ++si) {
                     HuberNlmsStage const orig_si = cur_sts[si];
@@ -2100,17 +2106,24 @@ namespace takx::detail {
                         return false;
                     };
 
-                    // Directional Group 1: coupled shift_s + init_reg_code keeping reg_eps/(E>>6) invariant.
+                    // Directional Group 1: shift_s (uncoupled first, then coupled -2*ds; both share tl_reg_cache).
                     {
                         HuberNlmsStage const base = cur_sts[si];
                         auto try_shift = [&](int ds) -> bool {
                             int const ns = static_cast<int>(base.shift_s) + ds;
                             if (ns < -8 || ns > 24) return false;
-                            HuberNlmsStage c = base;
-                            c.shift_s = static_cast<int8_t>(ns);
-                            c.init_reg_code =
+                            HuberNlmsStage c_unc = base;
+                            c_unc.shift_s = static_cast<int8_t>(ns);
+                            bool won = try_cand(c_unc);
+                            uint8_t const coupled_rc =
                                 static_cast<uint8_t>(std::clamp(static_cast<int>(base.init_reg_code) - 2 * ds, 0, 15));
-                            return try_cand(c);
+                            if (coupled_rc != base.init_reg_code) {
+                                HuberNlmsStage c_cpl = base;
+                                c_cpl.shift_s = static_cast<int8_t>(ns);
+                                c_cpl.init_reg_code = coupled_rc;
+                                if (try_cand(c_cpl)) won = true;
+                            }
+                            return won;
                         };
                         bool any_neg_won = false;
                         bool minus3_won = false;
@@ -2219,11 +2232,60 @@ namespace takx::detail {
                 if (!pass_changed) break;
             }
 
+            // If fewer than 4 stages remain after polish (including empty), try appending a cheap stage.
+            bool s4_appended = false;
+            if (cur_sts.size() < 4u) {
+                int64_t *tail_in = nullptr;
+                if (run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n_probe, tail_in, false)) {
+                    ensure_len(tl_stage_in[cur_sts.size()], n_probe);
+                    int64_t *s4_in = tl_stage_in[cur_sts.size()].data();
+                    if (tail_in != s4_in) {
+                        std::memcpy(s4_in, tail_in, static_cast<size_t>(n_probe) * sizeof(int64_t));
+                    }
+                    int8_t const sh4 = choose_huber_shift_s_hi(s4_in, n_probe, nullptr);
+                    bool any_c = false;
+                    for (const auto &st : cur_sts) any_c = any_c || kHuberIsCross[st.tap_code & 7u];
+                    std::vector<HuberNlmsStage> s4_cands;
+                    s4_cands.push_back({0u, 2u, 0u, false, sh4, 0u, 8u});
+                    s4_cands.push_back({0u, 3u, 0u, true, sh4, 2u, 8u});
+                    s4_cands.push_back({1u, 2u, 0u, false, sh4, 2u, 8u});
+                    if (par_lpc != nullptr && !any_c) {
+                        int8_t const sh4c = choose_huber_shift_s_hi(s4_in, n_probe, par_lpc);
+                        s4_cands.push_back({6u, 3u, 1u, false, sh4c, 4u, 8u});
+                        s4_cands.push_back({7u, 3u, 1u, false, sh4c, 4u, 8u});
+                    }
+                    double best_s4_eb = cur_probe_eb;
+                    bool found_s4 = false;
+                    HuberNlmsStage best_s4{};
+                    cacheable_stage_src = s4_in;
+                    cacheable_par_src = par_lpc;
+                    tl_reg_cache_used = 0u;
+                    for (const auto &cand : s4_cands) {
+                        ensure_len(tl_cur, n_probe);
+                        if (!run_one_stage_len(s4_in, par_lpc, cand, n_probe, tl_cur.data(), true)) continue;
+                        double const eb_p = rans::estimate_residual_bits(tl_cur.data(), n_probe) + 24.0;
+                        if (eb_p + 8.0 < best_s4_eb) {
+                            best_s4_eb = eb_p;
+                            best_s4 = cand;
+                            found_s4 = true;
+                        }
+                    }
+                    cacheable_stage_src = nullptr;
+                    cacheable_par_src = nullptr;
+                    if (found_s4) {
+                        cur_sts.push_back(best_s4);
+                        cur_probe_eb = best_s4_eb;
+                        any_stage_changed = true;
+                        s4_appended = true;
+                    }
+                }
+            }
+
             if (!any_stage_changed) return false;
 
             size_t const orig_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
             int64_t *commit_p = nullptr;
-            if (!use_probe) {
+            if (!use_probe && !s4_appended) {
                 commit_p = tl_best_ch.data();
             } else {
                 if (!run_suffix_len(pl.lpc_residuals.data(), par_lpc, cur_sts, 0u, n, commit_p, true)) {
@@ -2232,7 +2294,7 @@ namespace takx::detail {
             }
 
             size_t const new_ggd = rans::quick_ggd_bytes(commit_p, n);
-            if (new_ggd < orig_ggd) {
+            if (new_ggd + cur_sts.size() * size_t{3} < orig_ggd + pl.huber_stages.size() * size_t{3}) {
                 double old_hm = 0.0, new_hm = 0.0;
                 for (const auto &st : pl.huber_stages) {
                     old_hm += static_cast<double>(kHuberTaps[st.tap_code & 7u]) * (st.batch_code == 0u ? 0.55 : 0.35);
@@ -2278,22 +2340,21 @@ namespace takx::detail {
                 any_improved = true;
             }
 
-            if (is_p4m && w.has_alt_plan[static_cast<size_t>(ch)]) {
+            if (w.has_alt_plan[static_cast<size_t>(ch)]) {
                 auto &alt = w.alt_plans[static_cast<size_t>(ch)];
-                if (!alt.huber_stages.empty()) {
-                    size_t const pl_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
-                    size_t const alt_ggd = rans::quick_ggd_bytes(alt.final_residuals.data(), n);
-                    size_t const pl_hdr = plan_hdr_bytes(pl);
-                    size_t const alt_hdr = plan_hdr_bytes(alt);
-                    if (alt_ggd + alt_hdr <= pl_ggd + pl_hdr + (pl_ggd / 40u) + size_t{128}) {
-                        if (polish_channel_plan(alt, par_lpc)) {
-                            size_t const c_pl = pl_ggd + pl_hdr;
-                            size_t const c_alt = rans::quick_ggd_bytes(alt.final_residuals.data(), n) + alt_hdr;
-                            if (c_alt < c_pl) {
-                                pl = std::move(alt);
-                                recompute_child_cross(ch);
-                                any_improved = true;
-                            }
+                size_t const pl_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);
+                size_t const alt_ggd = rans::quick_ggd_bytes(alt.final_residuals.data(), n);
+                size_t const pl_hdr = plan_hdr_bytes(pl);
+                size_t const alt_hdr = plan_hdr_bytes(alt);
+                size_t const win_tol = is_p4m ? ((pl_ggd / 40u) + size_t{128}) : ((pl_ggd / 64u) + size_t{64});
+                if (alt_ggd + alt_hdr <= pl_ggd + pl_hdr + win_tol) {
+                    if (polish_channel_plan(alt, par_lpc)) {
+                        size_t const c_pl = pl_ggd + pl_hdr;
+                        size_t const c_alt = rans::quick_ggd_bytes(alt.final_residuals.data(), n) + plan_hdr_bytes(alt);
+                        if (c_alt < c_pl) {
+                            pl = std::move(alt);
+                            recompute_child_cross(ch);
+                            any_improved = true;
                         }
                     }
                 }
