@@ -1923,16 +1923,17 @@ namespace takx::detail {
         return out;
     }
 
-    // Post-winner -p4m Huber-NLMS sequential coordinate polish (probe-then-single-commit, byte-gated).
+    // Post-winner -p4/-p4m Huber-NLMS sequential coordinate polish (probe-then-single-commit, byte-gated).
     bool polish_winner_huber_p4m(WinnerFrameState &w, const TakxConfig &cfg, std::vector<uint8_t> &best_bytes,
                                  FrameStats &best_stats, ChannelPlanCache *cache) {
         int const n = w.n_samples;
         int const preset = std::clamp(cfg.preset, 0, 4);
-        if (n < 64 || !cfg.enable_nlms || preset < 4 || !cfg.max_compression || cfg.decode_complexity_lambda > 0.0) {
+        if (n < 64 || !cfg.enable_nlms || preset < 4 || cfg.decode_complexity_lambda > 0.0) {
             return false;
         }
+        bool const is_p4m = cfg.max_compression;
 
-        int const n_probe = (n > 10240) ? 8192 : n;
+        int const n_probe = is_p4m ? ((n > 10240) ? 8192 : n) : ((n > 8192) ? 8192 : n);
         bool const use_probe = (n_probe < n);
 
         // Reusable thread-local scratch buffers (zero per-trial heap allocations).
@@ -1941,6 +1942,26 @@ namespace takx::detail {
         thread_local std::vector<int64_t> tl_nxt;
         thread_local std::vector<int64_t> tl_stage_in[4];
         thread_local std::vector<int64_t> tl_best_ch;
+
+        // Per-stage regressor cache (immutable src = tl_stage_in[si] or par_lpc) so trials varying only
+        // mu_code/init_reg_code/leak/huber_code/batch_code reuse the precomputed regressor and init_E.
+        struct PolishRegKey {
+            const int64_t *src = nullptr;
+            int len = 0;
+            int T = 0;
+            bool is_cross = false;
+            int8_t shift_s = 0;
+            bool operator==(const PolishRegKey &) const = default;
+        };
+        struct PolishRegEntry {
+            PolishRegKey key;
+            std::vector<int16_t> reg;
+            uint64_t init_e = 0ULL;
+        };
+        thread_local std::vector<PolishRegEntry> tl_reg_cache;
+        size_t tl_reg_cache_used = 0u;
+        const int64_t *cacheable_stage_src = nullptr;
+        const int64_t *cacheable_par_src = nullptr;
 
         auto ensure_len = [](std::vector<int64_t> &v, int len) {
             if (v.size() < static_cast<size_t>(len)) v.resize(static_cast<size_t>(len));
@@ -1952,10 +1973,32 @@ namespace takx::detail {
             if (is_c && par_lpc == nullptr) return false;
             const int64_t *src = is_c ? par_lpc : in_sig;
             int const T = kHuberTaps[st.tap_code & 7u];
-            size_t const need_reg = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
-            if (tl_reg.size() < need_reg) tl_reg.resize(need_reg);
+            const int16_t *reg_ptr = nullptr;
             uint64_t init_e = 0ULL;
-            prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg, init_e);
+            bool const can_cache = (src == cacheable_stage_src || (is_c && src == cacheable_par_src));
+            if (can_cache) {
+                PolishRegKey const key{src, len, T, is_c, st.shift_s};
+                for (size_t ri = 0u; ri < tl_reg_cache_used; ++ri) {
+                    if (tl_reg_cache[ri].key == key) {
+                        reg_ptr = tl_reg_cache[ri].reg.data();
+                        init_e = tl_reg_cache[ri].init_e;
+                        break;
+                    }
+                }
+                if (reg_ptr == nullptr) {
+                    if (tl_reg_cache_used >= tl_reg_cache.size()) tl_reg_cache.emplace_back();
+                    auto &ent = tl_reg_cache[tl_reg_cache_used++];
+                    ent.key = key;
+                    prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), ent.reg, ent.init_e);
+                    reg_ptr = ent.reg.data();
+                    init_e = ent.init_e;
+                }
+            } else {
+                size_t const need_reg = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
+                if (tl_reg.size() < need_reg) tl_reg.resize(need_reg);
+                prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg, init_e);
+                reg_ptr = tl_reg.data();
+            }
             HuberNlmsState state{};
             state.E = init_e;
             uint64_t const macs = 2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(len);
@@ -1964,7 +2007,7 @@ namespace takx::detail {
             } else {
                 add_nlms_macs(macs);
             }
-            run_huber_nlms_encode_range(in_sig, tl_reg.data(), out_sig, 0, len, len, st, state);
+            run_huber_nlms_encode_range(in_sig, reg_ptr, out_sig, 0, len, len, st, state);
             return true;
         };
 
@@ -2026,12 +2069,15 @@ namespace takx::detail {
             }
 
             bool any_stage_changed = false;
-            int const max_passes = 2;
+            int const max_passes = is_p4m ? 2 : 1;
             for (int pass = 0; pass < max_passes; ++pass) {
                 bool pass_changed = false;
                 for (size_t si = 0u; si < cur_sts.size(); ++si) {
                     HuberNlmsStage const orig_si = cur_sts[si];
                     bool si_changed = false;
+                    tl_reg_cache_used = 0u;
+                    cacheable_stage_src = tl_stage_in[si].data();
+                    cacheable_par_src = par_lpc;
 
                     auto try_cand = [&](const HuberNlmsStage &cand) -> bool {
                         HuberNlmsStage const saved = cur_sts[si];
@@ -2054,39 +2100,32 @@ namespace takx::detail {
                         return false;
                     };
 
-                    // Directional Group 1: shift_s ({-3, -2, -1}; extend to {-4, -5} if -3 won, else {+1} if none
-                    // won).
+                    // Directional Group 1: coupled shift_s + init_reg_code keeping reg_eps/(E>>6) invariant.
                     {
                         HuberNlmsStage const base = cur_sts[si];
+                        auto try_shift = [&](int ds) -> bool {
+                            int const ns = static_cast<int>(base.shift_s) + ds;
+                            if (ns < -8 || ns > 24) return false;
+                            HuberNlmsStage c = base;
+                            c.shift_s = static_cast<int8_t>(ns);
+                            c.init_reg_code =
+                                static_cast<uint8_t>(std::clamp(static_cast<int>(base.init_reg_code) - 2 * ds, 0, 15));
+                            return try_cand(c);
+                        };
                         bool any_neg_won = false;
                         bool minus3_won = false;
                         for (int ds : {-3, -2, -1}) {
-                            int const ns = static_cast<int>(base.shift_s) + ds;
-                            if (ns >= -8 && ns <= 24) {
-                                HuberNlmsStage c = base;
-                                c.shift_s = static_cast<int8_t>(ns);
-                                if (try_cand(c)) {
-                                    any_neg_won = true;
-                                    if (ds == -3) minus3_won = true;
-                                }
+                            if (try_shift(ds)) {
+                                any_neg_won = true;
+                                if (ds == -3) minus3_won = true;
                             }
                         }
                         if (minus3_won) {
                             for (int ds : {-4, -5}) {
-                                int const ns = static_cast<int>(base.shift_s) + ds;
-                                if (ns >= -8 && ns <= 24) {
-                                    HuberNlmsStage c = base;
-                                    c.shift_s = static_cast<int8_t>(ns);
-                                    (void)try_cand(c);
-                                }
+                                (void)try_shift(ds);
                             }
                         } else if (!any_neg_won) {
-                            int const ns = static_cast<int>(base.shift_s) + 1;
-                            if (ns >= -8 && ns <= 24) {
-                                HuberNlmsStage c = base;
-                                c.shift_s = static_cast<int8_t>(ns);
-                                (void)try_cand(c);
-                            }
+                            (void)try_shift(1);
                         }
                     }
 
@@ -2112,19 +2151,29 @@ namespace takx::detail {
                         }
                     }
 
-                    // Group 3: init_reg_code ({0, 2, 4, 6, 8}).
+                    // Group 3: init_reg_code ({0, 2, 4, 6, 8}; extend to {10, 12, 14, 15} when 8 won or >= 8).
                     {
                         HuberNlmsStage const base = cur_sts[si];
+                        bool rc8_won = false;
                         for (uint8_t rc : {uint8_t{0u}, uint8_t{2u}, uint8_t{4u}, uint8_t{6u}, uint8_t{8u}}) {
                             if (rc != base.init_reg_code) {
                                 HuberNlmsStage c = base;
                                 c.init_reg_code = rc;
-                                (void)try_cand(c);
+                                if (try_cand(c) && rc == 8u) rc8_won = true;
+                            }
+                        }
+                        if (rc8_won || base.init_reg_code >= 8u) {
+                            for (uint8_t rc : {uint8_t{10u}, uint8_t{12u}, uint8_t{14u}, uint8_t{15u}}) {
+                                if (rc != base.init_reg_code) {
+                                    HuberNlmsStage c = base;
+                                    c.init_reg_code = rc;
+                                    (void)try_cand(c);
+                                }
                             }
                         }
                     }
 
-                    // Decode-safe Group 4: leak, huber_code ({0, 2, 8}), and batch_code only when T <= 64.
+                    // Decode-safe Group 4: leak, huber_code ({0, 2, 8}; +1 on -p4m), and batch_code (T <= 64, -p4m).
                     {
                         HuberNlmsStage const base = cur_sts[si];
                         {
@@ -2132,21 +2181,31 @@ namespace takx::detail {
                             c.leak = !c.leak;
                             (void)try_cand(c);
                         }
+                        bool hc_low_won = (base.huber_code == 0u || base.huber_code == 2u);
                         for (uint8_t hc : {uint8_t{0u}, uint8_t{2u}, uint8_t{8u}}) {
                             if (hc != base.huber_code) {
                                 HuberNlmsStage c = base;
                                 c.huber_code = hc;
+                                if (try_cand(c) && (hc == 0u || hc == 2u)) hc_low_won = true;
+                            }
+                        }
+                        if (is_p4m && hc_low_won && base.huber_code != 1u) {
+                            HuberNlmsStage c = base;
+                            c.huber_code = 1u;
+                            (void)try_cand(c);
+                        }
+                        if (is_p4m) {
+                            uint8_t const tc = base.tap_code & 7u;
+                            if (tc == 1u || tc == 2u || tc == 6u || tc == 7u) {
+                                HuberNlmsStage c = base;
+                                c.batch_code = static_cast<uint8_t>(1u - c.batch_code);
                                 (void)try_cand(c);
                             }
                         }
-                        uint8_t const tc = base.tap_code & 7u;
-                        if (tc == 1u || tc == 2u || tc == 6u || tc == 7u) {
-                            HuberNlmsStage c = base;
-                            c.batch_code = static_cast<uint8_t>(1u - c.batch_code);
-                            (void)try_cand(c);
-                        }
                     }
 
+                    cacheable_stage_src = nullptr;
+                    cacheable_par_src = nullptr;
                     if (si_changed) {
                         if (!rebuild_probe_stage_ins(cur_sts, si + 1u)) {
                             cur_sts[si] = orig_si;
@@ -2219,7 +2278,7 @@ namespace takx::detail {
                 any_improved = true;
             }
 
-            if (w.has_alt_plan[static_cast<size_t>(ch)]) {
+            if (is_p4m && w.has_alt_plan[static_cast<size_t>(ch)]) {
                 auto &alt = w.alt_plans[static_cast<size_t>(ch)];
                 if (!alt.huber_stages.empty()) {
                     size_t const pl_ggd = rans::quick_ggd_bytes(pl.final_residuals.data(), n);

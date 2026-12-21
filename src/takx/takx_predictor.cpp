@@ -408,8 +408,7 @@ namespace takx::detail {
 
             std::vector<uint8_t> best_bytes;
             FrameStats best_stats{};
-            bool const want_p4m_polish =
-                (preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
+            bool const want_p4m_polish = (preset >= 4 && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
             WinnerFrameState best_winner;
             for (size_t idx : final_indices) {
                 auto &sc = top_cands[idx];
@@ -588,8 +587,7 @@ namespace takx::detail {
                                 : 1;
         std::vector<uint8_t> best_bytes;
         FrameStats best_stats{};
-        bool const want_p4m_polish =
-            (preset >= 4 && cfg.max_compression && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
+        bool const want_p4m_polish = (preset >= 4 && cfg.decode_complexity_lambda <= 0.0 && cfg.enable_nlms);
         WinnerFrameState best_winner;
         for (int i = 0; i < nd_eval; ++i) {
             auto &nc = nd_cands[static_cast<size_t>(i)];
