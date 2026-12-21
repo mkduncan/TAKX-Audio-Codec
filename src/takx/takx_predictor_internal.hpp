@@ -1168,11 +1168,45 @@ namespace takx::detail {
             std::vector<int64_t> final_res;
             std::vector<uint8_t> encoded_bytes;
         };
+        struct InternedSig {
+            uint64_t hash = 0;
+            std::vector<int64_t> data;
+        };
+        struct SubframeFitCacheEntry {
+            int sig_id = -1;
+            bool clamp_active = false;
+            int64_t clamp_lo = 0;
+            int64_t clamp_hi = 0;
+            int pos = 0;
+            int sf_len = 0;
+            bool screen_mode = false;
+            int max_order_override = 0;
+            SubframeModel model;
+            std::vector<int64_t> sf_res;
+        };
+        struct DpSplitsCacheEntry {
+            int sig_id = -1;
+            int max_dp_sf = 0;
+            bool fast_mode = false;
+            std::vector<std::vector<int>> splits;
+        };
+        struct QuickCostCacheEntry {
+            int sig_id = -1;
+            double cost = 0.0;
+        };
         std::vector<Stage1Entry> stage1;
         std::vector<RootNlmsEntry> root_nlms;
         std::vector<ChildNlmsEntry> child_nlms;
         std::vector<RootRansEntry> root_rans;
+        std::vector<InternedSig> interned_sigs;
+        std::vector<SubframeFitCacheEntry> subframe_fits;
+        std::vector<DpSplitsCacheEntry> dp_splits;
+        std::vector<QuickCostCacheEntry> quick_costs;
     };
+
+    int intern_channel_sig(ChannelPlanCache &cache, const std::vector<int64_t> &sig);
+    double quick_channel_cost_cached(ChannelPlanCache *cache, const std::vector<int64_t> &sig,
+                                     int *sig_id_io = nullptr);
 
     struct WinnerFrameState {
         uint8_t common_wb = 0;

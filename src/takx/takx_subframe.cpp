@@ -853,22 +853,6 @@ namespace takx::detail {
                         return;
                     }
                     try_direct_q15(c_q15, 0);
-
-                    if (direct_to_parcor(cl, k_vec)) {
-                        for (uint8_t gm : {uint8_t{0u}, uint8_t{1u}}) {
-                            std::vector<int32_t> q_cov(static_cast<size_t>(co));
-                            for (int m = 0; m < co; ++m)
-                                q_cov[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], gm);
-                            try_parcor(q_cov, gm, 15, 0);
-                        }
-                        if (co >= 12) {
-                            std::vector<int32_t> q_cov3(static_cast<size_t>(co));
-                            for (int m = 0; m < co; ++m)
-                                q_cov3[static_cast<size_t>(m)] =
-                                    quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 3u);
-                            try_parcor(q_cov3, 3u, 15, 0);
-                        }
-                    }
                 };
                 for (int co : cov_orders) {
                     if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag,
@@ -896,36 +880,41 @@ namespace takx::detail {
                 int const seed_qb = best_qbits;
                 double const pre_dsh_best_j = best_j;
 
-                std::vector<int> cand_dsh;
-                if ((peak >> 1) >= 256LL) {
-                    double j_d1 = std::numeric_limits<double>::infinity();
-                    try_parcor(seed_q, seed_grid, seed_qb, 1, &j_d1);
-                    if (peak > 32767LL || j_d1 <= pre_dsh_best_j + (use_probe ? (32.0 * probe.scale) : 32.0)) {
-                        cand_dsh = {2, 3, 4};
-                    }
-                }
-                if (peak > 32767LL) {
-                    int const hi_dsh =
-                        std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
-                    for (int dsh : cand_dsh) {
-                        if ((peak >> dsh) < 256LL) continue;
-                        try_parcor(seed_q, seed_grid, seed_qb, dsh);
-                    }
-                    cand_dsh.clear();
-                    if (hi_dsh - 1 >= 5 && (peak >> (hi_dsh - 1)) >= 256LL) {
-                        try_parcor(seed_q, seed_grid, seed_qb, hi_dsh - 1);
-                    }
-                    if (hi_dsh != 1 && (peak >> hi_dsh) >= 256LL) {
-                        double const prev_b = best_j;
-                        try_parcor(seed_q, seed_grid, seed_qb, hi_dsh);
-                        if (best_j < prev_b && hi_dsh + 1 <= 12 && (peak >> (hi_dsh + 1)) >= 256LL) {
-                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh + 1);
+                ExpandedLpc seed_exp{};
+                bool const seed_ok =
+                    try_expand_parcor_levinson_with_prefix(seed_q, seed_grid, pos == 0, seed_exp, seed_qb, nullptr);
+                if (seed_ok) {
+                    std::vector<int> cand_dsh;
+                    if ((peak >> 1) >= 256LL) {
+                        double j_d1 = std::numeric_limits<double>::infinity();
+                        try_parcor(seed_q, seed_grid, seed_qb, 1, &j_d1, nullptr, &seed_exp);
+                        if (peak > 32767LL || j_d1 <= pre_dsh_best_j + (use_probe ? (32.0 * probe.scale) : 32.0)) {
+                            cand_dsh = {2, 3, 4};
                         }
                     }
-                } else {
-                    for (int dsh : cand_dsh) {
-                        if ((peak >> dsh) < 256LL) continue;
-                        try_parcor(seed_q, seed_grid, seed_qb, dsh);
+                    if (peak > 32767LL) {
+                        int const hi_dsh =
+                            std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
+                        for (int dsh : cand_dsh) {
+                            if ((peak >> dsh) < 256LL) continue;
+                            try_parcor(seed_q, seed_grid, seed_qb, dsh, nullptr, nullptr, &seed_exp);
+                        }
+                        cand_dsh.clear();
+                        if (hi_dsh - 1 >= 5 && (peak >> (hi_dsh - 1)) >= 256LL) {
+                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh - 1, nullptr, nullptr, &seed_exp);
+                        }
+                        if (hi_dsh != 1 && (peak >> hi_dsh) >= 256LL) {
+                            double const prev_b = best_j;
+                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh, nullptr, nullptr, &seed_exp);
+                            if (best_j < prev_b && hi_dsh + 1 <= 12 && (peak >> (hi_dsh + 1)) >= 256LL) {
+                                try_parcor(seed_q, seed_grid, seed_qb, hi_dsh + 1, nullptr, nullptr, &seed_exp);
+                            }
+                        }
+                    } else {
+                        for (int dsh : cand_dsh) {
+                            if ((peak >> dsh) < 256LL) continue;
+                            try_parcor(seed_q, seed_grid, seed_qb, dsh, nullptr, nullptr, &seed_exp);
+                        }
                     }
                 }
                 if (best_dshift > 0 && !best_is_direct) {
@@ -1001,53 +990,69 @@ namespace takx::detail {
                 }
                 return true;
             };
-            for (size_t si = 0; si < shortlist.size();) {
-                if (si >= 2u && shortlist[si].probe_j > shortlist[0].probe_j + shortlist_gate) break;
-                const auto &sc0 = shortlist[si];
-                bool const can_pair = (si + 1u < shortlist.size()) &&
-                                      (si + 1u < 2u || shortlist[si + 1u].probe_j <= shortlist[0].probe_j + shortlist_gate) &&
-                                      (sc0.dsh == shortlist[si + 1u].dsh);
-                if (can_pair) {
-                    const auto &sc1 = shortlist[si + 1u];
-                    double hdr0 = 0.0, hdr1 = 0.0;
-                    bool const ex0 = expand_short_sc(sc0, pair_exp_a, hdr0);
-                    bool const ex1 = expand_short_sc(sc1, pair_exp_b, hdr1);
-                    if (ex0 && ex1) {
-                        count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(pair_exp_a.order));
-                        count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(pair_exp_b.order));
-                        bool ok0 = false, ok1 = false;
-                        double bits0 = 0.0, bits1 = 0.0;
-                        eval_expanded_lpc_fwd_full_bits_pair(full_x, pos, len, pair_exp_a, pair_exp_b, sc0.dsh, clamp,
-                                                             prep_for(sc0.dsh), ok0, bits0, ok1, bits1);
-                        consider_short_sc(sc0, pair_exp_a.order, hdr0, ok0, bits0);
-                        consider_short_sc(sc1, pair_exp_b.order, hdr1, ok1, bits1);
-                    } else {
-                        if (ex0) {
-                            count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(pair_exp_a.order));
-                            double bits0 = 0.0;
-                            bool const ok0 = eval_expanded_lpc_fwd_full_bits(full_x, pos, len, pair_exp_a, sc0.dsh,
-                                                                             clamp, prep_for(sc0.dsh), bits0);
-                            consider_short_sc(sc0, pair_exp_a.order, hdr0, ok0, bits0);
-                        }
-                        if (ex1) {
-                            count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(pair_exp_b.order));
-                            double bits1 = 0.0;
-                            bool const ok1 = eval_expanded_lpc_fwd_full_bits(full_x, pos, len, pair_exp_b, sc1.dsh,
-                                                                             clamp, prep_for(sc1.dsh), bits1);
-                            consider_short_sc(sc1, pair_exp_b.order, hdr1, ok1, bits1);
+            size_t n_act = 0;
+            for (; n_act < shortlist.size(); ++n_act) {
+                if (n_act >= 2u && shortlist[n_act].probe_j > shortlist[0].probe_j + shortlist_gate) break;
+            }
+            std::vector<ExpandedLpc> exps(n_act);
+            std::vector<double> hdrs(n_act, 0.0);
+            std::vector<uint8_t> ex_ok(n_act, 0u);
+            std::vector<uint8_t> eval_ok(n_act, 0u);
+            std::vector<double> eval_bits(n_act, 0.0);
+            std::vector<uint8_t> done(n_act, 0u);
+            for (size_t i = 0; i < n_act; ++i) {
+                ex_ok[i] = expand_short_sc(shortlist[i], exps[i], hdrs[i]) ? 1u : 0u;
+            }
+            for (size_t i = 0; i < n_act; ++i) {
+                if (ex_ok[i] == 0u || done[i] != 0u) continue;
+                int const dsh_i = shortlist[i].dsh;
+                int const ord_i = exps[i].order;
+                int const pad_i = (ord_i + 15) & ~15;
+                size_t partner = n_act;
+                for (size_t j = i + 1u; j < n_act; ++j) {
+                    if (ex_ok[j] != 0u && done[j] == 0u && shortlist[j].dsh == dsh_i &&
+                        (((exps[j].order + 15) & ~15) == pad_i)) {
+                        partner = j;
+                        break;
+                    }
+                }
+                if (partner == n_act) {
+                    for (size_t j = i + 1u; j < n_act; ++j) {
+                        if (ex_ok[j] == 0u || done[j] != 0u || shortlist[j].dsh != dsh_i) continue;
+                        int const pmin = std::min(ord_i, exps[j].order);
+                        int const pmax = std::max(ord_i, exps[j].order);
+                        if (4 * pmin >= 3 * pmax) {
+                            partner = j;
+                            break;
                         }
                     }
-                    si += 2u;
+                }
+                if (partner < n_act) {
+                    count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(ord_i));
+                    count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exps[partner].order));
+                    bool ok0 = false, ok1 = false;
+                    double bits0 = 0.0, bits1 = 0.0;
+                    eval_expanded_lpc_fwd_full_bits_pair(full_x, pos, len, exps[i], exps[partner], dsh_i, clamp,
+                                                         prep_for(dsh_i), ok0, bits0, ok1, bits1);
+                    eval_ok[i] = ok0 ? 1u : 0u;
+                    eval_bits[i] = bits0;
+                    eval_ok[partner] = ok1 ? 1u : 0u;
+                    eval_bits[partner] = bits1;
+                    done[i] = 1u;
+                    done[partner] = 1u;
                 } else {
-                    double hdr0 = 0.0;
-                    if (expand_short_sc(sc0, exp_lpc, hdr0)) {
-                        count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                        double bits0 = 0.0;
-                        bool const ok0 = eval_expanded_lpc_fwd_full_bits(full_x, pos, len, exp_lpc, sc0.dsh, clamp,
-                                                                         prep_for(sc0.dsh), bits0);
-                        consider_short_sc(sc0, exp_lpc.order, hdr0, ok0, bits0);
-                    }
-                    si += 1u;
+                    count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(ord_i));
+                    double bits0 = 0.0;
+                    bool const ok0 = eval_expanded_lpc_fwd_full_bits(full_x, pos, len, exps[i], dsh_i, clamp,
+                                                                     prep_for(dsh_i), bits0);
+                    eval_ok[i] = ok0 ? 1u : 0u;
+                    eval_bits[i] = bits0;
+                    done[i] = 1u;
+                }
+            }
+            for (size_t i = 0; i < n_act; ++i) {
+                if (ex_ok[i] != 0u) {
+                    consider_short_sc(shortlist[i], exps[i].order, hdrs[i], eval_ok[i] != 0u, eval_bits[i]);
                 }
             }
         }

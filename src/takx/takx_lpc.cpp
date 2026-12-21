@@ -750,12 +750,35 @@ namespace takx::detail {
     }
 
     TAKX_LPC_AVX2_INLINE void lpc_hi_blk_dot8_i16_avx2(const int16_t *__restrict r0, const int16_t *__restrict chi,
-                                                       uint16_t hi_mask, int32_t max_x, int64_t sum_abs_chi,
-                                                       int64_t max_lane_chi, __m256i &out03, __m256i &out47) noexcept {
-        bool const sum_fit = (static_cast<int64_t>(max_x) * sum_abs_chi <= 2140000000LL);
-        bool const lane_fit = sum_fit || (static_cast<int64_t>(max_x) * max_lane_chi <= 2140000000LL);
+                                                       uint16_t hi_mask, bool sum_fit, bool lane_fit, __m256i &out03,
+                                                       __m256i &out47) noexcept {
         uint32_t m = hi_mask;
         if (lane_fit) {
+            if ((hi_mask & (hi_mask - 1u)) == 0u) {
+                int const j = std::countr_zero(m) << 4;
+                __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(chi + j));
+                const int16_t *rj = r0 + j;
+                __m256i const a0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0)), vf);
+                __m256i const a1 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1)), vf);
+                __m256i const a2 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2)), vf);
+                __m256i const a3 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3)), vf);
+                __m256i const a4 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 4)), vf);
+                __m256i const a5 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 5)), vf);
+                __m256i const a6 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 6)), vf);
+                __m256i const a7 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 7)), vf);
+                if (sum_fit) {
+                    out03 = hadd4_i32_to_i64_avx2(a0, a1, a2, a3);
+                    out47 = hadd4_i32_to_i64_avx2(a4, a5, a6, a7);
+                } else {
+                    __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                    __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
+                    madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
+                    madd_accum4_i64_avx2(a4, a5, a6, a7, u45, u67);
+                    out03 = madd_extract4_vec_i64_avx2(u01, u23);
+                    out47 = madd_extract4_vec_i64_avx2(u45, u67);
+                }
+                return;
+            }
             __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
             __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
             __m256i a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256();
@@ -820,12 +843,22 @@ namespace takx::detail {
     }
 
     TAKX_LPC_AVX2_INLINE __m256i lpc_hi_blk_dot4_i16_avx2(const int16_t *__restrict r0, const int16_t *__restrict chi,
-                                                          uint16_t hi_mask, int32_t max_x, int64_t sum_abs_chi,
-                                                          int64_t max_lane_chi) noexcept {
-        bool const sum_fit = (static_cast<int64_t>(max_x) * sum_abs_chi <= 2140000000LL);
-        bool const lane_fit = sum_fit || (static_cast<int64_t>(max_x) * max_lane_chi <= 2140000000LL);
+                                                          uint16_t hi_mask, bool sum_fit, bool lane_fit) noexcept {
         uint32_t m = hi_mask;
         if (lane_fit) {
+            if ((hi_mask & (hi_mask - 1u)) == 0u) {
+                int const j = std::countr_zero(m) << 4;
+                __m256i const vf = _mm256_load_si256(reinterpret_cast<const __m256i *>(chi + j));
+                const int16_t *rj = r0 + j;
+                __m256i const a0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0)), vf);
+                __m256i const a1 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1)), vf);
+                __m256i const a2 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2)), vf);
+                __m256i const a3 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3)), vf);
+                if (sum_fit) return hadd4_i32_to_i64_avx2(a0, a1, a2, a3);
+                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
+                return madd_extract4_vec_i64_avx2(u01, u23);
+            }
             __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
             __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
             while (m != 0u) {
@@ -862,6 +895,81 @@ namespace takx::detail {
                                  uh01, uh23);
         }
         return madd_extract4_vec_i64_avx2(uh01, uh23);
+    }
+
+    TAKX_LPC_AVX2_INLINE void lpc_hi_blk_dot4_pair_i16_avx2(const int16_t *__restrict r0,
+                                                            const int16_t *__restrict chi_a,
+                                                            const int16_t *__restrict chi_b, uint16_t hi_mask,
+                                                            bool sum_fit_a, bool lane_fit_a, bool sum_fit_b,
+                                                            bool lane_fit_b, __m256i &out_a, __m256i &out_b) noexcept {
+        if (lane_fit_a && lane_fit_b) {
+            __m256i a0, a1, a2, a3, b0, b1, b2, b3;
+            uint32_t m = hi_mask;
+            if ((hi_mask & (hi_mask - 1u)) == 0u) {
+                int const j = std::countr_zero(m) << 4;
+                __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(chi_a + j));
+                __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(chi_b + j));
+                const int16_t *rj = r0 + j;
+                __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
+                a0 = _mm256_madd_epi16(x, vfa);
+                b0 = _mm256_madd_epi16(x, vfb);
+                x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
+                a1 = _mm256_madd_epi16(x, vfa);
+                b1 = _mm256_madd_epi16(x, vfb);
+                x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
+                a2 = _mm256_madd_epi16(x, vfa);
+                b2 = _mm256_madd_epi16(x, vfb);
+                x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
+                a3 = _mm256_madd_epi16(x, vfa);
+                b3 = _mm256_madd_epi16(x, vfb);
+            } else {
+                a0 = _mm256_setzero_si256();
+                a1 = _mm256_setzero_si256();
+                a2 = _mm256_setzero_si256();
+                a3 = _mm256_setzero_si256();
+                b0 = _mm256_setzero_si256();
+                b1 = _mm256_setzero_si256();
+                b2 = _mm256_setzero_si256();
+                b3 = _mm256_setzero_si256();
+                while (m != 0u) {
+                    int const blk = std::countr_zero(m);
+                    m &= m - 1u;
+                    int const j = blk << 4;
+                    __m256i const vfa = _mm256_load_si256(reinterpret_cast<const __m256i *>(chi_a + j));
+                    __m256i const vfb = _mm256_load_si256(reinterpret_cast<const __m256i *>(chi_b + j));
+                    const int16_t *rj = r0 + j;
+                    __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0));
+                    a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(x, vfa));
+                    b0 = _mm256_add_epi32(b0, _mm256_madd_epi16(x, vfb));
+                    x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1));
+                    a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(x, vfa));
+                    b1 = _mm256_add_epi32(b1, _mm256_madd_epi16(x, vfb));
+                    x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2));
+                    a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(x, vfa));
+                    b2 = _mm256_add_epi32(b2, _mm256_madd_epi16(x, vfb));
+                    x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3));
+                    a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(x, vfa));
+                    b3 = _mm256_add_epi32(b3, _mm256_madd_epi16(x, vfb));
+                }
+            }
+            if (sum_fit_a) {
+                out_a = hadd4_i32_to_i64_avx2(a0, a1, a2, a3);
+            } else {
+                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                madd_accum4_i64_avx2(a0, a1, a2, a3, u01, u23);
+                out_a = madd_extract4_vec_i64_avx2(u01, u23);
+            }
+            if (sum_fit_b) {
+                out_b = hadd4_i32_to_i64_avx2(b0, b1, b2, b3);
+            } else {
+                __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                madd_accum4_i64_avx2(b0, b1, b2, b3, u01, u23);
+                out_b = madd_extract4_vec_i64_avx2(u01, u23);
+            }
+            return;
+        }
+        out_a = lpc_hi_blk_dot4_i16_avx2(r0, chi_a, hi_mask, sum_fit_a, lane_fit_a);
+        out_b = lpc_hi_blk_dot4_i16_avx2(r0, chi_b, hi_mask, sum_fit_b, lane_fit_b);
     }
 
     template <bool HasClamp>
@@ -994,9 +1102,10 @@ namespace takx::detail {
                 p47 = _mm256_add_epi64(p47, madd_extract4_vec_i64_avx2(u45, u67));
             }
             if (hi_mask != 0u) {
+                bool const hsf = (static_cast<int64_t>(max_ab) * lpc.sum_abs_chi16 <= 2140000000LL);
+                bool const hlf = hsf || (static_cast<int64_t>(max_ab) * lpc.max_lane_sum_chi16 <= 2140000000LL);
                 __m256i h03, h47;
-                lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, max_ab, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, h03,
-                                         h47);
+                lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, hsf, hlf, h03, h47);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(h03, 15));
                 p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(h47, 15));
             } else if (n_ovf > 0) {
@@ -1040,8 +1149,9 @@ namespace takx::detail {
             }
             __m256i p03 = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
             if (hi_mask != 0u) {
-                __m256i const h03 =
-                    lpc_hi_blk_dot4_i16_avx2(r0, chipad, hi_mask, max_ab, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16);
+                bool const hsf = (static_cast<int64_t>(max_ab) * lpc.sum_abs_chi16 <= 2140000000LL);
+                bool const hlf = hsf || (static_cast<int64_t>(max_ab) * lpc.max_lane_sum_chi16 <= 2140000000LL);
+                __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, chipad, hi_mask, hsf, hlf);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(h03, 15));
             } else if (n_ovf > 0) {
                 for (int u = 0; u < n_ovf; ++u) {
@@ -2024,6 +2134,10 @@ namespace takx::detail {
         __m256i vovf = _mm256_setzero_si256();
         bool ovf = false;
 
+        bool const hh_sum_fit = (static_cast<int64_t>(max_hi) * lpc.sum_abs_chi16 <= 2140000000LL);
+        bool const hh_lane_fit = hh_sum_fit || (static_cast<int64_t>(max_hi) * lpc.max_lane_sum_chi16 <= 2140000000LL);
+        bool const hl_sum_fit = (2048LL * lpc.sum_abs_chi16 <= 2140000000LL);
+        bool const hl_lane_fit = hl_sum_fit || (2048LL * lpc.max_lane_sum_chi16 <= 2140000000LL);
         int i = 0;
         for (; i + 7 < count; i += 8) {
             const int16_t *rh0 = hist_hi + i;
@@ -2035,12 +2149,10 @@ namespace takx::detail {
             __m256i p47 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh47, 12)), vl47);
             if (hi_mask != 0u) {
                 __m256i hh03, hh47, hl03, hl47;
-                lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, max_hi, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, hh03,
-                                         hh47);
+                lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, hh_sum_fit, hh_lane_fit, hh03, hh47);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hh03, 27));
                 p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hh47, 27));
-                lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, 2048, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, hl03,
-                                         hl47);
+                lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, hl_sum_fit, hl_lane_fit, hl03, hl47);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hl03, 15));
                 p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hl47, 15));
             }
@@ -2056,11 +2168,9 @@ namespace takx::detail {
             __m256i const vl03 = lpc_dot4_i16_avx2(rl0, fpad, p_pad, lchunks, n_lchunks, lo_fits_i32, lo_lane_fits);
             __m256i p03 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh03, 12)), vl03);
             if (hi_mask != 0u) {
-                __m256i const hh03 =
-                    lpc_hi_blk_dot4_i16_avx2(rh0, chipad, hi_mask, max_hi, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16);
+                __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, chipad, hi_mask, hh_sum_fit, hh_lane_fit);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hh03, 27));
-                __m256i const hl03 =
-                    lpc_hi_blk_dot4_i16_avx2(rl0, chipad, hi_mask, 2048, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16);
+                __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, chipad, hi_mask, hl_sum_fit, hl_lane_fit);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hl03, 15));
             }
             emit_res4_avx2<HasClamp>(p03, raw_x + i, e_out + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
@@ -4085,6 +4195,8 @@ namespace takx::detail {
 
         int const nb = lay.n_blocks;
         int const blen = lay.block_len;
+        bool const hi_sum_fit = (static_cast<int64_t>(max_ab) * lpc.sum_abs_chi16 <= 2140000000LL);
+        bool const hi_lane_fit = hi_sum_fit || (static_cast<int64_t>(max_ab) * lpc.max_lane_sum_chi16 <= 2140000000LL);
         for (int b = b_start; b < nb; ++b) {
             int const bpos = pos + lay.offsets[static_cast<size_t>(b)];
             const int16_t *__restrict hist_x16 = prep.x16.data() + static_cast<size_t>(bpos - P - prep.base);
@@ -4101,8 +4213,7 @@ namespace takx::detail {
                 __m256i p47 = _mm256_add_epi64(vbias, d47);
                 if (hi_mask != 0u) {
                     __m256i h03, h47;
-                    lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, max_ab, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16,
-                                             h03, h47);
+                    lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, hi_sum_fit, hi_lane_fit, h03, h47);
                     p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(h03, 15));
                     p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(h47, 15));
                 } else if (n_ovf > 0) {
@@ -4250,13 +4361,17 @@ namespace takx::detail {
                 __m256i p03 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh03, 12)), vl03);
                 __m256i p47 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh47, 12)), vl47);
                 if (hi_mask != 0u) {
+                    bool const hh_sum_fit = (static_cast<int64_t>(max_hi) * lpc.sum_abs_chi16 <= 2140000000LL);
+                    bool const hh_lane_fit =
+                        hh_sum_fit || (static_cast<int64_t>(max_hi) * lpc.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const hl_sum_fit = (2048LL * lpc.sum_abs_chi16 <= 2140000000LL);
+                    bool const hl_lane_fit =
+                        hl_sum_fit || (2048LL * lpc.max_lane_sum_chi16 <= 2140000000LL);
                     __m256i hh03, hh47, hl03, hl47;
-                    lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, max_hi, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16,
-                                             hh03, hh47);
+                    lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, hh_sum_fit, hh_lane_fit, hh03, hh47);
                     p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hh03, 27));
                     p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hh47, 27));
-                    lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, 2048, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16,
-                                             hl03, hl47);
+                    lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, hl_sum_fit, hl_lane_fit, hl03, hl47);
                     p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hl03, 15));
                     p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hl47, 15));
                 }
@@ -4421,32 +4536,48 @@ namespace takx::detail {
                     pb = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
                 }
                 if (allow_ovf_hi) {
-                    if (hm_a != 0u) {
-                        __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_a.c_hi16.data(), hm_a, max_ab,
-                                                                     lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                        pa = _mm256_add_epi64(pa, _mm256_slli_epi64(h03, 15));
-                    } else if (!use_split_a && lpc_a.n_ovf > 0) {
-                        for (int u = 0; u < lpc_a.n_ovf; ++u) {
-                            int const oi = lpc_a.ovf_idx[static_cast<size_t>(u)];
-                            __m256i const vrem =
-                                _mm256_set1_epi64x(static_cast<int64_t>(lpc_a.ovf_rem[static_cast<size_t>(u)]));
-                            __m256i const x03 =
-                                _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
-                            pa = _mm256_add_epi64(pa, _mm256_mul_epi32(vrem, x03));
+                    if (hm_a != 0u && hm_a == hm_b) {
+                        bool const sfa = (static_cast<int64_t>(max_ab) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                        bool const lfa = sfa || (static_cast<int64_t>(max_ab) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                        bool const sfb = (static_cast<int64_t>(max_ab) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                        bool const lfb = sfb || (static_cast<int64_t>(max_ab) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                        __m256i ha, hb;
+                        lpc_hi_blk_dot4_pair_i16_avx2(r0, lpc_a.c_hi16.data(), lpc_b.c_hi16.data(), hm_a, sfa, lfa, sfb,
+                                                      lfb, ha, hb);
+                        pa = _mm256_add_epi64(pa, _mm256_slli_epi64(ha, 15));
+                        pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hb, 15));
+                    } else {
+                        if (hm_a != 0u) {
+                            bool const sfa = (static_cast<int64_t>(max_ab) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                            bool const lfa =
+                                sfa || (static_cast<int64_t>(max_ab) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                            __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_a.c_hi16.data(), hm_a, sfa, lfa);
+                            pa = _mm256_add_epi64(pa, _mm256_slli_epi64(h03, 15));
+                        } else if (!use_split_a && lpc_a.n_ovf > 0) {
+                            for (int u = 0; u < lpc_a.n_ovf; ++u) {
+                                int const oi = lpc_a.ovf_idx[static_cast<size_t>(u)];
+                                __m256i const vrem =
+                                    _mm256_set1_epi64x(static_cast<int64_t>(lpc_a.ovf_rem[static_cast<size_t>(u)]));
+                                __m256i const x03 =
+                                    _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
+                                pa = _mm256_add_epi64(pa, _mm256_mul_epi32(vrem, x03));
+                            }
                         }
-                    }
-                    if (hm_b != 0u) {
-                        __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_b.c_hi16.data(), hm_b, max_ab,
-                                                                     lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                        pb = _mm256_add_epi64(pb, _mm256_slli_epi64(h03, 15));
-                    } else if (!use_split_b && lpc_b.n_ovf > 0) {
-                        for (int u = 0; u < lpc_b.n_ovf; ++u) {
-                            int const oi = lpc_b.ovf_idx[static_cast<size_t>(u)];
-                            __m256i const vrem =
-                                _mm256_set1_epi64x(static_cast<int64_t>(lpc_b.ovf_rem[static_cast<size_t>(u)]));
-                            __m256i const x03 =
-                                _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
-                            pb = _mm256_add_epi64(pb, _mm256_mul_epi32(vrem, x03));
+                        if (hm_b != 0u) {
+                            bool const sfb = (static_cast<int64_t>(max_ab) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                            bool const lfb =
+                                sfb || (static_cast<int64_t>(max_ab) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                            __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_b.c_hi16.data(), hm_b, sfb, lfb);
+                            pb = _mm256_add_epi64(pb, _mm256_slli_epi64(h03, 15));
+                        } else if (!use_split_b && lpc_b.n_ovf > 0) {
+                            for (int u = 0; u < lpc_b.n_ovf; ++u) {
+                                int const oi = lpc_b.ovf_idx[static_cast<size_t>(u)];
+                                __m256i const vrem =
+                                    _mm256_set1_epi64x(static_cast<int64_t>(lpc_b.ovf_rem[static_cast<size_t>(u)]));
+                                __m256i const x03 =
+                                    _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
+                                pb = _mm256_add_epi64(pb, _mm256_mul_epi32(vrem, x03));
+                            }
                         }
                     }
                 }
@@ -4668,21 +4799,45 @@ namespace takx::detail {
 
                 __m256i pa = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vha, 12)), vla);
                 __m256i pb = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vhb, 12)), vlb);
-                if (hm_a != 0u) {
-                    __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_a.c_hi16.data(), hm_a, max_hi,
-                                                                  lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hh03, 27));
-                    __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_a.c_hi16.data(), hm_a, 2048,
-                                                                  lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hl03, 15));
-                }
-                if (hm_b != 0u) {
-                    __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_b.c_hi16.data(), hm_b, max_hi,
-                                                                  lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hh03, 27));
-                    __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_b.c_hi16.data(), hm_b, 2048,
-                                                                  lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hl03, 15));
+                if (hm_a != 0u && hm_a == hm_b) {
+                    bool const hhsfa = (static_cast<int64_t>(max_hi) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                    bool const hhlfa = hhsfa || (static_cast<int64_t>(max_hi) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const hhsfb = (static_cast<int64_t>(max_hi) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                    bool const hhlfb = hhsfb || (static_cast<int64_t>(max_hi) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const hlsfa = (2048LL * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                    bool const hllfa = hlsfa || (2048LL * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const hlsfb = (2048LL * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                    bool const hllfb = hlsfb || (2048LL * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                    __m256i hha, hhb, hla, hlb;
+                    lpc_hi_blk_dot4_pair_i16_avx2(rh0, lpc_a.c_hi16.data(), lpc_b.c_hi16.data(), hm_a, hhsfa, hhlfa,
+                                                  hhsfb, hhlfb, hha, hhb);
+                    lpc_hi_blk_dot4_pair_i16_avx2(rl0, lpc_a.c_hi16.data(), lpc_b.c_hi16.data(), hm_a, hlsfa, hllfa,
+                                                  hlsfb, hllfb, hla, hlb);
+                    pa = _mm256_add_epi64(pa, _mm256_add_epi64(_mm256_slli_epi64(hha, 27), _mm256_slli_epi64(hla, 15)));
+                    pb = _mm256_add_epi64(pb, _mm256_add_epi64(_mm256_slli_epi64(hhb, 27), _mm256_slli_epi64(hlb, 15)));
+                } else {
+                    if (hm_a != 0u) {
+                        bool const hhsfa = (static_cast<int64_t>(max_hi) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                        bool const hhlfa =
+                            hhsfa || (static_cast<int64_t>(max_hi) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                        bool const hlsfa = (2048LL * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                        bool const hllfa = hlsfa || (2048LL * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                        __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_a.c_hi16.data(), hm_a, hhsfa, hhlfa);
+                        pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hh03, 27));
+                        __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_a.c_hi16.data(), hm_a, hlsfa, hllfa);
+                        pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hl03, 15));
+                    }
+                    if (hm_b != 0u) {
+                        bool const hhsfb = (static_cast<int64_t>(max_hi) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                        bool const hhlfb =
+                            hhsfb || (static_cast<int64_t>(max_hi) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                        bool const hlsfb = (2048LL * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                        bool const hllfb = hlsfb || (2048LL * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                        __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_b.c_hi16.data(), hm_b, hhsfb, hhlfb);
+                        pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hh03, 27));
+                        __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_b.c_hi16.data(), hm_b, hlsfb, hllfb);
+                        pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hl03, 15));
+                    }
                 }
                 emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
                                                vovf_a, vor_a, vsum_a);
@@ -5575,6 +5730,8 @@ namespace takx::detail {
         __m256i vsum = _mm256_setzero_si256();
         int cur_end = 128 - accum.pos_in_seg;
         int flushed_i = 0;
+        bool const hi_sum_fit = (static_cast<int64_t>(max_ab) * lpc.sum_abs_chi16 <= 2140000000LL);
+        bool const hi_lane_fit = hi_sum_fit || (static_cast<int64_t>(max_ab) * lpc.max_lane_sum_chi16 <= 2140000000LL);
         for (int i = 0; i < n_vec; i += 8) {
             const int16_t *r0 = hist_x16 + i;
             __m256i p03 = vbias, p47 = vbias;
@@ -5584,8 +5741,7 @@ namespace takx::detail {
             p47 = _mm256_add_epi64(p47, d47);
             if (hi_mask != 0u) {
                 __m256i h03, h47;
-                lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, max_ab, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, h03,
-                                         h47);
+                lpc_hi_blk_dot8_i16_avx2(r0, chipad, hi_mask, hi_sum_fit, hi_lane_fit, h03, h47);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(h03, 15));
                 p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(h47, 15));
             } else if (n_ovf > 0) {
@@ -5694,13 +5850,16 @@ namespace takx::detail {
             __m256i p03 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh03, 12)), vl03);
             __m256i p47 = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vh47, 12)), vl47);
             if (hi_mask != 0u) {
+                bool const hh_sum_fit = (static_cast<int64_t>(max_hi) * lpc.sum_abs_chi16 <= 2140000000LL);
+                bool const hh_lane_fit =
+                    hh_sum_fit || (static_cast<int64_t>(max_hi) * lpc.max_lane_sum_chi16 <= 2140000000LL);
+                bool const hl_sum_fit = (2048LL * lpc.sum_abs_chi16 <= 2140000000LL);
+                bool const hl_lane_fit = hl_sum_fit || (2048LL * lpc.max_lane_sum_chi16 <= 2140000000LL);
                 __m256i hh03, hh47, hl03, hl47;
-                lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, max_hi, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, hh03,
-                                         hh47);
+                lpc_hi_blk_dot8_i16_avx2(rh0, chipad, hi_mask, hh_sum_fit, hh_lane_fit, hh03, hh47);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hh03, 27));
                 p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hh47, 27));
-                lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, 2048, lpc.sum_abs_chi16, lpc.max_lane_sum_chi16, hl03,
-                                         hl47);
+                lpc_hi_blk_dot8_i16_avx2(rl0, chipad, hi_mask, hl_sum_fit, hl_lane_fit, hl03, hl47);
                 p03 = _mm256_add_epi64(p03, _mm256_slli_epi64(hl03, 15));
                 p47 = _mm256_add_epi64(p47, _mm256_slli_epi64(hl47, 15));
             }
@@ -5914,32 +6073,48 @@ namespace takx::detail {
                 pb = _mm256_add_epi64(vbias, madd_extract4_vec_i64_avx2(u01, u23));
             }
             if (allow_ovf_hi) {
-                if (hm_a != 0u) {
-                    __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_a.c_hi16.data(), hm_a, max_ab,
-                                                                 lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(h03, 15));
-                } else if (!use_split_a && lpc_a.n_ovf > 0) {
-                    for (int u = 0; u < lpc_a.n_ovf; ++u) {
-                        int const oi = lpc_a.ovf_idx[static_cast<size_t>(u)];
-                        __m256i const vrem =
-                            _mm256_set1_epi64x(static_cast<int64_t>(lpc_a.ovf_rem[static_cast<size_t>(u)]));
-                        __m256i const x03 =
-                            _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
-                        pa = _mm256_add_epi64(pa, _mm256_mul_epi32(vrem, x03));
+                if (hm_a != 0u && hm_a == hm_b) {
+                    bool const sfa = (static_cast<int64_t>(max_ab) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                    bool const lfa = sfa || (static_cast<int64_t>(max_ab) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const sfb = (static_cast<int64_t>(max_ab) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                    bool const lfb = sfb || (static_cast<int64_t>(max_ab) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                    __m256i ha, hb;
+                    lpc_hi_blk_dot4_pair_i16_avx2(r0, lpc_a.c_hi16.data(), lpc_b.c_hi16.data(), hm_a, sfa, lfa, sfb,
+                                                  lfb, ha, hb);
+                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(ha, 15));
+                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hb, 15));
+                } else {
+                    if (hm_a != 0u) {
+                        bool const sfa = (static_cast<int64_t>(max_ab) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                        bool const lfa =
+                            sfa || (static_cast<int64_t>(max_ab) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                        __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_a.c_hi16.data(), hm_a, sfa, lfa);
+                        pa = _mm256_add_epi64(pa, _mm256_slli_epi64(h03, 15));
+                    } else if (!use_split_a && lpc_a.n_ovf > 0) {
+                        for (int u = 0; u < lpc_a.n_ovf; ++u) {
+                            int const oi = lpc_a.ovf_idx[static_cast<size_t>(u)];
+                            __m256i const vrem =
+                                _mm256_set1_epi64x(static_cast<int64_t>(lpc_a.ovf_rem[static_cast<size_t>(u)]));
+                            __m256i const x03 =
+                                _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
+                            pa = _mm256_add_epi64(pa, _mm256_mul_epi32(vrem, x03));
+                        }
                     }
-                }
-                if (hm_b != 0u) {
-                    __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_b.c_hi16.data(), hm_b, max_ab,
-                                                                 lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(h03, 15));
-                } else if (!use_split_b && lpc_b.n_ovf > 0) {
-                    for (int u = 0; u < lpc_b.n_ovf; ++u) {
-                        int const oi = lpc_b.ovf_idx[static_cast<size_t>(u)];
-                        __m256i const vrem =
-                            _mm256_set1_epi64x(static_cast<int64_t>(lpc_b.ovf_rem[static_cast<size_t>(u)]));
-                        __m256i const x03 =
-                            _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
-                        pb = _mm256_add_epi64(pb, _mm256_mul_epi32(vrem, x03));
+                    if (hm_b != 0u) {
+                        bool const sfb = (static_cast<int64_t>(max_ab) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                        bool const lfb =
+                            sfb || (static_cast<int64_t>(max_ab) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                        __m256i const h03 = lpc_hi_blk_dot4_i16_avx2(r0, lpc_b.c_hi16.data(), hm_b, sfb, lfb);
+                        pb = _mm256_add_epi64(pb, _mm256_slli_epi64(h03, 15));
+                    } else if (!use_split_b && lpc_b.n_ovf > 0) {
+                        for (int u = 0; u < lpc_b.n_ovf; ++u) {
+                            int const oi = lpc_b.ovf_idx[static_cast<size_t>(u)];
+                            __m256i const vrem =
+                                _mm256_set1_epi64x(static_cast<int64_t>(lpc_b.ovf_rem[static_cast<size_t>(u)]));
+                            __m256i const x03 =
+                                _mm256_cvtepi16_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0 + oi)));
+                            pb = _mm256_add_epi64(pb, _mm256_mul_epi32(vrem, x03));
+                        }
                     }
                 }
             }
@@ -6123,21 +6298,45 @@ namespace takx::detail {
             }
             __m256i pa = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vha, 12)), vla);
             __m256i pb = _mm256_add_epi64(_mm256_add_epi64(vbias, _mm256_slli_epi64(vhb, 12)), vlb);
-            if (hm_a != 0u) {
-                __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_a.c_hi16.data(), hm_a, max_hi,
-                                                              lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hh03, 27));
-                __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_a.c_hi16.data(), hm_a, 2048,
-                                                              lpc_a.sum_abs_chi16, lpc_a.max_lane_sum_chi16);
-                pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hl03, 15));
-            }
-            if (hm_b != 0u) {
-                __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_b.c_hi16.data(), hm_b, max_hi,
-                                                              lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hh03, 27));
-                __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_b.c_hi16.data(), hm_b, 2048,
-                                                              lpc_b.sum_abs_chi16, lpc_b.max_lane_sum_chi16);
-                pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hl03, 15));
+            if (hm_a != 0u && hm_a == hm_b) {
+                bool const hhsfa = (static_cast<int64_t>(max_hi) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                bool const hhlfa = hhsfa || (static_cast<int64_t>(max_hi) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                bool const hhsfb = (static_cast<int64_t>(max_hi) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                bool const hhlfb = hhsfb || (static_cast<int64_t>(max_hi) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                bool const hlsfa = (2048LL * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                bool const hllfa = hlsfa || (2048LL * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                bool const hlsfb = (2048LL * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                bool const hllfb = hlsfb || (2048LL * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                __m256i hha, hhb, hla, hlb;
+                lpc_hi_blk_dot4_pair_i16_avx2(rh0, lpc_a.c_hi16.data(), lpc_b.c_hi16.data(), hm_a, hhsfa, hhlfa, hhsfb,
+                                              hhlfb, hha, hhb);
+                lpc_hi_blk_dot4_pair_i16_avx2(rl0, lpc_a.c_hi16.data(), lpc_b.c_hi16.data(), hm_a, hlsfa, hllfa, hlsfb,
+                                              hllfb, hla, hlb);
+                pa = _mm256_add_epi64(pa, _mm256_add_epi64(_mm256_slli_epi64(hha, 27), _mm256_slli_epi64(hla, 15)));
+                pb = _mm256_add_epi64(pb, _mm256_add_epi64(_mm256_slli_epi64(hhb, 27), _mm256_slli_epi64(hlb, 15)));
+            } else {
+                if (hm_a != 0u) {
+                    bool const hhsfa = (static_cast<int64_t>(max_hi) * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                    bool const hhlfa =
+                        hhsfa || (static_cast<int64_t>(max_hi) * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const hlsfa = (2048LL * lpc_a.sum_abs_chi16 <= 2140000000LL);
+                    bool const hllfa = hlsfa || (2048LL * lpc_a.max_lane_sum_chi16 <= 2140000000LL);
+                    __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_a.c_hi16.data(), hm_a, hhsfa, hhlfa);
+                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hh03, 27));
+                    __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_a.c_hi16.data(), hm_a, hlsfa, hllfa);
+                    pa = _mm256_add_epi64(pa, _mm256_slli_epi64(hl03, 15));
+                }
+                if (hm_b != 0u) {
+                    bool const hhsfb = (static_cast<int64_t>(max_hi) * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                    bool const hhlfb =
+                        hhsfb || (static_cast<int64_t>(max_hi) * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                    bool const hlsfb = (2048LL * lpc_b.sum_abs_chi16 <= 2140000000LL);
+                    bool const hllfb = hlsfb || (2048LL * lpc_b.max_lane_sum_chi16 <= 2140000000LL);
+                    __m256i const hh03 = lpc_hi_blk_dot4_i16_avx2(rh0, lpc_b.c_hi16.data(), hm_b, hhsfb, hhlfb);
+                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hh03, 27));
+                    __m256i const hl03 = lpc_hi_blk_dot4_i16_avx2(rl0, lpc_b.c_hi16.data(), hm_b, hlsfb, hllfb);
+                    pb = _mm256_add_epi64(pb, _mm256_slli_epi64(hl03, 15));
+                }
             }
             emit_res4_accum_avx2<HasClamp>(pa, raw_x + i, rshift, vsign, vsign_sh, vclo, vchi, v_2p38, v_lim_xor,
                                            vovf_a, vor_a, vsum_a);
@@ -7452,13 +7651,13 @@ namespace takx::detail {
                 uint64_t stamp = 0;
                 std::vector<double> coeff;
             };
-            thread_local WinCacheSlot tl_win_cache[4]{};
+            thread_local WinCacheSlot tl_win_cache[32]{};
             thread_local uint64_t tl_win_stamp = 0;
             uint64_t const cur_stamp = ++tl_win_stamp;
             WinCacheSlot *slot = nullptr;
             int evict = 0;
             uint64_t oldest = tl_win_cache[0].stamp;
-            for (int s = 0; s < 4; ++s) {
+            for (int s = 0; s < 32; ++s) {
                 if (tl_win_cache[s].len == len && tl_win_cache[s].win_mode == win_mode) {
                     slot = &tl_win_cache[s];
                     break;
