@@ -2151,8 +2151,11 @@ namespace takx::detail {
 
             if (!rebuild_probe_stage_ins(cur_sts, 0u)) return false;
 
+            size_t const last_si = cur_sts.size() - 1u;
             int64_t *init_p = nullptr;
-            if (!run_suffix_len(tl_stage_in[0].data(), par_lpc, cur_sts, 0u, n_probe, init_p, false)) return false;
+            if (!run_suffix_len(tl_stage_in[last_si].data(), par_lpc, cur_sts, last_si, n_probe, init_p, false)) {
+                return false;
+            }
             double cur_probe_eb = rans::estimate_residual_bits(init_p, n_probe);
             if (!use_probe) {
                 ensure_len(tl_best_ch, n);

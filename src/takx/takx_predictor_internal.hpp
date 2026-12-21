@@ -404,6 +404,8 @@ namespace takx::detail {
         int64_t sum_abs_c16 = 0;
         int64_t sum_abs_clo16 = 0;
         int64_t sum_abs_chi16 = 0;
+        int64_t max_lane_sum_clo16 = 0;
+        int64_t max_lane_sum_chi16 = 0;
         int64_t max_pos_neg_c16 = 0;
         alignas(32) std::array<int16_t, 256> c_rev16{};
         alignas(32) std::array<int16_t, 256> c_lo16{};
@@ -438,7 +440,10 @@ namespace takx::detail {
         uint16_t hi_mask = 0u;
         int64_t sum_abs_clo16 = 0;
         int64_t sum_abs_chi16 = 0;
+        int64_t clo_lane[8]{};
+        int64_t chi_lane[8]{};
         for (int j = 0; j < P; ++j) {
+            int const lane = (j & 15) >> 1;
             int32_t const c32 = out.c_rev32[static_cast<size_t>(j)];
             int32_t c16 = 0;
             if (c32 >= -32767 && c32 <= 32767) {
@@ -449,6 +454,7 @@ namespace takx::detail {
                 int64_t const ac = (c16 < 0) ? -static_cast<int64_t>(c16) : static_cast<int64_t>(c16);
                 sum_abs_c16 += ac;
                 sum_abs_clo16 += ac;
+                clo_lane[lane] += ac;
             } else {
                 if (n_ovf < ExpandedLpc::kMaxLpcOvf) {
                     c16 = std::clamp<int32_t>(c32, -32767, 32767);
@@ -466,8 +472,12 @@ namespace takx::detail {
                     out.c_lo16[static_cast<size_t>(j)] = static_cast<int16_t>(cl);
                     out.c_hi16[static_cast<size_t>(j)] = static_cast<int16_t>(ch);
                     hi_mask |= static_cast<uint16_t>(1u << (j >> 4));
-                    sum_abs_clo16 += (cl < 0) ? -static_cast<int64_t>(cl) : static_cast<int64_t>(cl);
-                    sum_abs_chi16 += (ch < 0) ? -static_cast<int64_t>(ch) : static_cast<int64_t>(ch);
+                    int64_t const acl = (cl < 0) ? -static_cast<int64_t>(cl) : static_cast<int64_t>(cl);
+                    int64_t const ach = (ch < 0) ? -static_cast<int64_t>(ch) : static_cast<int64_t>(ch);
+                    sum_abs_clo16 += acl;
+                    sum_abs_chi16 += ach;
+                    clo_lane[lane] += acl;
+                    chi_lane[lane] += ach;
                 } else {
                     ok_c_split = false;
                 }
@@ -482,6 +492,12 @@ namespace takx::detail {
             out.c_lo16[static_cast<size_t>(j)] = 0;
             out.c_hi16[static_cast<size_t>(j)] = 0;
         }
+        int64_t max_clo_l = 0;
+        int64_t max_chi_l = 0;
+        for (int l = 0; l < 8; ++l) {
+            if (clo_lane[l] > max_clo_l) max_clo_l = clo_lane[l];
+            if (chi_lane[l] > max_chi_l) max_chi_l = chi_lane[l];
+        }
         out.fits_i16 = ok_i16;
         out.fits_c_split = ok_c_split;
         out.c_hi_blk_mask = ok_c_split ? hi_mask : uint16_t{0u};
@@ -489,6 +505,8 @@ namespace takx::detail {
         out.sum_abs_c16 = ok_i16 ? sum_abs_c16 : 0;
         out.sum_abs_clo16 = ok_c_split ? sum_abs_clo16 : 0;
         out.sum_abs_chi16 = ok_c_split ? sum_abs_chi16 : 0;
+        out.max_lane_sum_clo16 = ok_c_split ? max_clo_l : 0;
+        out.max_lane_sum_chi16 = ok_c_split ? max_chi_l : 0;
         out.max_pos_neg_c16 = ok_i16 ? std::max(sum_pos_c16, sum_neg_c16) : 0;
         if (ok_i16 && P > 0) {
             out.n_chunks = build_inv_chunks ? build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data()) : 0;
@@ -500,6 +518,8 @@ namespace takx::detail {
         if (ok_c_split && P > 0) {
             if (hi_mask == 0u && ok_i16) {
                 out.n_clo_lane_chunks = out.n_lane_chunks;
+                std::copy_n(out.lane_chunks.data(), static_cast<size_t>(out.n_lane_chunks),
+                            out.clo_lane_chunks.data());
             } else {
                 out.n_clo_lane_chunks =
                     build_lpc_i16_lane_chunks(out.c_lo16.data(), p_pad, out.clo_lane_chunks.data());

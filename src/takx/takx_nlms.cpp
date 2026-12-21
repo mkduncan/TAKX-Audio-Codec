@@ -99,6 +99,148 @@ namespace takx::detail {
         return true;
     }
 
+    namespace {
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void sparse_corr_4lags_avx2(const double *__restrict cur_res, const double *__restrict y, int len, int d0,
+                                    int d1, int d2, int d3, int scan_step, double &out0, double &out1, double &out2,
+                                    double &out3) noexcept {
+            int const ds[4] = {d0, d1, d2, d3};
+            int const d_max = std::max(std::max(d0, d1), std::max(d2, d3));
+            double p[4] = {0.0, 0.0, 0.0, 0.0};
+            for (int k = 0; k < 4; ++k) {
+                int const dk = ds[k];
+                double s = 0.0;
+                for (int i = dk; i < d_max && i < len; i += scan_step) {
+                    s += cur_res[i] * y[i - dk];
+                }
+                p[k] = s;
+            }
+            __m256d vsum = _mm256_loadu_pd(p);
+            for (int i = d_max; i < len; i += scan_step) {
+                __m256d const vr = _mm256_set1_pd(cur_res[i]);
+                __m256d const vy = _mm256_set_pd(y[i - d3], y[i - d2], y[i - d1], y[i - d0]);
+                vsum = _mm256_add_pd(vsum, _mm256_mul_pd(vr, vy));
+            }
+            alignas(32) double res4[4];
+            _mm256_store_pd(res4, vsum);
+            out0 = res4[0];
+            out1 = res4[1];
+            out2 = res4[2];
+            out3 = res4[3];
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        void sparse_gram_avx2(const double *__restrict y, int len, int i0, const int *lags, int K,
+                              double *__restrict G, double *__restrict rhs) noexcept {
+            alignas(32) __m256d vrhs0 = _mm256_setzero_pd();
+            alignas(32) __m256d vrhs1 = _mm256_setzero_pd();
+            __m256d vG0[8]{};
+            __m256d vG1[8]{};
+            int const d0 = (K > 0) ? lags[0] : 0;
+            int const d1 = (K > 1) ? lags[1] : 0;
+            int const d2 = (K > 2) ? lags[2] : 0;
+            int const d3 = (K > 3) ? lags[3] : 0;
+            int const d4 = (K > 4) ? lags[4] : 0;
+            int const d5 = (K > 5) ? lags[5] : 0;
+            int const d6 = (K > 6) ? lags[6] : 0;
+            int const d7 = (K > 7) ? lags[7] : 0;
+            for (int r = 0; r < K; ++r) {
+                vG0[r] = _mm256_setzero_pd();
+                vG1[r] = _mm256_setzero_pd();
+            }
+            for (int i = i0; i < len; ++i) {
+                double const yi = y[i];
+                __m256d const vyi = _mm256_set1_pd(yi);
+                double const v0 = y[i - d0];
+                double const v1 = y[i - d1];
+                double const v2 = y[i - d2];
+                double const v3 = y[i - d3];
+                __m256d const vv0 = _mm256_set_pd(v3, v2, v1, v0);
+                vrhs0 = _mm256_add_pd(vrhs0, _mm256_mul_pd(vyi, vv0));
+                if (K <= 4) {
+                    vG0[0] = _mm256_add_pd(vG0[0], _mm256_mul_pd(_mm256_set1_pd(v0), vv0));
+                    if (K > 1) vG0[1] = _mm256_add_pd(vG0[1], _mm256_mul_pd(_mm256_set1_pd(v1), vv0));
+                    if (K > 2) vG0[2] = _mm256_add_pd(vG0[2], _mm256_mul_pd(_mm256_set1_pd(v2), vv0));
+                    if (K > 3) vG0[3] = _mm256_add_pd(vG0[3], _mm256_mul_pd(_mm256_set1_pd(v3), vv0));
+                } else {
+                    double const v4 = y[i - d4];
+                    double const v5 = y[i - d5];
+                    double const v6 = y[i - d6];
+                    double const v7 = y[i - d7];
+                    __m256d const vv1 = _mm256_set_pd(v7, v6, v5, v4);
+                    vrhs1 = _mm256_add_pd(vrhs1, _mm256_mul_pd(vyi, vv1));
+                    double const vs[8] = {v0, v1, v2, v3, v4, v5, v6, v7};
+                    for (int r = 0; r < K; ++r) {
+                        __m256d const vr = _mm256_set1_pd(vs[r]);
+                        if (r < 4) vG0[r] = _mm256_add_pd(vG0[r], _mm256_mul_pd(vr, vv0));
+                        vG1[r] = _mm256_add_pd(vG1[r], _mm256_mul_pd(vr, vv1));
+                    }
+                }
+            }
+            alignas(32) double rbuf[8];
+            _mm256_store_pd(rbuf, vrhs0);
+            if (K > 4) _mm256_store_pd(rbuf + 4, vrhs1);
+            for (int r = 0; r < K; ++r) rhs[r] = rbuf[r];
+            for (int r = 0; r < K; ++r) {
+                alignas(32) double gbuf[8];
+                if (r < 4) _mm256_store_pd(gbuf, vG0[r]);
+                if (K > 4) _mm256_store_pd(gbuf + 4, vG1[r]);
+                for (int c = r; c < K; ++c) G[r * K + c] = gbuf[c];
+            }
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        double sparse_recompute_res_avx2(const double *__restrict y, int len, int i0, const int *lags,
+                                         const double *w, int K, double *__restrict cur_res) noexcept {
+            double next_E = 0.0;
+            int i = 0;
+            for (; i < i0 && i < len; ++i) {
+                double pred = 0.0;
+                for (int r = 0; r < K; ++r) {
+                    int const d = lags[r];
+                    if (i >= d) pred += w[r] * y[i - d];
+                }
+                double const err = y[i] - pred;
+                cur_res[i] = err;
+                next_E += err * err;
+            }
+            __m256d vw[8];
+            for (int r = 0; r < K; ++r) vw[r] = _mm256_set1_pd(w[r]);
+            for (; i + 3 < len; i += 4) {
+                __m256d vpred = _mm256_setzero_pd();
+                for (int r = 0; r < K; ++r) {
+                    vpred = _mm256_add_pd(vpred, _mm256_mul_pd(vw[r], _mm256_loadu_pd(y + i - lags[r])));
+                }
+                __m256d const verr = _mm256_sub_pd(_mm256_loadu_pd(y + i), vpred);
+                _mm256_storeu_pd(cur_res + i, verr);
+                alignas(32) double sq[4];
+                _mm256_store_pd(sq, _mm256_mul_pd(verr, verr));
+                next_E += sq[0];
+                next_E += sq[1];
+                next_E += sq[2];
+                next_E += sq[3];
+            }
+            for (; i < len; ++i) {
+                double pred = 0.0;
+                for (int r = 0; r < K; ++r) {
+                    pred += w[r] * y[i - lags[r]];
+                }
+                double const err = y[i] - pred;
+                cur_res[i] = err;
+                next_E += err * err;
+            }
+            return next_E;
+        }
+#endif
+    } // namespace
+
     bool fit_sparse_lpc(const std::vector<int64_t> &e2, int min_lag, int max_k, const PitchParams &ltp,
                         SparseParams &out_s, std::vector<int64_t> &e3, const std::vector<double> *precomp_autocorr) {
         out_s = {};
@@ -107,22 +249,33 @@ namespace takx::detail {
         int const max_lag = std::min(kMaxSparseLag, len / 2);
         if (max_k <= 0 || max_lag <= start_lag + 4 || len < 256) return false;
 
-        std::vector<double> y(static_cast<size_t>(len));
-        std::vector<double> pref_e(static_cast<size_t>(len + 1), 0.0);
+        thread_local std::vector<double> tl_y;
+        thread_local std::vector<double> tl_pref_e;
+        thread_local std::vector<double> tl_R_local;
+        thread_local std::vector<double> tl_cur_res;
+        size_t const len_u = static_cast<size_t>(len);
+        if (tl_y.size() < len_u) tl_y.resize(len_u);
+        if (tl_pref_e.size() < len_u + size_t{1}) tl_pref_e.resize(len_u + size_t{1});
+        double *y = tl_y.data();
+        double *pref_e = tl_pref_e.data();
+        pref_e[0] = 0.0;
         for (int i = 0; i < len; ++i) {
             double const v = static_cast<double>(e2[static_cast<size_t>(i)]);
-            y[static_cast<size_t>(i)] = v;
-            pref_e[static_cast<size_t>(i) + size_t{1}] = pref_e[static_cast<size_t>(i)] + v * v;
+            y[i] = v;
+            pref_e[i + 1] = pref_e[i] + v * v;
         }
-        double const E0 = pref_e[static_cast<size_t>(len)];
+        double const E0 = pref_e[len];
         if (E0 <= 1e-6) return false;
 
-        std::vector<double> R_local;
-        const std::vector<double> *R_ptr = precomp_autocorr;
-        if (R_ptr == nullptr || static_cast<int>(R_ptr->size()) <= max_lag) {
-            R_local.assign(static_cast<size_t>(max_lag) + size_t{1}, 0.0);
-            compute_autocorr_fft(y.data(), len, max_lag, R_local.data());
-            R_ptr = &R_local;
+        const double *R_ptr = nullptr;
+        if (precomp_autocorr == nullptr || static_cast<int>(precomp_autocorr->size()) <= max_lag) {
+            size_t const r_need = static_cast<size_t>(max_lag) + size_t{1};
+            if (tl_R_local.size() < r_need) tl_R_local.resize(r_need);
+            std::fill_n(tl_R_local.data(), r_need, 0.0);
+            compute_autocorr_fft(y, len, max_lag, tl_R_local.data());
+            R_ptr = tl_R_local.data();
+        } else {
+            R_ptr = precomp_autocorr->data();
         }
 
         std::vector<std::pair<double, int>> lag_scores;
@@ -130,8 +283,8 @@ namespace takx::detail {
         uint64_t sp_macs = 0;
         for (int d = start_lag; d <= max_lag; ++d) {
             if (ltp.active && std::abs(d - static_cast<int>(ltp.lag)) <= 2) continue;
-            double const num = (*R_ptr)[static_cast<size_t>(d)];
-            double const ed = pref_e[static_cast<size_t>(len - d)];
+            double const num = R_ptr[d];
+            double const ed = pref_e[len - d];
             if (ed <= 1e-9) continue;
             lag_scores.push_back({(num * num) / ed, d});
         }
@@ -142,17 +295,24 @@ namespace takx::detail {
         });
         lag_scores.resize(keep_n);
 
-        std::vector<double> cur_res = y;
+        if (tl_cur_res.size() < len_u) tl_cur_res.resize(len_u);
+        double *cur_res = tl_cur_res.data();
+        std::memcpy(cur_res, y, len_u * sizeof(double));
         std::vector<int> chosen_lags;
         std::vector<double> chosen_w;
         double cur_E = E0;
         int const scan_step = (len > 4096) ? 2 : 1;
+#if TAK_X86_SIMD
+        bool const use_avx2 = takx::simd::cpu_supports_avx2();
+#endif
 
         for (int k = 0; k < max_k; ++k) {
-            int best_d = -1;
-            double best_corr = 0.0;
-            for (const auto &ls : lag_scores) {
-                int const d = ls.second;
+            int elig_idx[24];
+            int elig_d[24];
+            double nums[24]{};
+            int n_elig = 0;
+            for (int li = 0; li < static_cast<int>(lag_scores.size()); ++li) {
+                int const d = lag_scores[static_cast<size_t>(li)].second;
                 bool dup = false;
                 for (int const ex : chosen_lags) {
                     if (ex == d) {
@@ -166,17 +326,59 @@ namespace takx::detail {
                                 static_cast<uint64_t>(scan_step) - 1ULL) /
                                static_cast<uint64_t>(scan_step);
                 }
-                double num = 0.0;
-                for (int i = d; i < len; i += scan_step)
-                    num += cur_res[static_cast<size_t>(i)] * y[static_cast<size_t>(i - d)];
-                double const ed = pref_e[static_cast<size_t>(len - d)] / static_cast<double>(scan_step);
+                elig_idx[n_elig] = li;
+                elig_d[n_elig] = d;
+                ++n_elig;
+            }
+#if TAK_X86_SIMD
+            if (use_avx2 && n_elig > 0) {
+                int grp[2][24];
+                int ng[2] = {0, 0};
+                for (int e = 0; e < n_elig; ++e) {
+                    int const p = (scan_step == 2) ? (elig_d[e] & 1) : 0;
+                    grp[p][ng[p]++] = e;
+                }
+                for (int p = 0; p < ((scan_step == 2) ? 2 : 1); ++p) {
+                    int g = 0;
+                    for (; g + 3 < ng[p]; g += 4) {
+                        int const e0 = grp[p][g + 0], e1 = grp[p][g + 1];
+                        int const e2 = grp[p][g + 2], e3 = grp[p][g + 3];
+                        sparse_corr_4lags_avx2(cur_res, y, len, elig_d[e0], elig_d[e1], elig_d[e2], elig_d[e3],
+                                               scan_step, nums[e0], nums[e1], nums[e2], nums[e3]);
+                    }
+                    for (; g < ng[p]; ++g) {
+                        int const e = grp[p][g];
+                        int const d = elig_d[e];
+                        double num = 0.0;
+                        for (int i = d; i < len; i += scan_step) num += cur_res[i] * y[i - d];
+                        nums[e] = num;
+                    }
+                }
+            } else
+#endif
+            {
+                for (int e = 0; e < n_elig; ++e) {
+                    int const d = elig_d[e];
+                    double num = 0.0;
+                    for (int i = d; i < len; i += scan_step) num += cur_res[i] * y[i - d];
+                    nums[e] = num;
+                }
+            }
+
+            int best_d = -1;
+            double best_corr = 0.0;
+            for (int e = 0; e < n_elig; ++e) {
+                int const d = elig_d[e];
+                double const ed = pref_e[len - d] / static_cast<double>(scan_step);
                 if (ed <= 1e-9) continue;
+                double const num = nums[e];
                 double const c = (num * num) / ed;
                 if (c > best_corr) {
                     best_corr = c;
                     best_d = d;
                 }
             }
+            (void)elig_idx;
             if (best_d < 0) break;
             if ((best_corr * static_cast<double>(scan_step)) / (cur_E + 1e-9) < 0.008) break;
 
@@ -185,14 +387,21 @@ namespace takx::detail {
             std::vector<double> G(static_cast<size_t>(K * K), 0.0);
             std::vector<double> rhs(static_cast<size_t>(K), 0.0);
             int const i0 = *std::max_element(chosen_lags.begin(), chosen_lags.end());
-            for (int i = i0; i < len; ++i) {
-                double const yi = y[static_cast<size_t>(i)];
-                for (int r = 0; r < K; ++r) {
-                    double const vr = y[static_cast<size_t>(i - chosen_lags[static_cast<size_t>(r)])];
-                    rhs[static_cast<size_t>(r)] += yi * vr;
-                    for (int c = r; c < K; ++c) {
-                        G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(c)] +=
-                            vr * y[static_cast<size_t>(i - chosen_lags[static_cast<size_t>(c)])];
+#if TAK_X86_SIMD
+            if (use_avx2 && K <= 8) {
+                sparse_gram_avx2(y, len, i0, chosen_lags.data(), K, G.data(), rhs.data());
+            } else
+#endif
+            {
+                for (int i = i0; i < len; ++i) {
+                    double const yi = y[i];
+                    for (int r = 0; r < K; ++r) {
+                        double const vr = y[i - chosen_lags[static_cast<size_t>(r)]];
+                        rhs[static_cast<size_t>(r)] += yi * vr;
+                        for (int c = r; c < K; ++c) {
+                            G[static_cast<size_t>(r) * static_cast<size_t>(K) + static_cast<size_t>(c)] +=
+                                vr * y[i - chosen_lags[static_cast<size_t>(c)]];
+                        }
                     }
                 }
             }
@@ -215,15 +424,22 @@ namespace takx::detail {
             chosen_w = std::move(w);
 
             double next_E = 0.0;
-            for (int i = 0; i < len; ++i) {
-                double pred = 0.0;
-                for (int r = 0; r < K; ++r) {
-                    int const d = chosen_lags[static_cast<size_t>(r)];
-                    if (i >= d) pred += chosen_w[static_cast<size_t>(r)] * y[static_cast<size_t>(i - d)];
+#if TAK_X86_SIMD
+            if (use_avx2 && K <= 8) {
+                next_E = sparse_recompute_res_avx2(y, len, i0, chosen_lags.data(), chosen_w.data(), K, cur_res);
+            } else
+#endif
+            {
+                for (int i = 0; i < len; ++i) {
+                    double pred = 0.0;
+                    for (int r = 0; r < K; ++r) {
+                        int const d = chosen_lags[static_cast<size_t>(r)];
+                        if (i >= d) pred += chosen_w[static_cast<size_t>(r)] * y[i - d];
+                    }
+                    double const err = y[i] - pred;
+                    cur_res[i] = err;
+                    next_E += err * err;
                 }
-                double const err = y[static_cast<size_t>(i)] - pred;
-                cur_res[static_cast<size_t>(i)] = err;
-                next_E += err * err;
             }
             cur_E = next_E;
             sp_macs += ((len > i0) ? (static_cast<uint64_t>(len) - static_cast<uint64_t>(i0)) : 0ULL) *
@@ -2002,6 +2218,45 @@ namespace takx::detail {
             for (int k = 0; k < 8; ++k) g_blk[k] = static_cast<int16_t>(ga[k]);
         }
 
+        TAKX_NLMS_AVX2_INLINE void huber_step_b4_fast_avx2(const int64_t *__restrict in_p, int64_t *__restrict out_p,
+                                                           __m256i p03, int shift_s, int fast_rsh, int64_t fast_rbias,
+                                                           int64_t thresh, int64_t inv_mul, int bw,
+                                                           uint64_t &abs_sum_out, int16_t *__restrict g_blk,
+                                                           int &any_nz_out) noexcept {
+            __m256i const vsign = _mm256_set1_epi64x(std::numeric_limits<int64_t>::min());
+            __m256i const v_zero = _mm256_setzero_si256();
+            __m256i const vbias = _mm256_set1_epi64x(fast_rbias);
+            __m256i const vsign_pred = _mm256_set1_epi64x(1LL << (63 - fast_rsh));
+            __m256i const vsign_err = _mm256_set1_epi64x((shift_s > 0) ? (1LL << (63 - shift_s)) : 0LL);
+            __m256i const vsign_bw = _mm256_set1_epi64x(1LL << (63 - bw));
+            __m256i const v_lo = _mm256_set1_epi64x(-65535LL);
+            __m256i const v_hi = _mm256_set1_epi64x(65535LL);
+            __m256i const v_tlo = _mm256_set1_epi64x(-thresh);
+            __m256i const v_thi = _mm256_set1_epi64x(thresh);
+            __m256i const v_glo = _mm256_set1_epi64x(-4096LL);
+            __m256i const v_ghi = _mm256_set1_epi64x(4096LL);
+            __m256i const v_inv = _mm256_set1_epi64x(inv_mul);
+
+            __m256i const pred03 = huber_srai_i64_avx2(_mm256_add_epi64(p03, vbias), fast_rsh, vsign, vsign_pred);
+            __m256i const vr03 = _mm256_sub_epi64(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(in_p)), pred03);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(out_p), vr03);
+
+            __m256i const rs03 = huber_clamp_i64_avx2(huber_srai_i64_avx2(vr03, shift_s, vsign, vsign_err), v_lo, v_hi);
+            __m256i const m03 = _mm256_cmpgt_epi64(v_zero, rs03);
+            __m256i const ab_sum4 = _mm256_sub_epi64(_mm256_xor_si256(rs03, m03), m03);
+            __m128i const ab2 = _mm_add_epi64(_mm256_castsi256_si128(ab_sum4), _mm256_extracti128_si256(ab_sum4, 1));
+            __m128i const ab1 = _mm_add_epi64(ab2, _mm_srli_si128(ab2, 8));
+            abs_sum_out = static_cast<uint64_t>(_mm_cvtsi128_si64(ab1));
+
+            __m256i const rc03 = huber_clamp_i64_avx2(rs03, v_tlo, v_thi);
+            __m256i const g03 = huber_clamp_i64_avx2(
+                huber_srai_i64_avx2(_mm256_mul_epi32(rc03, v_inv), bw, vsign, vsign_bw), v_glo, v_ghi);
+            any_nz_out = (_mm256_testz_si256(g03, g03) == 0) ? 1 : 0;
+            alignas(32) int64_t ga[4];
+            _mm256_store_si256(reinterpret_cast<__m256i *>(ga), g03);
+            for (int k = 0; k < 4; ++k) g_blk[k] = static_cast<int16_t>(ga[k]);
+        }
+
         template <bool FastShift, bool HasHuber, bool Leak>
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))
@@ -2610,11 +2865,25 @@ namespace takx::detail {
                                 _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3)), wv));
                         }
                         if (w_bound <= kFastI32MaxW) {
-                            huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                            if constexpr (FastShift) {
+                                __m256i const p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                huber_step_b4_fast_avx2(in_sig + i, out_sig + i, p03v, shift_s, fast_rsh, fast_rbias,
+                                                        thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
+                                used_vec_step = true;
+                            } else {
+                                huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                            }
                         } else {
                             __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
                             huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
-                            huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                            if constexpr (FastShift) {
+                                __m256i const p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
+                                huber_step_b4_fast_avx2(in_sig + i, out_sig + i, p03v, shift_s, fast_rsh, fast_rbias,
+                                                        thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
+                                used_vec_step = true;
+                            } else {
+                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                            }
                         }
                     }
 
@@ -2654,18 +2923,20 @@ namespace takx::detail {
                                                   static_cast<int64_t>(_mm_cvtsi128_si32(ed1)));
                         if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
                     } else {
-                        huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 0], abs_sum, g_blk[0], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 1], abs_sum, g_blk[1], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 2], abs_sum, g_blk[2], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                        if (!used_vec_step) {
+                            huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 0], abs_sum, g_blk[0], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 1], abs_sum, g_blk[1], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 2], abs_sum, g_blk[2], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                        }
                         for (int k = 0; k < 4; ++k) {
                             int64_t const xi = reg[i + T + k], xo = r0[k];
                             E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
@@ -2732,7 +3003,10 @@ namespace takx::detail {
 
             int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
             int64_t p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+            __m256i pref_p03v = _mm256_setzero_si256();
+            __m256i pref_p47v = _mm256_setzero_si256();
             bool have_prefetched_dot = false;
+            bool have_prefetched_vec = false;
 
             int i = start_i;
             for (; i + B <= end_i; i += B) {
@@ -2742,6 +3016,7 @@ namespace takx::detail {
                     if (!have_prefetched_dot) {
                         huber_compute_dot_b8_avx2<T>(w, r0, w_tracker, kSingleChunkMaxW, kFastI32MaxW, p0, p1, p2, p3,
                                                      p4, p5, p6, p7);
+                        have_prefetched_vec = false;
                     }
                     have_prefetched_dot = false;
                 } else {
@@ -2817,8 +3092,8 @@ namespace takx::detail {
 
                 if constexpr (B == 8) {
                     if constexpr (FastShift) {
-                        __m256i const p03v = _mm256_set_epi64x(p3, p2, p1, p0);
-                        __m256i const p47v = _mm256_set_epi64x(p7, p6, p5, p4);
+                        __m256i const p03v = have_prefetched_vec ? pref_p03v : _mm256_set_epi64x(p3, p2, p1, p0);
+                        __m256i const p47v = have_prefetched_vec ? pref_p47v : _mm256_set_epi64x(p7, p6, p5, p4);
                         huber_step_b8_fast_avx2(in_sig + i, out_sig + i, p03v, p47v, shift_s, fast_rsh, fast_rbias,
                                                 thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
                     } else {
@@ -2855,18 +3130,24 @@ namespace takx::detail {
                     E = static_cast<uint64_t>(static_cast<int64_t>(E) + static_cast<int64_t>(_mm_cvtsi128_si32(ed1)));
                     if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
                 } else {
-                    huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 0], abs_sum, g_blk[0], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 1], abs_sum, g_blk[1], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 2], abs_sum, g_blk[2], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                    if constexpr (FastShift) {
+                        __m256i const p03v = _mm256_set_epi64x(p3, p2, p1, p0);
+                        huber_step_b4_fast_avx2(in_sig + i, out_sig + i, p03v, shift_s, fast_rsh, fast_rbias, thresh,
+                                                inv_mul, bw, abs_sum, g_blk, any_nz);
+                    } else {
+                        huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 0], abs_sum, g_blk[0], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 1], abs_sum, g_blk[1], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 2], abs_sum, g_blk[2], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                    }
                     for (int k = 0; k < 4; ++k) {
                         int64_t const xi = reg[i + T + k], xo = r0[k];
                         E = E + static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
@@ -2937,15 +3218,29 @@ namespace takx::detail {
                             w_tracker.w_bound = huber_max_abs_w_avx2(vmax_abs);
                             w_tracker.rescan_cooldown = (w_tracker.w_bound > kSingleChunkMaxW) ? 64 : 0;
                             if (w_tracker.w_bound <= kFastI32MaxW) {
-                                huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                                huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                                if constexpr (FastShift) {
+                                    pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                    pref_p47v = huber_hadd_i32_4_vec_avx2(a4, a5, a6, a7);
+                                    have_prefetched_vec = true;
+                                } else {
+                                    huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                    huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                                    have_prefetched_vec = false;
+                                }
                             } else {
                                 __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
                                 __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
                                 huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
                                 huber_accum_u64_pair_avx2(a4, a5, a6, a7, u45, u67);
-                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
-                                huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
+                                if constexpr (FastShift) {
+                                    pref_p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
+                                    pref_p47v = huber_extract_u64_pair_vec_avx2(u45, u67);
+                                    have_prefetched_vec = true;
+                                } else {
+                                    huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                                    huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
+                                    have_prefetched_vec = false;
+                                }
                             }
                             have_prefetched_dot = true;
                         } else {
