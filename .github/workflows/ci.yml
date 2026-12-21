@@ -508,7 +508,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release view v2.11.1 --repo "$GH_REPO" --json body --jq '.body' > /tmp/planted_v2111.md
-          printf '\n- Planted other-commit run 50576088812.\n' >> /tmp/planted_v2111.md
+          V2110_SHA=$(git rev-parse 'v2.11.0^{commit}')
+          OTHER_RUN_ID=$(gh run list --repo "$GH_REPO" --commit "$V2110_SHA" --workflow "Public Corpus Timing Ratio" --limit 10 --json databaseId,conclusion --jq '[.[] | select(.conclusion=="success")][0].databaseId // empty')
+          test -n "$OTHER_RUN_ID"
+          printf '\n- Planted other-commit run %s.\n' "$OTHER_RUN_ID" >> /tmp/planted_v2111.md
           set +e
           python3 tools/verify_release_notes.py --mode published-notes \
             --repo "$GH_REPO" \

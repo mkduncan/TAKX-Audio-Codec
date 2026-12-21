@@ -344,8 +344,52 @@ def run_self_test() -> int:
             failed += 1
             print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
 
+    def _cl_heading_errs(ver: str, tag: str | None, text: str) -> list[str]:
+        e: list[str] = []
+        check_changelog_version_heading(ver, tag, text, e)
+        return e
+
+    cl_cases = [
+        (
+            "changelog_undated_dev_ok",
+            _cl_heading_errs("2.12.0", None, "## [2.12.0]\n\n[2.12.0]: https://example.com\n"),
+            lambda e: len(e) == 0,
+        ),
+        (
+            "changelog_undated_tag_rejected",
+            _cl_heading_errs("2.12.0", "v2.12.0", "## [2.12.0]\n\n[2.12.0]: https://example.com\n"),
+            lambda e: any("missing dated heading" in msg for msg in e),
+        ),
+        (
+            "changelog_dated_tag_ok",
+            _cl_heading_errs("2.12.0", "v2.12.0", "## [2.12.0] - 2026-12-21\n\n[2.12.0]: https://example.com\n"),
+            lambda e: len(e) == 0,
+        ),
+    ]
+    for label, errs, pred in cl_cases:
+        if pred(errs):
+            passed += 1
+            print(f"  [PASS] {label} -> {'OK' if not errs else 'REJECTED: ' + errs[0]}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
+
     print(f"SUMMARY [check_docs_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
     return 0 if failed == 0 else 1
+
+
+def check_changelog_version_heading(ver: str, tag: str | None, changelog: str, errors: list[str]) -> None:
+    """Require a dated heading when releasing (`tag` set); allow undated heading during development."""
+    dated_re = rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}\s*$"
+    undated_re = rf"^## \[{re.escape(ver)}\]\s*$"
+    if tag is not None:
+        if not re.search(dated_re, changelog, re.MULTILINE):
+            errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD' for tag {tag}")
+    else:
+        if not (re.search(dated_re, changelog, re.MULTILINE) or re.search(undated_re, changelog, re.MULTILINE)):
+            errors.append(f"CHANGELOG.md missing heading '## [{ver}]' (undated while unreleased, or '## [{ver}] - YYYY-MM-DD' when releasing)")
+    if not re.search(rf"^\[{re.escape(ver)}\]:\s*https://", changelog, re.MULTILINE):
+        errors.append(f"CHANGELOG.md missing bottom compare link '[{ver}]: ...'")
 
 
 def check_versions(tag: str | None, errors: list[str]) -> str:
@@ -374,10 +418,7 @@ def check_versions(tag: str | None, errors: list[str]) -> str:
         errors.append(f"README.md shields.io badge URL missing '{badge_url}'")
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    if not re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}", changelog, re.MULTILINE):
-        errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD'")
-    if not re.search(rf"^\[{re.escape(ver)}\]:\s*https://", changelog, re.MULTILINE):
-        errors.append(f"CHANGELOG.md missing bottom compare link '[{ver}]: ...'")
+    check_changelog_version_heading(ver, tag, changelog, errors)
 
     if tag is not None:
         expected_tag = f"v{ver}"

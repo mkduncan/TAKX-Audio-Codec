@@ -95,6 +95,9 @@ HEX_SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
 TAG_REF_RE = re.compile(r"\b(v\d+\.\d+\.\d+)\b")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$")
 CHANGELOG_HEADING_DATE_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\]\s*-\s*(\d{4}-\d{2}-\d{2})\b", re.MULTILINE)
+# Historical pre-release/superseded headings retained verbatim in CHANGELOG.md without GitHub Releases:
+# 2.0.0 (initial commit 3a662e8) and 2.2.0 (tagged 4d1a96f, left unpublished; superseded by 2.2.1).
+LEGACY_UNPUBLISHED_DATED_VERSIONS = frozenset({"2.0.0", "2.2.0"})
 JOB_RATIO_RE = re.compile(r"\b(\d+)/(\d+)\b")
 
 FAILURE_LABEL_RE = re.compile(
@@ -559,8 +562,16 @@ def check_changelog_dates(
     changelog_text: str,
     provider: Provider,
     errors: list[str],
+    *,
+    require_current_dated: bool = True,
 ) -> None:
-    """Enforce CHANGELOG.md section dates match GitHub Release UTC publication dates (or UTC today if unpublished)."""
+    """Enforce CHANGELOG.md section dates match GitHub Release UTC publication dates.
+
+    When `require_current_dated=True` (release gate / generation), `current_tag` must have a dated
+    heading matching its GitHub Release UTC date (or UTC today if unpublished). When `False`
+    (`--mode cited` during development), `current_tag` may use an undated heading `## [ver]`, while
+    any date on an unpublished non-current version (other than legacy 2.0.0 / 2.2.0) is rejected.
+    """
     try:
         published = provider.list_releases(repo)
     except Exception as exc:
@@ -585,10 +596,22 @@ def check_changelog_dates(
                     f"CHANGELOG.md date mismatch for unpublished current release [{ver}]: "
                     f"changelog has {cl_date}, expected UTC today {today}"
                 )
+        elif ver in LEGACY_UNPUBLISHED_DATED_VERSIONS:
+            pass
+        else:
+            errors.append(
+                f"CHANGELOG.md has a date '{cl_date}' on unpublished version [{ver}] "
+                f"(no GitHub Release {tag})"
+            )
         if ver == cur_ver:
             found_current = True
     if not found_current:
-        errors.append(f"CHANGELOG.md has no dated heading '## [{cur_ver}] - YYYY-MM-DD'")
+        if require_current_dated:
+            errors.append(f"CHANGELOG.md has no dated heading '## [{cur_ver}] - YYYY-MM-DD'")
+        elif not re.search(rf"^## \[{re.escape(cur_ver)}\]\s*$", changelog_text, re.MULTILINE):
+            errors.append(
+                f"CHANGELOG.md has no heading '## [{cur_ver}]' or '## [{cur_ver}] - YYYY-MM-DD'"
+            )
 
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
@@ -1540,7 +1563,7 @@ def run_self_test() -> int:
     def bad_cited_fail_bare_changelog(ro, r, e, ar, d, t, f):
         e[48754039459] = RunInfo(48754039459, "Bench", "completed", "failure", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/48754039459")
         (ro / "CHANGELOG.md").write_text("# CL\n\n## [2.8.0] - 2026-12-18\n- OK.\n\n## [2.5.0] - 2026-12-11\n- Dropped (`48754039459` on `bbbb111`).\n", encoding="utf-8")
-    run_case("cited_failed_bare_id_in_changelog", bad_cited_fail_bare_changelog, False)
+    run_case("cited_failed_bare_id_in_changelog", bad_cited_fail_bare_changelog, False, releases={"v2.5.0": "2026-12-11"})
 
     def bad_cited_fail_bare_ledger_unlabeled(ro, r, e, ar, d, t, f):
         e[48754039459] = RunInfo(48754039459, "Bench", "completed", "failure", old_sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/48754039459")
@@ -1819,6 +1842,35 @@ def run_self_test() -> int:
         today="2026-12-20",
     )
 
+    total += 1
+    _cl_runs, _cl_arts, _cl_trees, _cl_files = make_base()
+    _cl_prov = StubProvider(_cl_runs, {}, _cl_arts, set(), _cl_trees, _cl_files, releases={"v2.7.0": "2026-12-17"}, today="2026-12-18")
+    _cl_errs: list[str] = []
+    check_changelog_dates("o/r", "v2.8.0", "# CL\n\n## [2.8.0]\n- Unreleased.\n\n## [2.7.0] - 2026-12-17\n- Older.\n", _cl_prov, _cl_errs, require_current_dated=False)
+    if _cl_errs:
+        raise AssertionError(f"self-test [undated_current_changelog_ok_in_cited_mode] expected PASS, got errs={_cl_errs}")
+    print("  [PASS] undated_current_changelog_ok_in_cited_mode -> OK")
+
+    def undated_current_cl(ro, r, e, ar, d, t, f):
+        (ro / "CHANGELOG.md").write_text(
+            "# CL\n\n## [2.8.0]\n- OK on `aaaa111` (run `48000000004`).\n",
+            encoding="utf-8",
+        )
+    run_case("undated_current_changelog_rejected_in_gate_mode", undated_current_cl, False)
+
+    total += 1
+    _unpub_text = "# CL\n\n## [2.8.0]\n- Unreleased.\n\n## [2.11.2] - 2026-12-20\n- Never tagged.\n"
+    _unpub_errs_cited: list[str] = []
+    _unpub_errs_gate: list[str] = []
+    check_changelog_dates("o/r", "v2.8.0", _unpub_text, _cl_prov, _unpub_errs_cited, require_current_dated=False)
+    check_changelog_dates("o/r", "v2.8.0", _unpub_text, _cl_prov, _unpub_errs_gate, require_current_dated=True)
+    if not _unpub_errs_cited or not _unpub_errs_gate:
+        raise AssertionError(
+            f"self-test [dated_unpublished_other_version_rejected] expected FAIL in both modes, "
+            f"got cited={_unpub_errs_cited}, gate={_unpub_errs_gate}"
+        )
+    print(f"  [PASS] dated_unpublished_other_version_rejected -> REJECTED: {_unpub_errs_cited[0]}")
+
     def bad_hosted_time_in_release_notes(ro, r, e, ar, d, t, f):
         (ro / "CHANGELOG.md").write_text(
             "# CL\n\n## [2.8.0] - 2026-12-18\n- Elapsed 118.80 s -> 126.09 s on `aaaa111`.\n",
@@ -1959,7 +2011,7 @@ def main() -> int:
         ver = args.tag[1:] if args.tag.startswith("v") else args.tag
         cl = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         check_text_encoding(f"CHANGELOG.md[{ver}]", extract_changelog_section(cl, ver), errors)
-        check_changelog_dates(args.repo, args.tag, cl, prov, errors)
+        check_changelog_dates(args.repo, args.tag, cl, prov, errors, require_current_dated=False)
         if errors:
             for e in errors:
                 print(f"  [FAIL] {e}", file=sys.stderr)
