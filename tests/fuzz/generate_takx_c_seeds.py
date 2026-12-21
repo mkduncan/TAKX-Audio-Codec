@@ -195,6 +195,61 @@ def generate_seeds(repo_root: Path, takc_bin: Path, out_dir: Path) -> None:
     # 10. Valid 34-byte header only (0 chunks -> hits ReadResult::Eof at takx_c.cpp:1182)
     (out_dir / "seed_rewrite_header_only_eof.bin").write_bytes(wrap_seed(hdr_clean, sel=0x11))
 
+    # 11. Valid multi-frame stream with FLAG_HAS_SEEK_TABLE cleared (had_seek_table == false)
+    hdr_no_st = patch_header(
+        hdr,
+        (hdr[5] & ~FLAG_HAS_SEEK_TABLE) | FLAG_HAS_WAVE_META | FLAG_HAS_TAGS,
+        total_samples,
+    )
+    s_no_st = assemble_stream(hdr_no_st, wave_chunks + [(CHUNK_TAGS, basic_tags)] + kept_audio, foot_clean, rebuild_seek=False)
+    (out_dir / "seed_rewrite_no_seektable.bin").write_bytes(wrap_seed(s_no_st, sel=0x19))
+
+    # 12. Valid multi-frame stream with NO WaveMeta (AudioFrame first) + sweep_faults (flush_tags fail in kChunkAudioFrame)
+    hdr_no_wm = patch_header(
+        hdr,
+        (hdr[5] & ~FLAG_HAS_WAVE_META) | FLAG_HAS_SEEK_TABLE | FLAG_HAS_TAGS,
+        total_samples,
+    )
+    s_no_wm = assemble_stream(hdr_no_wm, kept_audio, foot_clean, rebuild_seek=True)
+    (out_dir / "seed_rewrite_no_wmeta_faults.bin").write_bytes(wrap_seed(s_no_wm, sel=0x9B))
+
+    # 13. Valid header + footer only (0 audio frames, empty seek table) + sweep_faults (flush_tags fail in kChunkFooter)
+    hdr_hf = patch_header(hdr, (hdr[5] & ~FLAG_HAS_WAVE_META) | FLAG_HAS_SEEK_TABLE, 0)
+    foot_hf = bytearray(foot_clean)
+    struct.pack_into("<Q", foot_hf, 1, 0)
+    struct.pack_into("<Q", foot_hf, 9, 0)
+    s_hf = assemble_stream(hdr_hf, [], bytes(foot_hf), rebuild_seek=True)
+    (out_dir / "seed_rewrite_header_footer_only_faults.bin").write_bytes(wrap_seed(s_hf, sel=0x9B))
+
+    # 14. EOF in footer body (hits frr == ReadResult::Eof at takx_c.cpp:1189)
+    (out_dir / "seed_rewrite_eof_in_footer.bin").write_bytes(wrap_seed(hdr_clean + bytes([CHUNK_FOOTER]) + b"\x00" * 10, sel=0x11))
+
+    # 15. EOF in chunk length header (hits lrr == ReadResult::Eof at takx_c.cpp:1220)
+    (out_dir / "seed_rewrite_eof_in_chunk_len.bin").write_bytes(wrap_seed(hdr_clean + bytes([CHUNK_AUDIO_FRAME]) + b"\x01\x02\x03", sel=0x11))
+
+    # 16. EOF in chunk payload (hits prr == ReadResult::Eof at takx_c.cpp:1228)
+    (out_dir / "seed_rewrite_eof_in_payload.bin").write_bytes(wrap_seed(hdr_clean + struct.pack("<BQ", CHUNK_AUDIO_FRAME, 20) + b"\x00" * 5, sel=0x11))
+
+    # 17. EOF in chunk CRC (hits crr == ReadResult::Eof at takx_c.cpp:1233)
+    (out_dir / "seed_rewrite_eof_in_crc.bin").write_bytes(wrap_seed(hdr_clean + struct.pack("<BQ", CHUNK_AUDIO_FRAME, 12) + b"\x00" * 12 + b"\xaa\xbb", sel=0x11))
+
+    # 18. Oversized WaveMeta length (> kMaxMetaChunkBytes = 256 MiB)
+    (out_dir / "seed_rewrite_oversized_wmeta_len.bin").write_bytes(wrap_seed(hdr_clean + struct.pack("<BQ", CHUNK_WAVE_META, (256 * 1024 * 1024) + 1), sel=0x11))
+
+    # 19. Oversized AudioFrame length (> kMaxFrameChunkBytes = 64 MiB)
+    (out_dir / "seed_rewrite_oversized_frame_len.bin").write_bytes(wrap_seed(hdr_clean + struct.pack("<BQ", CHUNK_AUDIO_FRAME, (64 * 1024 * 1024) + 1), sel=0x11))
+
+    # 20. CRC-valid short AudioFrame (plen = 4 < 12, hits takx_c.cpp:1257)
+    s_short_af = assemble_stream(hdr_clean, wave_chunks + [(CHUNK_AUDIO_FRAME, b"\x01\x02\x03\x04")], foot_clean, rebuild_seek=False)
+    (out_dir / "seed_rewrite_short_audio_frame.bin").write_bytes(wrap_seed(s_short_af, sel=0x11))
+
+    # 21. CRC-valid unknown chunk type (0x55, hits takx_c.cpp:1283)
+    s_unk = assemble_stream(hdr_clean, wave_chunks + [(0x55, b"\x01\x02\x03\x04")], foot_clean, rebuild_seek=False)
+    (out_dir / "seed_rewrite_unknown_chunk_type.bin").write_bytes(wrap_seed(s_unk, sel=0x11))
+
+    # 22. Truncated 16-byte header (hits EOF in header read at takx_c.cpp:1153)
+    (out_dir / "seed_rewrite_eof_in_header.bin").write_bytes(wrap_seed(hdr_clean[:16], sel=0x11))
+
     for p in sorted(out_dir.glob("seed_rewrite_*.bin")):
         print(f"WROTE {p.name}: {p.stat().st_size:,} bytes")
 
