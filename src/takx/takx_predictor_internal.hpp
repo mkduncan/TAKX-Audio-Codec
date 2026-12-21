@@ -419,6 +419,14 @@ namespace takx::detail {
         // Progressive predictors for gi = 1 .. order-1 when pos == 0.
         // Stored only when need_progressive == true.
         std::vector<std::array<int32_t, kMaxLpcOrder>> prog_rev;
+        int prog_len = 0; // Active progressive rows are [1 .. prog_len - 1]
+        const std::array<int32_t, kMaxLpcOrder> *prog_rev_base = nullptr;
+        int prog_rev_base_end = 0; // Rows [1 .. prog_rev_base_end] come from prog_rev_base when non-null
+        inline const int32_t *prog_rev_row(int gi) const noexcept {
+            return (gi <= prog_rev_base_end && prog_rev_base != nullptr)
+                       ? prog_rev_base[gi].data()
+                       : prog_rev[static_cast<size_t>(gi)].data();
+        }
     };
 #if defined(_MSC_VER)
 #pragma warning(pop)

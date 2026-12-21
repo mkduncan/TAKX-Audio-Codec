@@ -1282,11 +1282,11 @@ namespace takx::detail {
                     int64_t v = full_dst[gi];
                     if (gi == 0) {
                         // exact sample 0
-                    } else if (static_cast<size_t>(gi) < p.lpc.prog_rev.size()) {
+                    } else if (gi < p.lpc.prog_len) {
                         Int128 sum(bias);
-                        const auto &pr = p.lpc.prog_rev[static_cast<size_t>(gi)];
+                        const int32_t *pr = p.lpc.prog_rev_row(gi);
                         for (int j = 0; j < gi; ++j) {
-                            sum.add_mul(static_cast<int64_t>(pr[static_cast<size_t>(j)]), full_dst[j] >> dshift);
+                            sum.add_mul(static_cast<int64_t>(pr[j]), full_dst[j] >> dshift);
                         }
                         v = has_clamp ? lpc_finish_sample_i128<true>(v, sum, rshift, clamp,
                                                                      "TAK-X progressive LPC IIR overflow")
@@ -1420,14 +1420,16 @@ namespace takx::detail {
         void dp_interval_cost_x4_avx2(const std::array<double, kDpOrdConst + 1> *pref_r,
                                       const std::array<double, kDpOrdConst + 1> *border_r, const int *bounds,
                                       const int *pair_a, const int *pair_b, double *out_costs) noexcept {
-            alignas(32) double r_buf[kDpOrdConst + 1][4];
             alignas(32) double len_arr[4];
             alignas(32) double step_pen_arr[4];
-            alignas(32) double best_score[4];
-            alignas(32) double best_E[4];
-            int best_m[4] = {0, 0, 0, 0};
-            bool valid[4] = {true, true, true, true};
+            __m256d rv[kDpOrdConst + 1];
+            const double *pa_ptr[4];
+            const double *pb_ptr[4];
+            const double *br_ptr[4];
             int active_mask = 0;
+            bool valid[4] = {true, true, true, true};
+            alignas(32) double r0_arr[4];
+            alignas(32) double act_arr[4];
 
             for (int l = 0; l < 4; ++l) {
                 int const a = pair_a[l];
@@ -1435,63 +1437,82 @@ namespace takx::detail {
                 int const len = bounds[b] - bounds[a];
                 len_arr[l] = static_cast<double>(len);
                 step_pen_arr[l] = 1.0 + (2.0 * kDpBitsPerTap * kDpLn2) / len_arr[l];
-                for (int lag = 0; lag <= kDpOrdConst; ++lag) {
-                    r_buf[lag][l] = pref_r[b][static_cast<size_t>(lag)] - pref_r[a][static_cast<size_t>(lag)] -
-                                    border_r[a][static_cast<size_t>(lag)];
-                }
-                if (r_buf[0][l] <= 1e-6) {
+                pa_ptr[l] = pref_r[a].data();
+                pb_ptr[l] = pref_r[b].data();
+                br_ptr[l] = border_r[a].data();
+                double const r0 = pb_ptr[l][0] - pa_ptr[l][0] - br_ptr[l][0];
+                if (r0 <= 1e-6) {
                     valid[l] = false;
-                    r_buf[0][l] = 1.0;
-                    for (int lag = 1; lag <= kDpOrdConst; ++lag) r_buf[lag][l] = 0.0;
+                    r0_arr[l] = 1.0;
+                    act_arr[l] = 0.0;
                 } else {
-                    r_buf[0][l] *= 1.0001;
+                    r0_arr[l] = r0 * 1.0001;
+                    act_arr[l] = std::bit_cast<double>(~uint64_t{0});
                     active_mask |= (1 << l);
                 }
-                best_score[l] = r_buf[0][l];
-                best_E[l] = r_buf[0][l];
             }
+            __m256d active_v = _mm256_load_pd(act_arr);
+            rv[0] = _mm256_load_pd(r0_arr);
+            for (int lag = 1; lag <= kDpOrdConst; lag += 4) {
+                if (lag + 3 <= kDpOrdConst) {
+                    __m256d const d0 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[0] + lag),
+                                                                   _mm256_loadu_pd(pa_ptr[0] + lag)),
+                                                     _mm256_loadu_pd(br_ptr[0] + lag));
+                    __m256d const d1 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[1] + lag),
+                                                                   _mm256_loadu_pd(pa_ptr[1] + lag)),
+                                                     _mm256_loadu_pd(br_ptr[1] + lag));
+                    __m256d const d2 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[2] + lag),
+                                                                   _mm256_loadu_pd(pa_ptr[2] + lag)),
+                                                     _mm256_loadu_pd(br_ptr[2] + lag));
+                    __m256d const d3 = _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[3] + lag),
+                                                                   _mm256_loadu_pd(pa_ptr[3] + lag)),
+                                                     _mm256_loadu_pd(br_ptr[3] + lag));
+                    __m256d const t0 = _mm256_unpacklo_pd(d0, d1);
+                    __m256d const t1 = _mm256_unpackhi_pd(d0, d1);
+                    __m256d const t2 = _mm256_unpacklo_pd(d2, d3);
+                    __m256d const t3 = _mm256_unpackhi_pd(d2, d3);
+                    rv[lag + 0] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t0, t2, 0x20));
+                    rv[lag + 1] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t1, t3, 0x20));
+                    rv[lag + 2] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t0, t2, 0x31));
+                    rv[lag + 3] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t1, t3, 0x31));
+                } else {
+                    for (int lg = lag; lg <= kDpOrdConst; ++lg) {
+                        __m256d const v = _mm256_set_pd(pb_ptr[3][lg] - pa_ptr[3][lg] - br_ptr[3][lg],
+                                                        pb_ptr[2][lg] - pa_ptr[2][lg] - br_ptr[2][lg],
+                                                        pb_ptr[1][lg] - pa_ptr[1][lg] - br_ptr[1][lg],
+                                                        pb_ptr[0][lg] - pa_ptr[0][lg] - br_ptr[0][lg]);
+                        rv[lg] = _mm256_and_pd(active_v, v);
+                    }
+                }
+            }
+
+            alignas(32) double best_E[4];
+            alignas(32) double best_m_d[4] = {0.0, 0.0, 0.0, 0.0};
+            __m256d v_best_score = rv[0];
+            __m256d v_best_E = rv[0];
+            __m256d v_best_m = _mm256_setzero_pd();
 
             if (active_mask != 0) {
                 __m256d const one = _mm256_set1_pd(1.0);
+                __m256d const v_eps = _mm256_set1_pd(1e-12);
+                __m256d const v_klim = _mm256_set1_pd(0.99999);
+                __m256d const v_neg0 = _mm256_set1_pd(-0.0);
                 __m256d const step_pen_v = _mm256_load_pd(step_pen_arr);
-                __m256d E = _mm256_load_pd(r_buf[0]);
+                __m256d E = rv[0];
                 __m256d pen_scale = one;
-                __m256d rv[kDpOrdConst + 1];
                 __m256d ar[kDpOrdConst + 1];
-                for (int lag = 0; lag <= kDpOrdConst; ++lag) rv[lag] = _mm256_load_pd(r_buf[lag]);
-                alignas(32) double acc_arr[4];
-                alignas(32) double E_arr[4];
-                alignas(32) double k_arr[4];
-                alignas(32) double sc_arr[4];
 
                 for (int m = 1; m <= kDpOrdConst; ++m) {
-                    if (active_mask == 0) break;
                     __m256d acc = rv[m];
                     for (int j = 1; j < m; ++j) {
                         acc = _mm256_add_pd(acc, _mm256_mul_pd(ar[j], rv[m - j]));
                     }
-                    _mm256_store_pd(acc_arr, acc);
-                    _mm256_store_pd(E_arr, E);
-                    for (int l = 0; l < 4; ++l) {
-                        if ((active_mask & (1 << l)) == 0) {
-                            k_arr[l] = 0.0;
-                            continue;
-                        }
-                        if (E_arr[l] <= 1e-12) {
-                            active_mask &= ~(1 << l);
-                            k_arr[l] = 0.0;
-                            continue;
-                        }
-                        double const kl = -acc_arr[l] / E_arr[l];
-                        if (!std::isfinite(kl) || std::abs(kl) >= 0.99999) {
-                            active_mask &= ~(1 << l);
-                            k_arr[l] = 0.0;
-                            continue;
-                        }
-                        k_arr[l] = kl;
-                    }
-                    if (active_mask == 0) break;
-                    __m256d const kv = _mm256_load_pd(k_arr);
+                    __m256d const e_ok = _mm256_cmp_pd(E, v_eps, _CMP_GT_OQ);
+                    __m256d const kv_raw = _mm256_div_pd(_mm256_xor_pd(acc, v_neg0), E);
+                    __m256d const k_ok = _mm256_cmp_pd(_mm256_andnot_pd(v_neg0, kv_raw), v_klim, _CMP_LT_OQ);
+                    active_v = _mm256_and_pd(active_v, _mm256_and_pd(e_ok, k_ok));
+                    if (_mm256_movemask_pd(active_v) == 0) break;
+                    __m256d const kv = _mm256_and_pd(kv_raw, active_v);
                     int const half = (m - 1) / 2;
                     for (int j = 1; j <= half; ++j) {
                         __m256d const aj = ar[j];
@@ -1507,17 +1528,14 @@ namespace takx::detail {
                     E = _mm256_mul_pd(E, _mm256_sub_pd(one, _mm256_mul_pd(kv, kv)));
                     pen_scale = _mm256_mul_pd(pen_scale, step_pen_v);
                     __m256d const score = _mm256_mul_pd(E, pen_scale);
-                    _mm256_store_pd(E_arr, E);
-                    _mm256_store_pd(sc_arr, score);
-                    for (int l = 0; l < 4; ++l) {
-                        if ((active_mask & (1 << l)) != 0 && sc_arr[l] < best_score[l]) {
-                            best_score[l] = sc_arr[l];
-                            best_E[l] = E_arr[l];
-                            best_m[l] = m;
-                        }
-                    }
+                    __m256d const better = _mm256_and_pd(active_v, _mm256_cmp_pd(score, v_best_score, _CMP_LT_OQ));
+                    v_best_score = _mm256_blendv_pd(v_best_score, score, better);
+                    v_best_E = _mm256_blendv_pd(v_best_E, E, better);
+                    v_best_m = _mm256_blendv_pd(v_best_m, _mm256_set1_pd(static_cast<double>(m)), better);
                 }
             }
+            _mm256_store_pd(best_E, v_best_E);
+            _mm256_store_pd(best_m_d, v_best_m);
 
             for (int l = 0; l < 4; ++l) {
                 if (!valid[l]) {
@@ -1526,7 +1544,7 @@ namespace takx::detail {
                 }
                 double const var = std::max(0.25, best_E[l] / len_arr[l]);
                 double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
-                out_costs[l] = len_arr[l] * bps + kDpBitsPerTap * static_cast<double>(best_m[l]);
+                out_costs[l] = len_arr[l] * bps + kDpBitsPerTap * best_m_d[l];
             }
         }
 #elif TAK_ARM_NEON
