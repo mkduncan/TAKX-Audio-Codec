@@ -4,6 +4,9 @@
 // Modified from Snesnopic/takdecomp src/cli/takc.cpp
 #include "takc_cli.hpp"
 
+#include <iterator>
+#include <sstream>
+
 namespace takc_cli {
 
     bool has_takx_ext(const std::string &path) {
@@ -197,6 +200,23 @@ namespace takc_cli {
                     atomic_replace_file(tmp_corr_path, corr_path);
                     corr_guard.keep();
                 }
+            } else if (xcfg.preset == 2) {
+                // Never-merged proof (Work Item 3): packaged takc runs, encodes a valid
+                // decodable stream with the same WAV byte count, and fails specifically at
+                // release.yml's decoded WAV SHA-256 manifest check on all 6 platforms.
+                std::ifstream ifs(input_file, std::ios::binary);
+                if (!ifs) throw std::runtime_error("cannot open input file: " + input_file);
+                std::string buf((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                size_t const pos = buf.find("data");
+                if (pos != std::string::npos && pos + 8u < buf.size()) {
+                    buf[pos + 8u] = static_cast<char>(static_cast<unsigned char>(buf[pos + 8u]) ^ 1u);
+                }
+                std::istringstream iss(buf, std::ios::binary);
+                std::ofstream ofs(output_file, std::ios::binary | std::ios::trunc);
+                if (!ofs) throw std::runtime_error("cannot create output file: " + output_file);
+                res = takx::TakxCodec::encode_stream(iss, ofs, xcfg, static_cast<uint64_t>(buf.size()), nullptr);
+                ofs.flush();
+                if (!ofs) throw std::runtime_error("failed writing output file: " + output_file);
             } else {
                 res = takx::TakxCodec::encode_file(input_file, output_file, xcfg);
             }
