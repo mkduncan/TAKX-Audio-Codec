@@ -228,6 +228,14 @@ def check_agreement(doc1: dict, doc2: dict, max_diff_pct: float = 5.0) -> list[s
 
     if doc1.get("commit") != doc2.get("commit"):
         errors.append(f"commit mismatch: run1={doc1.get('commit')!r} vs run2={doc2.get('commit')!r}")
+    cpu1 = str(doc1.get("cpu_model", "")).strip()
+    cpu2 = str(doc2.get("cpu_model", "")).strip()
+    if not cpu1:
+        errors.append("run1: missing non-empty cpu_model")
+    if not cpu2:
+        errors.append("run2: missing non-empty cpu_model")
+    if cpu1 and cpu2 and cpu1 != cpu2:
+        errors.append(f"cpu_model mismatch: run1={cpu1!r} vs run2={cpu2!r}")
     if doc1.get("manifest_sha256") != doc2.get("manifest_sha256"):
         errors.append(
             f"manifest_sha256 mismatch: run1={doc1.get('manifest_sha256')!r} vs run2={doc2.get('manifest_sha256')!r}"
@@ -280,6 +288,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
         else f"`{runs}` encode runs"
     )
 
+    cpu1 = str(doc1.get("cpu_model", "")).strip() or "unknown CPU"
     if doc2 is None:
         lines = [
             "| TAK-X Mode | Competitor | Encode Ratio | Decode Ratio |",
@@ -292,7 +301,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
             lines.append(f"| {tlabel} | {clabel} | `{enc_s}` | `{dec_s}` |")
         lines.append("")
         lines.append(
-            f"> Measured on Windows x64 CI (`{corpus}`, `{tracks}` tracks, `{pcm_bytes:,}` B PCM, "
+            f"> Measured on Windows x64 CI (`{cpu1}`, `{corpus}`, `{tracks}` tracks, `{pcm_bytes:,}` B PCM, "
             f"commit `{commit_short}`): rotated interleaved median of {enc_desc} and `{runs}` × `{dec_rep}` "
             f"decode passes after `1` verified warmup pass. Ratio = `competitor_median / takx_median` "
             f"(`>1.00x` means TAK-X is faster; `<1.00x` means TAK-X is slower). "
@@ -300,6 +309,8 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
         )
         return "\n".join(lines)
 
+    cpu2 = str(doc2.get("cpu_model", "")).strip() or "unknown CPU"
+    cpu_desc = f"`{cpu1}`" if cpu1 == cpu2 else f"`{cpu1}` / `{cpu2}`"
     lines = [
         "| TAK-X Mode | Competitor | Enc Ratio (Run 1 / Run 2) | Enc Diff | Dec Ratio (Run 1 / Run 2) | Dec Diff |",
         "| :--- | :--- | ---: | ---: | ---: | ---: |",
@@ -317,7 +328,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
         )
     lines.append("")
     lines.append(
-        f"> Measured across two Windows x64 CI runs on commit `{commit_short}` (`{corpus}`, `{tracks}` tracks, "
+        f"> Measured across two Windows x64 CI runs on {cpu_desc} (commit `{commit_short}`, `{corpus}`, `{tracks}` tracks, "
         f"`{pcm_bytes:,}` B PCM): rotated interleaved median of {enc_desc} and `{runs}` × `{dec_rep}` "
         f"decode passes after `1` verified warmup pass (no hosted-runner absolute timings reported). "
         f"Ratio = `competitor_median / takx_median` (`>1.00x` means TAK-X is faster; `<1.00x` means TAK-X is slower). "
@@ -503,7 +514,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
     return 0
 
 
-def _make_synthetic_doc(commit: str = "a" * 40, scale: float = 1.0, total_bytes_delta: int = 0) -> dict:
+def _make_synthetic_doc(
+    commit: str = "a" * 40,
+    scale: float = 1.0,
+    total_bytes_delta: int = 0,
+    cpu_model: str = "AMD EPYC 7763 64-Core Processor",
+) -> dict:
     codecs = {}
     for idx, ck in enumerate(CODEC_ORDER):
         codecs[ck] = {
@@ -536,6 +552,7 @@ def _make_synthetic_doc(commit: str = "a" * 40, scale: float = 1.0, total_bytes_
         "total_duration_s": 180.0,
         "total_pcm_bytes": 50_904_000,
         "commit": commit,
+        "cpu_model": cpu_model,
         "label": "synthetic",
         "verified_bit_exact": True,
         "methodology": {"runs": 5, "decode_repeats": 3, "decode_warmup_runs": 1},
@@ -574,6 +591,10 @@ def run_self_test() -> int:
     errs = check_agreement(d1, d2_commit, 5.0)
     check("agreement_commit_mismatch_rejected", any("commit mismatch" in e for e in errs), str(errs[:1]))
 
+    d2_cpu = _make_synthetic_doc(cpu_model="INTEL(R) XEON(R) PLATINUM 8573C")
+    errs = check_agreement(d1, d2_cpu, 5.0)
+    check("agreement_cpu_model_mismatch_rejected", any("cpu_model mismatch" in e for e in errs), str(errs[:1]))
+
     d2_unver = _make_synthetic_doc()
     d2_unver["verified_bit_exact"] = False
     errs = check_agreement(d1, d2_unver, 5.0)
@@ -591,6 +612,11 @@ def run_self_test() -> int:
         "render_table_no_abs_times",
         not abs_time_re.search(md_single) and not abs_time_re.search(md_pair),
         "clean ratio-only Markdown",
+    )
+    check(
+        "render_table_names_cpu",
+        "AMD EPYC 7763 64-Core Processor" in md_single and "AMD EPYC 7763 64-Core Processor" in md_pair,
+        "cpu_model present in single and pair footnotes",
     )
 
     print(f"SUMMARY [bench_competitor_timing_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")

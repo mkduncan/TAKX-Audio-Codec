@@ -317,6 +317,33 @@ def run_self_test() -> int:
             failed += 1
             print(f"  [FAIL] {label} -> expect_ok={expect_ok}, got errs={errs}", file=sys.stderr)
 
+    from bench_competitor_timing import _make_synthetic_doc, check_agreement
+
+    ct_cases = [
+        (
+            "competitor_timing_5pct_ok",
+            check_agreement(_make_synthetic_doc(), _make_synthetic_doc(scale=1.035), 5.0),
+            lambda e: len(e) == 0,
+        ),
+        (
+            "competitor_timing_planted_5_5pct_rejected",
+            check_agreement(_make_synthetic_doc(), _make_synthetic_doc(scale=1.055), 5.0),
+            lambda e: any("disagreement" in msg for msg in e),
+        ),
+        (
+            "competitor_timing_planted_cpu_mismatch_rejected",
+            check_agreement(_make_synthetic_doc(), _make_synthetic_doc(cpu_model="INTEL(R) XEON(R) PLATINUM 8573C"), 5.0),
+            lambda e: any("cpu_model mismatch" in msg for msg in e),
+        ),
+    ]
+    for label, errs, pred in ct_cases:
+        if pred(errs):
+            passed += 1
+            print(f"  [PASS] {label} -> {'OK' if not errs else 'REJECTED: ' + errs[0]}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
+
     print(f"SUMMARY [check_docs_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
     return 0 if failed == 0 else 1
 
@@ -660,7 +687,7 @@ def check_competitor_timing(errors: list[str]) -> None:
         errors.append(f"Invalid JSON in competitor timing archive: {exc}")
         return
 
-    from bench_competitor_timing import CODEC_ORDER, RATIO_SPECS, render_table_markdown
+    from bench_competitor_timing import CODEC_ORDER, RATIO_SPECS, check_agreement, render_table_markdown
     from bench_public import load_manifest
 
     _, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus.json")
@@ -681,6 +708,8 @@ def check_competitor_timing(errors: list[str]) -> None:
         errors.append(
             f"competitor timing commit mismatch: run1={doc1.get('commit')!r} vs run2={doc2.get('commit')!r}"
         )
+    for msg in check_agreement(doc1, doc2, max_diff_pct=5.0):
+        errors.append(f"competitor timing agreement: {msg}")
 
     c1 = doc1.get("codecs", {})
     c2 = doc2.get("codecs", {})
@@ -721,6 +750,9 @@ def check_competitor_timing(errors: list[str]) -> None:
             "README.md competitor timing table differs from docs/assets/competitor_timing_win64_run{1,2}.json; "
             "run `python tools/bench_competitor_timing.py --render-table ...`"
         )
+    cpu_model_1 = str(doc1.get("cpu_model", "")).strip()
+    if cpu_model_1 and cpu_model_1 not in actual_md:
+        errors.append(f"README.md competitor timing table does not name cpu_model {cpu_model_1!r}")
 
 
 def check_spdx(errors: list[str]) -> None:
