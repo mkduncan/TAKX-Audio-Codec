@@ -245,6 +245,7 @@ namespace {
         if (size < 2u) return;
         bool const is_tkx2 = (size >= 6u && std::memcmp(data, "TKX2", 4u) == 0);
         uint8_t const sel = is_tkx2 ? data[size - 1u] : data[0];
+        size_t const stream_len = is_tkx2 ? (size - 1u) : size;
         bool const allow_seek = (sel & 0x01u) != 0u;
         bool const inject_fail = (sel & 0x02u) != 0u;
         bool const test_invalid = (sel & 0x04u) != 0u;
@@ -254,7 +255,7 @@ namespace {
             (n_req_base == 0u) ? 0u : ((n_req_base <= 4u) ? n_req_base : (n_req_base + ((mode ^ sel) % 10u)));
 
         if (test_invalid) {
-            MemReader mr{data, size, 0u};
+            MemReader mr{data, stream_len, 0u};
             MemWriter mw{};
             takx_decoder_callbacks rcb{mem_read, nullptr, &mr};
             takx_encoder_callbacks wcb{mem_write, nullptr, &mw};
@@ -322,32 +323,32 @@ namespace {
                 std::vector<size_t> read_offsets;
                 read_offsets.reserve(24u);
                 auto add_read_off = [&](size_t off) {
-                    if (read_offsets.size() >= 24u || off > size) return;
+                    if (read_offsets.size() >= 24u || off > stream_len) return;
                     if (std::find(read_offsets.begin(), read_offsets.end(), off) == read_offsets.end()) {
                         read_offsets.push_back(off);
                     }
                 };
                 add_read_off(0u);
                 add_read_off(16u);
-                if (size >= 34u && std::memcmp(data, "TKX2", 4u) == 0) {
+                if (stream_len >= 34u && std::memcmp(data, "TKX2", 4u) == 0) {
                     add_read_off(34u);
                     bool saw_r_wm = false;
                     bool saw_r_st = false;
                     bool saw_r_tags = false;
                     bool saw_r_af = false;
                     size_t pos = 34u;
-                    while (pos < size) {
+                    while (pos < stream_len) {
                         uint8_t const ctype = data[pos];
                         if (ctype == 0xFFu) {
                             add_read_off(pos + 1u);
                             break;
                         }
-                        if (size - pos < 9u) break;
+                        if (stream_len - pos < 9u) break;
                         uint64_t plen = 0u;
                         for (size_t k = 0u; k < 8u; ++k) {
                             plen |= static_cast<uint64_t>(data[pos + 1u + k]) << (8u * k);
                         }
-                        if (size - pos < 13u || plen > static_cast<uint64_t>(size - pos - 13u)) break;
+                        if (stream_len - pos < 13u || plen > static_cast<uint64_t>(stream_len - pos - 13u)) break;
                         auto add_r_chunk = [&]() {
                             add_read_off(pos + 1u);
                             if (plen > 0u) add_read_off(pos + 9u);
@@ -369,12 +370,12 @@ namespace {
                         pos += 13u + static_cast<size_t>(plen);
                     }
                 } else {
-                    add_read_off(size / 4u);
-                    add_read_off(size / 2u);
-                    if (size > 16u) add_read_off(size - 16u);
+                    add_read_off(stream_len / 4u);
+                    add_read_off(stream_len / 2u);
+                    if (stream_len > 16u) add_read_off(stream_len - 16u);
                 }
                 for (size_t off : read_offsets) {
-                    MemReader rmr{data, size, 0u, off};
+                    MemReader rmr{data, stream_len, 0u, off};
                     MemWriter rmw{};
                     takx_decoder_callbacks rcb{mem_read, allow_seek ? mem_seek : nullptr, &rmr};
                     takx_encoder_callbacks wcb{mem_write, nullptr, &rmw};
@@ -393,7 +394,7 @@ namespace {
                 add_write_off(0u);
                 add_write_off(34u);
 
-                MemReader bmr{data, size, 0u};
+                MemReader bmr{data, stream_len, 0u};
                 MemWriter bmw{};
                 takx_decoder_callbacks brcb{mem_read, allow_seek ? mem_seek : nullptr, &bmr};
                 takx_encoder_callbacks bwcb{mem_write, nullptr, &bmw};
@@ -441,7 +442,7 @@ namespace {
                     }
                 }
                 for (size_t off : write_offsets) {
-                    MemReader wmr{data, size, 0u};
+                    MemReader wmr{data, stream_len, 0u};
                     MemWriter wmw{};
                     wmw.fail_after = off;
                     takx_decoder_callbacks rcb2{mem_read, allow_seek ? mem_seek : nullptr, &wmr};
@@ -449,16 +450,16 @@ namespace {
                     (void)takx_rewrite_tags(&rcb2, &wcb2, ent_ptr, entries.size());
                 }
             } else {
-                size_t const span = std::max<size_t>(size + 64u, 64u);
+                size_t const span = std::max<size_t>(stream_len + 64u, 64u);
                 size_t const hi = (size > 2u) ? static_cast<size_t>(data[2]) : 0u;
                 size_t const fault_off = ((hi << 8) | static_cast<size_t>(data[1])) % span;
-                MemReader rmr{data, size, 0u, fault_off};
+                MemReader rmr{data, stream_len, 0u, fault_off};
                 MemWriter rmw{};
                 takx_decoder_callbacks rcb{mem_read, allow_seek ? mem_seek : nullptr, &rmr};
                 takx_encoder_callbacks wcb{mem_write, nullptr, &rmw};
                 (void)takx_rewrite_tags(&rcb, &wcb, ent_ptr, entries.size());
 
-                MemReader wmr{data, size, 0u};
+                MemReader wmr{data, stream_len, 0u};
                 MemWriter wmw{};
                 wmw.fail_after = fault_off;
                 takx_decoder_callbacks rcb2{mem_read, allow_seek ? mem_seek : nullptr, &wmr};
@@ -468,7 +469,7 @@ namespace {
             return;
         }
 
-        MemReader mr{data, size, 0u};
+        MemReader mr{data, stream_len, 0u};
         MemWriter mw{};
         takx_decoder_callbacks rcb{mem_read, allow_seek ? mem_seek : nullptr, &mr};
         takx_encoder_callbacks wcb{mem_write, nullptr, &mw};
@@ -480,7 +481,7 @@ namespace {
         // original stream also decoded cleanly within kMaxFuzzFrames, produces identical PCM.
         std::vector<uint8_t> orig_pcm;
         takx_stream_info orig_info{};
-        bool const orig_ok = decode_to_pcm_bounded(data, size, orig_pcm, orig_info, false);
+        bool const orig_ok = decode_to_pcm_bounded(data, stream_len, orig_pcm, orig_info, false);
 
         std::vector<uint8_t> rew_pcm;
         takx_stream_info rew_info{};

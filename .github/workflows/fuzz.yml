@@ -432,16 +432,18 @@ jobs:
           lines = log_text.splitlines()
           out = []
           in_func = False
+          uncovered_count = 0
           pcs = []
           for ln in lines:
               if "COVERED_FUNC:" in ln:
-                  in_func = ("takx_rewrite_tags" in ln)
+                  in_func = bool(re.search(r"edges:\s*\d+/\d+\s+takx_rewrite_tags(?:\s|$)", ln))
                   if in_func:
                       out.append(ln)
               elif "UNCOVERED_FUNC:" in ln:
                   in_func = False
               elif in_func and "UNCOVERED_PC:" in ln:
                   out.append(ln)
+                  uncovered_count += 1
                   m = re.search(r"0x[0-9a-fA-F]+", ln)
                   if m:
                       pcs.append(m.group(0))
@@ -454,10 +456,10 @@ jobs:
                   capture_output=True,
               )
               out.append(proc.stdout.strip() if proc.stdout else proc.stderr.strip())
-          else:
+          elif uncovered_count == 0:
               out.append("No UNCOVERED_PC entries logged inside takx_rewrite_tags.")
           pathlib.Path("build_fuzz_cov/takx_rewrite_tags_pc_audit.txt").write_text("\n".join(out) + "\n", encoding="utf-8")
-          print(f"Wrote takx_rewrite_tags_pc_audit.txt ({len(pcs)} uncovered PCs listed)")
+          print(f"Wrote takx_rewrite_tags_pc_audit.txt ({uncovered_count} UNCOVERED_PC entries, {len(pcs)} hex PCs)")
           PY
           cmake -B build_fuzz_cov -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DTAKX_WERROR=ON \

@@ -247,6 +247,9 @@ def generate_seeds(repo_root: Path, takc_bin: Path, out_dir: Path) -> None:
     s_unk = assemble_stream(hdr_clean, wave_chunks + [(0x55, b"\x01\x02\x03\x04")], foot_clean, rebuild_seek=False)
     (out_dir / "seed_rewrite_unknown_chunk_type.bin").write_bytes(wrap_seed(s_unk, sel=0x11))
 
+    # 22. Truncated 16-byte header (hits EOF in header read at takx_c.cpp:1153)
+    (out_dir / "seed_rewrite_eof_in_header.bin").write_bytes(wrap_seed(hdr_clean[:16], sel=0x11))
+
     for p in sorted(out_dir.glob("seed_rewrite_*.bin")):
         print(f"WROTE {p.name}: {p.stat().st_size:,} bytes")
 

@@ -12,7 +12,9 @@ import re
 import sys
 
 FUNC_NAME = "takx_rewrite_tags"
-COVERED_FUNC_RE = re.compile(r"COVERED_FUNC:\s*hits:\s*\d+\s+edges:\s*(\d+)/(\d+)\s+.*?\b" + FUNC_NAME + r"\b")
+COVERED_FUNC_RE = re.compile(
+    r"COVERED_FUNC:\s*hits:\s*\d+\s+edges:\s*(\d+)/(\d+)\s+" + FUNC_NAME + r"(?:\s|$)"
+)
 SHOW_BRANCH_RE = re.compile(r"Branch\s+\((\d+):(\d+)\):\s*\[True:\s*(\d+),\s*False:\s*(\d+)\]")
 SHOW_LINE_RE = re.compile(r"^\s*(\d+)\|")
 
@@ -181,6 +183,14 @@ def run_self_test() -> int:
     # 6. Log parser sanity
     parsed = parse_fuzz_log_edges("COVERED_FUNC: hits: 100 edges: 147/210 takx_rewrite_tags\n")
     cases.append(("parse_log_edges_ok", parsed == (147, 210), str(parsed)))
+
+    # 7. Ignore lambda/nested overload lines matching takx_rewrite_tags::$_0
+    lambda_log = (
+        "COVERED_FUNC: hits: 3330 edges: 138/210 takx_rewrite_tags /src/takx_c.cpp:1127\n"
+        "COVERED_FUNC: hits: 100 edges: 6/10 takx_rewrite_tags::$_0 /src/takx_c.cpp:1139\n"
+    )
+    parsed_l = parse_fuzz_log_edges(lambda_log)
+    cases.append(("ignore_lambda_overload_match", parsed_l == (138, 210), str(parsed_l)))
 
     failed = 0
     for name, ok, msg in cases:
