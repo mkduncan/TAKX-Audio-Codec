@@ -53,6 +53,7 @@ namespace takx {
             uint64_t esc_bw_sum = 0ULL;
             uint64_t esc_cnt = 0ULL;
             uint64_t header_q6 = 0ULL;
+            uint32_t li_mask = 0u;
         };
 
         struct FastRansMod0SegCache {
@@ -96,7 +97,7 @@ namespace takx {
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))
 #endif
-        inline uint64_t dot_u32_u16_25_avx2(const uint32_t *h, const uint16_t *cq) noexcept {
+        inline uint64_t dot_u32_u16_24_avx2(const uint32_t *h, const uint16_t *cq) noexcept {
             __m256i acc0 = _mm256_setzero_si256();
             __m256i acc1 = _mm256_setzero_si256();
             for (int off = 0; off < 24; off += 8) {
@@ -110,13 +111,69 @@ namespace takx {
             __m128i const sum2 = _mm_add_epi64(_mm256_castsi256_si128(sum4), _mm256_extracti128_si256(sum4, 1));
             __m128i const sum1 = _mm_add_epi64(sum2, _mm_unpackhi_epi64(sum2, sum2));
 #if defined(__x86_64__) || defined(_M_X64)
-            uint64_t total = static_cast<uint64_t>(_mm_cvtsi128_si64(sum1));
+            return static_cast<uint64_t>(_mm_cvtsi128_si64(sum1));
 #else
             alignas(16) uint64_t tmp[2];
             _mm_store_si128(reinterpret_cast<__m128i *>(tmp), sum1);
-            uint64_t total = tmp[0];
+            return tmp[0];
 #endif
-            return total + static_cast<uint64_t>(h[24]) * static_cast<uint64_t>(cq[24]);
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        inline uint64_t dot_u32_u16_25_avx2(const uint32_t *h, const uint16_t *cq) noexcept {
+            return dot_u32_u16_24_avx2(h, cq) + static_cast<uint64_t>(h[24]) * static_cast<uint64_t>(cq[24]);
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        inline void seg64_abs_sum_nz_avx2(const int64_t *__restrict p, uint64_t *__restrict abs_out, uint64_t &or_out,
+                                          uint64_t &sum_out, uint64_t &nz_out) noexcept {
+            __m256i const vzero = _mm256_setzero_si256();
+            __m256i vor0 = _mm256_setzero_si256(), vor1 = _mm256_setzero_si256();
+            __m256i vsum0 = _mm256_setzero_si256(), vsum1 = _mm256_setzero_si256();
+            __m256i vzc = _mm256_setzero_si256();
+            for (int i = 0; i < 64; i += 8) {
+                __m256i const v0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p + i));
+                __m256i const v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p + i + 4));
+                __m256i const m0 = _mm256_cmpgt_epi64(vzero, v0);
+                __m256i const m1 = _mm256_cmpgt_epi64(vzero, v1);
+                __m256i const ab0 = _mm256_sub_epi64(_mm256_xor_si256(v0, m0), m0);
+                __m256i const ab1 = _mm256_sub_epi64(_mm256_xor_si256(v1, m1), m1);
+                _mm256_storeu_si256(reinterpret_cast<__m256i *>(abs_out + i), ab0);
+                _mm256_storeu_si256(reinterpret_cast<__m256i *>(abs_out + i + 4), ab1);
+                vor0 = _mm256_or_si256(vor0, ab0);
+                vor1 = _mm256_or_si256(vor1, ab1);
+                vsum0 = _mm256_add_epi64(vsum0, ab0);
+                vsum1 = _mm256_add_epi64(vsum1, ab1);
+                vzc = _mm256_add_epi64(vzc, _mm256_add_epi64(_mm256_cmpeq_epi64(ab0, vzero),
+                                                             _mm256_cmpeq_epi64(ab1, vzero)));
+            }
+            __m256i const vor = _mm256_or_si256(vor0, vor1);
+            __m256i const vsum = _mm256_add_epi64(vsum0, vsum1);
+            __m128i const or128 = _mm_or_si128(_mm256_castsi256_si128(vor), _mm256_extracti128_si256(vor, 1));
+            __m128i const sm128 = _mm_add_epi64(_mm256_castsi256_si128(vsum), _mm256_extracti128_si256(vsum, 1));
+            __m128i const zc128 = _mm_add_epi64(_mm256_castsi256_si128(vzc), _mm256_extracti128_si256(vzc, 1));
+            __m128i const or64 = _mm_or_si128(or128, _mm_unpackhi_epi64(or128, or128));
+            __m128i const sm64 = _mm_add_epi64(sm128, _mm_unpackhi_epi64(sm128, sm128));
+            __m128i const zc64 = _mm_add_epi64(zc128, _mm_unpackhi_epi64(zc128, zc128));
+#if defined(__x86_64__) || defined(_M_X64)
+            or_out = static_cast<uint64_t>(_mm_cvtsi128_si64(or64));
+            sum_out = static_cast<uint64_t>(_mm_cvtsi128_si64(sm64));
+            uint64_t const z_neg = static_cast<uint64_t>(_mm_cvtsi128_si64(zc64));
+#else
+            alignas(16) uint64_t oa[2], sa[2], za[2];
+            _mm_store_si128(reinterpret_cast<__m128i *>(oa), or64);
+            _mm_store_si128(reinterpret_cast<__m128i *>(sa), sm64);
+            _mm_store_si128(reinterpret_cast<__m128i *>(za), zc64);
+            or_out = oa[0];
+            sum_out = sa[0];
+            uint64_t const z_neg = za[0];
+#endif
+            // Each zero lane added -1 (all-1s), so z_neg == -zero_cnt, hence nz_cnt == 64 + z_neg.
+            nz_out = 64ULL + z_neg;
         }
 #endif
 
@@ -132,11 +189,13 @@ namespace takx {
             out.fixed_q6 = 0ULL;
             out.esc_bw_sum = 0ULL;
             out.esc_cnt = 0ULL;
+            out.li_mask = 0u;
             for (int b = 0; b < num_segs; ++b) {
                 int const s0 = b << seg_shift;
                 int const s1 = std::min(len, s0 + seg_len);
                 int kb = 0, li = 0;
                 fast_mode_to_kb_lut(static_cast<int>(seg_m[static_cast<size_t>(b)]), kb, li);
+                out.li_mask |= (1u << li);
                 int const ks = kb - static_cast<int>(cache.kb_lo[static_cast<size_t>(b)]);
                 if (ks < 0 || ks >= static_cast<int>(cache.n_kb[static_cast<size_t>(b)])) return false;
                 const auto &sb = cache.segs[static_cast<size_t>(b)];
@@ -158,6 +217,7 @@ namespace takx {
             out.fixed_q6 = 0ULL;
             out.esc_bw_sum = 0ULL;
             out.esc_cnt = 0ULL;
+            out.li_mask = 0u;
             int const seg_shift = 4 + (seg_idx & 3);
             if (mod_mode == 0u) {
                 int const num_segs = static_cast<int>(seg_m.size());
@@ -167,6 +227,7 @@ namespace takx {
                     int const s1 = std::min(len, s0 + seg_len);
                     int kb = 0, li = 0;
                     fast_mode_to_kb_lut(static_cast<int>(seg_m[static_cast<size_t>(b)]), kb, li);
+                    out.li_mask |= (1u << li);
                     uint32_t *h = out.h[static_cast<size_t>(li)];
                     uint64_t nz_seg = 0ULL;
                     for (int i = s0; i < s1; ++i) {
@@ -209,6 +270,7 @@ namespace takx {
                             em = std::max(0, m - 3);
                         int kb = 0, li = 0;
                         fast_mode_to_kb_lut(em, kb, li);
+                        out.li_mask |= (1u << li);
                         d_kb[di] = kb;
                         d_h[di] = out.h[static_cast<size_t>(li)];
                     }
@@ -251,38 +313,55 @@ namespace takx {
                 int const num_segs = static_cast<int>(seg_m.size());
                 int const seg_len = 1 << seg_shift;
                 uint32_t e0 = 4u, e1 = 4u, e2 = 4u, e3 = 4u;
-                auto step_mod1 = [&](int base_m, uint32_t &ema, uint64_t a, uint64_t &seg_fixed) noexcept {
-                    int const m = modulate_fast_mode(base_m, 1u, ema, 0ULL);
-                    int kb = 0, li = 0;
-                    fast_mode_to_kb_lut(m, kb, li);
-                    uint32_t *h = out.h[static_cast<size_t>(li)];
-                    uint64_t const q = a >> kb;
-                    if (q < 256ULL) [[likely]] {
-                        h[kFTokenSym256[static_cast<size_t>(q)]]++;
-                    } else {
-                        h[24]++;
-                        out.esc_bw_sum += static_cast<uint64_t>(std::bit_width(q));
-                        out.esc_cnt++;
-                    }
-                    seg_fixed += static_cast<uint64_t>(kb) + (a != 0ULL ? 1ULL : 0ULL);
-                    ema = (ema + static_cast<uint32_t>(std::min<uint64_t>(q, 512ULL)) + 1u) >> 1;
-                };
+                static constexpr uint8_t kMod1EmaDi[13] = {0, 0, 1, 2, 2, 2, 3, 3, 4, 4, 4, 4, 5};
                 for (int b = 0; b < num_segs; ++b) {
                     int const s0 = b << seg_shift;
                     int const s1 = std::min(len, s0 + seg_len);
                     int const base_m = static_cast<int>(seg_m[static_cast<size_t>(b)]);
+                    int const em_tab[6] = {
+                        (base_m >= 8) ? (base_m - 2) : ((base_m >= 6) ? (base_m - 1) : base_m),
+                        (base_m >= 6) ? (base_m - 1) : base_m,
+                        base_m,
+                        std::min(255, base_m + 1),
+                        std::min(255, base_m + 2),
+                        std::min(255, base_m + 3),
+                    };
+                    int d_kb[6];
+                    uint32_t *d_h[6];
+                    for (int di = 0; di < 6; ++di) {
+                        int kb = 0, li = 0;
+                        fast_mode_to_kb_lut(em_tab[di], kb, li);
+                        out.li_mask |= (1u << li);
+                        d_kb[di] = kb;
+                        d_h[di] = out.h[static_cast<size_t>(li)];
+                    }
+                    auto step_mod1 = [&](uint32_t &ema, uint64_t a, uint64_t &seg_fixed) noexcept {
+                        int const di = kMod1EmaDi[ema < 12u ? ema : 12u];
+                        int const kb = d_kb[di];
+                        uint32_t *h = d_h[di];
+                        uint64_t const q = a >> kb;
+                        if (q < 256ULL) [[likely]] {
+                            h[kFTokenSym256[static_cast<size_t>(q)]]++;
+                        } else {
+                            h[24]++;
+                            out.esc_bw_sum += static_cast<uint64_t>(std::bit_width(q));
+                            out.esc_cnt++;
+                        }
+                        seg_fixed += static_cast<uint64_t>(kb) + (a != 0ULL ? 1ULL : 0ULL);
+                        ema = (ema + static_cast<uint32_t>(std::min<uint64_t>(q, 512ULL)) + 1u) >> 1;
+                    };
                     uint64_t seg_fixed = 0ULL;
                     int i = s0;
                     for (; i + 3 < s1; i += 4) {
-                        step_mod1(base_m, e0, abs_r[i], seg_fixed);
-                        step_mod1(base_m, e1, abs_r[i + 1], seg_fixed);
-                        step_mod1(base_m, e2, abs_r[i + 2], seg_fixed);
-                        step_mod1(base_m, e3, abs_r[i + 3], seg_fixed);
+                        step_mod1(e0, abs_r[i], seg_fixed);
+                        step_mod1(e1, abs_r[i + 1], seg_fixed);
+                        step_mod1(e2, abs_r[i + 2], seg_fixed);
+                        step_mod1(e3, abs_r[i + 3], seg_fixed);
                     }
                     for (; i < s1; ++i) {
                         int const lane = i & 3;
                         uint32_t &ema = (lane == 0) ? e0 : ((lane == 1) ? e1 : ((lane == 2) ? e2 : e3));
-                        step_mod1(base_m, ema, abs_r[i], seg_fixed);
+                        step_mod1(ema, abs_r[i], seg_fixed);
                     }
                     out.fixed_q6 += seg_fixed * 64ULL;
                 }
@@ -293,9 +372,12 @@ namespace takx {
         inline uint64_t score_fast_rans_hist24(const FastRansHist24 &hist, int shape) noexcept {
             const auto &bank_sh = get_fast_ggd_bank()[static_cast<size_t>(shape & 7)];
             uint64_t sym_q6 = hist.fixed_q6 + (hist.esc_bw_sum - hist.esc_cnt * 12ULL) * 64ULL;
+            uint32_t mask = (hist.li_mask != 0u) ? hist.li_mask : 0xFFFFFFu;
 #if TAK_X86_SIMD
             if (takx::simd::cpu_supports_avx2()) {
-                for (int li = 0; li < 24; ++li) {
+                while (mask != 0u) {
+                    int const li = std::countr_zero(mask);
+                    mask &= mask - 1u;
                     sym_q6 += dot_u32_u16_25_avx2(hist.h[static_cast<size_t>(li)],
                                                   bank_sh[static_cast<size_t>(li)].cost_q6.data());
                 }
@@ -303,7 +385,9 @@ namespace takx {
                 return hist.header_q6 + sym_q6;
             }
 #endif
-            for (int li = 0; li < 24; ++li) {
+            while (mask != 0u) {
+                int const li = std::countr_zero(mask);
+                mask &= mask - 1u;
                 const uint32_t *h = hist.h[static_cast<size_t>(li)];
                 const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
                 for (int s = 0; s < 25; ++s) {
@@ -767,12 +851,9 @@ namespace takx {
 #endif
 
                 auto trans_q6 = [](int pm, int cm) noexcept -> uint32_t {
-                    int const d = cm - pm;
-                    if (d == 0) return 64u;
-                    if (d == 1 || d == -1) return 3u * 64u;
-                    if (d == 2 || d == -2) return 4u * 64u;
-                    if (d >= -6 && d <= 6) return 7u * 64u;
-                    return 12u * 64u;
+                    static constexpr uint32_t kTransQ6Abs[8] = {64u, 192u, 256u, 448u, 448u, 448u, 448u, 768u};
+                    int const d = (cm >= pm) ? (cm - pm) : (pm - cm);
+                    return kTransQ6Abs[d < 7 ? d : 7];
                 };
 
                 constexpr int kMaxCand = 11;
@@ -1713,20 +1794,45 @@ namespace takx {
             constexpr int kSegLen = 64;
             int const num_segs = (len + kSegLen - 1) >> kSegShift;
             uint32_t hist[24][kFastSyms]{};
+            uint32_t li_mask = 0u;
             uint64_t fixed_bits_q6 = 0;
             int prev_m = -1;
             uint64_t meta_bits = 8ULL;
+            bool const use_avx2 =
+#if TAK_X86_SIMD
+                takx::simd::cpu_supports_avx2();
+#else
+                false;
+#endif
             for (int b = 0; b < num_segs; ++b) {
                 int const s0 = b << kSegShift;
                 int const s1 = std::min(len, s0 + kSegLen);
-                double sum_a = 0.0;
-                uint64_t nz_cnt = 0;
-                for (int i = s0; i < s1; ++i) {
-                    uint64_t const a = abs_i64_u64(res[i]);
-                    sum_a += static_cast<double>(a);
-                    nz_cnt += (a != 0ULL) ? 1ULL : 0ULL;
+                int const cnt = s1 - s0;
+                uint64_t seg_abs[kSegLen];
+                uint64_t seg_or = 0ULL;
+                uint64_t seg_sum = 0ULL;
+                uint64_t nz_cnt = 0ULL;
+#if TAK_X86_SIMD
+                if (use_avx2 && cnt == kSegLen) {
+                    seg64_abs_sum_nz_avx2(res + s0, seg_abs, seg_or, seg_sum, nz_cnt);
+                } else
+#endif
+                {
+                    for (int i = 0; i < cnt; ++i) {
+                        uint64_t const a = abs_i64_u64(res[s0 + i]);
+                        seg_abs[i] = a;
+                        seg_or |= a;
+                        seg_sum += a;
+                        nz_cnt += (a != 0ULL) ? 1ULL : 0ULL;
+                    }
                 }
-                int const cm = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
+                double sum_a = 0.0;
+                if ((seg_or >> 47) == 0ULL) [[likely]] {
+                    sum_a = static_cast<double>(seg_sum);
+                } else {
+                    for (int i = 0; i < cnt; ++i) sum_a += static_cast<double>(seg_abs[i]);
+                }
+                int const cm = fast_mu_to_center_m(sum_a / static_cast<double>(cnt));
                 if (prev_m >= 0) {
                     int const d = std::abs(cm - prev_m);
                     meta_bits += (d == 0) ? 1ULL : (d == 1 ? 3ULL : (d == 2 ? 4ULL : (d <= 6 ? 7ULL : 12ULL)));
@@ -1734,10 +1840,11 @@ namespace takx {
                 prev_m = cm;
                 int kb = 0, li = 0;
                 fast_mode_to_kb_lut(cm, kb, li);
-                fixed_bits_q6 += (static_cast<uint64_t>((s1 - s0) * kb) + nz_cnt) * 64ULL;
+                li_mask |= (1u << li);
+                fixed_bits_q6 += (static_cast<uint64_t>(cnt * kb) + nz_cnt) * 64ULL;
                 uint32_t *h = hist[li];
-                for (int i = s0; i < s1; ++i) {
-                    uint64_t const q = abs_i64_u64(res[i]) >> kb;
+                for (int i = 0; i < cnt; ++i) {
+                    uint64_t const q = seg_abs[i] >> kb;
                     if (q < 256ULL) [[likely]] {
                         h[kFTokenSym256[static_cast<size_t>(q)]]++;
                     } else {
@@ -1751,13 +1858,30 @@ namespace takx {
             uint64_t best_sym_q6 = UINT64_MAX;
             for (int sh = 0; sh < 8; ++sh) {
                 uint64_t cost = 0;
-                for (int li = 0; li < 24; ++li) {
-                    const auto &cq = bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cost_q6;
-                    const uint32_t *h = hist[li];
-                    for (int s = 0; s < 24; ++s) {
-                        cost += static_cast<uint64_t>(h[s]) * static_cast<uint64_t>(cq[static_cast<size_t>(s)]);
+                uint32_t mask = li_mask;
+#if TAK_X86_SIMD
+                if (use_avx2) {
+                    while (mask != 0u) {
+                        int const li = std::countr_zero(mask);
+                        mask &= mask - 1u;
+                        const auto &cq = bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cost_q6;
+                        const uint32_t *h = hist[li];
+                        cost += dot_u32_u16_24_avx2(h, cq.data()) + static_cast<uint64_t>(h[24]) * (11ULL * 64ULL);
                     }
-                    cost += static_cast<uint64_t>(h[24]) * (11ULL * 64ULL);
+                } else
+#endif
+                {
+                    (void)use_avx2;
+                    while (mask != 0u) {
+                        int const li = std::countr_zero(mask);
+                        mask &= mask - 1u;
+                        const auto &cq = bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cost_q6;
+                        const uint32_t *h = hist[li];
+                        for (int s = 0; s < 24; ++s) {
+                            cost += static_cast<uint64_t>(h[s]) * static_cast<uint64_t>(cq[static_cast<size_t>(s)]);
+                        }
+                        cost += static_cast<uint64_t>(h[24]) * (11ULL * 64ULL);
+                    }
                 }
                 if (cost < best_sym_q6) best_sym_q6 = cost;
             }

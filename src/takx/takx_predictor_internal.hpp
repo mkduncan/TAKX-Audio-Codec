@@ -389,21 +389,23 @@ namespace takx::detail {
 #pragma warning(disable : 4324) // structure was padded due to alignas(32) member
 #endif
     struct ExpandedLpc {
+        static constexpr int kMaxLpcOvf = 32;
         int order = 0;
         int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
         bool fits_i16 = true;
-        int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
+        int n_ovf = 0; // <= 32 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
         int n_chunks = 0;
         int n_lane_chunks = 0;
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
         int64_t sum_abs_c16 = 0;
+        int64_t max_pos_neg_c16 = 0;
         alignas(32) std::array<int16_t, 256> c_rev16{};
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
         std::array<LpcChunk, 16> chunks{};
         std::array<LpcLaneChunk, 16> lane_chunks{};
-        std::array<int16_t, 16> ovf_idx{};
-        std::array<int32_t, 16> ovf_rem{};
+        std::array<int16_t, kMaxLpcOvf> ovf_idx{};
+        std::array<int32_t, kMaxLpcOvf> ovf_rem{};
         // Progressive predictors for gi = 1 .. order-1 when pos == 0.
         // Stored only when need_progressive == true.
         std::vector<std::array<int32_t, kMaxLpcOrder>> prog_rev;
@@ -421,22 +423,30 @@ namespace takx::detail {
         int const p_pad = (P + 15) & ~15;
         int n_ovf = 0;
         int64_t sum_abs_c16 = 0;
+        int64_t sum_pos_c16 = 0;
+        int64_t sum_neg_c16 = 0;
         bool ok_i16 = true;
         for (int j = 0; j < P; ++j) {
             int32_t const c32 = out.c_rev32[static_cast<size_t>(j)];
+            int32_t c16 = 0;
             if (c32 >= -32767 && c32 <= 32767) {
-                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c32);
-                sum_abs_c16 += (c32 < 0) ? -static_cast<int64_t>(c32) : static_cast<int64_t>(c32);
-            } else if (n_ovf < 16) {
-                int32_t const clamped = std::clamp<int32_t>(c32, -32767, 32767);
-                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(clamped);
+                c16 = c32;
+                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
+                sum_abs_c16 += (c16 < 0) ? -static_cast<int64_t>(c16) : static_cast<int64_t>(c16);
+            } else if (n_ovf < ExpandedLpc::kMaxLpcOvf) {
+                c16 = std::clamp<int32_t>(c32, -32767, 32767);
+                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
                 sum_abs_c16 += 32767LL;
                 out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
-                out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - clamped;
+                out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - c16;
                 ++n_ovf;
             } else {
                 ok_i16 = false;
             }
+            if (c16 > 0)
+                sum_pos_c16 += static_cast<int64_t>(c16);
+            else if (c16 < 0)
+                sum_neg_c16 -= static_cast<int64_t>(c16);
         }
         for (int j = P; j < p_pad; ++j) {
             out.c_rev16[static_cast<size_t>(j)] = 0;
@@ -444,6 +454,7 @@ namespace takx::detail {
         out.fits_i16 = ok_i16;
         out.n_ovf = ok_i16 ? n_ovf : 0;
         out.sum_abs_c16 = ok_i16 ? sum_abs_c16 : 0;
+        out.max_pos_neg_c16 = ok_i16 ? std::max(sum_pos_c16, sum_neg_c16) : 0;
         if (ok_i16 && P > 0) {
             out.n_chunks = build_inv_chunks ? build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data()) : 0;
             out.n_lane_chunks = build_lpc_i16_lane_chunks(out.c_rev16.data(), p_pad, out.lane_chunks.data());
@@ -915,6 +926,9 @@ namespace takx::detail {
     bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay, const ExpandedLpc &lpc,
                                       int dshift, const RangeClamp &clamp, int64_t *probe_out,
                                       const PreparedLpcInput *prep = nullptr);
+    bool eval_expanded_lpc_fwd_probe_bits(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
+                                          const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
+                                          const PreparedLpcInput *prep, double &bits_out);
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> *E_by_order_out,
                                   std::vector<double> *guide_err_out = nullptr);
@@ -967,6 +981,7 @@ namespace takx::detail {
 
     void prepare_huber_nlms_reg(const int64_t *src_sig, int len, int T, bool is_cross, int shift_s,
                                 std::vector<int16_t> &reg_out, uint64_t &init_E_out);
+    // Precondition: reg entries produced by prepare_huber_nlms_reg satisfy |reg[j]| <= 16383.
     void run_huber_nlms_encode_range(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
                                      int end_i, int total_len, const HuberNlmsStage &st, HuberNlmsState &state);
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,

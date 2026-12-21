@@ -1936,7 +1936,8 @@ namespace takx::detail {
         bool const use_probe = (n_probe < n);
 
         // Reusable thread-local scratch buffers (zero per-trial heap allocations).
-        thread_local std::vector<int16_t> tl_reg;
+        // 3-slot regressor cache: [0]=cross-channel, [1]=primary stage (from_idx), [2]=downstream/rebuild stages.
+        thread_local std::vector<int16_t> tl_reg[3];
         struct PolishRegKey {
             const int64_t *src = nullptr;
             int len = 0;
@@ -1946,9 +1947,10 @@ namespace takx::detail {
             uint64_t gen = 0ULL;
             bool operator==(const PolishRegKey &) const = default;
         };
-        PolishRegKey cached_reg_key{};
-        uint64_t cached_init_e = 0ULL;
+        PolishRegKey cached_reg_key[3]{};
+        uint64_t cached_init_e[3]{};
         uint64_t stage_gen = 1ULL;
+        uint64_t primary_gen = 1ULL;
         thread_local std::vector<int64_t> tl_cur;
         thread_local std::vector<int64_t> tl_nxt;
         thread_local std::vector<int64_t> tl_stage_in[4];
@@ -1959,22 +1961,23 @@ namespace takx::detail {
         };
 
         auto run_one_stage_len = [&](const int64_t *in_sig, const int64_t *par_lpc, const HuberNlmsStage &st, int len,
-                                     int64_t *out_sig, bool is_cand) -> bool {
+                                     int64_t *out_sig, bool is_cand, bool is_primary_stage) -> bool {
             bool const is_c = kHuberIsCross[st.tap_code & 7u];
             if (is_c && par_lpc == nullptr) return false;
             const int64_t *src = is_c ? par_lpc : in_sig;
             int const T = kHuberTaps[st.tap_code & 7u];
-            uint64_t const cur_gen = is_c ? 0ULL : stage_gen;
+            uint64_t const cur_gen = is_c ? 0ULL : (is_primary_stage ? primary_gen : stage_gen);
+            int const slot = is_c ? 0 : (is_primary_stage ? 1 : 2);
             PolishRegKey const rkey{src, len, T, is_c, st.shift_s, cur_gen};
             uint64_t init_e = 0ULL;
-            if (rkey == cached_reg_key) {
-                init_e = cached_init_e;
+            if (rkey == cached_reg_key[slot]) {
+                init_e = cached_init_e[slot];
             } else {
                 size_t const need_reg = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
-                if (tl_reg.size() < need_reg) tl_reg.resize(need_reg);
-                prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg, init_e);
-                cached_reg_key = rkey;
-                cached_init_e = init_e;
+                if (tl_reg[slot].size() < need_reg) tl_reg[slot].resize(need_reg);
+                prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg[slot], init_e);
+                cached_reg_key[slot] = rkey;
+                cached_init_e[slot] = init_e;
             }
             HuberNlmsState state{};
             state.E = init_e;
@@ -1984,7 +1987,7 @@ namespace takx::detail {
             } else {
                 add_nlms_macs(macs);
             }
-            run_huber_nlms_encode_range(in_sig, tl_reg.data(), out_sig, 0, len, len, st, state);
+            run_huber_nlms_encode_range(in_sig, tl_reg[slot].data(), out_sig, 0, len, len, st, state);
             return true;
         };
 
@@ -1998,7 +2001,7 @@ namespace takx::detail {
             for (size_t s = from_idx; s < sts.size(); ++s) {
                 int64_t *dst_p = cur_is_tl_cur ? tl_nxt.data() : tl_cur.data();
                 if (s > from_idx) ++stage_gen;
-                if (!run_one_stage_len(cur_p, par_lpc, sts[s], len, dst_p, is_cand)) return false;
+                if (!run_one_stage_len(cur_p, par_lpc, sts[s], len, dst_p, is_cand, s == from_idx)) return false;
                 cur_p = dst_p;
                 cur_is_tl_cur = !cur_is_tl_cur;
             }
@@ -2024,14 +2027,16 @@ namespace takx::detail {
             std::vector<HuberNlmsStage> cur_sts = pl.huber_stages;
             auto rebuild_probe_stage_ins = [&](const std::vector<HuberNlmsStage> &sts, size_t start_si) -> bool {
                 ++stage_gen;
-                cached_reg_key.src = nullptr;
+                ++primary_gen;
+                cached_reg_key[1].src = nullptr;
+                cached_reg_key[2].src = nullptr;
                 for (size_t si = start_si; si < sts.size(); ++si) {
                     ensure_len(tl_stage_in[si], n_probe);
                     if (si == 0u) {
                         std::memcpy(tl_stage_in[0].data(), pl.lpc_residuals.data(),
                                     static_cast<size_t>(n_probe) * sizeof(int64_t));
                     } else if (!run_one_stage_len(tl_stage_in[si - 1u].data(), par_lpc, sts[si - 1u], n_probe,
-                                                  tl_stage_in[si].data(), false)) {
+                                                  tl_stage_in[si].data(), false, false)) {
                         return false;
                     }
                 }
