@@ -132,7 +132,7 @@ jobs:
 
       - name: Install Clang, LLVM, and CMake
         run: |
-          if [ "${{ matrix.target }}" = "fuzz_takx_decode" ]; then
+          if [ "${{ matrix.target }}" = "fuzz_takx_decode" ] || [ "${{ matrix.target }}" = "fuzz_takx_c_decode" ]; then
             bash tools/ci_apt_install.sh cmake clang ninja-build llvm
           else
             bash tools/ci_apt_install.sh cmake clang ninja-build
@@ -418,6 +418,68 @@ jobs:
               sys.exit(1)
           PY
 
+      - name: Verify takx_rewrite_tags sanitizer PCs & corpus-replay branch coverage (llvm-cov)
+        if: matrix.target == 'fuzz_takx_c_decode'
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          set -euo pipefail
+          mkdir -p build_fuzz_cov
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          log_text = pathlib.Path("fuzz_run.log").read_text(encoding="utf-8", errors="replace")
+          lines = log_text.splitlines()
+          out = []
+          in_func = False
+          pcs = []
+          for ln in lines:
+              if "COVERED_FUNC:" in ln:
+                  in_func = ("takx_rewrite_tags" in ln)
+                  if in_func:
+                      out.append(ln)
+              elif "UNCOVERED_FUNC:" in ln:
+                  in_func = False
+              elif in_func and "UNCOVERED_PC:" in ln:
+                  out.append(ln)
+                  m = re.search(r"0x[0-9a-fA-F]+", ln)
+                  if m:
+                      pcs.append(m.group(0))
+          if pcs:
+              out.append("\n--- llvm-symbolizer / disassembly for UNCOVERED_PCs ---")
+              proc = subprocess.run(
+                  ["llvm-symbolizer", "--obj=./build_fuzz/bin/fuzz_takx_c_decode", "--inlines=false"],
+                  input="\n".join(pcs) + "\n",
+                  text=True,
+                  capture_output=True,
+              )
+              out.append(proc.stdout.strip() if proc.stdout else proc.stderr.strip())
+          else:
+              out.append("No UNCOVERED_PC entries logged inside takx_rewrite_tags.")
+          pathlib.Path("build_fuzz_cov/takx_rewrite_tags_pc_audit.txt").write_text("\n".join(out) + "\n", encoding="utf-8")
+          print(f"Wrote takx_rewrite_tags_pc_audit.txt ({len(pcs)} uncovered PCs listed)")
+          PY
+          cmake -B build_fuzz_cov -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DTAKX_WERROR=ON \
+            -DCMAKE_C_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate -fcoverage-mapping"
+          cmake --build build_fuzz_cov --target takx_fuzz_replay_takx_c --parallel
+          LLVM_PROFILE_FILE="$PWD/build_fuzz_cov/fuzz_c.profraw" ./build_fuzz_cov/bin/takx_fuzz_replay_takx_c tests/fuzz/corpus/takx_c
+          llvm-profdata merge -sparse build_fuzz_cov/fuzz_c.profraw -o build_fuzz_cov/fuzz_c.profdata
+          llvm-cov export build_fuzz_cov/bin/takx_fuzz_replay_takx_c \
+            -instr-profile=build_fuzz_cov/fuzz_c.profdata src/takx/takx_c.cpp > build_fuzz_cov/takx_c_export.json
+          llvm-cov show --show-branches=count --use-color=false build_fuzz_cov/bin/takx_fuzz_replay_takx_c \
+            -instr-profile=build_fuzz_cov/fuzz_c.profdata src/takx/takx_c.cpp > build_fuzz_cov/takx_c_show.txt
+          python3 tools/check_tag_rewriter_fuzz_cov.py --self-test
+          python3 tools/check_tag_rewriter_fuzz_cov.py \
+            --fuzz-log fuzz_run.log \
+            --cov-json build_fuzz_cov/takx_c_export.json \
+            --cov-show build_fuzz_cov/takx_c_show.txt \
+            --src src/takx/takx_c.cpp \
+            --pc-audit build_fuzz_cov/takx_rewrite_tags_pc_audit.txt \
+            --out build_fuzz_cov/takx_rewrite_tags_branches.txt
+
       - name: Upload fuzz log summary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -427,6 +489,8 @@ jobs:
           path: |
             fuzz_run.log
             fuzz-*.log
+            build_fuzz_cov/takx_rewrite_tags_pc_audit.txt
+            build_fuzz_cov/takx_rewrite_tags_branches.txt
           if-no-files-found: ignore
 
       - name: Upload crash artifacts on failure

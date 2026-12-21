@@ -318,16 +318,61 @@ namespace {
         if (inject_fail) {
             const takx_tag_entry *ent_ptr = entries.empty() ? nullptr : entries.data();
             if (sweep_faults) {
-                const std::array<size_t, 8> read_offsets = {
-                    0u,
-                    16u,
-                    34u,
-                    40u,
-                    size / 4u,
-                    size / 2u,
-                    (size > 60u) ? (size - 60u) : 0u,
-                    (size > 16u) ? (size - 16u) : 0u,
+                // Dynamically derive exact TKX2 header/chunk/footer read-failure boundaries.
+                std::vector<size_t> read_offsets;
+                read_offsets.reserve(24u);
+                auto add_read_off = [&](size_t off) {
+                    if (read_offsets.size() >= 24u || off > size) return;
+                    if (std::find(read_offsets.begin(), read_offsets.end(), off) == read_offsets.end()) {
+                        read_offsets.push_back(off);
+                    }
                 };
+                add_read_off(0u);
+                add_read_off(16u);
+                if (size >= 34u && std::memcmp(data, "TKX2", 4u) == 0) {
+                    add_read_off(34u);
+                    bool saw_r_wm = false;
+                    bool saw_r_st = false;
+                    bool saw_r_tags = false;
+                    bool saw_r_af = false;
+                    size_t pos = 34u;
+                    while (pos < size) {
+                        uint8_t const ctype = data[pos];
+                        if (ctype == 0xFFu) {
+                            add_read_off(pos + 1u);
+                            break;
+                        }
+                        if (size - pos < 9u) break;
+                        uint64_t plen = 0u;
+                        for (size_t k = 0u; k < 8u; ++k) {
+                            plen |= static_cast<uint64_t>(data[pos + 1u + k]) << (8u * k);
+                        }
+                        if (size - pos < 13u || plen > static_cast<uint64_t>(size - pos - 13u)) break;
+                        auto add_r_chunk = [&]() {
+                            add_read_off(pos + 1u);
+                            if (plen > 0u) add_read_off(pos + 9u);
+                            add_read_off(pos + 9u + static_cast<size_t>(plen));
+                        };
+                        if (ctype == 0x01u && !saw_r_wm) {
+                            saw_r_wm = true;
+                            add_r_chunk();
+                        } else if (ctype == 0x02u && !saw_r_st) {
+                            saw_r_st = true;
+                            add_r_chunk();
+                        } else if (ctype == 0x03u && !saw_r_tags) {
+                            saw_r_tags = true;
+                            add_r_chunk();
+                        } else if (ctype == 0x10u && !saw_r_af) {
+                            saw_r_af = true;
+                            add_r_chunk();
+                        }
+                        pos += 13u + static_cast<size_t>(plen);
+                    }
+                } else {
+                    add_read_off(size / 4u);
+                    add_read_off(size / 2u);
+                    if (size > 16u) add_read_off(size - 16u);
+                }
                 for (size_t off : read_offsets) {
                     MemReader rmr{data, size, 0u, off};
                     MemWriter rmw{};
@@ -338,9 +383,9 @@ namespace {
 
                 // Derive exact chunk header/payload/CRC write-failure offsets from a clean rewrite pass.
                 std::vector<size_t> write_offsets;
-                write_offsets.reserve(16u);
+                write_offsets.reserve(24u);
                 auto add_write_off = [&](size_t off) {
-                    if (write_offsets.size() >= 16u) return;
+                    if (write_offsets.size() >= 24u) return;
                     if (std::find(write_offsets.begin(), write_offsets.end(), off) == write_offsets.end()) {
                         write_offsets.push_back(off);
                     }

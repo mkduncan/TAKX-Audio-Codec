@@ -368,6 +368,7 @@ jobs:
           python3 tools/check_docs.py --self-test
           python3 tools/verify_release_notes.py --mode self-test
           python3 tools/check_fuzz_encode_stats.py --self-test
+          python3 tools/check_tag_rewriter_fuzz_cov.py --self-test
           python3 tools/bench_public.py --self-test
           python3 tools/build_wheel.py --self-test
           python3 tools/bench_competitor_timing.py --self-test
