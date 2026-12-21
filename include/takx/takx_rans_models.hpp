@@ -316,7 +316,7 @@ namespace takx {
         struct FastGgdModel {
             std::array<uint16_t, kFastSyms> freqs{};
             std::array<uint16_t, kFastSyms> cdfs{};
-            std::array<uint16_t, kFastSyms> cost_q6{};
+            alignas(32) std::array<uint16_t, 32> cost_q6{};
         };
 
         inline const std::array<std::array<FastGgdModel, 24>, 8> &get_fast_ggd_bank() noexcept {

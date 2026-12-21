@@ -1937,6 +1937,18 @@ namespace takx::detail {
 
         // Reusable thread-local scratch buffers (zero per-trial heap allocations).
         thread_local std::vector<int16_t> tl_reg;
+        struct PolishRegKey {
+            const int64_t *src = nullptr;
+            int len = 0;
+            int T = 0;
+            bool is_cross = false;
+            int8_t shift_s = 0;
+            uint64_t gen = 0ULL;
+            bool operator==(const PolishRegKey &) const = default;
+        };
+        PolishRegKey cached_reg_key{};
+        uint64_t cached_init_e = 0ULL;
+        uint64_t stage_gen = 1ULL;
         thread_local std::vector<int64_t> tl_cur;
         thread_local std::vector<int64_t> tl_nxt;
         thread_local std::vector<int64_t> tl_stage_in[4];
@@ -1952,10 +1964,18 @@ namespace takx::detail {
             if (is_c && par_lpc == nullptr) return false;
             const int64_t *src = is_c ? par_lpc : in_sig;
             int const T = kHuberTaps[st.tap_code & 7u];
-            size_t const need_reg = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
-            if (tl_reg.size() < need_reg) tl_reg.resize(need_reg);
+            uint64_t const cur_gen = is_c ? 0ULL : stage_gen;
+            PolishRegKey const rkey{src, len, T, is_c, st.shift_s, cur_gen};
             uint64_t init_e = 0ULL;
-            prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg, init_e);
+            if (rkey == cached_reg_key) {
+                init_e = cached_init_e;
+            } else {
+                size_t const need_reg = static_cast<size_t>(len) + static_cast<size_t>(T) + size_t{16};
+                if (tl_reg.size() < need_reg) tl_reg.resize(need_reg);
+                prepare_huber_nlms_reg(src, len, T, is_c, static_cast<int>(st.shift_s), tl_reg, init_e);
+                cached_reg_key = rkey;
+                cached_init_e = init_e;
+            }
             HuberNlmsState state{};
             state.E = init_e;
             uint64_t const macs = 2ULL * static_cast<uint64_t>(T) * static_cast<uint64_t>(len);
@@ -1977,6 +1997,7 @@ namespace takx::detail {
             bool cur_is_tl_cur = false;
             for (size_t s = from_idx; s < sts.size(); ++s) {
                 int64_t *dst_p = cur_is_tl_cur ? tl_nxt.data() : tl_cur.data();
+                if (s > from_idx) ++stage_gen;
                 if (!run_one_stage_len(cur_p, par_lpc, sts[s], len, dst_p, is_cand)) return false;
                 cur_p = dst_p;
                 cur_is_tl_cur = !cur_is_tl_cur;
@@ -2002,6 +2023,8 @@ namespace takx::detail {
 
             std::vector<HuberNlmsStage> cur_sts = pl.huber_stages;
             auto rebuild_probe_stage_ins = [&](const std::vector<HuberNlmsStage> &sts, size_t start_si) -> bool {
+                ++stage_gen;
+                cached_reg_key.src = nullptr;
                 for (size_t si = start_si; si < sts.size(); ++si) {
                     ensure_len(tl_stage_in[si], n_probe);
                     if (si == 0u) {

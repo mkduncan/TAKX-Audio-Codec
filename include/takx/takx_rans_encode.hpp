@@ -55,6 +55,101 @@ namespace takx {
             uint64_t header_q6 = 0ULL;
         };
 
+        struct FastRansMod0SegCache {
+            struct alignas(32) SegHistBlock {
+                alignas(32) uint16_t kb_hist[3][32]{};
+                uint64_t kb_esc_q6[3]{};
+                uint64_t nz_seg = 0ULL;
+            };
+            bool valid = false;
+            bool wide_dp = false;
+            int len = 0;
+            std::vector<int> center_m;
+            std::vector<uint8_t> kb_lo;
+            std::vector<uint8_t> n_kb;
+            std::vector<SegHistBlock> segs;
+
+            void reset(int new_len) noexcept {
+                valid = false;
+                wide_dp = false;
+                len = new_len;
+            }
+        };
+
+#if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        inline uint64_t dot_u16_32_avx2(const uint16_t *h, const uint16_t *cq) noexcept {
+            // Safe for slen <= 128 and cost_q6 <= 1856: max pair sum = 475,136, max total = 5.94M << INT32_MAX.
+            __m256i const p0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(h)),
+                                                 _mm256_loadu_si256(reinterpret_cast<const __m256i *>(cq)));
+            __m256i const p1 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(h + 16)),
+                                                 _mm256_loadu_si256(reinterpret_cast<const __m256i *>(cq + 16)));
+            __m256i const s8 = _mm256_add_epi32(p0, p1);
+            __m128i const s4 = _mm_add_epi32(_mm256_castsi256_si128(s8), _mm256_extracti128_si256(s8, 1));
+            __m128i const s2 = _mm_add_epi32(s4, _mm_srli_si128(s4, 8));
+            __m128i const s1 = _mm_add_epi32(s2, _mm_srli_si128(s2, 4));
+            return static_cast<uint64_t>(static_cast<uint32_t>(_mm_cvtsi128_si32(s1)));
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        inline uint64_t dot_u32_u16_25_avx2(const uint32_t *h, const uint16_t *cq) noexcept {
+            __m256i acc0 = _mm256_setzero_si256();
+            __m256i acc1 = _mm256_setzero_si256();
+            for (int off = 0; off < 24; off += 8) {
+                __m256i const vh = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(h + off));
+                __m256i const vc =
+                    _mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cq + off)));
+                acc0 = _mm256_add_epi64(acc0, _mm256_mul_epu32(vh, vc));
+                acc1 = _mm256_add_epi64(acc1, _mm256_mul_epu32(_mm256_srli_epi64(vh, 32), _mm256_srli_epi64(vc, 32)));
+            }
+            __m256i const sum4 = _mm256_add_epi64(acc0, acc1);
+            __m128i const sum2 = _mm_add_epi64(_mm256_castsi256_si128(sum4), _mm256_extracti128_si256(sum4, 1));
+            __m128i const sum1 = _mm_add_epi64(sum2, _mm_unpackhi_epi64(sum2, sum2));
+#if defined(__x86_64__) || defined(_M_X64)
+            uint64_t total = static_cast<uint64_t>(_mm_cvtsi128_si64(sum1));
+#else
+            alignas(16) uint64_t tmp[2];
+            _mm_store_si128(reinterpret_cast<__m128i *>(tmp), sum1);
+            uint64_t total = tmp[0];
+#endif
+            return total + static_cast<uint64_t>(h[24]) * static_cast<uint64_t>(cq[24]);
+        }
+#endif
+
+        inline bool build_fast_rans_hist24_from_mod0_cache(int len, int seg_idx, const std::vector<uint8_t> &seg_m,
+                                                           const FastRansMod0SegCache &cache,
+                                                           FastRansHist24 &out) noexcept {
+            if (!cache.valid || cache.len != len) return false;
+            int const num_segs = static_cast<int>(seg_m.size());
+            if (static_cast<int>(cache.segs.size()) != num_segs) return false;
+            int const seg_shift = 4 + (seg_idx & 3);
+            int const seg_len = 1 << seg_shift;
+            std::memset(out.h, 0, sizeof(out.h));
+            out.fixed_q6 = 0ULL;
+            out.esc_bw_sum = 0ULL;
+            out.esc_cnt = 0ULL;
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b << seg_shift;
+                int const s1 = std::min(len, s0 + seg_len);
+                int kb = 0, li = 0;
+                fast_mode_to_kb_lut(static_cast<int>(seg_m[static_cast<size_t>(b)]), kb, li);
+                int const ks = kb - static_cast<int>(cache.kb_lo[static_cast<size_t>(b)]);
+                if (ks < 0 || ks >= static_cast<int>(cache.n_kb[static_cast<size_t>(b)])) return false;
+                const auto &sb = cache.segs[static_cast<size_t>(b)];
+                const uint16_t *sh = sb.kb_hist[ks];
+                uint32_t *dh = out.h[static_cast<size_t>(li)];
+                for (int s = 0; s < kFastSyms; ++s) dh[s] += static_cast<uint32_t>(sh[s]);
+                out.fixed_q6 += (static_cast<uint64_t>(s1 - s0) * static_cast<uint64_t>(kb) + sb.nz_seg) * 64ULL +
+                                sb.kb_esc_q6[ks];
+            }
+            record_plan_work(static_cast<uint64_t>(num_segs) * 25ULL, 1ULL);
+            return true;
+        }
+
         inline void build_fast_rans_hist24(int len, int seg_idx, uint8_t mod_mode, uint8_t par_gain,
                                            const std::vector<uint8_t> &seg_m, const uint64_t *abs_r,
                                            const int64_t *parent_res, const uint64_t *precomp_scaled_pe,
@@ -64,7 +159,6 @@ namespace takx {
             out.esc_bw_sum = 0ULL;
             out.esc_cnt = 0ULL;
             int const seg_shift = 4 + (seg_idx & 3);
-            std::array<uint32_t, 4> lane_ema{4u, 4u, 4u, 4u};
             if (mod_mode == 0u) {
                 int const num_segs = static_cast<int>(seg_m.size());
                 int const seg_len = 1 << seg_shift;
@@ -133,12 +227,11 @@ namespace takx {
                                     32ULL) >>
                                    6);
                         int di = 0;
-                        if (spe * 3ULL < thr_m1_eff) di = 4;
-                        if ((spe << 1) < ref_q4_m6) di = 5;
-                        if ((spe << 2) < ref_q4_m8) di = 6;
-                        if (spe > thr_p1) di = 1;
-                        if (spe > thr_p2) di = 2;
-                        if (spe > thr_p4) di = 3;
+                        if (spe > thr_p1) {
+                            di = (spe > thr_p4) ? 3 : ((spe > thr_p2) ? 2 : 1);
+                        } else if (spe * 3ULL < thr_m1_eff) {
+                            di = ((spe << 2) < ref_q4_m8) ? 6 : (((spe << 1) < ref_q4_m6) ? 5 : 4);
+                        }
                         int const kb = d_kb[di];
                         uint32_t *h = d_h[di];
                         uint64_t const a = abs_r[i];
@@ -155,14 +248,14 @@ namespace takx {
                     out.fixed_q6 += seg_fixed * 64ULL;
                 }
             } else {
-                for (int i = 0; i < len; ++i) {
-                    int const base_m = static_cast<int>(seg_m[static_cast<size_t>(i >> seg_shift)]);
-                    int const lane = i & 3;
-                    int const m = modulate_fast_mode(base_m, 1u, lane_ema[static_cast<size_t>(lane)], 0ULL);
+                int const num_segs = static_cast<int>(seg_m.size());
+                int const seg_len = 1 << seg_shift;
+                uint32_t e0 = 4u, e1 = 4u, e2 = 4u, e3 = 4u;
+                auto step_mod1 = [&](int base_m, uint32_t &ema, uint64_t a, uint64_t &seg_fixed) noexcept {
+                    int const m = modulate_fast_mode(base_m, 1u, ema, 0ULL);
                     int kb = 0, li = 0;
                     fast_mode_to_kb_lut(m, kb, li);
                     uint32_t *h = out.h[static_cast<size_t>(li)];
-                    uint64_t const a = abs_r[i];
                     uint64_t const q = a >> kb;
                     if (q < 256ULL) [[likely]] {
                         h[kFTokenSym256[static_cast<size_t>(q)]]++;
@@ -171,10 +264,27 @@ namespace takx {
                         out.esc_bw_sum += static_cast<uint64_t>(std::bit_width(q));
                         out.esc_cnt++;
                     }
-                    out.fixed_q6 += (static_cast<uint64_t>(kb) + (a != 0ULL ? 1ULL : 0ULL)) * 64ULL;
-                    lane_ema[static_cast<size_t>(lane)] = (lane_ema[static_cast<size_t>(lane)] +
-                                                           static_cast<uint32_t>(std::min<uint64_t>(q, 512ULL)) + 1u) >>
-                                                          1;
+                    seg_fixed += static_cast<uint64_t>(kb) + (a != 0ULL ? 1ULL : 0ULL);
+                    ema = (ema + static_cast<uint32_t>(std::min<uint64_t>(q, 512ULL)) + 1u) >> 1;
+                };
+                for (int b = 0; b < num_segs; ++b) {
+                    int const s0 = b << seg_shift;
+                    int const s1 = std::min(len, s0 + seg_len);
+                    int const base_m = static_cast<int>(seg_m[static_cast<size_t>(b)]);
+                    uint64_t seg_fixed = 0ULL;
+                    int i = s0;
+                    for (; i + 3 < s1; i += 4) {
+                        step_mod1(base_m, e0, abs_r[i], seg_fixed);
+                        step_mod1(base_m, e1, abs_r[i + 1], seg_fixed);
+                        step_mod1(base_m, e2, abs_r[i + 2], seg_fixed);
+                        step_mod1(base_m, e3, abs_r[i + 3], seg_fixed);
+                    }
+                    for (; i < s1; ++i) {
+                        int const lane = i & 3;
+                        uint32_t &ema = (lane == 0) ? e0 : ((lane == 1) ? e1 : ((lane == 2) ? e2 : e3));
+                        step_mod1(base_m, ema, abs_r[i], seg_fixed);
+                    }
+                    out.fixed_q6 += seg_fixed * 64ULL;
                 }
             }
             record_plan_work(static_cast<uint64_t>(len), 1ULL);
@@ -183,6 +293,16 @@ namespace takx {
         inline uint64_t score_fast_rans_hist24(const FastRansHist24 &hist, int shape) noexcept {
             const auto &bank_sh = get_fast_ggd_bank()[static_cast<size_t>(shape & 7)];
             uint64_t sym_q6 = hist.fixed_q6 + (hist.esc_bw_sum - hist.esc_cnt * 12ULL) * 64ULL;
+#if TAK_X86_SIMD
+            if (takx::simd::cpu_supports_avx2()) {
+                for (int li = 0; li < 24; ++li) {
+                    sym_q6 += dot_u32_u16_25_avx2(hist.h[static_cast<size_t>(li)],
+                                                  bank_sh[static_cast<size_t>(li)].cost_q6.data());
+                }
+                record_plan_work(24ULL * 25ULL, 0ULL);
+                return hist.header_q6 + sym_q6;
+            }
+#endif
             for (int li = 0; li < 24; ++li) {
                 const uint32_t *h = hist.h[static_cast<size_t>(li)];
                 const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
@@ -578,7 +698,8 @@ namespace takx {
                                                const uint64_t *abs_r, uint64_t nz_cnt, const int64_t *parent_res,
                                                const std::vector<uint8_t> *reuse_seg_m = nullptr, bool wide_dp = false,
                                                const uint64_t *precomp_scaled_pe = nullptr,
-                                               uint8_t precomp_par_gain = 0u) {
+                                               uint8_t precomp_par_gain = 0u,
+                                               FastRansMod0SegCache *mod0_cache = nullptr) {
             (void)res;
             const auto &bank_sh = get_fast_ggd_bank()[static_cast<size_t>(shape & 7)];
             int const seg_shift = 4 + (seg_idx & 3); // 16, 32, 64, 128
@@ -613,15 +734,37 @@ namespace takx {
                 plan.seg_m = *reuse_seg_m;
             } else {
                 ran_dp = true;
+                bool const use_mod0_cache = (mod_mode == 0u && mod0_cache != nullptr);
+                bool const read_mod0_cache =
+                    use_mod0_cache && mod0_cache->valid && mod0_cache->len == len &&
+                    static_cast<int>(mod0_cache->center_m.size()) == num_segs &&
+                    static_cast<int>(mod0_cache->segs.size()) == num_segs && (!wide_dp || mod0_cache->wide_dp);
+                bool const write_mod0_cache = use_mod0_cache && !read_mod0_cache;
                 thread_local std::vector<int> center_m;
-                center_m.resize(static_cast<size_t>(num_segs));
-                for (int b = 0; b < num_segs; ++b) {
-                    int const s0 = b << seg_shift;
-                    int const s1 = std::min(len, s0 + seg_len);
-                    double sum_a = 0.0;
-                    for (int i = s0; i < s1; ++i) sum_a += static_cast<double>(abs_r[i]);
-                    center_m[static_cast<size_t>(b)] = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
+                std::vector<int> &cm_ref = use_mod0_cache ? mod0_cache->center_m : center_m;
+                if (!read_mod0_cache) {
+                    cm_ref.resize(static_cast<size_t>(num_segs));
+                    for (int b = 0; b < num_segs; ++b) {
+                        int const s0 = b << seg_shift;
+                        int const s1 = std::min(len, s0 + seg_len);
+                        double sum_a = 0.0;
+                        for (int i = s0; i < s1; ++i) sum_a += static_cast<double>(abs_r[i]);
+                        cm_ref[static_cast<size_t>(b)] = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
+                    }
+                    if (write_mod0_cache) {
+                        mod0_cache->len = len;
+                        mod0_cache->wide_dp = wide_dp;
+                        mod0_cache->kb_lo.resize(static_cast<size_t>(num_segs));
+                        mod0_cache->n_kb.resize(static_cast<size_t>(num_segs));
+                        mod0_cache->segs.resize(static_cast<size_t>(num_segs));
+                    }
                 }
+                const bool use_avx2_dot =
+#if TAK_X86_SIMD
+                    takx::simd::cpu_supports_avx2();
+#else
+                    false;
+#endif
 
                 auto trans_q6 = [](int pm, int cm) noexcept -> uint32_t {
                     int const d = cm - pm;
@@ -659,8 +802,8 @@ namespace takx {
                     int const s0 = b << seg_shift;
                     int const s1 = std::min(len, s0 + seg_len);
                     int const slen = s1 - s0;
-                    int const lo = std::max(0, center_m[static_cast<size_t>(b)] - (wide_dp ? 6 : 4));
-                    int const hi = std::min(255, center_m[static_cast<size_t>(b)] + 4);
+                    int const lo = std::max(0, cm_ref[static_cast<size_t>(b)] - (wide_dp ? 6 : 4));
+                    int const hi = std::min(255, cm_ref[static_cast<size_t>(b)] + 4);
                     int cnt = 0;
                     int const base_off = b * kMaxCand;
                     if (mod_mode == 2u && parent_res != nullptr) {
@@ -722,12 +865,11 @@ namespace takx {
                                 for (int idx = 0; idx < slen; ++idx) {
                                     uint64_t const spe = scaled_pe_ptr[static_cast<size_t>(s0 + idx)];
                                     int di = 0;
-                                    if (spe * 3ULL < thr_m1_eff) di = 4;
-                                    if ((spe << 1) < ref_q4_m6) di = 5;
-                                    if ((spe << 2) < ref_q4_m8) di = 6;
-                                    if (spe > thr_p1) di = 1;
-                                    if (spe > thr_p2) di = 2;
-                                    if (spe > thr_p4) di = 3;
+                                    if (spe > thr_p1) {
+                                        di = (spe > thr_p4) ? 3 : ((spe > thr_p2) ? 2 : 1);
+                                    } else if (spe * 3ULL < thr_m1_eff) {
+                                        di = ((spe << 2) < ref_q4_m8) ? 6 : (((spe << 1) < ref_q4_m6) ? 5 : 4);
+                                    }
                                     int const ks = d_ks[di];
                                     cost += d_kb_q6[di] + static_cast<uint64_t>(d_cq[di][sym_tab[ks][idx]]) +
                                             static_cast<uint64_t>(static_cast<int64_t>(esc_tab[ks][idx]));
@@ -766,42 +908,80 @@ namespace takx {
                         fast_mode_to_kb_lut(lo, kb_lo, li_tmp);
                         int kb_hi = 0;
                         fast_mode_to_kb_lut(hi, kb_hi, li_tmp);
-                        int const n_kb = (kb_hi - kb_lo) + 1;
-                        uint16_t kb_hist[3][kFastSyms]{};
-                        uint64_t kb_esc_q6[3]{};
-                        for (int ks = 0; ks < n_kb; ++ks) {
-                            int const kb = kb_lo + ks;
-                            uint16_t *h = kb_hist[ks];
-                            uint64_t esc_bw = 0ULL;
-                            uint64_t esc_c = 0ULL;
-                            for (int i = s0; i < s1; ++i) {
-                                uint64_t const q = abs_r[i] >> kb;
-                                if (q < 256ULL) [[likely]] {
-                                    h[kFTokenSym256[static_cast<size_t>(q)]]++;
+                        int n_kb = (kb_hi - kb_lo) + 1;
+                        FastRansMod0SegCache::SegHistBlock local_sb{};
+                        FastRansMod0SegCache::SegHistBlock &sb =
+                            use_mod0_cache ? mod0_cache->segs[static_cast<size_t>(b)] : local_sb;
+                        if (read_mod0_cache) {
+                            kb_lo = static_cast<int>(mod0_cache->kb_lo[static_cast<size_t>(b)]);
+                            n_kb = static_cast<int>(mod0_cache->n_kb[static_cast<size_t>(b)]);
+                        } else {
+                            std::memset(sb.kb_hist, 0, sizeof(sb.kb_hist));
+                            sb.kb_esc_q6[0] = sb.kb_esc_q6[1] = sb.kb_esc_q6[2] = 0ULL;
+                            sb.nz_seg = 0ULL;
+                            for (int ks = 0; ks < n_kb; ++ks) {
+                                int const kb = kb_lo + ks;
+                                uint16_t *h = sb.kb_hist[ks];
+                                uint64_t esc_bw = 0ULL;
+                                uint64_t esc_c = 0ULL;
+                                if (ks == 0) {
+                                    uint64_t nz_s = 0ULL;
+                                    for (int i = s0; i < s1; ++i) {
+                                        uint64_t const a = abs_r[i];
+                                        if (a != 0ULL) ++nz_s;
+                                        uint64_t const q = a >> kb;
+                                        if (q < 256ULL) [[likely]] {
+                                            h[kFTokenSym256[static_cast<size_t>(q)]]++;
+                                        } else {
+                                            h[24]++;
+                                            esc_bw += static_cast<uint64_t>(std::bit_width(q));
+                                            esc_c++;
+                                        }
+                                    }
+                                    sb.nz_seg = nz_s;
                                 } else {
-                                    h[24]++;
-                                    esc_bw += static_cast<uint64_t>(std::bit_width(q));
-                                    esc_c++;
+                                    for (int i = s0; i < s1; ++i) {
+                                        uint64_t const q = abs_r[i] >> kb;
+                                        if (q < 256ULL) [[likely]] {
+                                            h[kFTokenSym256[static_cast<size_t>(q)]]++;
+                                        } else {
+                                            h[24]++;
+                                            esc_bw += static_cast<uint64_t>(std::bit_width(q));
+                                            esc_c++;
+                                        }
+                                    }
                                 }
+                                sb.kb_esc_q6[ks] = (esc_bw - esc_c * 12ULL) * 64ULL;
                             }
-                            kb_esc_q6[ks] = (esc_bw - esc_c * 12ULL) * 64ULL;
+                            if (write_mod0_cache) {
+                                mod0_cache->kb_lo[static_cast<size_t>(b)] = static_cast<uint8_t>(kb_lo);
+                                mod0_cache->n_kb[static_cast<size_t>(b)] = static_cast<uint8_t>(n_kb);
+                            }
                         }
                         for (int m = lo; m <= hi; ++m) {
                             int kb = 0, li = 0;
                             fast_mode_to_kb_lut(m, kb, li);
                             int const ks = kb - kb_lo;
-                            const uint16_t *h = kb_hist[ks];
+                            const uint16_t *h = sb.kb_hist[ks];
                             const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
                             uint64_t cost =
-                                static_cast<uint64_t>(slen) * static_cast<uint64_t>(kb) * 64ULL + kb_esc_q6[ks];
-                            for (int s = 0; s < 25; ++s) {
-                                cost += static_cast<uint64_t>(h[s]) * static_cast<uint64_t>(cq[s]);
+                                static_cast<uint64_t>(slen) * static_cast<uint64_t>(kb) * 64ULL + sb.kb_esc_q6[ks];
+#if TAK_X86_SIMD
+                            if (use_avx2_dot) {
+                                cost += dot_u16_32_avx2(h, cq.data());
+                            } else
+#endif
+                            {
+                                (void)use_avx2_dot;
+                                for (int s = 0; s < 25; ++s) {
+                                    cost += static_cast<uint64_t>(h[s]) * static_cast<uint64_t>(cq[s]);
+                                }
                             }
                             c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
                             dp[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = cost;
                             ++cnt;
                         }
-                        plan_ops += static_cast<uint64_t>(n_kb) * static_cast<uint64_t>(slen) +
+                        plan_ops += static_cast<uint64_t>(read_mod0_cache ? 0 : (n_kb * slen)) +
                                     static_cast<uint64_t>(cnt) * 25ULL;
                     }
                     c_cnt[static_cast<size_t>(b)] = cnt;
@@ -828,6 +1008,9 @@ namespace takx {
                     }
                 }
 
+                if (write_mod0_cache) {
+                    mod0_cache->valid = true;
+                }
                 int best_j = 0;
                 {
                     int const last_off = (num_segs - 1) * kMaxCand;
@@ -859,8 +1042,11 @@ namespace takx {
             } else {
                 FastRansHist24 hist{};
                 hist.header_q6 = hdr_q6;
-                build_fast_rans_hist24(len, seg_idx, mod_mode, plan.par_gain, plan.seg_m, abs_r, parent_res,
-                                       precomp_scaled_pe, hist);
+                if (mod_mode != 0u || mod0_cache == nullptr ||
+                    !build_fast_rans_hist24_from_mod0_cache(len, seg_idx, plan.seg_m, *mod0_cache, hist)) {
+                    build_fast_rans_hist24(len, seg_idx, mod_mode, plan.par_gain, plan.seg_m, abs_r, parent_res,
+                                           precomp_scaled_pe, hist);
+                }
                 plan.est_q6 = score_fast_rans_hist24(hist, shape);
                 if (ran_dp && plan_ops > 0ULL) record_plan_work(plan_ops, 0ULL);
             }
@@ -1113,10 +1299,17 @@ namespace takx {
                 if (a != 0ULL) ++nz_cnt;
             }
 
+            thread_local std::array<FastRansMod0SegCache, 4> mod0_caches;
+            for (auto &c : mod0_caches) c.reset(len);
+
             auto make_hist = [&](int sidx, uint8_t mm, uint8_t pg, const std::vector<uint8_t> &sm, const uint64_t *spe,
                                  FastRansHist24 &h) noexcept {
                 uint64_t const mbw_bytes = (fast_rans16_seg_traj_bits(sm) + 7ULL) >> 3;
                 h.header_q6 = (22ULL + (mm == 2u ? 1ULL : 0ULL) + mbw_bytes) * 512ULL;
+                if (mm == 0u && sidx >= 0 && sidx < 4 &&
+                    build_fast_rans_hist24_from_mod0_cache(len, sidx, sm, mod0_caches[static_cast<size_t>(sidx)], h)) {
+                    return;
+                }
                 build_fast_rans_hist24(len, sidx, mm, pg, sm, abs_r.data(), parent_res, spe, h);
             };
             auto set_plan_from_hist = [](int sidx, int sh, uint8_t mm, uint8_t pg, const std::vector<uint8_t> &sm,
@@ -1179,12 +1372,13 @@ namespace takx {
                 };
 
                 bool const wide_dp = (preset >= 2);
-                best_fast = plan_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp);
+                best_fast = plan_fast_rans16(res, len, 2, sh0, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp,
+                                             nullptr, 0u, &mod0_caches[2]);
                 best_q6 = best_fast.est_q6;
                 best_kind = WinnerKind::Fast16;
                 if (sh1 != sh0) {
-                    FastRans16Plan c1 =
-                        plan_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp);
+                    FastRans16Plan c1 = plan_fast_rans16(res, len, 2, sh1, 0u, abs_r.data(), nz_cnt, nullptr, nullptr,
+                                                         wide_dp, nullptr, 0u, &mod0_caches[2]);
                     if (c1.est_q6 < best_q6) {
                         best_q6 = c1.est_q6;
                         best_fast = std::move(c1);
@@ -1197,7 +1391,8 @@ namespace takx {
                 auto try_seg = [&](int sidx) {
                     if (len < kFastSegLengths[static_cast<size_t>(sidx)] * 2) return;
                     FastRans16Plan cand =
-                        plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp);
+                        plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp,
+                                         nullptr, 0u, &mod0_caches[static_cast<size_t>(sidx)]);
                     get_segm(sidx, &cand);
                     if (cand.est_q6 < best_q6) {
                         best_q6 = cand.est_q6;
@@ -1263,8 +1458,9 @@ namespace takx {
                     }
                     if (best_alt_sh >= 0 &&
                         (best_alt_q6 <= best_q6 + 4ULL * 512ULL || (best_alt_sh == sh1 && best_sidx != 2))) {
-                        FastRans16Plan full_alt = plan_fast_rans16(res, len, best_sidx, best_alt_sh, 0u, abs_r.data(),
-                                                                   nz_cnt, nullptr, nullptr, wide_dp);
+                        FastRans16Plan full_alt = plan_fast_rans16(
+                            res, len, best_sidx, best_alt_sh, 0u, abs_r.data(), nz_cnt, nullptr, nullptr, wide_dp,
+                            nullptr, 0u, &mod0_caches[static_cast<size_t>(best_sidx)]);
                         if (full_alt.est_q6 < best_q6) {
                             best_q6 = full_alt.est_q6;
                             best_fast = std::move(full_alt);
@@ -1276,8 +1472,10 @@ namespace takx {
                         int const win_sidx = best_sidx;
                         for (int sidx : {0, 1, 2, 3}) {
                             if (sidx == win_sidx || reuse_for(sidx) == nullptr) continue;
-                            FastRans16Plan cs = plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt,
-                                                                 nullptr, reuse_for(sidx));
+                            FastRans16Plan cs =
+                                plan_fast_rans16(res, len, sidx, best_sh, 0u, abs_r.data(), nz_cnt, nullptr,
+                                                 reuse_for(sidx), false, nullptr, 0u,
+                                                 &mod0_caches[static_cast<size_t>(sidx)]);
                             if (cs.est_q6 < best_q6) {
                                 best_q6 = cs.est_q6;
                                 best_fast = std::move(cs);

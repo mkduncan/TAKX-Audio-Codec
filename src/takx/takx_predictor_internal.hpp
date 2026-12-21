@@ -397,6 +397,7 @@ namespace takx::detail {
         int n_lane_chunks = 0;
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
+        int64_t sum_abs_c16 = 0;
         alignas(32) std::array<int16_t, 256> c_rev16{};
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
         std::array<LpcChunk, 16> chunks{};
@@ -415,18 +416,21 @@ namespace takx::detail {
         return (static_cast<uint64_t>(r) + (1ULL << 38)) > (2ULL << 38);
     }
 
-    inline void build_lpc_i16_split(ExpandedLpc &out) noexcept {
+    inline void build_lpc_i16_split(ExpandedLpc &out, bool build_inv_chunks = false) noexcept {
         int const P = out.order;
         int const p_pad = (P + 15) & ~15;
         int n_ovf = 0;
+        int64_t sum_abs_c16 = 0;
         bool ok_i16 = true;
         for (int j = 0; j < P; ++j) {
             int32_t const c32 = out.c_rev32[static_cast<size_t>(j)];
             if (c32 >= -32767 && c32 <= 32767) {
                 out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c32);
+                sum_abs_c16 += (c32 < 0) ? -static_cast<int64_t>(c32) : static_cast<int64_t>(c32);
             } else if (n_ovf < 16) {
                 int32_t const clamped = std::clamp<int32_t>(c32, -32767, 32767);
                 out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(clamped);
+                sum_abs_c16 += 32767LL;
                 out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
                 out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - clamped;
                 ++n_ovf;
@@ -439,8 +443,9 @@ namespace takx::detail {
         }
         out.fits_i16 = ok_i16;
         out.n_ovf = ok_i16 ? n_ovf : 0;
+        out.sum_abs_c16 = ok_i16 ? sum_abs_c16 : 0;
         if (ok_i16 && P > 0) {
-            out.n_chunks = build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data());
+            out.n_chunks = build_inv_chunks ? build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data()) : 0;
             out.n_lane_chunks = build_lpc_i16_lane_chunks(out.c_rev16.data(), p_pad, out.lane_chunks.data());
         } else {
             out.n_chunks = 0;
@@ -800,6 +805,21 @@ namespace takx::detail {
     size_t unpack_direct_lpc_q15(std::span<const uint8_t> data, size_t off, std::vector<int32_t> &c_lag_out);
     int estimate_direct_lpc_pack_bits(const std::vector<int32_t> &c_lag) noexcept;
     void expand_direct_lpc_q15(const std::vector<int32_t> &c_lag, ExpandedLpc &out);
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // structure was padded due to alignas(32) member
+#endif
+    struct LevinsonState {
+        alignas(32) std::array<int64_t, kMaxLpcOrder> a{};
+        int64_t max_bound = 0;
+        int stage = 0;
+    };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    bool advance_levinson_state(const int32_t *q, int target_stage, uint8_t grid_mode, LevinsonState &st) noexcept;
+    bool try_expand_parcor_levinson_with_prefix(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                                ExpandedLpc &out, int qbits, const LevinsonState *prefix) noexcept;
     bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
                                     ExpandedLpc &out, int qbits = 13) noexcept;
     void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
@@ -831,6 +851,7 @@ namespace takx::detail {
         int end = 0;
         int dshift = 0;
         int64_t max_ab = 0;
+        int32_t max_hi = 0;
         bool has_i16 = false;
         bool has_split15 = false;
         std::vector<int32_t> x32;

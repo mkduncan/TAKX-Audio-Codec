@@ -486,7 +486,7 @@ namespace takx::simd {
         __m256d n_acc = _mm256_setzero_pd();
         __m256d d_acc = _mm256_setzero_pd();
 
-        __m256d fn_prev, bn_prev, fn_sq_prev;
+        __m256d fn_prev, bn_prev;
         {
             __m256d const f0 = _mm256_loadu_pd(f_inout);
             __m256d const b0 = _mm256_loadu_pd(b_inout);
@@ -494,11 +494,11 @@ namespace takx::simd {
             bn_prev = _mm256_add_pd(b0, _mm256_mul_pd(vk, f0));
             _mm256_storeu_pd(f_inout, fn_prev);
             _mm256_storeu_pd(b_inout, bn_prev);
-            fn_sq_prev = _mm256_mul_pd(fn_prev, fn_prev);
+            __m256d const fn_sq0 = _mm256_mul_pd(fn_prev, fn_prev);
             if constexpr (ExactSq) {
-                f_sq = add_pd4_seq_reg(f_sq, fn_sq_prev);
+                f_sq = add_pd4_seq_reg(f_sq, fn_sq0);
             } else {
-                fsq_acc = fn_sq_prev;
+                fsq_acc = fn_sq0;
             }
         }
 
@@ -520,15 +520,13 @@ namespace takx::simd {
 
                 __m256d const blend = _mm256_permute2f128_pd(fn_prev, fn_cur, 0x21);
                 __m256d const fn_sh = _mm256_shuffle_pd(fn_prev, blend, 0x5);
-                __m256d const sq_blend = _mm256_permute2f128_pd(fn_sq_prev, fn_sq_cur, 0x21);
-                __m256d const fn_sq_sh = _mm256_shuffle_pd(fn_sq_prev, sq_blend, 0x5);
+                __m256d const fn_sq_sh = _mm256_mul_pd(fn_sh, fn_sh);
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(fn_sh, bn_prev));
                 __m256d const sq = _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev));
                 d_acc = _mm256_add_pd(d_acc, sq);
 
                 fn_prev = fn_cur;
                 bn_prev = bn_cur;
-                fn_sq_prev = fn_sq_cur;
             }
         } else {
             for (; j + 3 < n; j += 4) {
@@ -548,15 +546,13 @@ namespace takx::simd {
                 __m256d const w0 = _mm256_loadu_pd(wp_next + (j - 4));
                 __m256d const blend = _mm256_permute2f128_pd(fn_prev, fn_cur, 0x21);
                 __m256d const fn_sh = _mm256_shuffle_pd(fn_prev, blend, 0x5);
-                __m256d const sq_blend = _mm256_permute2f128_pd(fn_sq_prev, fn_sq_cur, 0x21);
-                __m256d const fn_sq_sh = _mm256_shuffle_pd(fn_sq_prev, sq_blend, 0x5);
+                __m256d const fn_sq_sh = _mm256_mul_pd(fn_sh, fn_sh);
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, fn_sh), bn_prev));
                 __m256d const sq = _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev));
                 d_acc = _mm256_add_pd(d_acc, _mm256_mul_pd(w0, sq));
 
                 fn_prev = fn_cur;
                 bn_prev = bn_cur;
-                fn_sq_prev = fn_sq_cur;
             }
         }
 
@@ -577,14 +573,15 @@ namespace takx::simd {
         int dot_i = j_done - 4;
         if (j_done < n) {
             __m256d const fn_sh = _mm256_loadu_pd(f_inout + (j_done - 3));
+            __m256d const fn_sq_sh = _mm256_mul_pd(fn_sh, fn_sh);
             if (wp_next == nullptr) {
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(fn_sh, bn_prev));
-                __m256d const sq = _mm256_add_pd(_mm256_mul_pd(fn_sh, fn_sh), _mm256_mul_pd(bn_prev, bn_prev));
+                __m256d const sq = _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev));
                 d_acc = _mm256_add_pd(d_acc, sq);
             } else {
                 __m256d const w0 = _mm256_loadu_pd(wp_next + (j_done - 4));
                 n_acc = _mm256_add_pd(n_acc, _mm256_mul_pd(_mm256_mul_pd(w0, fn_sh), bn_prev));
-                __m256d const sq = _mm256_add_pd(_mm256_mul_pd(fn_sh, fn_sh), _mm256_mul_pd(bn_prev, bn_prev));
+                __m256d const sq = _mm256_add_pd(fn_sq_sh, _mm256_mul_pd(bn_prev, bn_prev));
                 d_acc = _mm256_add_pd(d_acc, _mm256_mul_pd(w0, sq));
             }
             dot_i = j_done;
