@@ -136,6 +136,7 @@ class Citation:
     clause: str
     row_or_heading: str
     is_attempt_url: bool = False
+    parent_prefix: str = ""
 
 
 class Provider:
@@ -172,6 +173,10 @@ class Provider:
         """Return mapping {tag_name: 'YYYY-MM-DD' UTC publication date} for published GitHub Releases."""
         raise NotImplementedError
 
+    def get_release_body(self, repo: str, tag: str) -> str | None:
+        """Return published GitHub Release markdown body for `tag`, or None if missing/draft."""
+        raise NotImplementedError
+
     def utc_today(self) -> str:
         """Return current UTC date as 'YYYY-MM-DD'."""
         raise NotImplementedError
@@ -183,6 +188,7 @@ class LiveProvider(Provider):
         self.repo = repo
         self._run_cache: dict[int, RunInfo | None] = {}
         self._tree_cache: dict[str, str | None] = {}
+        self._release_body_cache: dict[str, str | None] = {}
         self._preloaded = False
 
     @staticmethod
@@ -346,6 +352,26 @@ class LiveProvider(Provider):
             if tag and len(pub) >= 10:
                 out[tag] = pub[:10]
         return out
+
+    def get_release_body(self, repo: str, tag: str) -> str | None:
+        key = f"{repo}@{tag}"
+        if key in self._release_body_cache:
+            return self._release_body_cache[key]
+        proc = subprocess.run(
+            ["gh", "api", f"repos/{repo}/releases/tags/{tag}"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            self._release_body_cache[key] = None
+            return None
+        rel = json.loads(proc.stdout)
+        if rel.get("draft"):
+            self._release_body_cache[key] = None
+            return None
+        body = str(rel.get("body") or "")
+        self._release_body_cache[key] = body
+        return body
 
     def utc_today(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -595,6 +621,68 @@ def _narrow_clause(line: str, st: int, en: int) -> str:
     return line[left:right].strip()
 
 
+def _enclosing_paren_info(line: str, st: int) -> tuple[int, int] | None:
+    """Return (open_pos, close_pos) of the innermost '(' enclosing `st`, or None at top level."""
+    depth = 0
+    open_pos = -1
+    for i in range(st - 1, -1, -1):
+        ch = line[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                open_pos = i
+                break
+            depth -= 1
+    if open_pos < 0:
+        return None
+    depth = 0
+    close_pos = len(line)
+    for i in range(open_pos + 1, len(line)):
+        ch = line[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                close_pos = i
+                break
+            depth -= 1
+    return open_pos, close_pos
+
+
+def _narrow_clause_and_prefix(line: str, st: int, en: int) -> tuple[str, str]:
+    pinfo = _enclosing_paren_info(line, st)
+    if pinfo is None:
+        return _narrow_clause(line, st, en), ""
+    open_pos, close_pos = pinfo
+    left = max(line.rfind(";", 0, st), line.rfind(". ", 0, st), line.rfind("|", 0, st))
+    left = 0 if left < 0 else left + 1
+    left = max(left, open_pos + 1)
+    cands = [x for x in (line.find(";", en), line.find(". ", en), line.find("|", en)) if x >= 0]
+    right = min(cands) if cands else len(line)
+    right = min(right, close_pos)
+    clause = line[left:right].strip()
+    # Extract top-level introducing phrase strictly before the enclosing '('.
+    depth = 0
+    prefix_start = 0
+    for i in range(open_pos - 1, -1, -1):
+        ch = line[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth > 0:
+                depth -= 1
+        elif depth == 0:
+            if ch in (";", "|"):
+                prefix_start = i + 1
+                break
+            if ch == "." and i + 1 < open_pos and line[i + 1] == " ":
+                prefix_start = i + 2
+                break
+    parent_prefix = line[prefix_start:open_pos].strip()
+    return clause, parent_prefix
+
+
 def _is_ignored_bare_token(line: str, st: int, en: int, rid: int) -> bool:
     if rid < 1_000_000_000 or rid >= 100_000_000_000:
         return True
@@ -671,10 +759,10 @@ def extract_run_citations(
             if (lineno, rid) in seen:
                 continue
             seen.add((lineno, rid))
-            clause = _narrow_clause(line, st, en)
+            clause, parent_prefix = _narrow_clause_and_prefix(line, st, en)
             # In a ledger row (`| date | commit | runs | jobs | notes |`), also expose the row's
             # full line via `row_or_heading` for failure-label checks without leaking unrelated SHAs.
-            out.append(Citation(rid, f"{source_name}:{lineno}", clause, row_ctx, is_att))
+            out.append(Citation(rid, f"{source_name}:{lineno}", clause, row_ctx, is_att, parent_prefix))
     return out
 
 
@@ -767,6 +855,8 @@ def verify_cited_runs(
                 continue
 
             explicit_refs = infer_expected_refs(cit.clause, current_tag, provider)
+            if not explicit_refs and cit.parent_prefix:
+                explicit_refs = infer_expected_refs(cit.parent_prefix, current_tag, provider)
             if not explicit_refs and cit.row_or_heading:
                 explicit_refs = infer_expected_refs(cit.row_or_heading, current_tag, provider)
             if explicit_refs:
@@ -822,6 +912,42 @@ def default_doc_sources(repo_root: pathlib.Path, *, include_ledger: bool = True)
         if vm_path.is_file():
             sources.append(("docs/VERIFICATION.md", vm_path.read_text(encoding="utf-8"), True, True))
     return sources
+
+
+def verify_published_release_notes(
+    repo: str,
+    tags: list[str],
+    provider: Provider,
+    errors: list[str],
+    *,
+    notes_file: pathlib.Path | None = None,
+) -> int:
+    """Verify encoding, hosted-runner time lint, and cited runs in published GitHub Release notes."""
+    if notes_file is not None and len(tags) != 1:
+        errors.append("--notes-file requires exactly one --published-tag")
+        return 0
+    checked = 0
+    for tag in tags:
+        if notes_file is not None:
+            body: str | None = notes_file.read_text(encoding="utf-8")
+        else:
+            body = provider.get_release_body(repo, tag)
+        if body is None or not body.strip():
+            errors.append(f"Published GitHub Release {tag!r} not found or has empty notes")
+            continue
+        label = f"release:{tag}"
+        check_text_encoding(label, body, errors)
+        check_hosted_runner_times_text(label, body, errors)
+        checked += verify_cited_runs(
+            repo=repo,
+            target_sha=tag,
+            current_tag=tag,
+            current_release_run_id=None,
+            sources=[(label, body, True, False)],
+            provider=provider,
+            errors=errors,
+        )
+    return checked
 
 
 def check_fuzz_gate(
@@ -1171,6 +1297,7 @@ def run_self_test() -> int:
             changed_files: list[str] | None = None,
             dl_files_by_run: dict[tuple[int, str], dict[str, str]] | None = None,
             releases: dict[str, str] | None = None,
+            release_bodies: dict[str, str] | None = None,
             today: str = "2026-12-18",
         ):
             self.runs = runs
@@ -1183,6 +1310,7 @@ def run_self_test() -> int:
             self.changed_files = list(changed_files or [])
             self.dl_files_by_run = dict(dl_files_by_run or {})
             self.releases = dict(releases or {})
+            self.release_bodies = dict(release_bodies or {})
             self.today = today
 
         def list_runs_for_sha(self, repo: str, s: str) -> list[RunInfo]:
@@ -1224,6 +1352,9 @@ def run_self_test() -> int:
 
         def list_releases(self, repo: str) -> dict[str, str]:
             return dict(self.releases)
+
+        def get_release_body(self, repo: str, tag: str) -> str | None:
+            return self.release_bodies.get(tag)
 
         def utc_today(self) -> str:
             return self.today
@@ -1695,16 +1826,87 @@ def run_self_test() -> int:
         )
     run_case("planted_hosted_runner_time_in_release_notes_rejected", bad_hosted_time_in_release_notes, False)
 
+    def run_pub_case(label: str, tags: list[str], bodies: dict[str, str], expect_ok: bool) -> None:
+        nonlocal total
+        total += 1
+        runs, arts, trees, files = make_base()
+        trees["v2.8.0"] = tree_a
+        trees["v2.7.0"] = tree_b
+        extra = {
+            48000000101: RunInfo(48000000101, "Bench", "completed", "success", old_sha, "main", "2026-12-17T00:00:00Z", "https://github.com/o/r/actions/runs/48000000101"),
+            48000000102: RunInfo(48000000102, "Bench", "completed", "success", old_sha, "main", "2026-12-17T01:00:00Z", "https://github.com/o/r/actions/runs/48000000102"),
+            48000000103: RunInfo(48000000103, "Bench", "completed", "failure", sha, "main", "2026-12-18T02:00:00Z", "https://github.com/o/r/actions/runs/48000000103"),
+        }
+        prov = StubProvider(runs, extra, arts, {COV_ARTIFACT, TIMING_ARTIFACT}, trees, files, release_bodies=bodies)
+        errs: list[str] = []
+        verify_published_release_notes("o/r", tags, prov, errs)
+        if expect_ok and errs:
+            raise AssertionError(f"self-test [{label}] expected PASS, got errs={errs}")
+        if not expect_ok and not errs:
+            raise AssertionError(f"self-test [{label}] expected FAIL, got PASS")
+        print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+
+    run_pub_case(
+        "published_notes_valid_ok",
+        ["v2.7.0", "v2.8.0"],
+        {
+            "v2.7.0": "Release on `bbbb111`: run 48000000101 passed.\n",
+            "v2.8.0": (
+                "Release run 48000000004 passed.\n"
+                "On `bbbb111`, runs passed (48000000101 note one; 48000000102 note two).\n"
+            ),
+        },
+        True,
+    )
+    run_pub_case(
+        "published_notes_planted_other_commit_rejected",
+        ["v2.8.0"],
+        {"v2.8.0": "Release run 48000000004.\n- Planted other-commit run 48000000101.\n"},
+        False,
+    )
+    run_pub_case(
+        "published_notes_planted_wrong_named_commit_rejected",
+        ["v2.8.0"],
+        {"v2.8.0": "On `aaaa111`, run 48000000101 passed.\n"},
+        False,
+    )
+    run_pub_case(
+        "published_notes_planted_bad_run_in_paren_list_rejected",
+        ["v2.8.0"],
+        {"v2.8.0": "On `bbbb111`, runs passed (48000000101 ok; 48000000004 wrong tree).\n"},
+        False,
+    )
+    run_pub_case(
+        "published_notes_planted_failed_run_rejected",
+        ["v2.8.0"],
+        {"v2.8.0": "Release run 48000000103.\n"},
+        False,
+    )
+    run_pub_case(
+        "published_notes_missing_release_rejected",
+        ["v9.9.9"],
+        {},
+        False,
+    )
+    run_pub_case(
+        "published_notes_mojibake_rejected",
+        ["v2.8.0"],
+        {"v2.8.0": "Bad \u00e2\u20ac\u201d dash with run 48000000004.\n"},
+        False,
+    )
+
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=("gate", "cited", "fuzz", "generate", "self-test"), required=True)
+    ap.add_argument("--mode", choices=("gate", "cited", "fuzz", "published-notes", "generate", "self-test"), required=True)
     ap.add_argument("--repo", default=os.environ.get("GH_REPO", ""))
     ap.add_argument("--sha", default=os.environ.get("TARGET_SHA", ""))
     ap.add_argument("--tag", default=os.environ.get("RELEASE_TAG", ""))
+    ap.add_argument("--published-tag", action="append", default=[], help="Published release tag(s) for --mode published-notes")
+    ap.add_argument("--notes-file", default="", help="Optional local notes file for --mode published-notes (single tag)")
     ap.add_argument("--release-run-url", default=os.environ.get("RELEASE_RUN_URL", ""))
     ap.add_argument("--release-run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     ap.add_argument("--out", default="dist/RELEASE_NOTES.md")
@@ -1714,6 +1916,24 @@ def main() -> int:
 
     if args.mode == "self-test":
         return run_self_test()
+
+    if args.mode == "published-notes":
+        tags = list(args.published_tag) if args.published_tag else ([args.tag] if args.tag else [])
+        if not args.repo or not tags:
+            print("ERROR: --repo and at least one --published-tag (or --tag) are required", file=sys.stderr)
+            return 2
+        root = pathlib.Path(args.repo_root).resolve()
+        prov = LiveProvider(root, args.repo)
+        nf = pathlib.Path(args.notes_file) if args.notes_file else None
+        errors = []
+        checked = verify_published_release_notes(args.repo, tags, prov, errors, notes_file=nf)
+        if errors:
+            for e in errors:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+            print(f"FAIL [published-notes]: {len(errors)} error(s) across {checked} citation(s) in {tags}.", file=sys.stderr)
+            return 1
+        print(f"PASS [published-notes]: verified {checked} citation(s) across {tags}.")
+        return 0
 
     if not args.repo or not args.sha or not args.tag:
         print("ERROR: --repo, --sha, and --tag are required", file=sys.stderr)

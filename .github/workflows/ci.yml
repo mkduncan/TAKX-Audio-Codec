@@ -472,3 +472,52 @@ jobs:
           path: |
             build_cov/coverage_report.txt
             build_cov/coverage_summary.json
+
+  published-notes:
+    name: Published Release Notes Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Fetch pull request head refs for historical cited-run tree checks
+        run: git fetch --no-tags --quiet origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
+
+      - name: Verify published release notes checker self-tests
+        run: python3 tools/verify_release_notes.py --mode self-test
+
+      - name: Verify published v2.11.0 and v2.11.1 GitHub Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 tools/verify_release_notes.py --mode published-notes \
+            --repo "$GH_REPO" \
+            --published-tag v2.11.0 \
+            --published-tag v2.11.1
+
+      - name: Prove published-notes check rejects a planted citation of another commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view v2.11.1 --repo "$GH_REPO" --json body --jq '.body' > /tmp/planted_v2111.md
+          printf '\n- Planted other-commit run 50576088812.\n' >> /tmp/planted_v2111.md
+          set +e
+          python3 tools/verify_release_notes.py --mode published-notes \
+            --repo "$GH_REPO" \
+            --published-tag v2.11.1 \
+            --notes-file /tmp/planted_v2111.md
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            echo "ERROR: planted other-commit citation in v2.11.1 notes was not rejected" >&2
+            exit 1
+          fi
+          echo "PASS: published-notes checker rejected planted other-commit citation (exit ${RC})"

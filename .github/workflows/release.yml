@@ -126,9 +126,20 @@ jobs:
                 --release-run-id "${GITHUB_RUN_ID}" --out /tmp/dry_run_RELEASE_NOTES.md
               echo "PASS: dry-run generated /tmp/dry_run_RELEASE_NOTES.md ($(wc -c < /tmp/dry_run_RELEASE_NOTES.md) bytes)"
             else
-              echo "PASS: dry-run cited-run check passed on ${TARGET_SHA}"
+              echo "PASS: dry-run ${MODE} check passed on ${TARGET_SHA}"
             fi
           fi
+
+      - name: Verify published v2.11.0 and v2.11.1 GitHub Release notes
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 tools/verify_release_notes.py --mode published-notes \
+            --repo "$GH_REPO" \
+            --published-tag v2.11.0 \
+            --published-tag v2.11.1
 
   build-release:
     name: Build ${{ matrix.asset }}
