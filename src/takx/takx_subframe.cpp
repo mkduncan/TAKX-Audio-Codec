@@ -1051,7 +1051,9 @@ namespace takx::detail {
                 }
             }
         }
-        if (!best_q.empty() || !best_c_direct.empty()) {
+        bool const will_polish = (!fast_screen && preset >= 1 && !best_is_direct && !best_q.empty() && len >= 64);
+        bool const defer_initial_e1 = will_polish && !use_ggd_cost;
+        if ((!best_q.empty() || !best_c_direct.empty()) && !defer_initial_e1) {
             if (best_is_direct) {
                 expand_direct_lpc_q15(best_c_direct, exp_lpc);
             } else {
@@ -1067,15 +1069,18 @@ namespace takx::detail {
                 (preset <= 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 8 : (cfg.max_compression ? 32 : 20)));
             int const pol_passes = (preset >= 4 && cfg.max_compression) ? 2 : ((preset >= 2) ? 1 : 0);
             polish_parcor_codes(full_x, pos, len, best_q, best_grid, best_qbits, best_dshift, clamp, pol_taps,
-                                pol_passes, use_ggd_cost, best_e1, best_j, tap_weight, prep_for(best_dshift));
+                                pol_passes, use_ggd_cost, best_e1, best_j, tap_weight, prep_for(best_dshift),
+                                defer_initial_e1);
         }
 
+        int used_taps = 0;
         if (best_is_direct) {
             expand_direct_lpc_q15(best_c_direct, exp_lpc);
+            used_taps = exp_lpc.order;
         } else {
-            expand_parcor_levinson(best_q, best_grid, false, exp_lpc, best_qbits);
+            used_taps = static_cast<int>(best_q.size());
+            while (used_taps > 0 && best_q[static_cast<size_t>(used_taps - 1)] == 0) --used_taps;
         }
-        int used_taps = exp_lpc.order;
         std::vector<int64_t> cur_res = std::move(best_e1);
         double cur_res_bits = rans::estimate_residual_bits(cur_res.data(), len);
 
@@ -1971,47 +1976,56 @@ namespace takx::detail {
         return out;
     }
 
-    // SIMD-accelerated order-16 Burg segmented L1 channel bit estimator.
+    // SIMD-accelerated order-16 shift-left Burg segmented L1 channel bit estimator.
     double quick_channel_cost(const int64_t *x, int len) {
         if (len < 32) return rans::estimate_residual_bits(x, len);
         thread_local std::vector<double> tl_fb;
         size_t const len_u = static_cast<size_t>(len);
         size_t stride = (len_u + size_t{15}) & ~size_t{15};
         if ((stride & size_t{511}) == 0u) stride += size_t{16};
-        if (tl_fb.size() < stride * size_t{2}) tl_fb.resize(stride * size_t{2});
-        double *f = tl_fb.data();
-        double *b = tl_fb.data() + stride;
+        size_t const need = stride + len_u + size_t{16};
+        if (tl_fb.size() < need) tl_fb.resize(need);
+        uintptr_t const raw_addr = reinterpret_cast<uintptr_t>(tl_fb.data());
+        uintptr_t const aligned_addr = (raw_addr + uintptr_t{63}) & ~uintptr_t{63};
+        double *f = reinterpret_cast<double *>(aligned_addr);
+        double *b = f + stride;
         double E = 0.0;
-        for (int i = 0; i < len; ++i) {
-            double const v = static_cast<double>(x[i]);
-            f[i] = v;
-            b[i] = v;
-            E += v * v;
+        double const x0 = static_cast<double>(x[0]);
+        E += x0 * x0;
+        for (int i = 0; i < len - 1; ++i) {
+            double const v1 = static_cast<double>(x[i + 1]);
+            double const v0 = static_cast<double>(x[i]);
+            f[i] = v1;
+            b[i] = v0;
+            E += v1 * v1;
         }
         if (E <= 1e-12) return 8.0;
         int const order = std::min(16, len / 4);
         double num = 0.0, den = 0.0;
-        takx::simd::burg_dot_d_simd(f + 1, b, nullptr, len - 1, num, den);
+        takx::simd::burg_dot_d_simd(f, b, nullptr, len - 1, num, den);
+        int shifted = 1;
         for (int m = 0; m < order; ++m) {
             int const start = m + 1;
             int const n = len - start;
             if (den <= 1e-18) break;
             double const k = std::clamp(-2.0 * num / den, -0.9999, 0.9999);
             if (m + 1 < order && n - 1 > 2) {
-                double next_num = 0.0, next_den = 0.0;
-                (void)takx::simd::burg_update_and_dot_inplace_fast_d_simd(f + start, b, nullptr, n, k, next_num,
-                                                                          next_den);
+                double fn0 = 0.0, next_num = 0.0, next_den = 0.0;
+                (void)takx::simd::burg_update_shift_and_dot_fast_d_simd(f, b, nullptr, n, k, fn0, next_num, next_den);
+                ++shifted;
                 num = next_num;
                 den = next_den;
             } else {
-                (void)takx::simd::burg_update_inplace_d_simd<false>(f + start, b, n, k);
+                (void)takx::simd::burg_update_inplace_d_simd<false>(f, b, n, k);
             }
             count_lpc_search_macs(4ULL * static_cast<uint64_t>(n));
         }
         constexpr int kSeg = 64;
         double bits = 48.0;
-        for (int s0 = order; s0 < len; s0 += kSeg) {
-            int const s1 = std::min(len, s0 + kSeg);
+        int const base_off = order - shifted;
+        int const end_off = len - shifted;
+        for (int s0 = base_off; s0 < end_off; s0 += kSeg) {
+            int const s1 = std::min(end_off, s0 + kSeg);
             double sum_abs = 0.0;
             for (int i = s0; i < s1; ++i) sum_abs += std::abs(f[static_cast<size_t>(i)]);
             double const ma = sum_abs / static_cast<double>(s1 - s0);

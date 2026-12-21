@@ -1052,7 +1052,7 @@ namespace takx::detail {
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
                              int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight,
-                             const PreparedLpcInput *prep = nullptr);
+                             const PreparedLpcInput *prep = nullptr, bool defer_initial_e1 = false);
 
     // --- takx_nlms.cpp ---
     bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,
