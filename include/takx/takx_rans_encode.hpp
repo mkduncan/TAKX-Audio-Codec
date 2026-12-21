@@ -175,6 +175,104 @@ namespace takx {
             // Each zero lane added -1 (all-1s), so z_neg == -zero_cnt, hence nz_cnt == 64 + z_neg.
             nz_out = 64ULL + z_neg;
         }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        inline int plan_fast_rans16_score_seg_avx2(int lo, int hi, int slen, int kb_lo,
+                                                   const FastRansMod0SegCache::SegHistBlock &sb,
+                                                   const std::array<FastGgdModel, 24> &bank_sh,
+                                                   int *__restrict c_mode_out, uint64_t *__restrict dp_out) noexcept {
+            uint64_t const slen64 = static_cast<uint64_t>(slen) * 64ULL;
+            int cnt = 0;
+            int cached_ks = -1;
+            __m256i h0 = _mm256_setzero_si256();
+            __m256i h1 = _mm256_setzero_si256();
+            uint64_t base_cost = 0ULL;
+            for (int m = lo; m <= hi; ++m) {
+                int kb = 0, li = 0;
+                fast_mode_to_kb_lut(m, kb, li);
+                int const ks = kb - kb_lo;
+                if (ks != cached_ks) {
+                    cached_ks = ks;
+                    const uint16_t *hp = sb.kb_hist[ks];
+                    h0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(hp));
+                    h1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(hp + 16));
+                    base_cost = slen64 * static_cast<uint64_t>(kb) + sb.kb_esc_q6[ks];
+                }
+                const uint16_t *cq = bank_sh[static_cast<size_t>(li)].cost_q6.data();
+                __m256i const p0 = _mm256_madd_epi16(h0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(cq)));
+                __m256i const p1 =
+                    _mm256_madd_epi16(h1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(cq + 16)));
+                __m256i const s8 = _mm256_add_epi32(p0, p1);
+                __m128i const s4 = _mm_add_epi32(_mm256_castsi256_si128(s8), _mm256_extracti128_si256(s8, 1));
+                __m128i const s2 = _mm_add_epi32(s4, _mm_srli_si128(s4, 8));
+                __m128i const s1 = _mm_add_epi32(s2, _mm_srli_si128(s2, 4));
+                uint64_t const cost = base_cost + static_cast<uint64_t>(static_cast<uint32_t>(_mm_cvtsi128_si32(s1)));
+                c_mode_out[cnt] = m;
+                dp_out[cnt] = cost;
+                ++cnt;
+            }
+            return cnt;
+        }
+
+#if defined(__clang__) || defined(__GNUC__)
+        __attribute__((target("avx2")))
+#endif
+        inline void plan_fast_rans16_mod0_dp_cached_avx2(int len, int num_segs, int seg_shift, int seg_len,
+                                                         bool wide_dp, const FastRansMod0SegCache &cache,
+                                                         const std::array<FastGgdModel, 24> &bank_sh,
+                                                         std::vector<int> &c_mode, std::vector<int> &c_cnt,
+                                                         std::vector<uint64_t> &dp, std::vector<int> &par,
+                                                         uint64_t &plan_ops_out) noexcept {
+            constexpr int kMaxCand = 11;
+            static constexpr uint32_t kTransQ6Abs[8] = {64u, 192u, 256u, 448u, 448u, 448u, 448u, 768u};
+            int const lo_pad = wide_dp ? 6 : 4;
+            uint64_t prev_dp[kMaxCand]{};
+            int prev_cnt = 0;
+            int prev_lo = 0;
+            uint64_t ops = 0ULL;
+            for (int b = 0; b < num_segs; ++b) {
+                int const s0 = b << seg_shift;
+                int const s1 = std::min(len, s0 + seg_len);
+                int const slen = s1 - s0;
+                int const cm = cache.center_m[static_cast<size_t>(b)];
+                int const lo = std::max(0, cm - lo_pad);
+                int const hi = std::min(255, cm + 4);
+                int const base_off = b * kMaxCand;
+                int *cm_out = c_mode.data() + base_off;
+                uint64_t *dp_out = dp.data() + base_off;
+                int const kb_lo = static_cast<int>(cache.kb_lo[static_cast<size_t>(b)]);
+                int const cnt = plan_fast_rans16_score_seg_avx2(lo, hi, slen, kb_lo, cache.segs[static_cast<size_t>(b)],
+                                                                bank_sh, cm_out, dp_out);
+                c_cnt[static_cast<size_t>(b)] = cnt;
+                ops += static_cast<uint64_t>(cnt) * 25ULL;
+                if (b > 0) {
+                    int const shift = lo - prev_lo;
+                    int *par_out = par.data() + base_off;
+                    for (int j = 0; j < cnt; ++j) {
+                        uint64_t best_v = UINT64_MAX;
+                        int best_p = 0;
+                        int const j_sh = j + shift;
+                        for (int p = 0; p < prev_cnt; ++p) {
+                            int const d = (j_sh >= p) ? (j_sh - p) : (p - j_sh);
+                            uint64_t const v = prev_dp[p] + kTransQ6Abs[d < 7 ? d : 7];
+                            if (v < best_v) {
+                                best_v = v;
+                                best_p = p;
+                            }
+                        }
+                        dp_out[j] += best_v;
+                        par_out[j] = best_p;
+                    }
+                    ops += static_cast<uint64_t>(cnt) * static_cast<uint64_t>(prev_cnt);
+                }
+                for (int j = 0; j < cnt; ++j) prev_dp[j] = dp_out[j];
+                prev_cnt = cnt;
+                prev_lo = lo;
+            }
+            plan_ops_out += ops;
+        }
 #endif
 
         inline bool build_fast_rans_hist24_from_mod0_cache(int len, int seg_idx, const std::vector<uint8_t> &seg_m,
@@ -884,7 +982,15 @@ namespace takx {
                     scaled_pe_ptr = tl_scaled_pe.data();
                 }
 
-                for (int b = 0; b < num_segs; ++b) {
+                bool ran_cached_mod0_dp = false;
+#if TAK_X86_SIMD
+                if (mod_mode != 2u && read_mod0_cache && use_avx2_dot) {
+                    plan_fast_rans16_mod0_dp_cached_avx2(len, num_segs, seg_shift, seg_len, wide_dp, *mod0_cache,
+                                                         bank_sh, c_mode, c_cnt, dp, par, plan_ops);
+                    ran_cached_mod0_dp = true;
+                }
+#endif
+                for (int b = 0; !ran_cached_mod0_dp && b < num_segs; ++b) {
                     int const s0 = b << seg_shift;
                     int const s1 = std::min(len, s0 + seg_len);
                     int const slen = s1 - s0;
@@ -1077,28 +1183,29 @@ namespace takx {
                                 mod0_cache->n_kb[static_cast<size_t>(b)] = static_cast<uint8_t>(n_kb);
                             }
                         }
-                        for (int m = lo; m <= hi; ++m) {
-                            int kb = 0, li = 0;
-                            fast_mode_to_kb_lut(m, kb, li);
-                            int const ks = kb - kb_lo;
-                            const uint16_t *h = sb.kb_hist[ks];
-                            const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
-                            uint64_t cost =
-                                static_cast<uint64_t>(slen) * static_cast<uint64_t>(kb) * 64ULL + sb.kb_esc_q6[ks];
 #if TAK_X86_SIMD
-                            if (use_avx2_dot) {
-                                cost += dot_u16_32_avx2(h, cq.data());
-                            } else
+                        if (use_avx2_dot) {
+                            cnt = plan_fast_rans16_score_seg_avx2(lo, hi, slen, kb_lo, sb, bank_sh,
+                                                                  c_mode.data() + base_off, dp.data() + base_off);
+                        } else
 #endif
-                            {
-                                (void)use_avx2_dot;
+                        {
+                            (void)use_avx2_dot;
+                            for (int m = lo; m <= hi; ++m) {
+                                int kb = 0, li = 0;
+                                fast_mode_to_kb_lut(m, kb, li);
+                                int const ks = kb - kb_lo;
+                                const uint16_t *h = sb.kb_hist[ks];
+                                const auto &cq = bank_sh[static_cast<size_t>(li)].cost_q6;
+                                uint64_t cost = static_cast<uint64_t>(slen) * static_cast<uint64_t>(kb) * 64ULL +
+                                                sb.kb_esc_q6[ks];
                                 for (int s = 0; s < 25; ++s) {
                                     cost += static_cast<uint64_t>(h[s]) * static_cast<uint64_t>(cq[s]);
                                 }
+                                c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
+                                dp[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = cost;
+                                ++cnt;
                             }
-                            c_mode[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = m;
-                            dp[static_cast<size_t>(base_off) + static_cast<size_t>(cnt)] = cost;
-                            ++cnt;
                         }
                         plan_ops += static_cast<uint64_t>(read_mod0_cache ? 0 : (n_kb * slen)) +
                                     static_cast<uint64_t>(cnt) * 25ULL;

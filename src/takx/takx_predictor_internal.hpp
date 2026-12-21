@@ -1013,6 +1013,13 @@ namespace takx::detail {
                                                const ExpandedLpc &lpc_a, const ExpandedLpc &lpc_b, int dshift,
                                                const RangeClamp &clamp, const PreparedLpcInput *prep, bool &ok_a_out,
                                                double &bits_a_out, bool &ok_b_out, double &bits_b_out);
+    bool eval_expanded_lpc_fwd_full_bits(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc,
+                                         int dshift, const RangeClamp &clamp, const PreparedLpcInput *prep,
+                                         double &bits_out);
+    void eval_expanded_lpc_fwd_full_bits_pair(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc_a,
+                                              const ExpandedLpc &lpc_b, int dshift, const RangeClamp &clamp,
+                                              const PreparedLpcInput *prep, bool &ok_a, double &bits_a_out,
+                                              bool &ok_b, double &bits_b_out);
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> *E_by_order_out,
                                   std::vector<double> *guide_err_out = nullptr);
