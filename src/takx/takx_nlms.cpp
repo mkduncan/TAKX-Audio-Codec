@@ -1910,6 +1910,98 @@ namespace takx::detail {
             return static_cast<int32_t>(_mm_extract_epi16(m8, 0));
         }
 
+        TAKX_NLMS_AVX2_INLINE int32_t huber_max_abs_reg_avx2(const int16_t *p, int n) noexcept {
+            __m256i vmax = _mm256_setzero_si256();
+            int i = 0;
+            for (; i + 15 < n; i += 16) {
+                vmax = _mm256_max_epi16(
+                    vmax, _mm256_abs_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p + i))));
+            }
+            int32_t m = huber_max_abs_16_avx2(vmax);
+            for (; i < n; ++i) {
+                int32_t const v = static_cast<int32_t>(p[i]);
+                int32_t const av = (v < 0) ? -v : v;
+                if (av > m) m = av;
+            }
+            return m;
+        }
+
+        TAKX_NLMS_AVX2_INLINE __m256i huber_clamp_i64_avx2(__m256i v, __m256i lo, __m256i hi) noexcept {
+            v = _mm256_blendv_epi8(v, lo, _mm256_cmpgt_epi64(lo, v));
+            return _mm256_blendv_epi8(v, hi, _mm256_cmpgt_epi64(v, hi));
+        }
+
+        TAKX_NLMS_AVX2_INLINE __m256i huber_srai_i64_avx2(__m256i v, int sh, __m256i vsign,
+                                                          __m256i vsign_sh) noexcept {
+            return (sh > 0) ? _mm256_sub_epi64(_mm256_srli_epi64(_mm256_xor_si256(v, vsign), sh), vsign_sh) : v;
+        }
+
+        TAKX_NLMS_AVX2_INLINE __m256i huber_hadd_i32_4_vec_avx2(__m256i a0, __m256i a1, __m256i a2,
+                                                                __m256i a3) noexcept {
+            __m128i const s0 = _mm_add_epi32(_mm256_castsi256_si128(a0), _mm256_extracti128_si256(a0, 1));
+            __m128i const s1 = _mm_add_epi32(_mm256_castsi256_si128(a1), _mm256_extracti128_si256(a1, 1));
+            __m128i const s2 = _mm_add_epi32(_mm256_castsi256_si128(a2), _mm256_extracti128_si256(a2, 1));
+            __m128i const s3 = _mm_add_epi32(_mm256_castsi256_si128(a3), _mm256_extracti128_si256(a3, 1));
+            return _mm256_cvtepi32_epi64(_mm_hadd_epi32(_mm_hadd_epi32(s0, s1), _mm_hadd_epi32(s2, s3)));
+        }
+
+        TAKX_NLMS_AVX2_INLINE __m256i huber_extract_u64_pair_vec_avx2(__m256i u01, __m256i u23) noexcept {
+            __m128i const r01 = _mm_add_epi64(_mm256_castsi256_si128(u01), _mm256_extracti128_si256(u01, 1));
+            __m128i const r23 = _mm_add_epi64(_mm256_castsi256_si128(u23), _mm256_extracti128_si256(u23, 1));
+            return _mm256_inserti128_si256(_mm256_castsi128_si256(r01), r23, 1);
+        }
+
+        TAKX_NLMS_AVX2_INLINE void huber_step_b8_fast_avx2(const int64_t *__restrict in_p, int64_t *__restrict out_p,
+                                                           __m256i p03, __m256i p47, int shift_s, int fast_rsh,
+                                                           int64_t fast_rbias, int64_t thresh, int64_t inv_mul, int bw,
+                                                           uint64_t &abs_sum_out, int16_t *__restrict g_blk,
+                                                           int &any_nz_out) noexcept {
+            __m256i const vsign = _mm256_set1_epi64x(std::numeric_limits<int64_t>::min());
+            __m256i const v_zero = _mm256_setzero_si256();
+            __m256i const vbias = _mm256_set1_epi64x(fast_rbias);
+            __m256i const vsign_pred = _mm256_set1_epi64x(1LL << (63 - fast_rsh));
+            __m256i const vsign_err = _mm256_set1_epi64x((shift_s > 0) ? (1LL << (63 - shift_s)) : 0LL);
+            __m256i const vsign_bw = _mm256_set1_epi64x(1LL << (63 - bw));
+            __m256i const v_lo = _mm256_set1_epi64x(-65535LL);
+            __m256i const v_hi = _mm256_set1_epi64x(65535LL);
+            __m256i const v_tlo = _mm256_set1_epi64x(-thresh);
+            __m256i const v_thi = _mm256_set1_epi64x(thresh);
+            __m256i const v_glo = _mm256_set1_epi64x(-4096LL);
+            __m256i const v_ghi = _mm256_set1_epi64x(4096LL);
+            __m256i const v_inv = _mm256_set1_epi64x(inv_mul);
+
+            __m256i const pred03 = huber_srai_i64_avx2(_mm256_add_epi64(p03, vbias), fast_rsh, vsign, vsign_pred);
+            __m256i const pred47 = huber_srai_i64_avx2(_mm256_add_epi64(p47, vbias), fast_rsh, vsign, vsign_pred);
+            __m256i const vr03 =
+                _mm256_sub_epi64(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(in_p)), pred03);
+            __m256i const vr47 =
+                _mm256_sub_epi64(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(in_p + 4)), pred47);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(out_p), vr03);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(out_p + 4), vr47);
+
+            __m256i const rs03 = huber_clamp_i64_avx2(huber_srai_i64_avx2(vr03, shift_s, vsign, vsign_err), v_lo, v_hi);
+            __m256i const rs47 = huber_clamp_i64_avx2(huber_srai_i64_avx2(vr47, shift_s, vsign, vsign_err), v_lo, v_hi);
+            __m256i const m03 = _mm256_cmpgt_epi64(v_zero, rs03);
+            __m256i const m47 = _mm256_cmpgt_epi64(v_zero, rs47);
+            __m256i const ab_sum4 = _mm256_add_epi64(_mm256_sub_epi64(_mm256_xor_si256(rs03, m03), m03),
+                                                     _mm256_sub_epi64(_mm256_xor_si256(rs47, m47), m47));
+            __m128i const ab2 = _mm_add_epi64(_mm256_castsi256_si128(ab_sum4), _mm256_extracti128_si256(ab_sum4, 1));
+            __m128i const ab1 = _mm_add_epi64(ab2, _mm_srli_si128(ab2, 8));
+            abs_sum_out = static_cast<uint64_t>(_mm_cvtsi128_si64(ab1));
+
+            __m256i const rc03 = huber_clamp_i64_avx2(rs03, v_tlo, v_thi);
+            __m256i const rc47 = huber_clamp_i64_avx2(rs47, v_tlo, v_thi);
+            __m256i const g03 = huber_clamp_i64_avx2(
+                huber_srai_i64_avx2(_mm256_mul_epi32(rc03, v_inv), bw, vsign, vsign_bw), v_glo, v_ghi);
+            __m256i const g47 = huber_clamp_i64_avx2(
+                huber_srai_i64_avx2(_mm256_mul_epi32(rc47, v_inv), bw, vsign, vsign_bw), v_glo, v_ghi);
+            any_nz_out = (_mm256_testz_si256(_mm256_or_si256(g03, g47), _mm256_or_si256(g03, g47)) == 0) ? 1 : 0;
+            alignas(32) int64_t ga[8];
+            _mm256_store_si256(reinterpret_cast<__m256i *>(ga), g03);
+            _mm256_store_si256(reinterpret_cast<__m256i *>(ga + 4), g47);
+            for (int k = 0; k < 8; ++k) g_blk[k] = static_cast<int16_t>(ga[k]);
+        }
+
         template <bool FastShift, bool HasHuber, bool Leak>
 #if defined(__clang__) || defined(__GNUC__)
         __attribute__((target("avx2")))
@@ -1930,8 +2022,11 @@ namespace takx::detail {
             uint64_t E = state.E;
             uint64_t err_ema = state.err_ema;
 
+            int32_t const max_reg = huber_max_abs_reg_avx2(reg + start_i, (end_i - start_i) + 16);
+            int32_t const fast_i32_max_w =
+                (max_reg > 0) ? std::min<int32_t>(16384, static_cast<int32_t>(2147483647LL / (16LL * max_reg))) : 16384;
             int32_t w_bound = huber_max_abs_16_avx2(vw);
-            int rescan_cooldown = (w_bound > 8191) ? 64 : 0;
+            int rescan_cooldown = (w_bound > fast_i32_max_w) ? 64 : 0;
 
             for (int i = start_i; i < end_i; ++i) {
                 uint64_t const E_blk = (E >> 6) + reg_eps;
@@ -1946,7 +2041,7 @@ namespace takx::detail {
                 __m256i const vx = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(reg + i));
                 __m256i const prod = _mm256_madd_epi16(vw, vx);
                 int64_t dot = 0;
-                if (w_bound <= 8191) {
+                if (w_bound <= fast_i32_max_w) {
                     __m128i const s4 = _mm_add_epi32(_mm256_castsi256_si128(prod), _mm256_extracti128_si256(prod, 1));
                     __m128i const s2 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, 0xEE));
                     __m128i const s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, 0x55));
@@ -1982,9 +2077,9 @@ namespace takx::detail {
                     int32_t const ag = (gk < 0) ? -gk : gk;
                     w_bound = std::min<int32_t>(16384, w_bound + ((ag + 1) >> 1) + 1);
                     if (rescan_cooldown > 0) --rescan_cooldown;
-                    if (w_bound > 8191 && rescan_cooldown == 0) {
+                    if (w_bound > fast_i32_max_w && rescan_cooldown == 0) {
                         w_bound = huber_max_abs_16_avx2(vw);
-                        if (w_bound > 8191) rescan_cooldown = 64;
+                        if (w_bound > fast_i32_max_w) rescan_cooldown = 64;
                     }
                 }
             }
@@ -2117,13 +2212,12 @@ namespace takx::detail {
 
         template <int T>
         TAKX_NLMS_AVX2_INLINE void huber_compute_dot_b8_avx2(const int16_t *__restrict w, const int16_t *__restrict r0,
-                                                             const HuberWBoundTracker &w_tracker, int64_t &p0,
-                                                             int64_t &p1, int64_t &p2, int64_t &p3, int64_t &p4,
-                                                             int64_t &p5, int64_t &p6, int64_t &p7) noexcept {
-            // Exact invariant: prepare_huber_nlms_reg clamps |reg[j]| <= 16383.
-            constexpr int32_t kSingleChunkMaxW = (T == 512) ? 2047 : ((T == 256) ? 4095 : ((T == 128) ? 8191 : 16384));
-            constexpr int32_t kFastI32MaxW = 131071 / T;
-            if (w_tracker.can_single_chunk(kSingleChunkMaxW)) {
+                                                             const HuberWBoundTracker &w_tracker,
+                                                             int32_t single_chunk_max_w, int32_t fast_i32_max_w,
+                                                             int64_t &p0, int64_t &p1, int64_t &p2, int64_t &p3,
+                                                             int64_t &p4, int64_t &p5, int64_t &p6,
+                                                             int64_t &p7) noexcept {
+            if (w_tracker.can_single_chunk(single_chunk_max_w)) {
                 __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
                 __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
                 __m256i a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256();
@@ -2148,7 +2242,7 @@ namespace takx::detail {
                     a7 = _mm256_add_epi32(
                         a7, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 7)), vw));
                 }
-                if (w_tracker.can_single_chunk(kFastI32MaxW)) {
+                if (w_tracker.can_single_chunk(fast_i32_max_w)) {
                     huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
                     huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
                 } else {
@@ -2377,9 +2471,16 @@ namespace takx::detail {
             uint64_t err_ema = state.err_ema;
             __m256i const vmin_w = _mm256_set1_epi16(-16384);
             __m256i const vmax_w = _mm256_set1_epi16(16384);
-            // Exact invariant: prepare_huber_nlms_reg clamps |reg[j]| <= 16383.
-            constexpr int32_t kSingleChunkMaxW = (T == 512) ? 2047 : ((T == 256) ? 4095 : ((T == 128) ? 8191 : 16384));
-            constexpr int32_t kFastI32MaxW = 131071 / T;
+            int32_t const max_reg = huber_max_abs_reg_avx2(reg + start_i, (end_i - start_i) + T);
+            int32_t const kFastI32MaxW =
+                (max_reg > 0)
+                    ? std::min<int32_t>(16384, static_cast<int32_t>(2147483647LL / (static_cast<int64_t>(T) * max_reg)))
+                    : 16384;
+            int32_t const kSingleChunkMaxW =
+                (max_reg > 0) ? std::min<int32_t>(
+                                    16384,
+                                    static_cast<int32_t>(2147483647LL / (static_cast<int64_t>(std::max(1, T / 8)) * max_reg)))
+                              : 16384;
 
             if constexpr (T <= 64) {
                 constexpr int kVecs = T / 16;
@@ -2407,6 +2508,10 @@ namespace takx::detail {
 
                     int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
                     int64_t p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+                    int16_t g_blk[B]{};
+                    int any_nz = 0;
+                    uint64_t abs_sum = 0ULL;
+                    bool used_vec_step = false;
                     if constexpr (B == 8) {
                         __m256i a0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0)),
                                                        vw[0]);
@@ -2453,15 +2558,31 @@ namespace takx::detail {
                                 _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 7)), wv));
                         }
                         if (w_bound <= kFastI32MaxW) {
-                            huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                            huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                            if constexpr (FastShift) {
+                                __m256i const p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                __m256i const p47v = huber_hadd_i32_4_vec_avx2(a4, a5, a6, a7);
+                                huber_step_b8_fast_avx2(in_sig + i, out_sig + i, p03v, p47v, shift_s, fast_rsh,
+                                                        fast_rbias, thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
+                                used_vec_step = true;
+                            } else {
+                                huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                            }
                         } else {
                             __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
                             __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
                             huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
                             huber_accum_u64_pair_avx2(a4, a5, a6, a7, u45, u67);
-                            huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
-                            huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
+                            if constexpr (FastShift) {
+                                __m256i const p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
+                                __m256i const p47v = huber_extract_u64_pair_vec_avx2(u45, u67);
+                                huber_step_b8_fast_avx2(in_sig + i, out_sig + i, p03v, p47v, shift_s, fast_rsh,
+                                                        fast_rbias, thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
+                                used_vec_step = true;
+                            } else {
+                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                                huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
+                            }
                         }
                     } else {
                         __m256i a0 = _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(r0 + 0)),
@@ -2497,34 +2618,33 @@ namespace takx::detail {
                         }
                     }
 
-                    int16_t g_blk[B]{};
-                    int any_nz = 0;
-                    uint64_t abs_sum = 0ULL;
                     if constexpr (B == 8) {
-                        huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 0], abs_sum, g_blk[0], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 1], abs_sum, g_blk[1], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 2], abs_sum, g_blk[2], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 3], abs_sum, g_blk[3], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 4], p4, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 4], abs_sum, g_blk[4], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 5], p5, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 5], abs_sum, g_blk[5], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 6], p6, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 6], abs_sum, g_blk[6], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 7], p7, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 7], abs_sum, g_blk[7], any_nz);
+                        if (!used_vec_step) {
+                            huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 0], abs_sum, g_blk[0], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 1], abs_sum, g_blk[1], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 2], abs_sum, g_blk[2], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 4], p4, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 4], abs_sum, g_blk[4], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 5], p5, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 5], abs_sum, g_blk[5], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 6], p6, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 6], abs_sum, g_blk[6], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 7], p7, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                         pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                         out_sig[i + 7], abs_sum, g_blk[7], any_nz);
+                        }
                         __m128i const v_in = _mm_loadu_si128(reinterpret_cast<const __m128i *>(reg + i + T));
                         __m128i const v_out = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0));
                         __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
@@ -2620,7 +2740,8 @@ namespace takx::detail {
 
                 if constexpr (B == 8) {
                     if (!have_prefetched_dot) {
-                        huber_compute_dot_b8_avx2<T>(w, r0, w_tracker, p0, p1, p2, p3, p4, p5, p6, p7);
+                        huber_compute_dot_b8_avx2<T>(w, r0, w_tracker, kSingleChunkMaxW, kFastI32MaxW, p0, p1, p2, p3,
+                                                     p4, p5, p6, p7);
                     }
                     have_prefetched_dot = false;
                 } else {
@@ -2695,30 +2816,37 @@ namespace takx::detail {
                 uint64_t abs_sum = 0ULL;
 
                 if constexpr (B == 8) {
-                    huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 0], abs_sum, g_blk[0], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 1], abs_sum, g_blk[1], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 2], abs_sum, g_blk[2], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 3], abs_sum, g_blk[3], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 4], p4, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 4], abs_sum, g_blk[4], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 5], p5, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 5], abs_sum, g_blk[5], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 6], p6, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 6], abs_sum, g_blk[6], any_nz);
-                    huber_step_k_avx2<FastShift>(in_sig[i + 7], p7, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                 pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                 out_sig[i + 7], abs_sum, g_blk[7], any_nz);
+                    if constexpr (FastShift) {
+                        __m256i const p03v = _mm256_set_epi64x(p3, p2, p1, p0);
+                        __m256i const p47v = _mm256_set_epi64x(p7, p6, p5, p4);
+                        huber_step_b8_fast_avx2(in_sig + i, out_sig + i, p03v, p47v, shift_s, fast_rsh, fast_rbias,
+                                                thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
+                    } else {
+                        huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 0], abs_sum, g_blk[0], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 1], abs_sum, g_blk[1], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 2], abs_sum, g_blk[2], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 4], p4, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 4], abs_sum, g_blk[4], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 5], p5, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 5], abs_sum, g_blk[5], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 6], p6, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 6], abs_sum, g_blk[6], any_nz);
+                        huber_step_k_avx2<FastShift>(in_sig[i + 7], p7, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
+                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
+                                                     out_sig[i + 7], abs_sum, g_blk[7], any_nz);
+                    }
                     __m128i const v_in = _mm_loadu_si128(reinterpret_cast<const __m128i *>(reg + i + T));
                     __m128i const v_out = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0));
                     __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));

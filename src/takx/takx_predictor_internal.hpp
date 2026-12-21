@@ -393,17 +393,25 @@ namespace takx::detail {
         int order = 0;
         int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
         bool fits_i16 = true;
+        bool fits_c_split = true;
+        uint16_t c_hi_blk_mask = 0u;
         int n_ovf = 0; // <= 32 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
         int n_chunks = 0;
         int n_lane_chunks = 0;
+        int n_clo_lane_chunks = 0;
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
         int64_t sum_abs_c16 = 0;
+        int64_t sum_abs_clo16 = 0;
+        int64_t sum_abs_chi16 = 0;
         int64_t max_pos_neg_c16 = 0;
         alignas(32) std::array<int16_t, 256> c_rev16{};
+        alignas(32) std::array<int16_t, 256> c_lo16{};
+        alignas(32) std::array<int16_t, 256> c_hi16{};
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
         std::array<LpcChunk, 16> chunks{};
         std::array<LpcLaneChunk, 16> lane_chunks{};
+        std::array<LpcLaneChunk, 16> clo_lane_chunks{};
         std::array<int16_t, kMaxLpcOvf> ovf_idx{};
         std::array<int32_t, kMaxLpcOvf> ovf_rem{};
         // Progressive predictors for gi = 1 .. order-1 when pos == 0.
@@ -426,22 +434,43 @@ namespace takx::detail {
         int64_t sum_pos_c16 = 0;
         int64_t sum_neg_c16 = 0;
         bool ok_i16 = true;
+        bool ok_c_split = true;
+        uint16_t hi_mask = 0u;
+        int64_t sum_abs_clo16 = 0;
+        int64_t sum_abs_chi16 = 0;
         for (int j = 0; j < P; ++j) {
             int32_t const c32 = out.c_rev32[static_cast<size_t>(j)];
             int32_t c16 = 0;
             if (c32 >= -32767 && c32 <= 32767) {
                 c16 = c32;
                 out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
-                sum_abs_c16 += (c16 < 0) ? -static_cast<int64_t>(c16) : static_cast<int64_t>(c16);
-            } else if (n_ovf < ExpandedLpc::kMaxLpcOvf) {
-                c16 = std::clamp<int32_t>(c32, -32767, 32767);
-                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
-                sum_abs_c16 += 32767LL;
-                out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
-                out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - c16;
-                ++n_ovf;
+                out.c_lo16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
+                out.c_hi16[static_cast<size_t>(j)] = 0;
+                int64_t const ac = (c16 < 0) ? -static_cast<int64_t>(c16) : static_cast<int64_t>(c16);
+                sum_abs_c16 += ac;
+                sum_abs_clo16 += ac;
             } else {
-                ok_i16 = false;
+                if (n_ovf < ExpandedLpc::kMaxLpcOvf) {
+                    c16 = std::clamp<int32_t>(c32, -32767, 32767);
+                    out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
+                    sum_abs_c16 += 32767LL;
+                    out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
+                    out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - c16;
+                    ++n_ovf;
+                } else {
+                    ok_i16 = false;
+                }
+                if (c32 >= -1073709055 && c32 <= 1073709055) {
+                    int32_t const cl = static_cast<int32_t>(((static_cast<uint32_t>(c32) + 16384u) & 32767u)) - 16384;
+                    int32_t const ch = (c32 - cl) >> 15;
+                    out.c_lo16[static_cast<size_t>(j)] = static_cast<int16_t>(cl);
+                    out.c_hi16[static_cast<size_t>(j)] = static_cast<int16_t>(ch);
+                    hi_mask |= static_cast<uint16_t>(1u << (j >> 4));
+                    sum_abs_clo16 += (cl < 0) ? -static_cast<int64_t>(cl) : static_cast<int64_t>(cl);
+                    sum_abs_chi16 += (ch < 0) ? -static_cast<int64_t>(ch) : static_cast<int64_t>(ch);
+                } else {
+                    ok_c_split = false;
+                }
             }
             if (c16 > 0)
                 sum_pos_c16 += static_cast<int64_t>(c16);
@@ -450,10 +479,16 @@ namespace takx::detail {
         }
         for (int j = P; j < p_pad; ++j) {
             out.c_rev16[static_cast<size_t>(j)] = 0;
+            out.c_lo16[static_cast<size_t>(j)] = 0;
+            out.c_hi16[static_cast<size_t>(j)] = 0;
         }
         out.fits_i16 = ok_i16;
+        out.fits_c_split = ok_c_split;
+        out.c_hi_blk_mask = ok_c_split ? hi_mask : uint16_t{0u};
         out.n_ovf = ok_i16 ? n_ovf : 0;
         out.sum_abs_c16 = ok_i16 ? sum_abs_c16 : 0;
+        out.sum_abs_clo16 = ok_c_split ? sum_abs_clo16 : 0;
+        out.sum_abs_chi16 = ok_c_split ? sum_abs_chi16 : 0;
         out.max_pos_neg_c16 = ok_i16 ? std::max(sum_pos_c16, sum_neg_c16) : 0;
         if (ok_i16 && P > 0) {
             out.n_chunks = build_inv_chunks ? build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data()) : 0;
@@ -461,6 +496,16 @@ namespace takx::detail {
         } else {
             out.n_chunks = 0;
             out.n_lane_chunks = 0;
+        }
+        if (ok_c_split && P > 0) {
+            if (hi_mask == 0u && ok_i16) {
+                out.n_clo_lane_chunks = out.n_lane_chunks;
+            } else {
+                out.n_clo_lane_chunks =
+                    build_lpc_i16_lane_chunks(out.c_lo16.data(), p_pad, out.clo_lane_chunks.data());
+            }
+        } else {
+            out.n_clo_lane_chunks = 0;
         }
     }
 
@@ -863,8 +908,10 @@ namespace takx::detail {
         int dshift = 0;
         int64_t max_ab = 0;
         int32_t max_hi = 0;
+        int split_shift = 15;
         bool has_i16 = false;
         bool has_split15 = false;
+        bool has_split12 = false;
         std::vector<int32_t> x32;
         std::vector<int16_t> x16;
         std::vector<int16_t> x16_hi;
@@ -929,6 +976,10 @@ namespace takx::detail {
     bool eval_expanded_lpc_fwd_probe_bits(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
                                           const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
                                           const PreparedLpcInput *prep, double &bits_out);
+    void eval_expanded_lpc_fwd_probe_bits_pair(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
+                                               const ExpandedLpc &lpc_a, const ExpandedLpc &lpc_b, int dshift,
+                                               const RangeClamp &clamp, const PreparedLpcInput *prep, bool &ok_a_out,
+                                               double &bits_a_out, bool &ok_b_out, double &bits_b_out);
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> *E_by_order_out,
                                   std::vector<double> *guide_err_out = nullptr);
@@ -1057,6 +1108,21 @@ namespace takx::detail {
             double added_macs = 0.0;
             size_t final_ggd = 0;
         };
+        struct ChildNlmsEntry {
+            uint64_t res_hash = 0;
+            uint64_t par_lpc_hash = 0;
+            uint64_t par_final_hash = 0;
+            bool has_par_final = false;
+            std::vector<int64_t> lpc_res;
+            std::vector<int64_t> par_lpc;
+            std::vector<int64_t> par_final;
+            double base_macs = 0.0;
+            bool allow_both_dirs = true;
+            std::vector<HuberNlmsStage> stages;
+            std::vector<int64_t> final_res;
+            double added_macs = 0.0;
+            size_t final_ggd = 0;
+        };
         struct RootRansEntry {
             uint64_t final_hash = 0;
             std::vector<int64_t> final_res;
@@ -1064,6 +1130,7 @@ namespace takx::detail {
         };
         std::vector<Stage1Entry> stage1;
         std::vector<RootNlmsEntry> root_nlms;
+        std::vector<ChildNlmsEntry> child_nlms;
         std::vector<RootRansEntry> root_rans;
     };
 

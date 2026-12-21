@@ -805,10 +805,10 @@ namespace takx::detail {
     }
 
     namespace {
-        uint64_t hash_i64_vec(const std::vector<int64_t> &v) noexcept {
-            uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(v.size());
-            for (int64_t val : v) {
-                uint64_t x = static_cast<uint64_t>(val) + 0x9E3779B97F4A7C15ULL;
+        uint64_t hash_i64_buf(const int64_t *p, int n) noexcept {
+            uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(n);
+            for (int i = 0; i < n; ++i) {
+                uint64_t x = static_cast<uint64_t>(p[i]) + 0x9E3779B97F4A7C15ULL;
                 x = (x ^ (x >> 30u)) * 0xBF58476D1CE4E5B9ULL;
                 x = (x ^ (x >> 27u)) * 0x94D049BB133111EBULL;
                 h ^= x ^ (x >> 31u);
@@ -816,6 +816,9 @@ namespace takx::detail {
                 h *= 0x9E3779B97F4A7C15ULL;
             }
             return h;
+        }
+        uint64_t hash_i64_vec(const std::vector<int64_t> &v) noexcept {
+            return hash_i64_buf(v.data(), static_cast<int>(v.size()));
         }
         size_t clamp_hdr_bytes_fn(const RangeClamp &rc) noexcept {
             if (!rc.active) return 0u;
@@ -1367,15 +1370,56 @@ namespace takx::detail {
                 return c;
             };
 
+            struct HoistedRegKey {
+                const int64_t *src = nullptr;
+                uint64_t gen = 0ULL;
+                int T = 0;
+                bool is_cross = false;
+                int8_t shift_s = 0;
+                bool operator==(const HoistedRegKey &) const = default;
+            };
+            struct HoistedRegEntry {
+                HoistedRegKey key;
+                std::vector<int16_t> reg;
+                uint64_t init_E = 0ULL;
+            };
+            std::vector<HoistedRegEntry> reg_cache;
+            uint64_t buf_gen = 0ULL;
+            uint64_t next_gen = 1ULL;
+            thread_local std::vector<std::vector<int64_t>> tl_nlms_outs;
+
+            struct StageMemo {
+                bool valid = false;
+                bool improved = false;
+                HuberNlmsStage best_st{};
+                std::vector<int64_t> best_buf;
+                double added_macs = 0.0;
+                size_t new_ggd = 0;
+            };
+            StageMemo memo_p4_long;
+            StageMemo memo_p4_mid;
+
             auto run_cascade = [&](bool long_to_short, std::vector<HuberNlmsStage> &st_out,
                                    std::vector<int64_t> &buf_out, double &macs_out, size_t &ggd_out,
                                    bool skip_stl_long = false, size_t *stage1_gain_out = nullptr) {
                 st_out.clear();
                 buf_out = base_res;
+                buf_gen = 0ULL;
                 macs_out = 0.0;
                 ggd_out = rans::quick_ggd_bytes(buf_out.data(), n_samples);
 
-                auto run_stage_search = [&](const std::vector<HuberNlmsStage> &cands) -> bool {
+                auto run_stage_search = [&](const std::vector<HuberNlmsStage> &cands,
+                                            StageMemo *memo_store = nullptr,
+                                            const StageMemo *memo_load = nullptr) -> bool {
+                    if (memo_load != nullptr && memo_load->valid) {
+                        if (!memo_load->improved) return false;
+                        st_out.push_back(memo_load->best_st);
+                        buf_out = memo_load->best_buf;
+                        buf_gen = next_gen++;
+                        macs_out += memo_load->added_macs;
+                        ggd_out = memo_load->new_ggd;
+                        return true;
+                    }
                     double best_est = rans::estimate_residual_bits(buf_out.data(), n_samples);
                     bool found = false;
                     HuberNlmsStage best_st{};
@@ -1391,31 +1435,26 @@ namespace takx::detail {
                         }
                         elig.push_back(st);
                     }
-                    if (elig.empty()) return false;
+                    if (elig.empty()) {
+                        if (memo_store != nullptr) {
+                            memo_store->valid = true;
+                            memo_store->improved = false;
+                        }
+                        return false;
+                    }
 
-                    struct RegKey {
-                        int T;
-                        bool is_cross;
-                        int8_t shift_s;
-                        bool operator==(const RegKey &) const = default;
-                    };
-                    struct RegEntry {
-                        RegKey key;
-                        std::vector<int16_t> reg;
-                        uint64_t init_E = 0ULL;
-                    };
-                    std::vector<RegEntry> reg_cache;
-                    auto get_reg = [&](const HuberNlmsStage &st) -> const RegEntry & {
+                    auto get_reg = [&](const HuberNlmsStage &st) -> const HoistedRegEntry & {
                         int const T = kHuberTaps[st.tap_code & 7u];
                         bool const is_cross = kHuberIsCross[st.tap_code & 7u];
-                        RegKey const key{T, is_cross, st.shift_s};
+                        const int64_t *src = is_cross ? par_ptr : buf_out.data();
+                        const int64_t *key_src = is_cross ? par_ptr : ((buf_gen == 0ULL) ? base_res.data() : nullptr);
+                        HoistedRegKey const key{key_src, is_cross ? 0ULL : buf_gen, T, is_cross, st.shift_s};
                         for (const auto &re : reg_cache) {
                             if (re.key == key) return re;
                         }
                         reg_cache.emplace_back();
                         auto &entry = reg_cache.back();
                         entry.key = key;
-                        const int64_t *src = is_cross ? par_ptr : buf_out.data();
                         prepare_huber_nlms_reg(src, n_samples, T, is_cross, static_cast<int>(st.shift_s), entry.reg,
                                                entry.init_E);
                         return entry;
@@ -1427,7 +1466,8 @@ namespace takx::detail {
                         int const p1 = std::max(64, (n_samples / 8) & ~7);
                         size_t const m = elig.size();
                         std::vector<HuberNlmsState> states(m);
-                        std::vector<std::vector<int64_t>> outs(m);
+                        if (tl_nlms_outs.size() < m) tl_nlms_outs.resize(m);
+                        auto &outs = tl_nlms_outs;
                         std::vector<size_t> active(m);
                         for (size_t i = 0; i < m; ++i) active[i] = i;
 
@@ -1494,7 +1534,7 @@ namespace takx::detail {
                             if (eb + 4.0 < best_est) {
                                 best_est = eb;
                                 best_st = st;
-                                best_stage_buf = std::move(outs[idx]);
+                                best_stage_buf.assign(outs[idx].data(), outs[idx].data() + n_samples);
                                 found = true;
                             }
                         }
@@ -1518,7 +1558,13 @@ namespace takx::detail {
                             }
                         }
                     }
-                    if (!found) return false;
+                    if (!found) {
+                        if (memo_store != nullptr) {
+                            memo_store->valid = true;
+                            memo_store->improved = false;
+                        }
+                        return false;
+                    }
 
                     // Monotonic exact-byte gate via quick_ggd_bytes (3-byte stage header + optional complexity
                     // penalty).
@@ -1528,11 +1574,25 @@ namespace takx::detail {
                         3u + static_cast<size_t>(std::llround(lam * static_cast<double>(T) *
                                                               (static_cast<double>(n_samples) / 8192.0)));
                     if (new_bytes + pen_bytes < ggd_out) {
+                        double const dm = static_cast<double>(T) * ((best_st.batch_code == 0u) ? 0.55 : 0.35);
+                        if (memo_store != nullptr) {
+                            memo_store->valid = true;
+                            memo_store->improved = true;
+                            memo_store->best_st = best_st;
+                            memo_store->best_buf = best_stage_buf;
+                            memo_store->added_macs = dm;
+                            memo_store->new_ggd = new_bytes;
+                        }
                         st_out.push_back(best_st);
                         buf_out = best_stage_buf;
-                        macs_out += static_cast<double>(T) * ((best_st.batch_code == 0u) ? 0.55 : 0.35);
+                        buf_gen = next_gen++;
+                        macs_out += dm;
                         ggd_out = new_bytes;
                         return true;
+                    }
+                    if (memo_store != nullptr) {
+                        memo_store->valid = true;
+                        memo_store->improved = false;
                     }
                     return false;
                 };
@@ -1706,7 +1766,10 @@ namespace takx::detail {
                                 }
                             }
                         }
-                        if (run_stage_search(c2) && kHuberIsCross[st_out.back().tap_code & 7u]) {
+                        bool const is_base_state = (buf_gen == 0ULL && st_out.empty() && !used_cross);
+                        StageMemo *store_m = (!long_to_short && is_base_state) ? &memo_p4_mid : nullptr;
+                        const StageMemo *load_m = (long_to_short && is_base_state) ? &memo_p4_mid : nullptr;
+                        if (run_stage_search(c2, store_m, load_m) && kHuberIsCross[st_out.back().tap_code & 7u]) {
                             used_cross = true;
                         }
                     };
@@ -1719,7 +1782,10 @@ namespace takx::detail {
                                 c3.push_back({tc, mc, 1u, true, sh, 4u, 5u});
                             }
                         }
-                        (void)run_stage_search(c3);
+                        bool const is_base_state = (buf_gen == 0ULL && st_out.empty() && !used_cross);
+                        StageMemo *store_l = (!long_to_short && is_base_state) ? &memo_p4_long : nullptr;
+                        const StageMemo *load_l = (long_to_short && is_base_state) ? &memo_p4_long : nullptr;
+                        (void)run_stage_search(c3, store_l, load_l);
                     };
                     if (long_to_short) {
                         run_p4_long();
@@ -1825,6 +1891,46 @@ namespace takx::detail {
                                   added_macs_out, final_ggd_out);
                 cache->root_nlms.push_back(ChannelPlanCache::RootNlmsEntry{
                     rh, base_res, base_macs, allow_both_dirs, stages_out, final_out, added_macs_out, final_ggd_out});
+                return;
+            }
+            if (cache != nullptr && par_ptr != nullptr) {
+                uint64_t const rh = hash_i64_vec(base_res);
+                uint64_t const ph = hash_i64_buf(par_ptr, n_samples);
+                bool const has_pf = (par_final != nullptr);
+                uint64_t const pfh = has_pf ? hash_i64_buf(par_final, n_samples) : 0ULL;
+                size_t const bytes_n = static_cast<size_t>(n_samples) * sizeof(int64_t);
+                for (const auto &ce : cache->child_nlms) {
+                    if (ce.res_hash == rh && ce.par_lpc_hash == ph && ce.has_par_final == has_pf &&
+                        ce.par_final_hash == pfh && ce.base_macs == base_macs &&
+                        ce.allow_both_dirs == allow_both_dirs && ce.lpc_res == base_res &&
+                        ce.par_lpc.size() == static_cast<size_t>(n_samples) &&
+                        std::memcmp(ce.par_lpc.data(), par_ptr, bytes_n) == 0 &&
+                        (!has_pf || (ce.par_final.size() == static_cast<size_t>(n_samples) &&
+                                     std::memcmp(ce.par_final.data(), par_final, bytes_n) == 0))) {
+                        stages_out = ce.stages;
+                        final_out = ce.final_res;
+                        added_macs_out = ce.added_macs;
+                        final_ggd_out = ce.final_ggd;
+                        return;
+                    }
+                }
+                fit_huber_cascade(base_res, par_ptr, par_final, base_macs, allow_both_dirs, stages_out, final_out,
+                                  added_macs_out, final_ggd_out);
+                ChannelPlanCache::ChildNlmsEntry ce{};
+                ce.res_hash = rh;
+                ce.par_lpc_hash = ph;
+                ce.par_final_hash = pfh;
+                ce.has_par_final = has_pf;
+                ce.lpc_res = base_res;
+                ce.par_lpc.assign(par_ptr, par_ptr + n_samples);
+                if (has_pf) ce.par_final.assign(par_final, par_final + n_samples);
+                ce.base_macs = base_macs;
+                ce.allow_both_dirs = allow_both_dirs;
+                ce.stages = stages_out;
+                ce.final_res = final_out;
+                ce.added_macs = added_macs_out;
+                ce.final_ggd = final_ggd_out;
+                cache->child_nlms.push_back(std::move(ce));
                 return;
             }
             fit_huber_cascade(base_res, par_ptr, par_final, base_macs, allow_both_dirs, stages_out, final_out,
