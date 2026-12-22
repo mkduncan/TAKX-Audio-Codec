@@ -11,6 +11,11 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 > **Byte-Exact Release & Corpus Gates (In Progress):** No format (`TKX2`/`TKXC` v2.1), C11 ABI (`TAKX_C_API_VERSION` `1.1.0`), encoder, or decoder changes yet relative to `2.12.0`.
 
+### Changed behaviour
+- **Repeated `-tt KEY=VAL` flags and duplicate FLAC VorbisComment keys (`src/cli/takc.cpp`, `src/io/native_flac.cpp`):** Case-insensitive duplicate keys now merge as `\0`-delimited multi-valued entries instead of overwriting earlier values. Users who want to replace a tag value must pass only the final value.
+- **`takc -fi` metadata output (`src/cli/takc_takx.cpp`, `src/io/audio_transcoder.cpp`):** Prints one line per multi-valued tag entry and summarizes `METADATA_BLOCK_PICTURE` as `<embedded picture: N byte(s) base64>` instead of dumping raw base64.
+- **FFmpeg export metadata arguments (`src/io/ffmpeg_bridge.cpp`):** `ffmpeg_encode_from_wav` skips `METADATA_BLOCK_PICTURE` when constructing `-metadata` CLI arguments so large embedded cover pictures do not exceed OS per-argument limits.
+
 ### Added (Cover Art & Multi-Valued Tags)
 - **FLAC cover art & multi-valued VorbisComment round-trip (`src/io/native_flac.cpp`, `src/io/audio_transcoder.cpp`, `src/cli/takc.cpp`, `src/cli/takc_takx.cpp`, `tests/test_cover_art_and_tags.py`):** Preserves embedded FLAC `METADATA_BLOCK_PICTURE` blocks (front/back covers, base64-encoded inside TAK-X `TagMeta` with `<= 12 MiB` raw / `<= 16 MiB` metadata bounds) and multi-valued UTF-8 VorbisComments (`\0`-delimited within the existing `TagMeta` value, so older `takc` decoders remain compatible) across default `FLAC -> TAK-X -> FLAC` round-trips, merges repeated `-tt KEY=VAL` CLI flags case-insensitively, and prints concise `<embedded picture: ...>` summaries in `-fi` instead of dumping base64. Verified in CI with `mutagen`, `metaflac`, and previous-release `takc` decode parity (`cover_art_and_tags_suite`).
 
