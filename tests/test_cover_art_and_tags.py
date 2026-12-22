@@ -226,6 +226,10 @@ def read_with_metaflac(path: Path) -> tuple[dict[str, list[str]], list[bytes]]:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser()
     parser.add_argument("takc_pos", nargs="?", default=None)
     parser.add_argument("--takc", dest="takc_opt", default=None)
