@@ -289,6 +289,10 @@ takc -d -V=2 output.tak portable.mp3
 takc -p4m legacy.tak upgraded.takx
 takc -p2 upgraded.takx compat.tak
 
+# FLAC <-> TAK-X preserves embedded cover art (METADATA_BLOCK_PICTURE) & multi-valued UTF-8 tags
+takc -e -x -p2 album_track.flac album_track.takx
+takc -d album_track.takx restored.flac
+
 # Psychoacoustic hybrid mode: playable lossy core + bit-exact lossless restoration sidecar
 takc -x -p2 -lossy3 -c input.wav hybrid.takx      # writes hybrid.takx + hybrid.takxc
 takc -d -noc hybrid.takx lossy_only.wav           # standalone lossy decode

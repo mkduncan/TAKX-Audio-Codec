@@ -231,6 +231,8 @@ def main() -> int:
     parser.add_argument("--takc", dest="takc_opt", default=None)
     parser.add_argument("--old-takc", dest="old_takc", default=os.environ.get("OLD_TAKC_BIN"))
     parser.add_argument("--require-independent-reader", action="store_true")
+    parser.add_argument("--require-both-readers", action="store_true")
+    parser.add_argument("--require-old-takc", action="store_true")
     ns = parser.parse_args()
 
     takc = resolve_takc(ns.takc_opt or ns.takc_pos)
@@ -249,6 +251,15 @@ def main() -> int:
 
     if ns.require_independent_reader and not (has_mutagen or has_metaflac):
         print("[FAIL] --require-independent-reader set, but neither mutagen nor metaflac is available")
+        return 1
+    if ns.require_both_readers and not (has_mutagen and has_metaflac):
+        print(
+            f"[FAIL] --require-both-readers set, but missing reader(s) "
+            f"(mutagen={has_mutagen}, metaflac={has_metaflac})"
+        )
+        return 1
+    if ns.require_old_takc and (not ns.old_takc or not os.path.exists(ns.old_takc)):
+        print(f"[FAIL] --require-old-takc set, but binary not found: {ns.old_takc!r}")
         return 1
 
     passed = 0
@@ -303,18 +314,18 @@ def main() -> int:
 
         write_flac_with_metadata(src_flac, pcm, src_tags, [pic_front_raw, pic_back_raw])
 
-        print("=== 1. FLAC -> TAK-X -> FLAC round-trip (native backend) ===")
-        r_enc = run_cmd([takc, "-e", "-x", "-p2", "--backend=native", "-overwrite", "-q", str(src_flac), str(mid_takx)])
+        print("=== 1. FLAC -> TAK-X -> FLAC round-trip (default auto backend) ===")
+        r_enc = run_cmd([takc, "-e", "-x", "-p2", "-overwrite", "-q", str(src_flac), str(mid_takx)])
         check(r_enc.returncode == 0 and mid_takx.is_file(), "FLAC -> TAK-X encode succeeds", r_enc.stderr.strip()[:160])
 
-        r_dec_fl = run_cmd([takc, "-d", "--backend=native", "-overwrite", "-q", str(mid_takx), str(out_flac)])
+        r_dec_fl = run_cmd([takc, "-d", "-overwrite", "-q", str(mid_takx), str(out_flac)])
         check(r_dec_fl.returncode == 0 and out_flac.is_file(), "TAK-X -> FLAC decode succeeds", r_dec_fl.stderr.strip()[:160])
 
-        r_dec_wav = run_cmd([takc, "-d", "--backend=native", "-overwrite", "-q", str(out_flac), str(dec_wav)])
+        r_dec_wav = run_cmd([takc, "-d", "-overwrite", "-q", str(out_flac), str(dec_wav)])
         if r_dec_wav.returncode != 0:
             # Direct FLAC -> WAV via takc: encode to temp takx then decode to WAV
             tmp_tx2 = tmp / "rt2.takx"
-            re2 = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(out_flac), str(tmp_tx2)])
+            re2 = run_cmd([takc, "-e", "-x", "-p0", "-overwrite", "-q", str(out_flac), str(tmp_tx2)])
             r_dec_wav = run_cmd([takc, "-d", "-overwrite", "-q", str(tmp_tx2), str(dec_wav)]) if re2.returncode == 0 else re2
         check(
             r_dec_wav.returncode == 0 and hashlib.sha256(read_wav_pcm(dec_wav)).hexdigest() == pcm_sha,
@@ -392,7 +403,7 @@ def main() -> int:
                 "-overwrite", "-q", str(src_wav), str(cli_takx),
             ]
         )
-        rc2 = run_cmd([takc, "-d", "--backend=native", "-overwrite", "-q", str(cli_takx), str(cli_flac)])
+        rc2 = run_cmd([takc, "-d", "-overwrite", "-q", str(cli_takx), str(cli_flac)])
         check(rc1.returncode == 0 and rc2.returncode == 0, "repeated -tt WAV -> TAK-X -> FLAC succeeds")
         if has_mutagen:
             cli_tags, _ = read_with_mutagen(cli_flac)

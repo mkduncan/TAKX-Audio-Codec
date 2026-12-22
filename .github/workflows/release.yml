@@ -316,10 +316,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv ${{ matrix.install_extra }}
+        run: |
+          if [ "${{ matrix.asset }}" = "takx-linux-x64" ]; then
+            bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv flac python3-mutagen ${{ matrix.install_extra }}
+          else
+            bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv ${{ matrix.install_extra }}
+          fi
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
@@ -415,6 +422,24 @@ jobs:
           print(f"PASS: packaged takc encode+decode matches manifest {entry['name']} ({got_sha[:12]}..., {len(out_bytes)} B, <=60s)")
           PY
 
+          repo_dir="$PWD"
+          if [ "${{ matrix.asset }}" = "takx-linux-x64" ]; then
+            PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+            mkdir -p /tmp/prev_rel_pkg/extracted
+            GH_TOKEN="${{ github.token }}" gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
+              -p "SHA256SUMS.txt" -p "takx-linux-x64.tar.gz" -D /tmp/prev_rel_pkg --clobber
+            (cd /tmp/prev_rel_pkg && grep '  takx-linux-x64\.tar\.gz$' SHA256SUMS.txt | sha256sum -c -)
+            tar -C /tmp/prev_rel_pkg/extracted -xzf /tmp/prev_rel_pkg/takx-linux-x64.tar.gz
+            (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" \
+              --takc "$sdk/takc" \
+              --old-takc "/tmp/prev_rel_pkg/extracted/takx-linux-x64/takc" \
+              --require-independent-reader \
+              --require-both-readers \
+              --require-old-takc)
+          else
+            (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" --takc "$sdk/takc")
+          fi
+
       - name: Package & Verify Extracted Archive SDK (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -484,6 +509,14 @@ jobs:
           ) -join "`n"
           $py | python - "$tmp\out.wav" "$tmp\ref.wav" "$sdk\takc.exe" "$tmp"
           if ($LASTEXITCODE -ne 0) { throw "PCM or packaged encode/decode manifest mismatch" }
+          $repoDir = (Get-Location).Path
+          Push-Location $env:RUNNER_TEMP
+          try {
+            python (Join-Path $repoDir "tests\test_cover_art_and_tags.py") --takc "$sdk\takc.exe"
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc cover art & tags check failed" }
+          } finally {
+            Pop-Location
+          }
 
       - name: Build portable manylinux_2_28 libtakx.so.1
         if: matrix.build_manylinux

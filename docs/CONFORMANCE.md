@@ -37,7 +37,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.11.0 High-Preset Speed & Zero-Loss `-p4m` Polish (`V2110-01`–`V2110-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.12.0 CI Gates, Wheels, Tag-Rewriter Fuzz, Competitor Timing & Records (`V2112-01`–`V2112-04`, `V2120-01`–`V2120-06`, `V2120-08`–`V2120-11`) | 14 | 13 | 0 | 0 | 1 | 0 |
-| 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`) | 1 | 1 | 0 | 0 | 0 | 0 |
+| 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`–`V2130-02`) | 2 | 1 | 1 | 0 | 0 | 0 |
 
 ---
 
@@ -45,7 +45,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| V2130-01 | Item 4 (2.13.0): SHA-256 encoded-output gates vs previous release in `bench.yml` (`tools/compare_corpus_bytes.py`, `8/8` self-test) and `release.yml` (`tools/compare_generated_bytes.py`, `10,000` generated inputs + CLI spot-check, `8/8` self-test) | `verified` | PR #92 (`8437c34`+) | PR #92 `8437c34`: `bench.yml` `51036417970` (`v1` `54/54` + `v2` `178/178` SHA-256 equal to `v2.12.0`), `release.yml` `bytes_only` `51036411271` (`10,000/10,000` equal); proof PR #93 `753094a` (`h[27]=1u`, equal length): `bench.yml` `51036546780` (`0/2` **FAIL** SHA-256 step after size check **PASS** on both v1 & v2), `release.yml` `bytes_only` `51036538304` (**FAIL** `0/10,000` generated + `4/22` CLI) | `CHANGELOG.md` structured `- Byte change:` declarations scoped to current version only; Codex P2 (`p2` vs `p2e` label) fixed |
+| V2130-01 | Item 4 (2.13.0): SHA-256 encoded-output gates vs previous release in `bench.yml` (`tools/compare_corpus_bytes.py`, `8/8` self-test) and `release.yml` (`tools/compare_generated_bytes.py`, `10,000` generated inputs + CLI spot-check, `8/8` self-test) | `verified` | PR #92 (`8437c34`+, merged -> `591e2df`) | PR #92 `8437c34`: `bench.yml` `51036417970` (`v1` `54/54` + `v2` `178/178` SHA-256 equal to `v2.12.0`), `release.yml` `bytes_only` `51036411271` (`10,000/10,000` equal); final `281b87c`: `25/25` green (`51053703101` att 3, `51053702863`, `51053702906`, `51053702874`) + `51053693984` + `51053699445`; proof PR #93 `753094a` (`h[27]=1u`, equal length): `bench.yml` `51036546780` (`0/2` **FAIL** SHA-256 step after size check **PASS** on both v1 & v2), `release.yml` `bytes_only` `51036538304` (**FAIL** `0/10,000` generated + `4/22` CLI) | `CHANGELOG.md` structured `- Byte change:` declarations scoped to current version only; Codex P2 (`p2` vs `p2e` label) fixed |
+| V2130-02 | Item 6 (2.13.0): FLAC cover art (`METADATA_BLOCK_PICTURE`) and multi-valued UTF-8 VorbisComments preserved across `FLAC -> TAK-X -> FLAC` (default auto backend), repeated `-tt` merging, `-fi` picture summary, backward-compatible with older `takc` | `implemented` | PR #90 (`d6bbbde`+) | `tests/test_cover_art_and_tags.py` (`cover_art_and_tags_suite`) wired into `ci.yml` (`Linux x64 (GCC)` with `--require-both-readers --require-old-takc` + `coverage`) and `release.yml` unpacked packaged `takc` checks | Awaiting PR #90 CI & packaged `takc` dry-run to promote to `verified` |
 
 ---
 

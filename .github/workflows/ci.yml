@@ -30,7 +30,7 @@ jobs:
             cc: gcc
             cxx: g++
             cmake_args: -DTAKX_BUILD_SHARED=ON
-            apt_packages: cmake g++ ffmpeg python3-venv
+            apt_packages: cmake g++ ffmpeg python3-venv flac python3-mutagen
             takc_bin: build/bin/takc
             run_tests: true
             run_scalar_check: true
@@ -54,7 +54,7 @@ jobs:
             cc: gcc
             cxx: g++
             cmake_args: -DTAKX_BUILD_SHARED=ON
-            apt_packages: cmake g++ ffmpeg python3-venv
+            apt_packages: cmake g++ ffmpeg python3-venv flac python3-mutagen
             takc_bin: build/bin/takc
             run_tests: true
             run_scalar_check: true
@@ -152,6 +152,28 @@ jobs:
       - name: Run Cross-Platform Python Verification Runner (tests/run_all.py)
         if: matrix.run_python_runner
         run: python tests/run_all.py --takc ${{ matrix.takc_bin }} --quick
+
+      - name: Verify cover art & multi-valued tags with mutagen, metaflac & previous release takc
+        if: matrix.name == 'Linux x64 (GCC)'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin 'refs/tags/*:refs/tags/*'
+          PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+          dest="/tmp/prev_rel_${PREV_TAG}"
+          mkdir -p "${dest}/extracted"
+          gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
+            -p "SHA256SUMS.txt" -p "takx-linux-x64.tar.gz" -D "${dest}" --clobber
+          (cd "${dest}" && grep '  takx-linux-x64\.tar\.gz$' SHA256SUMS.txt | sha256sum -c -)
+          tar -C "${dest}/extracted" -xzf "${dest}/takx-linux-x64.tar.gz"
+          OLD_TAKC="${dest}/extracted/takx-linux-x64/takc"
+          python3 tests/test_cover_art_and_tags.py \
+            --takc ./${{ matrix.takc_bin }} \
+            --old-takc "${OLD_TAKC}" \
+            --require-independent-reader \
+            --require-both-readers \
+            --require-old-takc
 
       - name: Build & Verify Python Wheel in Clean Venv (POSIX)
         if: matrix.build_wheel && runner.os != 'Windows'
@@ -436,7 +458,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
-        run: bash tools/ci_apt_install.sh cmake ninja-build clang llvm ffmpeg
+        run: bash tools/ci_apt_install.sh cmake ninja-build clang llvm ffmpeg flac python3-mutagen
 
       - name: Configure and build with source-based coverage
         env:
@@ -457,7 +479,7 @@ jobs:
           set -euo pipefail
           mkdir -p build_cov/prof
           ctest --test-dir build_cov -V \
-            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
+            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|cover_art_and_tags_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
             --output-on-failure | tee build_cov/ctest_cov.log
           python3 tools/check_docs.py --verify-replay-log build_cov/ctest_cov.log
 
