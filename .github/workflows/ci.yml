@@ -362,13 +362,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Install tools
         run: bash tools/ci_apt_install.sh cmake ninja-build g++ clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
         run: |
-          python3 tools/check_docs.py
+          VER=$(python3 -c 'import re,pathlib; print(re.search(r"TAKX_VERSION_STRING \"([^\"]+)\"", pathlib.Path("include/takx/version.hpp").read_text()).group(1))')
+          HEAD_SUBJ=$(git log -1 --format=%s)
+          if [[ "${GITHUB_HEAD_REF:-}" == "release/v${VER}" || "$HEAD_SUBJ" =~ ^(release:\ prepare\ v${VER}|Merge\ pull\ request\ #[0-9]+\ from\ [^/]+/release/v${VER})(\ |$) ]]; then
+            python3 tools/check_docs.py --release-prep
+          else
+            python3 tools/check_docs.py
+          fi
           python3 tools/check_docs.py --self-test
           python3 tools/verify_release_notes.py --mode self-test
           python3 tools/check_fuzz_encode_stats.py --self-test
@@ -444,10 +452,12 @@ jobs:
         env:
           LLVM_PROFILE_FILE: "${{ github.workspace }}/build_cov/prof/%p-%m.profraw"
         run: |
+          set -euo pipefail
           mkdir -p build_cov/prof
           ctest --test-dir build_cov -V \
             -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
-            --output-on-failure
+            --output-on-failure | tee build_cov/ctest_cov.log
+          python3 tools/check_docs.py --verify-replay-log build_cov/ctest_cov.log
 
       - name: Generate llvm-cov report and JSON summary
         run: |
@@ -496,15 +506,14 @@ jobs:
       - name: Verify published release notes checker self-tests
         run: python3 tools/verify_release_notes.py --mode self-test
 
-      - name: Verify published v2.11.0 and v2.11.1 GitHub Release notes
+      - name: Verify all published GitHub Release notes (v2.11.0+)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           python3 tools/verify_release_notes.py --mode published-notes \
             --repo "$GH_REPO" \
-            --published-tag v2.11.0 \
-            --published-tag v2.11.1
+            --min-published-tag v2.11.0
 
       - name: Prove published-notes check rejects a planted citation of another commit
         env:

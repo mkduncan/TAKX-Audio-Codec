@@ -389,23 +389,43 @@ namespace takx::detail {
 #pragma warning(disable : 4324) // structure was padded due to alignas(32) member
 #endif
     struct ExpandedLpc {
+        static constexpr int kMaxLpcOvf = 32;
         int order = 0;
         int qbits = 13; // 13 (Q13, TAK-X v2) or 15 (Q15, TAK-X v2.1 high-precision)
         bool fits_i16 = true;
-        int n_ovf = 0; // <= 16 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
+        bool fits_c_split = true;
+        uint16_t c_hi_blk_mask = 0u;
+        int n_ovf = 0; // <= 32 taps with |c_rev32[j]| > 32767 split into c_rev16 + ovf_rem.
         int n_chunks = 0;
         int n_lane_chunks = 0;
+        int n_clo_lane_chunks = 0;
         int64_t sum_abs = 0;
         int64_t max_abs = 0;
+        int64_t sum_abs_c16 = 0;
+        int64_t sum_abs_clo16 = 0;
+        int64_t sum_abs_chi16 = 0;
+        int64_t max_lane_sum_clo16 = 0;
+        int64_t max_lane_sum_chi16 = 0;
+        int64_t max_pos_neg_c16 = 0;
         alignas(32) std::array<int16_t, 256> c_rev16{};
+        alignas(32) std::array<int16_t, 256> c_lo16{};
+        alignas(32) std::array<int16_t, 256> c_hi16{};
         alignas(32) std::array<int32_t, kMaxLpcOrder> c_rev32{};
         std::array<LpcChunk, 16> chunks{};
         std::array<LpcLaneChunk, 16> lane_chunks{};
-        std::array<int16_t, 16> ovf_idx{};
-        std::array<int32_t, 16> ovf_rem{};
+        std::array<LpcLaneChunk, 16> clo_lane_chunks{};
+        std::array<int16_t, kMaxLpcOvf> ovf_idx{};
+        std::array<int32_t, kMaxLpcOvf> ovf_rem{};
         // Progressive predictors for gi = 1 .. order-1 when pos == 0.
         // Stored only when need_progressive == true.
         std::vector<std::array<int32_t, kMaxLpcOrder>> prog_rev;
+        int prog_len = 0; // Active progressive rows are [1 .. prog_len - 1]
+        const std::array<int32_t, kMaxLpcOrder> *prog_rev_base = nullptr;
+        int prog_rev_base_end = 0; // Rows [1 .. prog_rev_base_end] come from prog_rev_base when non-null
+        inline const int32_t *prog_rev_row(int gi) const noexcept {
+            return (gi <= prog_rev_base_end && prog_rev_base != nullptr) ? prog_rev_base[gi].data()
+                                                                         : prog_rev[static_cast<size_t>(gi)].data();
+        }
     };
 #if defined(_MSC_VER)
 #pragma warning(pop)
@@ -415,36 +435,115 @@ namespace takx::detail {
         return (static_cast<uint64_t>(r) + (1ULL << 38)) > (2ULL << 38);
     }
 
-    inline void build_lpc_i16_split(ExpandedLpc &out) noexcept {
+    inline void build_lpc_i16_split(ExpandedLpc &out, bool build_inv_chunks = false) noexcept {
         int const P = out.order;
         int const p_pad = (P + 15) & ~15;
         int n_ovf = 0;
+        int64_t sum_abs_c16 = 0;
+        int64_t sum_pos_c16 = 0;
+        int64_t sum_neg_c16 = 0;
         bool ok_i16 = true;
+        bool ok_c_split = true;
+        uint16_t hi_mask = 0u;
+        int64_t sum_abs_clo16 = 0;
+        int64_t sum_abs_chi16 = 0;
+        int64_t c16_lane[8]{};
+        int64_t clo_lane[8]{};
+        int64_t chi_lane[8]{};
         for (int j = 0; j < P; ++j) {
+            int const lane = (j & 15) >> 1;
             int32_t const c32 = out.c_rev32[static_cast<size_t>(j)];
+            int32_t c16 = 0;
             if (c32 >= -32767 && c32 <= 32767) {
-                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c32);
-            } else if (n_ovf < 16) {
-                int32_t const clamped = std::clamp<int32_t>(c32, -32767, 32767);
-                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(clamped);
-                out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
-                out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - clamped;
-                ++n_ovf;
+                c16 = c32;
+                out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
+                out.c_lo16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
+                out.c_hi16[static_cast<size_t>(j)] = 0;
+                int64_t const ac = (c16 < 0) ? -static_cast<int64_t>(c16) : static_cast<int64_t>(c16);
+                sum_abs_c16 += ac;
+                sum_abs_clo16 += ac;
+                c16_lane[lane] += ac;
+                clo_lane[lane] += ac;
             } else {
-                ok_i16 = false;
+                if (n_ovf < ExpandedLpc::kMaxLpcOvf) {
+                    c16 = std::clamp<int32_t>(c32, -32767, 32767);
+                    out.c_rev16[static_cast<size_t>(j)] = static_cast<int16_t>(c16);
+                    sum_abs_c16 += 32767LL;
+                    c16_lane[lane] += 32767LL;
+                    out.ovf_idx[static_cast<size_t>(n_ovf)] = static_cast<int16_t>(j);
+                    out.ovf_rem[static_cast<size_t>(n_ovf)] = c32 - c16;
+                    ++n_ovf;
+                } else {
+                    ok_i16 = false;
+                }
+                if (c32 >= -1073709055 && c32 <= 1073709055) {
+                    int32_t const cl = static_cast<int32_t>(((static_cast<uint32_t>(c32) + 16384u) & 32767u)) - 16384;
+                    int32_t const ch = (c32 - cl) >> 15;
+                    out.c_lo16[static_cast<size_t>(j)] = static_cast<int16_t>(cl);
+                    out.c_hi16[static_cast<size_t>(j)] = static_cast<int16_t>(ch);
+                    hi_mask |= static_cast<uint16_t>(1u << (j >> 4));
+                    int64_t const acl = (cl < 0) ? -static_cast<int64_t>(cl) : static_cast<int64_t>(cl);
+                    int64_t const ach = (ch < 0) ? -static_cast<int64_t>(ch) : static_cast<int64_t>(ch);
+                    sum_abs_clo16 += acl;
+                    sum_abs_chi16 += ach;
+                    clo_lane[lane] += acl;
+                    chi_lane[lane] += ach;
+                } else {
+                    ok_c_split = false;
+                }
             }
+            if (c16 > 0)
+                sum_pos_c16 += static_cast<int64_t>(c16);
+            else if (c16 < 0)
+                sum_neg_c16 -= static_cast<int64_t>(c16);
         }
         for (int j = P; j < p_pad; ++j) {
             out.c_rev16[static_cast<size_t>(j)] = 0;
+            out.c_lo16[static_cast<size_t>(j)] = 0;
+            out.c_hi16[static_cast<size_t>(j)] = 0;
+        }
+        int64_t max_c16_l = 0;
+        int64_t max_clo_l = 0;
+        int64_t max_chi_l = 0;
+        for (int l = 0; l < 8; ++l) {
+            if (c16_lane[l] > max_c16_l) max_c16_l = c16_lane[l];
+            if (clo_lane[l] > max_clo_l) max_clo_l = clo_lane[l];
+            if (chi_lane[l] > max_chi_l) max_chi_l = chi_lane[l];
         }
         out.fits_i16 = ok_i16;
+        out.fits_c_split = ok_c_split;
+        out.c_hi_blk_mask = ok_c_split ? hi_mask : uint16_t{0u};
         out.n_ovf = ok_i16 ? n_ovf : 0;
+        out.sum_abs_c16 = ok_i16 ? sum_abs_c16 : 0;
+        out.sum_abs_clo16 = ok_c_split ? sum_abs_clo16 : 0;
+        out.sum_abs_chi16 = ok_c_split ? sum_abs_chi16 : 0;
+        out.max_lane_sum_clo16 = ok_c_split ? max_clo_l : 0;
+        out.max_lane_sum_chi16 = ok_c_split ? max_chi_l : 0;
+        out.max_pos_neg_c16 = ok_i16 ? std::max(sum_pos_c16, sum_neg_c16) : 0;
         if (ok_i16 && P > 0) {
-            out.n_chunks = build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data());
-            out.n_lane_chunks = build_lpc_i16_lane_chunks(out.c_rev16.data(), p_pad, out.lane_chunks.data());
+            out.n_chunks = build_inv_chunks ? build_lpc_i16_chunks(out.c_rev16.data(), p_pad, out.chunks.data()) : 0;
+            if (max_c16_l <= 65500LL) {
+                out.n_lane_chunks = 1;
+                out.lane_chunks[0] = {0, p_pad};
+            } else {
+                out.n_lane_chunks = build_lpc_i16_lane_chunks(out.c_rev16.data(), p_pad, out.lane_chunks.data());
+            }
         } else {
             out.n_chunks = 0;
             out.n_lane_chunks = 0;
+        }
+        if (ok_c_split && P > 0) {
+            if (hi_mask == 0u && ok_i16) {
+                out.n_clo_lane_chunks = out.n_lane_chunks;
+                std::copy_n(out.lane_chunks.data(), static_cast<size_t>(out.n_lane_chunks), out.clo_lane_chunks.data());
+            } else if (max_clo_l <= 65500LL) {
+                out.n_clo_lane_chunks = 1;
+                out.clo_lane_chunks[0] = {0, p_pad};
+            } else {
+                out.n_clo_lane_chunks = build_lpc_i16_lane_chunks(out.c_lo16.data(), p_pad, out.clo_lane_chunks.data());
+            }
+        } else {
+            out.n_clo_lane_chunks = 0;
         }
     }
 
@@ -570,6 +669,19 @@ namespace takx::detail {
     }
 
 #if TAK_X86_SIMD
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    inline int64_t extract_lo_i64_avx2(__m128i v) noexcept {
+#if defined(__x86_64__) || defined(_M_X64)
+        return _mm_cvtsi128_si64(v);
+#else
+        alignas(16) int64_t a[2];
+        _mm_store_si128(reinterpret_cast<__m128i *>(a), v);
+        return a[0];
+#endif
+    }
+
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2")))
 #endif
@@ -800,6 +912,21 @@ namespace takx::detail {
     size_t unpack_direct_lpc_q15(std::span<const uint8_t> data, size_t off, std::vector<int32_t> &c_lag_out);
     int estimate_direct_lpc_pack_bits(const std::vector<int32_t> &c_lag) noexcept;
     void expand_direct_lpc_q15(const std::vector<int32_t> &c_lag, ExpandedLpc &out);
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // structure was padded due to alignas(32) member
+#endif
+    struct LevinsonState {
+        alignas(32) std::array<int64_t, kMaxLpcOrder> a{};
+        int64_t max_bound = 0;
+        int stage = 0;
+    };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    bool advance_levinson_state(const int32_t *q, int target_stage, uint8_t grid_mode, LevinsonState &st) noexcept;
+    bool try_expand_parcor_levinson_with_prefix(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                                ExpandedLpc &out, int qbits, const LevinsonState *prefix) noexcept;
     bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
                                     ExpandedLpc &out, int qbits = 13) noexcept;
     void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
@@ -831,8 +958,11 @@ namespace takx::detail {
         int end = 0;
         int dshift = 0;
         int64_t max_ab = 0;
+        int32_t max_hi = 0;
+        int split_shift = 15;
         bool has_i16 = false;
         bool has_split15 = false;
+        bool has_split12 = false;
         std::vector<int32_t> x32;
         std::vector<int16_t> x16;
         std::vector<int16_t> x16_hi;
@@ -894,6 +1024,19 @@ namespace takx::detail {
     bool apply_expanded_lpc_fwd_probe(const int64_t *full_x, int pos, const LpcProbeLayout &lay, const ExpandedLpc &lpc,
                                       int dshift, const RangeClamp &clamp, int64_t *probe_out,
                                       const PreparedLpcInput *prep = nullptr);
+    bool eval_expanded_lpc_fwd_probe_bits(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
+                                          const ExpandedLpc &lpc, int dshift, const RangeClamp &clamp,
+                                          const PreparedLpcInput *prep, double &bits_out);
+    void eval_expanded_lpc_fwd_probe_bits_pair(const int64_t *full_x, int pos, const LpcProbeLayout &lay,
+                                               const ExpandedLpc &lpc_a, const ExpandedLpc &lpc_b, int dshift,
+                                               const RangeClamp &clamp, const PreparedLpcInput *prep, bool &ok_a_out,
+                                               double &bits_a_out, bool &ok_b_out, double &bits_b_out);
+    bool eval_expanded_lpc_fwd_full_bits(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc, int dshift,
+                                         const RangeClamp &clamp, const PreparedLpcInput *prep, double &bits_out);
+    void eval_expanded_lpc_fwd_full_bits_pair(const int64_t *full_x, int pos, int sf_len, const ExpandedLpc &lpc_a,
+                                              const ExpandedLpc &lpc_b, int dshift, const RangeClamp &clamp,
+                                              const PreparedLpcInput *prep, bool &ok_a, double &bits_a_out, bool &ok_b,
+                                              double &bits_b_out);
     void compute_closed_loop_burg(const int64_t *x, int len, int max_order, uint8_t grid_mode, const double *weights,
                                   std::vector<int32_t> &q_out, std::vector<double> *E_by_order_out,
                                   std::vector<double> *guide_err_out = nullptr);
@@ -926,7 +1069,7 @@ namespace takx::detail {
     void polish_parcor_codes(const int64_t *full_x, int pos, int sf_len, std::vector<int32_t> &q, uint8_t grid_mode,
                              int qbits, int dshift, const RangeClamp &clamp, int max_polish_taps, int passes,
                              bool use_ggd_cost, std::vector<int64_t> &best_e1, double &best_rd, double tap_weight,
-                             const PreparedLpcInput *prep = nullptr);
+                             const PreparedLpcInput *prep = nullptr, bool defer_initial_e1 = false);
 
     // --- takx_nlms.cpp ---
     bool fit_ltp_pitch(const std::vector<int64_t> &e1, int preset, PitchParams &out_p, std::vector<int64_t> &e2,
@@ -946,6 +1089,7 @@ namespace takx::detail {
 
     void prepare_huber_nlms_reg(const int64_t *src_sig, int len, int T, bool is_cross, int shift_s,
                                 std::vector<int16_t> &reg_out, uint64_t &init_E_out);
+    // Precondition: reg entries produced by prepare_huber_nlms_reg satisfy |reg[j]| <= 16383.
     void run_huber_nlms_encode_range(const int64_t *in_sig, const int16_t *reg, int64_t *out_sig, int start_i,
                                      int end_i, int total_len, const HuberNlmsStage &st, HuberNlmsState &state);
     void run_huber_nlms(bool is_encode, const int64_t *in_sig, int64_t *out_sig, int len, const HuberNlmsStage &st,
@@ -1021,15 +1165,65 @@ namespace takx::detail {
             double added_macs = 0.0;
             size_t final_ggd = 0;
         };
+        struct ChildNlmsEntry {
+            uint64_t res_hash = 0;
+            uint64_t par_lpc_hash = 0;
+            uint64_t par_final_hash = 0;
+            bool has_par_final = false;
+            std::vector<int64_t> lpc_res;
+            std::vector<int64_t> par_lpc;
+            std::vector<int64_t> par_final;
+            double base_macs = 0.0;
+            bool allow_both_dirs = true;
+            std::vector<HuberNlmsStage> stages;
+            std::vector<int64_t> final_res;
+            double added_macs = 0.0;
+            size_t final_ggd = 0;
+        };
         struct RootRansEntry {
             uint64_t final_hash = 0;
             std::vector<int64_t> final_res;
             std::vector<uint8_t> encoded_bytes;
         };
+        struct InternedSig {
+            uint64_t hash = 0;
+            std::vector<int64_t> data;
+        };
+        struct SubframeFitCacheEntry {
+            int sig_id = -1;
+            bool clamp_active = false;
+            int64_t clamp_lo = 0;
+            int64_t clamp_hi = 0;
+            int pos = 0;
+            int sf_len = 0;
+            bool screen_mode = false;
+            int max_order_override = 0;
+            SubframeModel model;
+            std::vector<int64_t> sf_res;
+        };
+        struct DpSplitsCacheEntry {
+            int sig_id = -1;
+            int max_dp_sf = 0;
+            bool fast_mode = false;
+            std::vector<std::vector<int>> splits;
+        };
+        struct QuickCostCacheEntry {
+            int sig_id = -1;
+            double cost = 0.0;
+        };
         std::vector<Stage1Entry> stage1;
         std::vector<RootNlmsEntry> root_nlms;
+        std::vector<ChildNlmsEntry> child_nlms;
         std::vector<RootRansEntry> root_rans;
+        std::vector<InternedSig> interned_sigs;
+        std::vector<SubframeFitCacheEntry> subframe_fits;
+        std::vector<DpSplitsCacheEntry> dp_splits;
+        std::vector<QuickCostCacheEntry> quick_costs;
     };
+
+    int intern_channel_sig(ChannelPlanCache &cache, const std::vector<int64_t> &sig);
+    double quick_channel_cost_cached(ChannelPlanCache *cache, const std::vector<int64_t> &sig,
+                                     int *sig_id_io = nullptr);
 
     struct WinnerFrameState {
         uint8_t common_wb = 0;
