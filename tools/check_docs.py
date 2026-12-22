@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -344,15 +345,41 @@ def run_self_test() -> int:
             failed += 1
             print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
 
-    def _cl_heading_errs(ver: str, tag: str | None, text: str) -> list[str]:
+    def _cl_heading_errs(
+        ver: str,
+        tag: str | None,
+        text: str,
+        *,
+        is_published: bool = False,
+        release_prep: bool = False,
+        utc_today: str = "2026-12-21",
+    ) -> list[str]:
         e: list[str] = []
-        check_changelog_version_heading(ver, tag, text, e)
+        check_changelog_version_heading(
+            ver,
+            tag,
+            text,
+            e,
+            is_published=is_published,
+            release_prep=release_prep,
+            utc_today=utc_today,
+        )
         return e
 
     cl_cases = [
         (
             "changelog_undated_dev_ok",
             _cl_heading_errs("2.12.0", None, "## [2.12.0]\n\n[2.12.0]: https://example.com\n"),
+            lambda e: len(e) == 0,
+        ),
+        (
+            "changelog_dated_unpublished_dev_rejected",
+            _cl_heading_errs("2.12.0", None, "## [2.12.0] - 2026-12-21\n\n[2.12.0]: https://example.com\n"),
+            lambda e: any("has a date" in msg and "unpublished" in msg for msg in e),
+        ),
+        (
+            "changelog_dated_published_dev_ok",
+            _cl_heading_errs("2.11.1", None, "## [2.11.1] - 2026-12-20\n\n[2.11.1]: https://example.com\n", is_published=True),
             lambda e: len(e) == 0,
         ),
         (
@@ -365,8 +392,88 @@ def run_self_test() -> int:
             _cl_heading_errs("2.12.0", "v2.12.0", "## [2.12.0] - 2026-12-21\n\n[2.12.0]: https://example.com\n"),
             lambda e: len(e) == 0,
         ),
+        (
+            "changelog_release_prep_today_ok",
+            _cl_heading_errs(
+                "2.12.0", None, "## [2.12.0] - 2026-12-21\n\n[2.12.0]: https://example.com\n", release_prep=True
+            ),
+            lambda e: len(e) == 0,
+        ),
+        (
+            "changelog_release_prep_wrong_day_rejected",
+            _cl_heading_errs(
+                "2.12.0", None, "## [2.12.0] - 2026-12-20\n\n[2.12.0]: https://example.com\n", release_prep=True
+            ),
+            lambda e: any("expected UTC today" in msg for msg in e),
+        ),
+        (
+            "changelog_release_prep_undated_rejected",
+            _cl_heading_errs("2.12.0", None, "## [2.12.0]\n\n[2.12.0]: https://example.com\n", release_prep=True),
+            lambda e: any("missing dated heading" in msg for msg in e),
+        ),
     ]
     for label, errs, pred in cl_cases:
+        if pred(errs):
+            passed += 1
+            print(f"  [PASS] {label} -> {'OK' if not errs else 'REJECTED: ' + errs[0]}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
+
+    # Fuzz seed and corpus-replay count drift self-tests.
+    sample_counts = {
+        "seeds_by_target": {"takx": 5, "takxc": 5, "tak": 2, "io": 17, "takx_encode": 30, "takx_c": 32},
+        "total_seeds": 91,
+        "replays_by_target": {"takx": 163, "takxc": 146, "tak": 17, "io": 136, "takx_encode": 30, "takx_c": 195},
+        "total_replays": 687,
+    }
+    valid_fuzz_readme = (
+        "| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `687` corpus replays | CTest | "
+        "6 libFuzzer targets with 91 committed seeds (30 encoder seeds, and 32 C-API/tag-rewrite seeds), "
+        "deterministic corpus replay (`163`/`146`/`17`/`136`/`30`/`195`) |\n"
+        "- **Fuzzing scope:** Six libFuzzer targets with 91 committed regression, container, and encoder seeds.\n"
+    )
+    def _fuzz_errs(txt: str) -> list[str]:
+        fe: list[str] = []
+        check_fuzz_counts(txt, sample_counts, fe)
+        return fe
+
+    def _replay_log_errs(log_txt: str) -> list[str]:
+        re_errs: list[str] = []
+        check_ctest_fuzz_replay_log(log_txt, sample_counts, re_errs)
+        return re_errs
+
+    good_replay_log = "\n".join(
+        f"    Start {i + 1}: fuzz_corpus_replay_{name}\nSUMMARY [fuzz_corpus_replay]: replayed={sample_counts['replays_by_target'][name]}"
+        for i, name in enumerate(FUZZ_REPLAY_TARGETS)
+    )
+    bad_replay_log = good_replay_log.replace("replayed=195", "replayed=183")
+
+    fuzz_cases = [
+        ("fuzz_counts_valid_ok", _fuzz_errs(valid_fuzz_readme), lambda e: len(e) == 0),
+        (
+            "fuzz_counts_wrong_total_seeds_rejected",
+            _fuzz_errs(valid_fuzz_readme.replace("with 91 committed seeds", "with 79 committed seeds")),
+            lambda e: any("79" in m and "91" in m for m in e),
+        ),
+        (
+            "fuzz_counts_wrong_scope_seeds_rejected",
+            _fuzz_errs(valid_fuzz_readme.replace("with 91 committed regression", "with 69 committed regression")),
+            lambda e: any("69" in m and "91" in m for m in e),
+        ),
+        (
+            "fuzz_counts_wrong_replays_rejected",
+            _fuzz_errs(valid_fuzz_readme.replace("`687` corpus replays", "`675` corpus replays").replace("/`195`)", "/`183`)")),
+            lambda e: len(e) == 2 and any("675" in m for m in e) and any("183" in m for m in e),
+        ),
+        ("fuzz_counts_replay_log_ok", _replay_log_errs(good_replay_log), lambda e: len(e) == 0),
+        (
+            "fuzz_counts_replay_log_mismatch_rejected",
+            _replay_log_errs(bad_replay_log),
+            lambda e: any("183" in m and "195" in m for m in e),
+        ),
+    ]
+    for label, errs, pred in fuzz_cases:
         if pred(errs):
             passed += 1
             print(f"  [PASS] {label} -> {'OK' if not errs else 'REJECTED: ' + errs[0]}")
@@ -378,21 +485,61 @@ def run_self_test() -> int:
     return 0 if failed == 0 else 1
 
 
-def check_changelog_version_heading(ver: str, tag: str | None, changelog: str, errors: list[str]) -> None:
-    """Require a dated heading when releasing (`tag` set); allow undated heading during development."""
-    dated_re = rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}\s*$"
-    undated_re = rf"^## \[{re.escape(ver)}\]\s*$"
-    if tag is not None:
-        if not re.search(dated_re, changelog, re.MULTILINE):
-            errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD' for tag {tag}")
+def tag_exists_locally(tag: str) -> bool:
+    """Return True iff git tag `tag` exists in the local repository."""
+    try:
+        proc = subprocess.run(
+            ["git", "tag", "-l", tag],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode == 0 and tag in proc.stdout.splitlines()
+    except OSError:
+        return False
+
+
+def check_changelog_version_heading(
+    ver: str,
+    tag: str | None,
+    changelog: str,
+    errors: list[str],
+    *,
+    is_published: bool = False,
+    release_prep: bool = False,
+    utc_today: str | None = None,
+) -> None:
+    """Reject dates on unpublished versions in dev mode; require dated heading for tag or release-prep."""
+    dated_m = re.search(rf"^## \[{re.escape(ver)}\] - (\d{{4}}-\d{{2}}-\d{{2}})\s*$", changelog, re.MULTILINE)
+    undated_m = re.search(rf"^## \[{re.escape(ver)}\]\s*$", changelog, re.MULTILINE)
+    if tag is not None or release_prep:
+        ctx = f"tag {tag}" if tag is not None else "release-prep"
+        if not dated_m:
+            errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD' for {ctx}")
+        elif release_prep and tag is None and not is_published:
+            today = utc_today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            if dated_m.group(1) != today:
+                errors.append(
+                    f"CHANGELOG.md date mismatch for release-prep [{ver}]: "
+                    f"changelog has {dated_m.group(1)}, expected UTC today {today}"
+                )
+    elif is_published:
+        if not dated_m:
+            errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD' for published version {ver}")
     else:
-        if not (re.search(dated_re, changelog, re.MULTILINE) or re.search(undated_re, changelog, re.MULTILINE)):
-            errors.append(f"CHANGELOG.md missing heading '## [{ver}]' (undated while unreleased, or '## [{ver}] - YYYY-MM-DD' when releasing)")
+        if dated_m:
+            errors.append(
+                f"CHANGELOG.md has a date '{dated_m.group(1)}' on unpublished version [{ver}]; "
+                f"leave '## [{ver}]' undated until the release-prep commit"
+            )
+        elif not undated_m:
+            errors.append(f"CHANGELOG.md missing undated heading '## [{ver}]' for unpublished version [{ver}]")
     if not re.search(rf"^\[{re.escape(ver)}\]:\s*https://", changelog, re.MULTILINE):
         errors.append(f"CHANGELOG.md missing bottom compare link '[{ver}]: ...'")
 
 
-def check_versions(tag: str | None, errors: list[str]) -> str:
+def check_versions(tag: str | None, errors: list[str], *, release_prep: bool = False) -> str:
     vhpp = (ROOT / "include" / "takx" / "version.hpp").read_text(encoding="utf-8")
     maj = re.search(r"#define\s+TAKX_VERSION_MAJOR\s+(\d+)", vhpp)
     mino = re.search(r"#define\s+TAKX_VERSION_MINOR\s+(\d+)", vhpp)
@@ -418,7 +565,14 @@ def check_versions(tag: str | None, errors: list[str]) -> str:
         errors.append(f"README.md shields.io badge URL missing '{badge_url}'")
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    check_changelog_version_heading(ver, tag, changelog, errors)
+    check_changelog_version_heading(
+        ver,
+        tag,
+        changelog,
+        errors,
+        is_published=tag_exists_locally(f"v{ver}"),
+        release_prep=release_prep,
+    )
 
     if tag is not None:
         expected_tag = f"v{ver}"
@@ -1114,6 +1268,146 @@ def check_fuzz_harness_licenses(errors: list[str]) -> None:
             errors.append(f"Fuzz harness {src_rel} links '{libs}' -> expected SPDX '{expected}', got '{spdx}'")
 
 
+FUZZ_REPLAY_TARGETS = ("takx", "takxc", "tak", "io", "takx_encode", "takx_c")
+
+
+def _count_files_recursive(path: Path) -> int:
+    if not path.is_dir():
+        return 1 if path.is_file() else 0
+    return sum(1 for p in path.rglob("*") if p.is_file())
+
+
+def compute_fuzz_counts(root: Path) -> dict:
+    """Compute committed fuzz seed counts and CTest corpus-replay counts directly from the repo."""
+    corpus_root = root / "tests" / "fuzz" / "corpus"
+    seeds_by_target: dict[str, int] = {}
+    for target in FUZZ_REPLAY_TARGETS:
+        seeds_by_target[target] = _count_files_recursive(corpus_root / target)
+    total_seeds = sum(seeds_by_target.values())
+
+    cmake_text = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+    replays_by_target: dict[str, int] = {}
+    for target in FUZZ_REPLAY_TARGETS:
+        m = re.search(
+            rf"add_test\(\s*NAME\s+fuzz_corpus_replay_{re.escape(target)}\b(.*?)\)",
+            cmake_text,
+            re.DOTALL,
+        )
+        if not m:
+            raise ValueError(f"CMakeLists.txt missing add_test(NAME fuzz_corpus_replay_{target} ...)")
+        rels = re.findall(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^\s)]+)", m.group(1))
+        replays_by_target[target] = sum(_count_files_recursive(root / rel) for rel in rels)
+    total_replays = sum(replays_by_target.values())
+    return {
+        "seeds_by_target": seeds_by_target,
+        "total_seeds": total_seeds,
+        "replays_by_target": replays_by_target,
+        "total_replays": total_replays,
+    }
+
+
+def _expected_replay_tuple(counts: dict) -> str:
+    return "/".join(f"`{counts['replays_by_target'][t]}`" for t in FUZZ_REPLAY_TARGETS)
+
+
+def check_fuzz_counts(readme: str, counts: dict, errors: list[str]) -> None:
+    """Assert README fuzz seed and corpus-replay counts match the repository tree and CMakeLists.txt."""
+    exp_replays = counts["total_replays"]
+    exp_seeds = counts["total_seeds"]
+    exp_enc = counts["seeds_by_target"]["takx_encode"]
+    exp_c = counts["seeds_by_target"]["takx_c"]
+    exp_tuple = _expected_replay_tuple(counts)
+
+    m_rep = re.search(r"`(\d+)`\s+corpus replays", readme)
+    if not m_rep:
+        errors.append("README.md missing '`N` corpus replays' count")
+    elif int(m_rep.group(1)) != exp_replays:
+        errors.append(f"README.md corpus replays count ({m_rep.group(1)}) != repo total ({exp_replays})")
+
+    m_seeds = re.search(r"with\s+(\d+)\s+committed seeds\b", readme)
+    if not m_seeds:
+        errors.append("README.md missing 'with N committed seeds' count")
+    elif int(m_seeds.group(1)) != exp_seeds:
+        errors.append(f"README.md committed seeds count ({m_seeds.group(1)}) != repo total ({exp_seeds})")
+
+    m_enc = re.search(r"(\d+)\s+encoder seeds\b", readme)
+    if not m_enc:
+        errors.append("README.md missing 'N encoder seeds' count")
+    elif int(m_enc.group(1)) != exp_enc:
+        errors.append(f"README.md encoder seeds count ({m_enc.group(1)}) != takx_encode ({exp_enc})")
+
+    m_c = re.search(r"and\s+(\d+)\s+C-API/tag-rewrite seeds\b", readme)
+    if not m_c:
+        errors.append("README.md missing 'and N C-API/tag-rewrite seeds' count")
+    elif int(m_c.group(1)) != exp_c:
+        errors.append(f"README.md C-API/tag-rewrite seeds count ({m_c.group(1)}) != takx_c ({exp_c})")
+
+    m_tup = re.search(r"deterministic corpus replay \((`\d+`(?:/`\d+`){5})\)", readme)
+    if not m_tup:
+        errors.append("README.md missing deterministic corpus replay 6-target tuple")
+    elif m_tup.group(1) != exp_tuple:
+        errors.append(f"README.md deterministic corpus replay tuple ({m_tup.group(1)}) != expected ({exp_tuple})")
+
+    m_scope = re.search(r"with\s+(\d+)\s+committed regression,", readme)
+    if not m_scope:
+        errors.append("README.md Limitations missing 'with N committed regression,' seed count")
+    elif int(m_scope.group(1)) != exp_seeds:
+        errors.append(f"README.md Limitations committed seeds count ({m_scope.group(1)}) != repo total ({exp_seeds})")
+
+
+def update_readme_fuzz_counts(readme_path: Path, counts: dict) -> None:
+    """Update README.md fuzz seed and corpus-replay counts directly from computed repo counts."""
+    txt = readme_path.read_text(encoding="utf-8")
+    exp_replays = counts["total_replays"]
+    exp_seeds = counts["total_seeds"]
+    exp_enc = counts["seeds_by_target"]["takx_encode"]
+    exp_c = counts["seeds_by_target"]["takx_c"]
+    exp_tuple = _expected_replay_tuple(counts)
+
+    txt = re.sub(r"`\d+`(\s+corpus replays)", rf"`{exp_replays}`\1", txt, count=1)
+    txt = re.sub(r"(with\s+)\d+(\s+committed seeds\b)", rf"\g<1>{exp_seeds}\2", txt, count=1)
+    txt = re.sub(r"\d+(\s+encoder seeds\b)", rf"{exp_enc}\1", txt, count=1)
+    txt = re.sub(r"(and\s+)\d+(\s+C-API/tag-rewrite seeds\b)", rf"\g<1>{exp_c}\2", txt, count=1)
+    txt = re.sub(
+        r"(deterministic corpus replay \()`\d+`(?:/`\d+`){5}(\))",
+        rf"\g<1>{exp_tuple}\2",
+        txt,
+        count=1,
+    )
+    txt = re.sub(r"(with\s+)\d+(\s+committed regression,)", rf"\g<1>{exp_seeds}\2", txt, count=1)
+    readme_path.write_text(txt, encoding="utf-8")
+
+
+def parse_ctest_fuzz_replay_log(log_text: str) -> dict[str, int]:
+    """Parse CTest -V output to extract replayed counts for each fuzz_corpus_replay_* target."""
+    observed: dict[str, int] = {}
+    cur_target: str | None = None
+    for ln in log_text.splitlines():
+        ms = re.search(r"Start\s+\d+:\s+fuzz_corpus_replay_(\w+)\b", ln)
+        if ms:
+            cur_target = ms.group(1)
+            continue
+        if cur_target is not None:
+            mc = re.search(r"SUMMARY \[fuzz_corpus_replay\]:\s*replayed=(\d+)", ln)
+            if mc:
+                observed[cur_target] = int(mc.group(1))
+                cur_target = None
+    return observed
+
+
+def check_ctest_fuzz_replay_log(log_text: str, counts: dict, errors: list[str]) -> None:
+    """Assert every fuzz_corpus_replay_* target ran in CTest and matched computed repo counts."""
+    observed = parse_ctest_fuzz_replay_log(log_text)
+    for target in FUZZ_REPLAY_TARGETS:
+        exp = counts["replays_by_target"][target]
+        if target not in observed:
+            errors.append(f"CTest replay log missing SUMMARY for fuzz_corpus_replay_{target}")
+        elif observed[target] != exp:
+            errors.append(
+                f"CTest fuzz_corpus_replay_{target} replayed {observed[target]} != repo expected {exp}"
+            )
+
+
 def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
     if proc.returncode != 0:
@@ -1123,14 +1417,42 @@ def run_subcheck(cmd: list[str], label: str, errors: list[str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify docs, version, benchmark math, charts, fixtures, and SPDX headers.")
     parser.add_argument("--tag", help="Optional git tag (e.g. v2.1.1) to assert matches version.hpp.")
+    parser.add_argument("--release-prep", action="store_true", help="Require current unpublished version in CHANGELOG.md to carry UTC today's date.")
+    parser.add_argument("--update-fuzz-counts", action="store_true", help="Regenerate README.md fuzz seed and replay counts from the repository.")
+    parser.add_argument("--verify-replay-log", type=Path, help="Verify a CTest -V log's fuzz_corpus_replay_* counts against the repo and README.md.")
     parser.add_argument("--self-test", action="store_true", help="Run self-tests proving metadata/version checks reject mismatches.")
     args = parser.parse_args()
 
     if args.self_test:
         return run_self_test()
 
+    fuzz_counts = compute_fuzz_counts(ROOT)
+    if args.update_fuzz_counts:
+        update_readme_fuzz_counts(ROOT / "README.md", fuzz_counts)
+        print(
+            f"UPDATED README.md fuzz counts: total_seeds={fuzz_counts['total_seeds']}, "
+            f"total_replays={fuzz_counts['total_replays']}, replays={fuzz_counts['replays_by_target']}"
+        )
+        return 0
+
     errors: list[str] = []
-    ver = check_versions(args.tag, errors)
+    if args.verify_replay_log:
+        if not args.verify_replay_log.is_file():
+            print(f"FAIL [check_docs]: replay log not found: {args.verify_replay_log}", file=sys.stderr)
+            return 1
+        check_ctest_fuzz_replay_log(args.verify_replay_log.read_text(encoding="utf-8", errors="replace"), fuzz_counts, errors)
+        check_fuzz_counts((ROOT / "README.md").read_text(encoding="utf-8"), fuzz_counts, errors)
+        if errors:
+            for e in errors:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(
+            f"PASS [check_docs]: live CTest replay counts ({fuzz_counts['total_replays']}) match repo and README.md."
+        )
+        return 0
+
+    ver = check_versions(args.tag, errors, release_prep=args.release_prep)
+    check_fuzz_counts((ROOT / "README.md").read_text(encoding="utf-8"), fuzz_counts, errors)
     check_benchmarks(errors)
     check_public_benchmark(errors)
     check_public_benchmark_v2(errors)
@@ -1166,7 +1488,8 @@ def main() -> int:
         return 1
 
     print(
-        f"PASS [check_docs]: version={ver}, benchmark math, public benchmark, coverage, charts, MIT fixtures, SPDX headers, "
+        f"PASS [check_docs]: version={ver}, fuzz counts ({fuzz_counts['total_seeds']} seeds / {fuzz_counts['total_replays']} replays), "
+        "benchmark math, public benchmark, coverage, charts, MIT fixtures, SPDX headers, "
         "deterministic TAK-X math hygiene, stream_hashes uniformity, fuzz licenses, and MIT library purity all verified."
     )
     return 0
