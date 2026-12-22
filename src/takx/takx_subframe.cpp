@@ -250,38 +250,244 @@ namespace takx::detail {
             if (shortlist.size() > kTopFinal) shortlist.resize(kTopFinal);
         };
 
-        std::vector<int64_t> tmp_e1(static_cast<size_t>(len));
         ExpandedLpc exp_lpc;
-        thread_local PreparedLpcInput tl_prep_dsh0;
-        if (max_order >= 1 && len > 0) {
-            fill_prepared_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0, tl_prep_dsh0);
+        thread_local std::array<PreparedLpcInput, 13> tl_prep_by_dsh;
+        uint16_t prep_valid_mask = 0u;
+        bool const can_prep = (max_order >= 1 && len > 0);
+        if (can_prep) {
+            fill_prepared_lpc_input(full_x, std::max(0, pos - max_order), pos + len, 0, tl_prep_by_dsh[0]);
+            prep_valid_mask |= uint16_t{1u};
         } else {
-            tl_prep_dsh0.end = 0;
+            tl_prep_by_dsh[0].end = 0;
         }
         auto prep_for = [&](int dsh) -> const PreparedLpcInput * {
-            return (dsh == 0 && tl_prep_dsh0.end > tl_prep_dsh0.base) ? &tl_prep_dsh0 : nullptr;
+            if (!can_prep || dsh < 0 || dsh >= static_cast<int>(tl_prep_by_dsh.size())) return nullptr;
+            uint16_t const bit = static_cast<uint16_t>(uint16_t{1u} << dsh);
+            if ((prep_valid_mask & bit) == 0u) {
+                fill_prepared_lpc_input(full_x, std::max(0, pos - max_order), pos + len, dsh,
+                                        tl_prep_by_dsh[static_cast<size_t>(dsh)]);
+                prep_valid_mask |= bit;
+            }
+            auto const &p = tl_prep_by_dsh[static_cast<size_t>(dsh)];
+            return (p.end > p.base) ? &p : nullptr;
+        };
+
+        struct ProbeEvalSlot {
+            uint32_t gen = 0u;
+            uint64_t hash = 0ULL;
+            int order = 0;
+            int qbits = 0;
+            int dsh = 0;
+            int prog_len = 0;
+            bool ok = false;
+            double res_bits = 0.0;
+            size_t coeff_off = 0u;
+        };
+        constexpr size_t kProbeCacheSlots = 256u;
+        struct ProbeEvalCache {
+            uint32_t gen = 0u;
+            int cur_pos = 0;
+            std::array<ProbeEvalSlot, kProbeCacheSlots> slots{};
+            std::vector<int32_t> coeff_pool;
+
+            void begin_subframe(int pos_in) noexcept {
+                ++gen;
+                if (gen == 0u) {
+                    slots.fill(ProbeEvalSlot{});
+                    gen = 1u;
+                }
+                cur_pos = pos_in;
+                coeff_pool.clear();
+            }
+
+            static int active_prog_len(const ExpandedLpc &lpc, int pos_in) noexcept {
+                int const lim = std::min(lpc.order, lpc.prog_len);
+                return (pos_in < lim && lim > 1) ? lim : 0;
+            }
+
+            static uint64_t hash_i32_span(uint64_t h, const int32_t *data, int n) noexcept {
+                int j = 0;
+                for (; j + 1 < n; j += 2) {
+                    uint64_t const v = static_cast<uint64_t>(static_cast<uint32_t>(data[j])) |
+                                       (static_cast<uint64_t>(static_cast<uint32_t>(data[j + 1])) << 32);
+                    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+                }
+                if (j < n) {
+                    uint64_t const v = static_cast<uint64_t>(static_cast<uint32_t>(data[j]));
+                    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+                }
+                return h;
+            }
+
+            static uint64_t hash_lpc(const ExpandedLpc &lpc, int dsh, int pos_in) noexcept {
+                int const plen = active_prog_len(lpc, pos_in);
+                uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(lpc.order) ^
+                             (static_cast<uint64_t>(lpc.qbits) << 16) ^ (static_cast<uint64_t>(dsh) << 24) ^
+                             (static_cast<uint64_t>(plen) << 32);
+                h = hash_i32_span(h, lpc.c_rev32.data(), lpc.order);
+                if (plen > 0) {
+                    int const pstart = std::max(1, pos_in);
+                    for (int gi = pstart; gi < plen; ++gi) {
+                        h = hash_i32_span(h, lpc.prog_rev_row(gi), gi);
+                    }
+                }
+                return h;
+            }
+
+            static bool prog_rows_equal(const int32_t *stored, const ExpandedLpc &lpc, int pstart, int plen) noexcept {
+                for (int gi = pstart; gi < plen; ++gi) {
+                    if (std::memcmp(stored, lpc.prog_rev_row(gi), static_cast<size_t>(gi) * sizeof(int32_t)) != 0) {
+                        return false;
+                    }
+                    stored += gi;
+                }
+                return true;
+            }
+
+            static bool same_lpc(const ExpandedLpc &la, const ExpandedLpc &lb, int pos_in) noexcept {
+                if (la.order != lb.order || la.qbits != lb.qbits) return false;
+                int const plen = active_prog_len(la, pos_in);
+                if (plen != active_prog_len(lb, pos_in)) return false;
+                if (la.order > 0 && std::memcmp(la.c_rev32.data(), lb.c_rev32.data(),
+                                                static_cast<size_t>(la.order) * sizeof(int32_t)) != 0) {
+                    return false;
+                }
+                if (plen > 0) {
+                    int const pstart = std::max(1, pos_in);
+                    for (int gi = pstart; gi < plen; ++gi) {
+                        if (std::memcmp(la.prog_rev_row(gi), lb.prog_rev_row(gi),
+                                        static_cast<size_t>(gi) * sizeof(int32_t)) != 0) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+
+            bool lookup(const ExpandedLpc &lpc, int dsh, uint64_t h, bool &ok_out, double &bits_out) const noexcept {
+                int const plen = active_prog_len(lpc, cur_pos);
+                int const pstart = std::max(1, cur_pos);
+                size_t const mask = kProbeCacheSlots - 1u;
+                size_t idx = static_cast<size_t>(h) & mask;
+                for (size_t step = 0; step < 8u; ++step) {
+                    auto const &sl = slots[idx];
+                    if (sl.gen != gen) return false;
+                    if (sl.hash == h && sl.order == lpc.order && sl.qbits == lpc.qbits && sl.dsh == dsh &&
+                        sl.prog_len == plen &&
+                        (lpc.order == 0 || std::memcmp(coeff_pool.data() + sl.coeff_off, lpc.c_rev32.data(),
+                                                       static_cast<size_t>(lpc.order) * sizeof(int32_t)) == 0) &&
+                        (plen == 0 || prog_rows_equal(coeff_pool.data() + sl.coeff_off + static_cast<size_t>(lpc.order),
+                                                      lpc, pstart, plen))) {
+                        ok_out = sl.ok;
+                        bits_out = sl.res_bits;
+                        return true;
+                    }
+                    idx = (idx + 1u) & mask;
+                }
+                return false;
+            }
+
+            void insert(const ExpandedLpc &lpc, int dsh, uint64_t h, bool ok, double bits) {
+                int const plen = active_prog_len(lpc, cur_pos);
+                int const pstart = std::max(1, cur_pos);
+                size_t const mask = kProbeCacheSlots - 1u;
+                size_t idx = static_cast<size_t>(h) & mask;
+                size_t dst = idx;
+                for (size_t step = 0; step < 8u; ++step) {
+                    if (slots[idx].gen != gen) {
+                        dst = idx;
+                        break;
+                    }
+                    idx = (idx + 1u) & mask;
+                }
+                size_t const off = coeff_pool.size();
+                size_t const ord_u = static_cast<size_t>(lpc.order);
+                size_t const prog_elems =
+                    (plen > pstart) ? (static_cast<size_t>(plen - pstart) * static_cast<size_t>(pstart + plen - 1)) / 2u
+                                    : 0u;
+                coeff_pool.resize(off + ord_u + prog_elems);
+                int32_t *out_p = coeff_pool.data() + off;
+                if (lpc.order > 0) {
+                    std::memcpy(out_p, lpc.c_rev32.data(), ord_u * sizeof(int32_t));
+                    out_p += ord_u;
+                }
+                if (plen > pstart) {
+                    for (int gi = pstart; gi < plen; ++gi) {
+                        size_t const gi_u = static_cast<size_t>(gi);
+                        std::memcpy(out_p, lpc.prog_rev_row(gi), gi_u * sizeof(int32_t));
+                        out_p += gi_u;
+                    }
+                }
+                slots[dst] = ProbeEvalSlot{gen, h, lpc.order, lpc.qbits, dsh, plen, ok, bits, off};
+            }
+        };
+        thread_local ProbeEvalCache tl_probe_cache;
+        tl_probe_cache.begin_subframe(pos);
+
+        auto eval_probe_cached = [&](const ExpandedLpc &lpc, int dsh, double &res_bits_out) -> bool {
+            uint64_t const h = ProbeEvalCache::hash_lpc(lpc, dsh, pos);
+            bool ok = false;
+            if (tl_probe_cache.lookup(lpc, dsh, h, ok, res_bits_out)) return ok;
+            ok =
+                use_probe
+                    ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, lpc, dsh, clamp, prep_for(dsh), res_bits_out)
+                    : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, lpc, dsh, clamp, prep_for(dsh), res_bits_out);
+            tl_probe_cache.insert(lpc, dsh, h, ok, res_bits_out);
+            return ok;
+        };
+
+        auto prefetch_probe_pair = [&](const ExpandedLpc &la, const ExpandedLpc &lb, int dsh) {
+            uint64_t const ha = ProbeEvalCache::hash_lpc(la, dsh, pos);
+            uint64_t const hb = ProbeEvalCache::hash_lpc(lb, dsh, pos);
+            bool ok_a = false, ok_b = false;
+            double bits_a = 0.0, bits_b = 0.0;
+            bool const hit_a = tl_probe_cache.lookup(la, dsh, ha, ok_a, bits_a);
+            bool const hit_b = tl_probe_cache.lookup(lb, dsh, hb, ok_b, bits_b);
+            if (!hit_a && !hit_b) {
+                if (ha == hb && ProbeEvalCache::same_lpc(la, lb, pos)) {
+                    ok_a = use_probe ? eval_expanded_lpc_fwd_probe_bits(full_x, pos, probe, la, dsh, clamp,
+                                                                        prep_for(dsh), bits_a)
+                                     : eval_expanded_lpc_fwd_full_bits(full_x, pos, len, la, dsh, clamp, prep_for(dsh),
+                                                                       bits_a);
+                    tl_probe_cache.insert(la, dsh, ha, ok_a, bits_a);
+                } else {
+                    if (use_probe) {
+                        eval_expanded_lpc_fwd_probe_bits_pair(full_x, pos, probe, la, lb, dsh, clamp, prep_for(dsh),
+                                                              ok_a, bits_a, ok_b, bits_b);
+                    } else {
+                        eval_expanded_lpc_fwd_full_bits_pair(full_x, pos, len, la, lb, dsh, clamp, prep_for(dsh), ok_a,
+                                                             bits_a, ok_b, bits_b);
+                    }
+                    tl_probe_cache.insert(la, dsh, ha, ok_a, bits_a);
+                    tl_probe_cache.insert(lb, dsh, hb, ok_b, bits_b);
+                }
+            }
         };
 
         auto try_parcor = [&](const std::vector<int32_t> &cand_q, uint8_t grid, int qbits, int dsh,
-                              double *j_out = nullptr) {
+                              double *j_out = nullptr, const LevinsonState *prefix = nullptr,
+                              const ExpandedLpc *pre_exp = nullptr) {
             if (j_out != nullptr) *j_out = std::numeric_limits<double>::infinity();
-            if (!try_expand_parcor_levinson(cand_q, grid, pos == 0, exp_lpc, qbits)) return;
+            const ExpandedLpc *lpc_ptr = pre_exp;
+            if (lpc_ptr == nullptr) {
+                if (!try_expand_parcor_levinson_with_prefix(cand_q, grid, pos == 0, exp_lpc, qbits, prefix)) return;
+                lpc_ptr = &exp_lpc;
+            }
+            const ExpandedLpc &cur_lpc = *lpc_ptr;
             double const hdr_bits =
                 static_cast<double>(estimate_parcor_pack_bits(cand_q, grid)) + (dsh > 0 ? 8.0 : 0.0);
             double j = 0.0;
             if (use_probe) {
-                count_lpc_cand(static_cast<uint64_t>(probe.total_samples) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dsh, clamp, probe_tmp.data(),
-                                                  prep_for(dsh)))
-                    return;
-                j = rans::estimate_residual_bits(probe_tmp.data(), probe.total_samples) * probe.scale + hdr_bits +
-                    tap_weight * static_cast<double>(exp_lpc.order);
+                count_lpc_cand(static_cast<uint64_t>(probe.total_samples) * static_cast<uint64_t>(cur_lpc.order));
+                double res_bits = 0.0;
+                if (!eval_probe_cached(cur_lpc, dsh, res_bits)) return;
+                j = res_bits * probe.scale + hdr_bits + tap_weight * static_cast<double>(cur_lpc.order);
                 record_shortlist(false, cand_q, grid, qbits, dsh, j);
             } else {
-                count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data(), prep_for(dsh)))
-                    return;
-                j = sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
+                count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(cur_lpc.order));
+                double res_bits = 0.0;
+                if (!eval_probe_cached(cur_lpc, dsh, res_bits)) return;
+                j = res_bits + hdr_bits + tap_weight * static_cast<double>(cur_lpc.order);
             }
             if (j_out != nullptr) *j_out = j;
             if (j < best_j) {
@@ -292,28 +498,30 @@ namespace takx::detail {
                 best_qbits = qbits;
                 best_grid = grid;
                 best_dshift = dsh;
-                if (!use_probe) best_e1.swap(tmp_e1);
             }
         };
 
-        auto try_direct_q15 = [&](const std::vector<int32_t> &c_lag, int dsh) {
-            expand_direct_lpc_q15(c_lag, exp_lpc);
-            if (exp_lpc.order <= 0) return;
+        auto try_direct_q15 = [&](const std::vector<int32_t> &c_lag, int dsh, const ExpandedLpc *pre_exp = nullptr) {
+            const ExpandedLpc *lpc_ptr = pre_exp;
+            if (lpc_ptr == nullptr) {
+                expand_direct_lpc_q15(c_lag, exp_lpc);
+                lpc_ptr = &exp_lpc;
+            }
+            const ExpandedLpc &cur_lpc = *lpc_ptr;
+            if (cur_lpc.order <= 0) return;
             double const hdr_bits = static_cast<double>(estimate_direct_lpc_pack_bits(c_lag)) + (dsh > 0 ? 8.0 : 0.0);
             double j = 0.0;
             if (use_probe) {
-                count_lpc_cand(static_cast<uint64_t>(probe.total_samples) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_probe(full_x, pos, probe, exp_lpc, dsh, clamp, probe_tmp.data(),
-                                                  prep_for(dsh)))
-                    return;
-                j = rans::estimate_residual_bits(probe_tmp.data(), probe.total_samples) * probe.scale + hdr_bits +
-                    tap_weight * static_cast<double>(exp_lpc.order);
+                count_lpc_cand(static_cast<uint64_t>(probe.total_samples) * static_cast<uint64_t>(cur_lpc.order));
+                double res_bits = 0.0;
+                if (!eval_probe_cached(cur_lpc, dsh, res_bits)) return;
+                j = res_bits * probe.scale + hdr_bits + tap_weight * static_cast<double>(cur_lpc.order);
                 record_shortlist(true, c_lag, 0u, 15, dsh, j);
             } else {
-                count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, dsh, clamp, tmp_e1.data(), prep_for(dsh)))
-                    return;
-                j = sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
+                count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(cur_lpc.order));
+                double res_bits = 0.0;
+                if (!eval_probe_cached(cur_lpc, dsh, res_bits)) return;
+                j = res_bits + hdr_bits + tap_weight * static_cast<double>(cur_lpc.order);
             }
             if (j < best_j) {
                 best_j = j;
@@ -323,7 +531,6 @@ namespace takx::detail {
                 best_qbits = 15;
                 best_grid = 0u;
                 best_dshift = dsh;
-                if (!use_probe) best_e1.swap(tmp_e1);
             }
         };
 
@@ -341,16 +548,65 @@ namespace takx::detail {
         std::vector<std::pair<double, int>> ord_scores;
         ord_scores.reserve(orders.size());
 
+        std::vector<LevinsonState> primary_states(n_primary);
+        std::vector<uint8_t> primary_state_ok(n_primary, static_cast<uint8_t>(pos != 0 ? 1u : 0u));
+
+        ExpandedLpc pair_exp_a{}, pair_exp_b{};
         for (int o : orders) {
             if (o <= 0) continue;
             double best_o_j = std::numeric_limits<double>::infinity();
-            for (size_t fi = 0; fi < n_primary; ++fi) {
-                const auto &fam = families[fi];
-                if (static_cast<int>(fam.q.size()) >= o) {
-                    std::vector<int32_t> sub_q(fam.q.begin(), fam.q.begin() + o);
+            if (n_primary == 2u && static_cast<int>(families[0].q.size()) >= o &&
+                static_cast<int>(families[1].q.size()) >= o) {
+                const LevinsonState *pfx0 = nullptr;
+                const LevinsonState *pfx1 = nullptr;
+                if (primary_state_ok[0] != 0u) {
+                    if (advance_levinson_state(families[0].q.data(), o - 1, families[0].grid, primary_states[0])) {
+                        pfx0 = (primary_states[0].stage > 0) ? &primary_states[0] : nullptr;
+                    } else {
+                        primary_state_ok[0] = 0u;
+                    }
+                }
+                if (primary_state_ok[1] != 0u) {
+                    if (advance_levinson_state(families[1].q.data(), o - 1, families[1].grid, primary_states[1])) {
+                        pfx1 = (primary_states[1].stage > 0) ? &primary_states[1] : nullptr;
+                    } else {
+                        primary_state_ok[1] = 0u;
+                    }
+                }
+                std::vector<int32_t> sq0(families[0].q.begin(), families[0].q.begin() + o);
+                std::vector<int32_t> sq1(families[1].q.begin(), families[1].q.begin() + o);
+                bool const ok0 = try_expand_parcor_levinson_with_prefix(sq0, families[0].grid, pos == 0, pair_exp_a,
+                                                                        primary_qb, pfx0);
+                bool const ok1 = try_expand_parcor_levinson_with_prefix(sq1, families[1].grid, pos == 0, pair_exp_b,
+                                                                        primary_qb, pfx1);
+                if (ok0 && ok1) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                if (ok0) {
                     double cand_j = std::numeric_limits<double>::infinity();
-                    try_parcor(sub_q, fam.grid, primary_qb, 0, &cand_j);
+                    try_parcor(sq0, families[0].grid, primary_qb, 0, &cand_j, pfx0, &pair_exp_a);
                     best_o_j = std::min(best_o_j, cand_j);
+                }
+                if (ok1) {
+                    double cand_j = std::numeric_limits<double>::infinity();
+                    try_parcor(sq1, families[1].grid, primary_qb, 0, &cand_j, pfx1, &pair_exp_b);
+                    best_o_j = std::min(best_o_j, cand_j);
+                }
+            } else {
+                for (size_t fi = 0; fi < n_primary; ++fi) {
+                    const auto &fam = families[fi];
+                    if (static_cast<int>(fam.q.size()) >= o) {
+                        const LevinsonState *pfx = nullptr;
+                        if (primary_state_ok[fi] != 0u) {
+                            if (advance_levinson_state(fam.q.data(), o - 1, fam.grid, primary_states[fi])) {
+                                pfx = (primary_states[fi].stage > 0) ? &primary_states[fi] : nullptr;
+                            } else {
+                                primary_state_ok[fi] = 0u;
+                            }
+                        }
+                        std::vector<int32_t> sub_q(fam.q.begin(), fam.q.begin() + o);
+                        double cand_j = std::numeric_limits<double>::infinity();
+                        try_parcor(sub_q, fam.grid, primary_qb, 0, &cand_j, pfx);
+                        best_o_j = std::min(best_o_j, cand_j);
+                    }
                 }
             }
             ord_scores.push_back({best_o_j, o});
@@ -360,17 +616,64 @@ namespace takx::detail {
             std::stable_sort(ord_scores.begin(), ord_scores.end(), [](const auto &a, const auto &b) {
                 return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
             });
+            auto build_prefix_map = [&](const std::vector<int32_t> &qvec, uint8_t grid, int limit_k) {
+                std::vector<std::pair<int, LevinsonState>> out_map;
+                if (pos == 0 || qvec.empty() || limit_k <= 0) return out_map;
+                std::vector<int> uniq;
+                uniq.reserve(static_cast<size_t>(limit_k));
+                for (int k = 0; k < limit_k; ++k) {
+                    int const o = ord_scores[static_cast<size_t>(k)].second;
+                    if (o > 0 && o <= static_cast<int>(qvec.size())) uniq.push_back(o);
+                }
+                std::stable_sort(uniq.begin(), uniq.end());
+                uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+                LevinsonState st{};
+                for (int o : uniq) {
+                    if (!advance_levinson_state(qvec.data(), o - 1, grid, st)) break;
+                    out_map.push_back({o, st});
+                }
+                return out_map;
+            };
+            auto find_prefix = [](const std::vector<std::pair<int, LevinsonState>> &m, int o) -> const LevinsonState * {
+                for (const auto &kv : m) {
+                    if (kv.first == o) return (kv.second.stage > 0) ? &kv.second : nullptr;
+                }
+                return nullptr;
+            };
             if (n_primary < families.size()) {
                 int const keep_sec =
                     (preset >= 4 && cfg.max_compression) ? 7 : ((preset >= 4) ? 5 : ((preset == 3) ? 3 : 4));
                 int const n_take = std::min<int>(keep_sec, static_cast<int>(ord_scores.size()));
+                std::vector<std::vector<std::pair<int, LevinsonState>>> sec_pfxs;
+                sec_pfxs.reserve(families.size() - n_primary);
+                for (size_t fi = n_primary; fi < families.size(); ++fi) {
+                    sec_pfxs.push_back(build_prefix_map(families[fi].q, families[fi].grid, n_take));
+                }
                 for (int k = 0; k < n_take; ++k) {
                     int const o = ord_scores[static_cast<size_t>(k)].second;
-                    for (size_t fi = n_primary; fi < families.size(); ++fi) {
-                        const auto &fam = families[fi];
-                        if (static_cast<int>(fam.q.size()) >= o) {
-                            std::vector<int32_t> sub_q(fam.q.begin(), fam.q.begin() + o);
-                            try_parcor(sub_q, fam.grid, primary_qb, 0);
+                    if (families.size() - n_primary == 2u && static_cast<int>(families[n_primary].q.size()) >= o &&
+                        static_cast<int>(families[n_primary + 1u].q.size()) >= o) {
+                        const auto &fa = families[n_primary];
+                        const auto &fb = families[n_primary + 1u];
+                        const LevinsonState *pa = find_prefix(sec_pfxs[0], o);
+                        const LevinsonState *pb = find_prefix(sec_pfxs[1], o);
+                        std::vector<int32_t> sqa(fa.q.begin(), fa.q.begin() + o);
+                        std::vector<int32_t> sqb(fb.q.begin(), fb.q.begin() + o);
+                        bool const oka =
+                            try_expand_parcor_levinson_with_prefix(sqa, fa.grid, pos == 0, pair_exp_a, primary_qb, pa);
+                        bool const okb =
+                            try_expand_parcor_levinson_with_prefix(sqb, fb.grid, pos == 0, pair_exp_b, primary_qb, pb);
+                        if (oka && okb) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                        if (oka) try_parcor(sqa, fa.grid, primary_qb, 0, nullptr, pa, &pair_exp_a);
+                        if (okb) try_parcor(sqb, fb.grid, primary_qb, 0, nullptr, pb, &pair_exp_b);
+                    } else {
+                        for (size_t fi = n_primary; fi < families.size(); ++fi) {
+                            const auto &fam = families[fi];
+                            if (static_cast<int>(fam.q.size()) >= o) {
+                                std::vector<int32_t> sub_q(fam.q.begin(), fam.q.begin() + o);
+                                try_parcor(sub_q, fam.grid, primary_qb, 0, nullptr,
+                                           find_prefix(sec_pfxs[fi - n_primary], o));
+                            }
                         }
                     }
                 }
@@ -396,21 +699,60 @@ namespace takx::detail {
                                                            irls_qs, nullptr, nullptr);
                             size_t const main_idx = (ig == 3u) ? size_t{0} : size_t{1};
                             size_t const alt_idx = size_t{1} - main_idx;
+                            auto irls_main_pfx = build_prefix_map(irls_qs[main_idx], ig, n_take);
+                            auto irls_alt_pfx = (preset >= 3)
+                                                    ? build_prefix_map(irls_qs[alt_idx], irls_grids[alt_idx], n_take)
+                                                    : std::vector<std::pair<int, LevinsonState>>{};
+                            auto irls_g1_pfx = (preset >= 3) ? build_prefix_map(irls_qs[2], 1u,
+                                                                                std::min(n_take, (preset >= 4) ? 3 : 2))
+                                                             : std::vector<std::pair<int, LevinsonState>>{};
+                            if (preset >= 3 && n_take >= 2) {
+                                int const o0 = ord_scores[0].second;
+                                int const o1 = ord_scores[1].second;
+                                if (o0 > 0 && o1 > 0 && o0 <= static_cast<int>(irls_qs[2].size()) &&
+                                    o1 <= static_cast<int>(irls_qs[2].size())) {
+                                    std::vector<int32_t> gq0(irls_qs[2].begin(), irls_qs[2].begin() + o0);
+                                    std::vector<int32_t> gq1(irls_qs[2].begin(), irls_qs[2].begin() + o1);
+                                    bool const ok0 = try_expand_parcor_levinson_with_prefix(
+                                        gq0, 1u, pos == 0, pair_exp_a, primary_qb, find_prefix(irls_g1_pfx, o0));
+                                    bool const ok1 = try_expand_parcor_levinson_with_prefix(
+                                        gq1, 1u, pos == 0, pair_exp_b, primary_qb, find_prefix(irls_g1_pfx, o1));
+                                    if (ok0 && ok1) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                                }
+                            }
                             for (int k = 0; k < n_take; ++k) {
                                 int const o = ord_scores[static_cast<size_t>(k)].second;
-                                if (o > 0 && o <= static_cast<int>(irls_qs[main_idx].size())) {
-                                    std::vector<int32_t> sub_q(irls_qs[main_idx].begin(),
-                                                               irls_qs[main_idx].begin() + o);
-                                    try_parcor(sub_q, ig, primary_qb, 0);
-                                }
-                                if (preset >= 3 && o > 0 && o <= static_cast<int>(irls_qs[alt_idx].size())) {
-                                    std::vector<int32_t> sub_q(irls_qs[alt_idx].begin(), irls_qs[alt_idx].begin() + o);
-                                    try_parcor(sub_q, irls_grids[alt_idx], primary_qb, 0);
+                                if (preset >= 3 && o > 0 && o <= static_cast<int>(irls_qs[main_idx].size()) &&
+                                    o <= static_cast<int>(irls_qs[alt_idx].size())) {
+                                    std::vector<int32_t> sqa(irls_qs[main_idx].begin(), irls_qs[main_idx].begin() + o);
+                                    std::vector<int32_t> sqb(irls_qs[alt_idx].begin(), irls_qs[alt_idx].begin() + o);
+                                    const LevinsonState *pa = find_prefix(irls_main_pfx, o);
+                                    const LevinsonState *pb = find_prefix(irls_alt_pfx, o);
+                                    bool const oka = try_expand_parcor_levinson_with_prefix(sqa, ig, pos == 0,
+                                                                                            pair_exp_a, primary_qb, pa);
+                                    bool const okb = try_expand_parcor_levinson_with_prefix(
+                                        sqb, irls_grids[alt_idx], pos == 0, pair_exp_b, primary_qb, pb);
+                                    if (oka && okb) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                                    if (oka) try_parcor(sqa, ig, primary_qb, 0, nullptr, pa, &pair_exp_a);
+                                    if (okb)
+                                        try_parcor(sqb, irls_grids[alt_idx], primary_qb, 0, nullptr, pb, &pair_exp_b);
+                                } else {
+                                    if (o > 0 && o <= static_cast<int>(irls_qs[main_idx].size())) {
+                                        std::vector<int32_t> sub_q(irls_qs[main_idx].begin(),
+                                                                   irls_qs[main_idx].begin() + o);
+                                        try_parcor(sub_q, ig, primary_qb, 0, nullptr, find_prefix(irls_main_pfx, o));
+                                    }
+                                    if (preset >= 3 && o > 0 && o <= static_cast<int>(irls_qs[alt_idx].size())) {
+                                        std::vector<int32_t> sub_q(irls_qs[alt_idx].begin(),
+                                                                   irls_qs[alt_idx].begin() + o);
+                                        try_parcor(sub_q, irls_grids[alt_idx], primary_qb, 0, nullptr,
+                                                   find_prefix(irls_alt_pfx, o));
+                                    }
                                 }
                                 if (preset >= 3 && k < ((preset >= 4) ? 3 : 2) && o > 0 &&
                                     o <= static_cast<int>(irls_qs[2].size())) {
                                     std::vector<int32_t> sub_q(irls_qs[2].begin(), irls_qs[2].begin() + o);
-                                    try_parcor(sub_q, 1u, primary_qb, 0);
+                                    try_parcor(sub_q, 1u, primary_qb, 0, nullptr, find_prefix(irls_g1_pfx, o));
                                 }
                             }
                         }
@@ -427,16 +769,34 @@ namespace takx::detail {
                     std::array<uint8_t, 2> const tuk_grids{0u, 2u};
                     std::vector<std::vector<int32_t>> tuk_qs;
                     compute_windowed_parcor_multi(est_x, est_len, max_tuk_o, 1, tuk_grids, tuk_qs);
+                    auto tuk0_pfx = build_prefix_map(tuk_qs[0], 0u, n_tuk);
+                    auto tuk2_pfx = build_prefix_map(tuk_qs[1], 2u, n_tuk);
                     for (int k = 0; k < n_tuk; ++k) {
                         int const o = ord_scores[static_cast<size_t>(k)].second;
                         if (o <= 0) continue;
-                        if (static_cast<int>(tuk_qs[0].size()) >= o) {
+                        bool const has0 = (static_cast<int>(tuk_qs[0].size()) >= o);
+                        bool const has2 = (static_cast<int>(tuk_qs[1].size()) >= o);
+                        if (has0 && has2) {
                             std::vector<int32_t> tq0(tuk_qs[0].begin(), tuk_qs[0].begin() + o);
-                            try_parcor(tq0, 0u, primary_qb, 0);
-                        }
-                        if (static_cast<int>(tuk_qs[1].size()) >= o) {
                             std::vector<int32_t> tq2(tuk_qs[1].begin(), tuk_qs[1].begin() + o);
-                            try_parcor(tq2, 2u, primary_qb, 0);
+                            const LevinsonState *p0 = find_prefix(tuk0_pfx, o);
+                            const LevinsonState *p2 = find_prefix(tuk2_pfx, o);
+                            bool const ok0 =
+                                try_expand_parcor_levinson_with_prefix(tq0, 0u, pos == 0, pair_exp_a, primary_qb, p0);
+                            bool const ok2 =
+                                try_expand_parcor_levinson_with_prefix(tq2, 2u, pos == 0, pair_exp_b, primary_qb, p2);
+                            if (ok0 && ok2) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                            if (ok0) try_parcor(tq0, 0u, primary_qb, 0, nullptr, p0, &pair_exp_a);
+                            if (ok2) try_parcor(tq2, 2u, primary_qb, 0, nullptr, p2, &pair_exp_b);
+                        } else {
+                            if (has0) {
+                                std::vector<int32_t> tq0(tuk_qs[0].begin(), tuk_qs[0].begin() + o);
+                                try_parcor(tq0, 0u, primary_qb, 0, nullptr, find_prefix(tuk0_pfx, o));
+                            }
+                            if (has2) {
+                                std::vector<int32_t> tq2(tuk_qs[1].begin(), tuk_qs[1].begin() + o);
+                                try_parcor(tq2, 2u, primary_qb, 0, nullptr, find_prefix(tuk2_pfx, o));
+                            }
                         }
                     }
                     int const n_hann = std::min<int>((preset >= 4) ? 3 : 2, n_tuk);
@@ -447,11 +807,26 @@ namespace takx::detail {
                     if (max_hann_o > 0 && est_len >= 256) {
                         std::vector<int32_t> hann1_q;
                         compute_windowed_parcor(est_x, est_len, max_hann_o, 2, 1u, hann1_q);
+                        auto hann1_pfx = build_prefix_map(hann1_q, 1u, n_hann);
+                        if (n_hann >= 2) {
+                            int const o0 = ord_scores[0].second;
+                            int const o1 = ord_scores[1].second;
+                            if (o0 > 0 && o1 > 0 && o0 <= static_cast<int>(hann1_q.size()) &&
+                                o1 <= static_cast<int>(hann1_q.size())) {
+                                std::vector<int32_t> hq0(hann1_q.begin(), hann1_q.begin() + o0);
+                                std::vector<int32_t> hq1(hann1_q.begin(), hann1_q.begin() + o1);
+                                bool const ok0 = try_expand_parcor_levinson_with_prefix(
+                                    hq0, 1u, pos == 0, pair_exp_a, primary_qb, find_prefix(hann1_pfx, o0));
+                                bool const ok1 = try_expand_parcor_levinson_with_prefix(
+                                    hq1, 1u, pos == 0, pair_exp_b, primary_qb, find_prefix(hann1_pfx, o1));
+                                if (ok0 && ok1) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                            }
+                        }
                         for (int k = 0; k < n_hann; ++k) {
                             int const o = ord_scores[static_cast<size_t>(k)].second;
                             if (o > 0 && static_cast<int>(hann1_q.size()) >= o) {
                                 std::vector<int32_t> hq(hann1_q.begin(), hann1_q.begin() + o);
-                                try_parcor(hq, 1u, primary_qb, 0);
+                                try_parcor(hq, 1u, primary_qb, 0, nullptr, find_prefix(hann1_pfx, o));
                             }
                         }
                     }
@@ -463,13 +838,26 @@ namespace takx::detail {
         if (!fast_screen && preset >= 2 && !best_is_direct && !best_q.empty()) {
             int const win_o = static_cast<int>(best_q.size());
             if (win_o > 0) {
-                if (best_grid != 1u && win_o <= static_cast<int>(burg_q1.size())) {
+                bool const want1 = (best_grid != 1u && win_o <= static_cast<int>(burg_q1.size()));
+                bool const want2 =
+                    (best_grid != 2u && (preset >= 3 || win_o <= 64) && win_o <= static_cast<int>(burg_q2.size()));
+                if (want1 && want2) {
                     std::vector<int32_t> q1(burg_q1.begin(), burg_q1.begin() + win_o);
-                    try_parcor(q1, 1u, 15, 0);
-                }
-                if (best_grid != 2u && (preset >= 3 || win_o <= 64) && win_o <= static_cast<int>(burg_q2.size())) {
                     std::vector<int32_t> q2(burg_q2.begin(), burg_q2.begin() + win_o);
-                    try_parcor(q2, 2u, 15, 0);
+                    bool const ok1 = try_expand_parcor_levinson_with_prefix(q1, 1u, pos == 0, pair_exp_a, 15, nullptr);
+                    bool const ok2 = try_expand_parcor_levinson_with_prefix(q2, 2u, pos == 0, pair_exp_b, 15, nullptr);
+                    if (ok1 && ok2) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                    if (ok1) try_parcor(q1, 1u, 15, 0, nullptr, nullptr, &pair_exp_a);
+                    if (ok2) try_parcor(q2, 2u, 15, 0, nullptr, nullptr, &pair_exp_b);
+                } else {
+                    if (want1) {
+                        std::vector<int32_t> q1(burg_q1.begin(), burg_q1.begin() + win_o);
+                        try_parcor(q1, 1u, 15, 0);
+                    }
+                    if (want2) {
+                        std::vector<int32_t> q2(burg_q2.begin(), burg_q2.begin() + win_o);
+                        try_parcor(q2, 2u, 15, 0);
+                    }
                 }
             }
         }
@@ -505,23 +893,39 @@ namespace takx::detail {
                         long long const v = std::llround(cl[static_cast<size_t>(j)] * 32768.0);
                         c_q15[static_cast<size_t>(j)] = static_cast<int32_t>(std::clamp(v, -524287LL, 524287LL));
                     }
-                    try_direct_q15(c_q15, 0);
-
                     if (direct_to_parcor(cl, k_vec)) {
-                        for (uint8_t gm : {uint8_t{0u}, uint8_t{1u}}) {
-                            std::vector<int32_t> q_cov(static_cast<size_t>(co));
-                            for (int m = 0; m < co; ++m)
-                                q_cov[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], gm);
-                            try_parcor(q_cov, gm, 15, 0);
+                        std::vector<int32_t> q_cov0(static_cast<size_t>(co));
+                        std::vector<int32_t> q_cov1(static_cast<size_t>(co));
+                        for (int m = 0; m < co; ++m) {
+                            q_cov0[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 0u);
+                            q_cov1[static_cast<size_t>(m)] = quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 1u);
                         }
+                        expand_direct_lpc_q15(c_q15, pair_exp_a);
+                        bool const ok0 =
+                            try_expand_parcor_levinson_with_prefix(q_cov0, 0u, pos == 0, pair_exp_b, 15, nullptr);
+                        if (pair_exp_a.order > 0 && ok0) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                        try_direct_q15(c_q15, 0, &pair_exp_a);
+                        if (ok0) try_parcor(q_cov0, 0u, 15, 0, nullptr, nullptr, &pair_exp_b);
+
+                        bool const ok1 =
+                            try_expand_parcor_levinson_with_prefix(q_cov1, 1u, pos == 0, pair_exp_a, 15, nullptr);
                         if (co >= 12) {
                             std::vector<int32_t> q_cov3(static_cast<size_t>(co));
-                            for (int m = 0; m < co; ++m)
+                            for (int m = 0; m < co; ++m) {
                                 q_cov3[static_cast<size_t>(m)] =
                                     quant_parcor_code(m, k_vec[static_cast<size_t>(m)], 3u);
-                            try_parcor(q_cov3, 3u, 15, 0);
+                            }
+                            bool const ok3 =
+                                try_expand_parcor_levinson_with_prefix(q_cov3, 3u, pos == 0, pair_exp_b, 15, nullptr);
+                            if (ok1 && ok3) prefetch_probe_pair(pair_exp_a, pair_exp_b, 0);
+                            if (ok1) try_parcor(q_cov1, 1u, 15, 0, nullptr, nullptr, &pair_exp_a);
+                            if (ok3) try_parcor(q_cov3, 3u, 15, 0, nullptr, nullptr, &pair_exp_b);
+                        } else if (ok1) {
+                            try_parcor(q_cov1, 1u, 15, 0, nullptr, nullptr, &pair_exp_a);
                         }
+                        return;
                     }
+                    try_direct_q15(c_q15, 0);
                 };
                 for (int co : cov_orders) {
                     if (!compute_cov_irls_lpc(est_x, est_len, co, irls_passes, c_lag,
@@ -549,36 +953,41 @@ namespace takx::detail {
                 int const seed_qb = best_qbits;
                 double const pre_dsh_best_j = best_j;
 
-                std::vector<int> cand_dsh;
-                if ((peak >> 1) >= 256LL) {
-                    double j_d1 = std::numeric_limits<double>::infinity();
-                    try_parcor(seed_q, seed_grid, seed_qb, 1, &j_d1);
-                    if (peak > 32767LL || j_d1 <= pre_dsh_best_j + (use_probe ? (32.0 * probe.scale) : 32.0)) {
-                        cand_dsh = {2, 3, 4};
-                    }
-                }
-                if (peak > 32767LL) {
-                    int const hi_dsh =
-                        std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
-                    for (int dsh : cand_dsh) {
-                        if ((peak >> dsh) < 256LL) continue;
-                        try_parcor(seed_q, seed_grid, seed_qb, dsh);
-                    }
-                    cand_dsh.clear();
-                    if (hi_dsh - 1 >= 5 && (peak >> (hi_dsh - 1)) >= 256LL) {
-                        try_parcor(seed_q, seed_grid, seed_qb, hi_dsh - 1);
-                    }
-                    if (hi_dsh != 1 && (peak >> hi_dsh) >= 256LL) {
-                        double const prev_b = best_j;
-                        try_parcor(seed_q, seed_grid, seed_qb, hi_dsh);
-                        if (best_j < prev_b && hi_dsh + 1 <= 12 && (peak >> (hi_dsh + 1)) >= 256LL) {
-                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh + 1);
+                ExpandedLpc seed_exp{};
+                bool const seed_ok =
+                    try_expand_parcor_levinson_with_prefix(seed_q, seed_grid, pos == 0, seed_exp, seed_qb, nullptr);
+                if (seed_ok) {
+                    std::vector<int> cand_dsh;
+                    if ((peak >> 1) >= 256LL) {
+                        double j_d1 = std::numeric_limits<double>::infinity();
+                        try_parcor(seed_q, seed_grid, seed_qb, 1, &j_d1, nullptr, &seed_exp);
+                        if (peak > 32767LL || j_d1 <= pre_dsh_best_j + (use_probe ? (32.0 * probe.scale) : 32.0)) {
+                            cand_dsh = {2, 3, 4};
                         }
                     }
-                } else {
-                    for (int dsh : cand_dsh) {
-                        if ((peak >> dsh) < 256LL) continue;
-                        try_parcor(seed_q, seed_grid, seed_qb, dsh);
+                    if (peak > 32767LL) {
+                        int const hi_dsh =
+                            std::clamp(static_cast<int>(std::bit_width(static_cast<uint64_t>(peak))) - 14, 1, 12);
+                        for (int dsh : cand_dsh) {
+                            if ((peak >> dsh) < 256LL) continue;
+                            try_parcor(seed_q, seed_grid, seed_qb, dsh, nullptr, nullptr, &seed_exp);
+                        }
+                        cand_dsh.clear();
+                        if (hi_dsh - 1 >= 5 && (peak >> (hi_dsh - 1)) >= 256LL) {
+                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh - 1, nullptr, nullptr, &seed_exp);
+                        }
+                        if (hi_dsh != 1 && (peak >> hi_dsh) >= 256LL) {
+                            double const prev_b = best_j;
+                            try_parcor(seed_q, seed_grid, seed_qb, hi_dsh, nullptr, nullptr, &seed_exp);
+                            if (best_j < prev_b && hi_dsh + 1 <= 12 && (peak >> (hi_dsh + 1)) >= 256LL) {
+                                try_parcor(seed_q, seed_grid, seed_qb, hi_dsh + 1, nullptr, nullptr, &seed_exp);
+                            }
+                        }
+                    } else {
+                        for (int dsh : cand_dsh) {
+                            if ((peak >> dsh) < 256LL) continue;
+                            try_parcor(seed_q, seed_grid, seed_qb, dsh, nullptr, nullptr, &seed_exp);
+                        }
                     }
                 }
                 if (best_dshift > 0 && !best_is_direct) {
@@ -587,22 +996,28 @@ namespace takx::detail {
                     for (int i = 0; i < est_len; ++i) sh_x[static_cast<size_t>(i)] = est_x[i] >> best_dshift;
                     std::vector<int32_t> q_yw3;
                     compute_windowed_parcor(sh_x.data(), est_len, win_ord, 0, 3u, q_yw3);
-                    try_parcor(q_yw3, 3u, seed_qb, best_dshift);
+                    std::vector<int32_t> q_sh0, q_sh1;
                     if (preset == 3) {
                         std::array<uint8_t, 2> const sh_grids{0u, 3u};
                         std::vector<std::vector<int32_t>> q_sh;
                         uint8_t const sh_drv = (best_grid == 3u) ? uint8_t{3u} : uint8_t{0u};
                         compute_closed_loop_burg_multi(sh_x.data(), est_len, win_ord, sh_drv, sh_grids, nullptr, q_sh,
                                                        nullptr, nullptr);
-                        try_parcor(q_sh[0], 0u, seed_qb, best_dshift);
-                        try_parcor(q_sh[1], 3u, seed_qb, best_dshift);
+                        q_sh0 = std::move(q_sh[0]);
+                        q_sh1 = std::move(q_sh[1]);
                     } else {
-                        for (uint8_t gm : {uint8_t{0u}, uint8_t{3u}}) {
-                            std::vector<int32_t> q_sh;
-                            compute_closed_loop_burg(sh_x.data(), est_len, win_ord, gm, nullptr, q_sh, nullptr,
-                                                     nullptr);
-                            try_parcor(q_sh, gm, seed_qb, best_dshift);
-                        }
+                        compute_closed_loop_burg(sh_x.data(), est_len, win_ord, 0u, nullptr, q_sh0, nullptr, nullptr);
+                        compute_closed_loop_burg(sh_x.data(), est_len, win_ord, 3u, nullptr, q_sh1, nullptr, nullptr);
+                    }
+                    {
+                        bool const oky =
+                            try_expand_parcor_levinson_with_prefix(q_yw3, 3u, pos == 0, pair_exp_a, seed_qb, nullptr);
+                        bool const ok0 =
+                            try_expand_parcor_levinson_with_prefix(q_sh0, 0u, pos == 0, pair_exp_b, seed_qb, nullptr);
+                        if (oky && ok0) prefetch_probe_pair(pair_exp_a, pair_exp_b, best_dshift);
+                        if (oky) try_parcor(q_yw3, 3u, seed_qb, best_dshift, nullptr, nullptr, &pair_exp_a);
+                        if (ok0) try_parcor(q_sh0, 0u, seed_qb, best_dshift, nullptr, nullptr, &pair_exp_b);
+                        try_parcor(q_sh1, 3u, seed_qb, best_dshift);
                     }
                 }
             }
@@ -617,24 +1032,10 @@ namespace takx::detail {
             best_dshift = 0;
             best_j = sf_res_bits(best_e1.data()) + 8.0;
             double const shortlist_gate = ((preset >= 4) ? 128.0 : ((preset == 3) ? 48.0 : 64.0)) * probe.scale;
-            for (size_t si = 0; si < shortlist.size(); ++si) {
-                if (si >= 2u && shortlist[si].probe_j > shortlist[0].probe_j + shortlist_gate) break;
-                const auto &sc = shortlist[si];
-                double hdr_bits = sc.dsh > 0 ? 8.0 : 0.0;
-                if (sc.is_direct) {
-                    expand_direct_lpc_q15(sc.coeff, exp_lpc);
-                    if (exp_lpc.order <= 0) continue;
-                    hdr_bits += static_cast<double>(estimate_direct_lpc_pack_bits(sc.coeff));
-                } else {
-                    if (!try_expand_parcor_levinson(sc.coeff, sc.grid, pos == 0, exp_lpc, sc.qbits)) continue;
-                    hdr_bits += static_cast<double>(estimate_parcor_pack_bits(sc.coeff, sc.grid));
-                }
-                count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exp_lpc.order));
-                if (!apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, sc.dsh, clamp, tmp_e1.data(),
-                                               prep_for(sc.dsh)))
-                    continue;
-                double const j =
-                    sf_res_bits(tmp_e1.data()) + hdr_bits + tap_weight * static_cast<double>(exp_lpc.order);
+            auto consider_short_sc = [&](const LpcShortCand &sc, int order, double hdr_bits, bool ok_eval,
+                                         double res_bits) {
+                if (!ok_eval) return;
+                double const j = res_bits + hdr_bits + tap_weight * static_cast<double>(order);
                 if (j < best_j) {
                     best_j = j;
                     best_is_direct = sc.is_direct;
@@ -648,9 +1049,96 @@ namespace takx::detail {
                     best_qbits = sc.qbits;
                     best_grid = sc.grid;
                     best_dshift = sc.dsh;
-                    best_e1.swap(tmp_e1);
+                }
+            };
+            auto expand_short_sc = [&](const LpcShortCand &sc, ExpandedLpc &dst, double &hdr_bits_out) -> bool {
+                hdr_bits_out = sc.dsh > 0 ? 8.0 : 0.0;
+                if (sc.is_direct) {
+                    expand_direct_lpc_q15(sc.coeff, dst);
+                    if (dst.order <= 0) return false;
+                    hdr_bits_out += static_cast<double>(estimate_direct_lpc_pack_bits(sc.coeff));
+                } else {
+                    if (!try_expand_parcor_levinson(sc.coeff, sc.grid, pos == 0, dst, sc.qbits)) return false;
+                    hdr_bits_out += static_cast<double>(estimate_parcor_pack_bits(sc.coeff, sc.grid));
+                }
+                return true;
+            };
+            size_t n_act = 0;
+            for (; n_act < shortlist.size(); ++n_act) {
+                if (n_act >= 2u && shortlist[n_act].probe_j > shortlist[0].probe_j + shortlist_gate) break;
+            }
+            std::vector<ExpandedLpc> exps(n_act);
+            std::vector<double> hdrs(n_act, 0.0);
+            std::vector<uint8_t> ex_ok(n_act, 0u);
+            std::vector<uint8_t> eval_ok(n_act, 0u);
+            std::vector<double> eval_bits(n_act, 0.0);
+            std::vector<uint8_t> done(n_act, 0u);
+            for (size_t i = 0; i < n_act; ++i) {
+                ex_ok[i] = expand_short_sc(shortlist[i], exps[i], hdrs[i]) ? 1u : 0u;
+            }
+            for (size_t i = 0; i < n_act; ++i) {
+                if (ex_ok[i] == 0u || done[i] != 0u) continue;
+                int const dsh_i = shortlist[i].dsh;
+                int const ord_i = exps[i].order;
+                int const pad_i = (ord_i + 15) & ~15;
+                size_t partner = n_act;
+                for (size_t j = i + 1u; j < n_act; ++j) {
+                    if (ex_ok[j] != 0u && done[j] == 0u && shortlist[j].dsh == dsh_i &&
+                        (((exps[j].order + 15) & ~15) == pad_i)) {
+                        partner = j;
+                        break;
+                    }
+                }
+                if (partner == n_act) {
+                    for (size_t j = i + 1u; j < n_act; ++j) {
+                        if (ex_ok[j] == 0u || done[j] != 0u || shortlist[j].dsh != dsh_i) continue;
+                        int const pmin = std::min(ord_i, exps[j].order);
+                        int const pmax = std::max(ord_i, exps[j].order);
+                        if (4 * pmin >= 3 * pmax) {
+                            partner = j;
+                            break;
+                        }
+                    }
+                }
+                if (partner < n_act) {
+                    count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(ord_i));
+                    count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(exps[partner].order));
+                    bool ok0 = false, ok1 = false;
+                    double bits0 = 0.0, bits1 = 0.0;
+                    eval_expanded_lpc_fwd_full_bits_pair(full_x, pos, len, exps[i], exps[partner], dsh_i, clamp,
+                                                         prep_for(dsh_i), ok0, bits0, ok1, bits1);
+                    eval_ok[i] = ok0 ? 1u : 0u;
+                    eval_bits[i] = bits0;
+                    eval_ok[partner] = ok1 ? 1u : 0u;
+                    eval_bits[partner] = bits1;
+                    done[i] = 1u;
+                    done[partner] = 1u;
+                } else {
+                    count_lpc_cand(static_cast<uint64_t>(len) * static_cast<uint64_t>(ord_i));
+                    double bits0 = 0.0;
+                    bool const ok0 = eval_expanded_lpc_fwd_full_bits(full_x, pos, len, exps[i], dsh_i, clamp,
+                                                                     prep_for(dsh_i), bits0);
+                    eval_ok[i] = ok0 ? 1u : 0u;
+                    eval_bits[i] = bits0;
+                    done[i] = 1u;
                 }
             }
+            for (size_t i = 0; i < n_act; ++i) {
+                if (ex_ok[i] != 0u) {
+                    consider_short_sc(shortlist[i], exps[i].order, hdrs[i], eval_ok[i] != 0u, eval_bits[i]);
+                }
+            }
+        }
+        bool const will_polish = (!fast_screen && preset >= 1 && !best_is_direct && !best_q.empty() && len >= 64);
+        bool const defer_initial_e1 = will_polish && !use_ggd_cost;
+        if ((!best_q.empty() || !best_c_direct.empty()) && !defer_initial_e1) {
+            if (best_is_direct) {
+                expand_direct_lpc_q15(best_c_direct, exp_lpc);
+            } else {
+                expand_parcor_levinson(best_q, best_grid, pos == 0, exp_lpc, best_qbits);
+            }
+            apply_expanded_lpc_fwd_at(full_x, pos, len, exp_lpc, best_dshift, clamp, best_e1.data(),
+                                      prep_for(best_dshift));
         }
 
         // Coordinate-descent PARCOR polish (leading + dominant tail taps) + selective 4-tap group-width squeezing.
@@ -659,15 +1147,18 @@ namespace takx::detail {
                 (preset <= 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 8 : (cfg.max_compression ? 32 : 20)));
             int const pol_passes = (preset >= 4 && cfg.max_compression) ? 2 : ((preset >= 2) ? 1 : 0);
             polish_parcor_codes(full_x, pos, len, best_q, best_grid, best_qbits, best_dshift, clamp, pol_taps,
-                                pol_passes, use_ggd_cost, best_e1, best_j, tap_weight, prep_for(best_dshift));
+                                pol_passes, use_ggd_cost, best_e1, best_j, tap_weight, prep_for(best_dshift),
+                                defer_initial_e1);
         }
 
+        int used_taps = 0;
         if (best_is_direct) {
             expand_direct_lpc_q15(best_c_direct, exp_lpc);
+            used_taps = exp_lpc.order;
         } else {
-            expand_parcor_levinson(best_q, best_grid, false, exp_lpc, best_qbits);
+            used_taps = static_cast<int>(best_q.size());
+            while (used_taps > 0 && best_q[static_cast<size_t>(used_taps - 1)] == 0) --used_taps;
         }
-        int used_taps = exp_lpc.order;
         std::vector<int64_t> cur_res = std::move(best_e1);
         double cur_res_bits = rans::estimate_residual_bits(cur_res.data(), len);
 
@@ -864,11 +1355,11 @@ namespace takx::detail {
                     int64_t v = full_dst[gi];
                     if (gi == 0) {
                         // exact sample 0
-                    } else if (static_cast<size_t>(gi) < p.lpc.prog_rev.size()) {
+                    } else if (gi < p.lpc.prog_len) {
                         Int128 sum(bias);
-                        const auto &pr = p.lpc.prog_rev[static_cast<size_t>(gi)];
+                        const int32_t *pr = p.lpc.prog_rev_row(gi);
                         for (int j = 0; j < gi; ++j) {
-                            sum.add_mul(static_cast<int64_t>(pr[static_cast<size_t>(j)]), full_dst[j] >> dshift);
+                            sum.add_mul(static_cast<int64_t>(pr[j]), full_dst[j] >> dshift);
                         }
                         v = has_clamp ? lpc_finish_sample_i128<true>(v, sum, rshift, clamp,
                                                                      "TAK-X progressive LPC IIR overflow")
@@ -1002,14 +1493,16 @@ namespace takx::detail {
         void dp_interval_cost_x4_avx2(const std::array<double, kDpOrdConst + 1> *pref_r,
                                       const std::array<double, kDpOrdConst + 1> *border_r, const int *bounds,
                                       const int *pair_a, const int *pair_b, double *out_costs) noexcept {
-            alignas(32) double r_buf[kDpOrdConst + 1][4];
             alignas(32) double len_arr[4];
             alignas(32) double step_pen_arr[4];
-            alignas(32) double best_score[4];
-            alignas(32) double best_E[4];
-            int best_m[4] = {0, 0, 0, 0};
-            bool valid[4] = {true, true, true, true};
+            __m256d rv[kDpOrdConst + 1];
+            const double *pa_ptr[4];
+            const double *pb_ptr[4];
+            const double *br_ptr[4];
             int active_mask = 0;
+            bool valid[4] = {true, true, true, true};
+            alignas(32) double r0_arr[4];
+            alignas(32) double act_arr[4];
 
             for (int l = 0; l < 4; ++l) {
                 int const a = pair_a[l];
@@ -1017,63 +1510,82 @@ namespace takx::detail {
                 int const len = bounds[b] - bounds[a];
                 len_arr[l] = static_cast<double>(len);
                 step_pen_arr[l] = 1.0 + (2.0 * kDpBitsPerTap * kDpLn2) / len_arr[l];
-                for (int lag = 0; lag <= kDpOrdConst; ++lag) {
-                    r_buf[lag][l] = pref_r[b][static_cast<size_t>(lag)] - pref_r[a][static_cast<size_t>(lag)] -
-                                    border_r[a][static_cast<size_t>(lag)];
-                }
-                if (r_buf[0][l] <= 1e-6) {
+                pa_ptr[l] = pref_r[a].data();
+                pb_ptr[l] = pref_r[b].data();
+                br_ptr[l] = border_r[a].data();
+                double const r0 = pb_ptr[l][0] - pa_ptr[l][0] - br_ptr[l][0];
+                if (r0 <= 1e-6) {
                     valid[l] = false;
-                    r_buf[0][l] = 1.0;
-                    for (int lag = 1; lag <= kDpOrdConst; ++lag) r_buf[lag][l] = 0.0;
+                    r0_arr[l] = 1.0;
+                    act_arr[l] = 0.0;
                 } else {
-                    r_buf[0][l] *= 1.0001;
+                    r0_arr[l] = r0 * 1.0001;
+                    act_arr[l] = std::bit_cast<double>(~uint64_t{0});
                     active_mask |= (1 << l);
                 }
-                best_score[l] = r_buf[0][l];
-                best_E[l] = r_buf[0][l];
             }
+            __m256d active_v = _mm256_load_pd(act_arr);
+            rv[0] = _mm256_load_pd(r0_arr);
+            for (int lag = 1; lag <= kDpOrdConst; lag += 4) {
+                if (lag + 3 <= kDpOrdConst) {
+                    __m256d const d0 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[0] + lag), _mm256_loadu_pd(pa_ptr[0] + lag)),
+                                      _mm256_loadu_pd(br_ptr[0] + lag));
+                    __m256d const d1 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[1] + lag), _mm256_loadu_pd(pa_ptr[1] + lag)),
+                                      _mm256_loadu_pd(br_ptr[1] + lag));
+                    __m256d const d2 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[2] + lag), _mm256_loadu_pd(pa_ptr[2] + lag)),
+                                      _mm256_loadu_pd(br_ptr[2] + lag));
+                    __m256d const d3 =
+                        _mm256_sub_pd(_mm256_sub_pd(_mm256_loadu_pd(pb_ptr[3] + lag), _mm256_loadu_pd(pa_ptr[3] + lag)),
+                                      _mm256_loadu_pd(br_ptr[3] + lag));
+                    __m256d const t0 = _mm256_unpacklo_pd(d0, d1);
+                    __m256d const t1 = _mm256_unpackhi_pd(d0, d1);
+                    __m256d const t2 = _mm256_unpacklo_pd(d2, d3);
+                    __m256d const t3 = _mm256_unpackhi_pd(d2, d3);
+                    rv[lag + 0] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t0, t2, 0x20));
+                    rv[lag + 1] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t1, t3, 0x20));
+                    rv[lag + 2] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t0, t2, 0x31));
+                    rv[lag + 3] = _mm256_and_pd(active_v, _mm256_permute2f128_pd(t1, t3, 0x31));
+                } else {
+                    for (int lg = lag; lg <= kDpOrdConst; ++lg) {
+                        __m256d const v = _mm256_set_pd(pb_ptr[3][lg] - pa_ptr[3][lg] - br_ptr[3][lg],
+                                                        pb_ptr[2][lg] - pa_ptr[2][lg] - br_ptr[2][lg],
+                                                        pb_ptr[1][lg] - pa_ptr[1][lg] - br_ptr[1][lg],
+                                                        pb_ptr[0][lg] - pa_ptr[0][lg] - br_ptr[0][lg]);
+                        rv[lg] = _mm256_and_pd(active_v, v);
+                    }
+                }
+            }
+
+            alignas(32) double best_E[4];
+            alignas(32) double best_m_d[4] = {0.0, 0.0, 0.0, 0.0};
+            __m256d v_best_score = rv[0];
+            __m256d v_best_E = rv[0];
+            __m256d v_best_m = _mm256_setzero_pd();
 
             if (active_mask != 0) {
                 __m256d const one = _mm256_set1_pd(1.0);
+                __m256d const v_eps = _mm256_set1_pd(1e-12);
+                __m256d const v_klim = _mm256_set1_pd(0.99999);
+                __m256d const v_neg0 = _mm256_set1_pd(-0.0);
                 __m256d const step_pen_v = _mm256_load_pd(step_pen_arr);
-                __m256d E = _mm256_load_pd(r_buf[0]);
+                __m256d E = rv[0];
                 __m256d pen_scale = one;
-                __m256d rv[kDpOrdConst + 1];
                 __m256d ar[kDpOrdConst + 1];
-                for (int lag = 0; lag <= kDpOrdConst; ++lag) rv[lag] = _mm256_load_pd(r_buf[lag]);
-                alignas(32) double acc_arr[4];
-                alignas(32) double E_arr[4];
-                alignas(32) double k_arr[4];
-                alignas(32) double sc_arr[4];
 
                 for (int m = 1; m <= kDpOrdConst; ++m) {
-                    if (active_mask == 0) break;
                     __m256d acc = rv[m];
                     for (int j = 1; j < m; ++j) {
                         acc = _mm256_add_pd(acc, _mm256_mul_pd(ar[j], rv[m - j]));
                     }
-                    _mm256_store_pd(acc_arr, acc);
-                    _mm256_store_pd(E_arr, E);
-                    for (int l = 0; l < 4; ++l) {
-                        if ((active_mask & (1 << l)) == 0) {
-                            k_arr[l] = 0.0;
-                            continue;
-                        }
-                        if (E_arr[l] <= 1e-12) {
-                            active_mask &= ~(1 << l);
-                            k_arr[l] = 0.0;
-                            continue;
-                        }
-                        double const kl = -acc_arr[l] / E_arr[l];
-                        if (!std::isfinite(kl) || std::abs(kl) >= 0.99999) {
-                            active_mask &= ~(1 << l);
-                            k_arr[l] = 0.0;
-                            continue;
-                        }
-                        k_arr[l] = kl;
-                    }
-                    if (active_mask == 0) break;
-                    __m256d const kv = _mm256_load_pd(k_arr);
+                    __m256d const e_ok = _mm256_cmp_pd(E, v_eps, _CMP_GT_OQ);
+                    __m256d const kv_raw = _mm256_div_pd(_mm256_xor_pd(acc, v_neg0), E);
+                    __m256d const k_ok = _mm256_cmp_pd(_mm256_andnot_pd(v_neg0, kv_raw), v_klim, _CMP_LT_OQ);
+                    active_v = _mm256_and_pd(active_v, _mm256_and_pd(e_ok, k_ok));
+                    if (_mm256_movemask_pd(active_v) == 0) break;
+                    __m256d const kv = _mm256_and_pd(kv_raw, active_v);
                     int const half = (m - 1) / 2;
                     for (int j = 1; j <= half; ++j) {
                         __m256d const aj = ar[j];
@@ -1089,17 +1601,14 @@ namespace takx::detail {
                     E = _mm256_mul_pd(E, _mm256_sub_pd(one, _mm256_mul_pd(kv, kv)));
                     pen_scale = _mm256_mul_pd(pen_scale, step_pen_v);
                     __m256d const score = _mm256_mul_pd(E, pen_scale);
-                    _mm256_store_pd(E_arr, E);
-                    _mm256_store_pd(sc_arr, score);
-                    for (int l = 0; l < 4; ++l) {
-                        if ((active_mask & (1 << l)) != 0 && sc_arr[l] < best_score[l]) {
-                            best_score[l] = sc_arr[l];
-                            best_E[l] = E_arr[l];
-                            best_m[l] = m;
-                        }
-                    }
+                    __m256d const better = _mm256_and_pd(active_v, _mm256_cmp_pd(score, v_best_score, _CMP_LT_OQ));
+                    v_best_score = _mm256_blendv_pd(v_best_score, score, better);
+                    v_best_E = _mm256_blendv_pd(v_best_E, E, better);
+                    v_best_m = _mm256_blendv_pd(v_best_m, _mm256_set1_pd(static_cast<double>(m)), better);
                 }
             }
+            _mm256_store_pd(best_E, v_best_E);
+            _mm256_store_pd(best_m_d, v_best_m);
 
             for (int l = 0; l < 4; ++l) {
                 if (!valid[l]) {
@@ -1108,7 +1617,7 @@ namespace takx::detail {
                 }
                 double const var = std::max(0.25, best_E[l] / len_arr[l]);
                 double const bps = std::max(0.5, 0.5 * takx::det::det_log2(var) + 2.05);
-                out_costs[l] = len_arr[l] * bps + kDpBitsPerTap * static_cast<double>(best_m[l]);
+                out_costs[l] = len_arr[l] * bps + kDpBitsPerTap * best_m_d[l];
             }
         }
 #elif TAK_ARM_NEON
@@ -1563,39 +2072,56 @@ namespace takx::detail {
         return out;
     }
 
-    // SIMD-accelerated order-16 Burg segmented L1 channel bit estimator.
+    // SIMD-accelerated order-16 shift-left Burg segmented L1 channel bit estimator.
     double quick_channel_cost(const int64_t *x, int len) {
         if (len < 32) return rans::estimate_residual_bits(x, len);
-        thread_local std::vector<double> f;
-        thread_local std::vector<double> b_cur;
-        thread_local std::vector<double> b_next;
-        if (f.size() < static_cast<size_t>(len)) f.resize(static_cast<size_t>(len));
-        if (b_cur.size() < static_cast<size_t>(len)) b_cur.resize(static_cast<size_t>(len));
-        if (b_next.size() < static_cast<size_t>(len)) b_next.resize(static_cast<size_t>(len));
+        thread_local std::vector<double> tl_fb;
+        size_t const len_u = static_cast<size_t>(len);
+        size_t stride = (len_u + size_t{15}) & ~size_t{15};
+        if ((stride & size_t{511}) == 0u) stride += size_t{16};
+        size_t const need = stride + len_u + size_t{16};
+        if (tl_fb.size() < need) tl_fb.resize(need);
+        size_t const raw_mod = (reinterpret_cast<uintptr_t>(tl_fb.data()) & uintptr_t{63}) >> 3;
+        size_t const align_skip = (size_t{8} - raw_mod) & size_t{7};
+        double *f = tl_fb.data() + align_skip;
+        double *b = f + stride;
         double E = 0.0;
-        for (int i = 0; i < len; ++i) {
-            double const v = static_cast<double>(x[i]);
-            f[static_cast<size_t>(i)] = v;
-            b_cur[static_cast<size_t>(i)] = v;
-            E += v * v;
+        double const x0 = static_cast<double>(x[0]);
+        E += x0 * x0;
+        for (int i = 0; i < len - 1; ++i) {
+            double const v1 = static_cast<double>(x[i + 1]);
+            double const v0 = static_cast<double>(x[i]);
+            f[i] = v1;
+            b[i] = v0;
+            E += v1 * v1;
         }
         if (E <= 1e-12) return 8.0;
         int const order = std::min(16, len / 4);
+        double num = 0.0, den = 0.0;
+        takx::simd::burg_dot_d_simd(f, b, nullptr, len - 1, num, den);
+        int shifted = 1;
         for (int m = 0; m < order; ++m) {
             int const start = m + 1;
             int const n = len - start;
-            double num = 0.0, den = 0.0;
-            takx::simd::burg_dot_d_simd(f.data() + start, b_cur.data() + m, nullptr, n, num, den);
             if (den <= 1e-18) break;
             double const k = std::clamp(-2.0 * num / den, -0.9999, 0.9999);
-            (void)takx::simd::burg_update_d_simd(f.data() + start, b_cur.data() + m, b_next.data() + start, n, k);
-            b_cur.swap(b_next);
+            if (m + 1 < order && n - 1 > 2) {
+                double fn0 = 0.0, next_num = 0.0, next_den = 0.0;
+                (void)takx::simd::burg_update_shift_and_dot_fast_d_simd(f, b, nullptr, n, k, fn0, next_num, next_den);
+                ++shifted;
+                num = next_num;
+                den = next_den;
+            } else {
+                (void)takx::simd::burg_update_inplace_d_simd<false>(f, b, n, k);
+            }
             count_lpc_search_macs(4ULL * static_cast<uint64_t>(n));
         }
         constexpr int kSeg = 64;
         double bits = 48.0;
-        for (int s0 = order; s0 < len; s0 += kSeg) {
-            int const s1 = std::min(len, s0 + kSeg);
+        int const base_off = order - shifted;
+        int const end_off = len - shifted;
+        for (int s0 = base_off; s0 < end_off; s0 += kSeg) {
+            int const s1 = std::min(end_off, s0 + kSeg);
             double sum_abs = 0.0;
             for (int i = s0; i < s1; ++i) sum_abs += std::abs(f[static_cast<size_t>(i)]);
             double const ma = sum_abs / static_cast<double>(s1 - s0);

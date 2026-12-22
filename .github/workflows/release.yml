@@ -74,11 +74,17 @@ jobs:
         run: git fetch --no-tags --quiet origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
 
       - name: Check version, changelog, benchmark math, and tag match
+        env:
+          CITED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.cited_only }}
+          EXPECT_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.expect_gate_fail }}
+          FUZZ_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.fuzz_only }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             python3 tools/check_docs.py --tag "${GITHUB_REF_NAME}"
-          else
+          elif [ "${CITED_ONLY}" = "true" ] || [ "${EXPECT_FAIL}" = "true" ] || [ "${FUZZ_ONLY}" = "true" ]; then
             python3 tools/check_docs.py
+          else
+            python3 tools/check_docs.py --release-prep
           fi
 
       - name: Verify release-gate & cited-run checker self-tests
@@ -130,7 +136,7 @@ jobs:
             fi
           fi
 
-      - name: Verify published v2.11.0 and v2.11.1 GitHub Release notes
+      - name: Verify all published GitHub Release notes (v2.11.0+)
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,8 +144,7 @@ jobs:
         run: |
           python3 tools/verify_release_notes.py --mode published-notes \
             --repo "$GH_REPO" \
-            --published-tag v2.11.0 \
-            --published-tag v2.11.1
+            --min-published-tag v2.11.0
 
   build-release:
     name: Build ${{ matrix.asset }}
