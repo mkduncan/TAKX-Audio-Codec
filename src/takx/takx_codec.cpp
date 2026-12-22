@@ -282,7 +282,7 @@ namespace takx {
             write_u32(h.data() + 14u, info.channel_mask);
             write_u64(h.data() + 18u, info.total_samples);
             h[26] = info.lossy_quality;
-            h[27] = 0u;
+            h[27] = 1u;
             h[28] = 0u;
             h[29] = 0u;
             uint32_t const crc = detail::crc32_ieee(h.data(), 30u);
