@@ -382,6 +382,8 @@ jobs:
           python3 tools/check_fuzz_encode_stats.py --self-test
           python3 tools/check_tag_rewriter_fuzz_cov.py --self-test
           python3 tools/bench_public.py --self-test
+          python3 tools/compare_corpus_bytes.py --self-test
+          python3 tools/compare_generated_bytes.py --self-test
           python3 tools/build_wheel.py --self-test
           python3 tools/bench_competitor_timing.py --self-test
           python3 tools/bench_competitor_timing.py --check-agreement docs/assets/competitor_timing_win64_run1.json docs/assets/competitor_timing_win64_run2.json --max-diff-pct 5.0

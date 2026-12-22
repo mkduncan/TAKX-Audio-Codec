@@ -34,11 +34,13 @@ on:
       - "src/io/**"
       - "src/cli/**"
       - "tools/bench_public.py"
+      - "tools/compare_corpus_bytes.py"
       - "tools/ci_apt_install.sh"
       - "tools/public_corpus.json"
       - "tools/public_corpus_v2.json"
       - "docs/assets/benchmark_public.json"
       - "docs/assets/benchmark_public_v2.json"
+      - "CHANGELOG.md"
       - ".github/workflows/bench.yml"
 
 permissions:
@@ -66,6 +68,8 @@ jobs:
           }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Determine whether comparison tools are needed
         id: scope
@@ -89,6 +93,7 @@ jobs:
         run: |
           python3 tools/bench_public.py --manifest "${{ matrix.manifest }}" --validate-manifest
           python3 tools/bench_public.py --self-test
+          python3 tools/compare_corpus_bytes.py --self-test
 
       - name: Build takc CLI
         run: |
@@ -275,6 +280,81 @@ jobs:
           else
             python3 tools/bench_public.py --diff-subset "${{ matrix.out_json }}" "${{ matrix.committed }}"
           fi
+
+      - name: Resolve previous release tag for byte comparison
+        id: prev_rel
+        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+        run: |
+          PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+          echo "Previous release tag: ${PREV_TAG}"
+          echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache previous release takc archive
+        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: prev_release_cache
+          key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}
+
+      - name: Download and SHA-256 verify last release takc
+        id: prev_bin
+        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREV_TAG: ${{ steps.prev_rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          dest="prev_release_cache/${PREV_TAG}"
+          mkdir -p "${dest}/extracted"
+          if [ ! -f "${dest}/SHA256SUMS.txt" ] || [ ! -f "${dest}/takx-linux-x64.tar.gz" ]; then
+            gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
+              -p "SHA256SUMS.txt" -p "takx-linux-x64.tar.gz" -D "${dest}" --clobber
+          fi
+          (cd "${dest}" && grep '  takx-linux-x64\.tar\.gz$' SHA256SUMS.txt | sha256sum -c -)
+          ARCHIVE_SHA=$(sha256sum "${dest}/takx-linux-x64.tar.gz" | awk '{print $1}')
+          echo "archive_sha256=${ARCHIVE_SHA}" >> "$GITHUB_OUTPUT"
+          if [ ! -x "${dest}/extracted/takx-linux-x64/takc" ]; then
+            tar -C "${dest}/extracted" -xzf "${dest}/takx-linux-x64.tar.gz"
+          fi
+          test -x "${dest}/extracted/takx-linux-x64/takc"
+
+      - name: Compare encoded corpus bytes (SHA-256) against last release
+        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+        env:
+          PREV_TAG: ${{ steps.prev_rel.outputs.tag }}
+          ARCHIVE_SHA: ${{ steps.prev_bin.outputs.archive_sha256 }}
+        run: |
+          python3 tools/compare_corpus_bytes.py \
+            --manifest "${{ matrix.manifest }}" \
+            --corpus "${{ matrix.corpus }}" \
+            --cache-dir bench_corpus_cache \
+            --baseline-takc "prev_release_cache/${PREV_TAG}/extracted/takx-linux-x64/takc" \
+            --baseline-label "${PREV_TAG}" \
+            --baseline-archive-sha256 "${ARCHIVE_SHA}" \
+            --candidate-takc ./build/bin/takc \
+            --candidate-commit "${GITHUB_SHA}" \
+            --main-commit "${GITHUB_SHA}" \
+            --changelog CHANGELOG.md \
+            --json "byte_compare_${{ matrix.corpus }}.json"
+
+      - name: Append byte comparison summary
+        if: always()
+        run: |
+          if [ -f "byte_compare_${{ matrix.corpus }}.json" ]; then
+            {
+              echo ""
+              python3 tools/compare_corpus_bytes.py --render-summary "byte_compare_${{ matrix.corpus }}.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload corpus byte-compare JSON artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: corpus-byte-compare-${{ matrix.corpus }}
+          retention-days: 14
+          path: byte_compare_${{ matrix.corpus }}.json
+          if-no-files-found: ignore
 
       - name: Upload benchmark JSON artifact
         if: always()
