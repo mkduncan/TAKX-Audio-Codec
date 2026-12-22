@@ -1,8 +1,8 @@
 {
   "title": "Source-Based Code Coverage (Linux Clang llvm-cov)",
-  "version": "2.12.0-pre (1d058d9)",
-  "commit": "1d058d94ff23c2f1bf9c1318fbd947626258615b",
-  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50955542645",
+  "version": "2.12.0 (7a74d20)",
+  "commit": "7a74d2053e2cc78788850e44d736e39ac57d9cf3",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50992963813",
   "date": "2026-12-22",
   "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
   "suites": "19/19 CTest suites (cpp_unit_tests, c_api_self_test, library_example, conformance_vectors, c_api_cli_parity, takx_tag_suite, pinned_output_paths, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io,takx_encode,takx_c})",
@@ -14,7 +14,7 @@
       "license": "MIT",
       "files": 26,
       "lines": {
-        "covered": 28391,
+        "covered": 28390,
         "count": 30182
       },
       "functions": {
@@ -22,11 +22,11 @@
         "count": 709
       },
       "regions": {
-        "covered": 15564,
+        "covered": 15551,
         "count": 16973
       },
       "branches": {
-        "covered": 10822,
+        "covered": 10789,
         "count": 12768
       }
     },
@@ -100,7 +100,7 @@
   "totals": {
     "files": 61,
     "lines": {
-      "covered": 41483,
+      "covered": 41482,
       "count": 45767
     },
     "functions": {
@@ -108,11 +108,11 @@
       "count": 1141
     },
     "regions": {
-      "covered": 25210,
+      "covered": 25197,
       "count": 28594
     },
     "branches": {
-      "covered": 17351,
+      "covered": 17318,
       "count": 21930
     }
   }
