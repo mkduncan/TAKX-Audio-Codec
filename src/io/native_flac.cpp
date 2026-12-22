@@ -2,6 +2,7 @@
 // Copyright (c) 2026 mkduncan
 #include "audio_transcoder_internal.hpp"
 #include <string_view>
+#include <unordered_map>
 
 namespace takio::detail {
 
@@ -135,19 +136,30 @@ namespace takio::detail {
             return parts;
         }
 
-        void append_multivalue_tag(std::map<std::string, std::string> &tags, const std::string &key,
+        using TagMap = std::map<std::string, std::string>;
+        using TagLowerIndex = std::unordered_map<std::string, TagMap::iterator>;
+
+        void append_multivalue_tag(TagMap &tags, TagLowerIndex &lower_index, const std::string &key,
                                    const std::string &value) {
             if (key.empty() || value.size() > kMaxTagValueBytes) return;
-            for (auto &[ek, ev] : tags) {
-                if (ieq_ascii(ek, key)) {
-                    if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
-                        ev.push_back('\0');
-                        ev.append(value);
-                    }
-                    return;
+            std::string lk = to_lower_ascii(key);
+            if (auto idx = lower_index.find(lk); idx != lower_index.end()) {
+                std::string &ev = idx->second->second;
+                if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
+                    ev.push_back('\0');
+                    ev.append(value);
+                }
+                return;
+            }
+            auto [it, inserted] = tags.emplace(key, value);
+            if (!inserted) {
+                std::string &ev = it->second;
+                if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
+                    ev.push_back('\0');
+                    ev.append(value);
                 }
             }
-            tags[key] = value;
+            lower_index.emplace(std::move(lk), it);
         }
         uint8_t flac_crc8(const uint8_t *data, size_t len) noexcept {
             uint8_t crc = 0u;
@@ -499,6 +511,7 @@ namespace takio::detail {
         uint64_t si_total_samples = 0ULL;
         std::array<uint8_t, 16> si_md5{};
         DecodedAudio out;
+        TagLowerIndex tag_lower_index;
 
         bool is_last_meta = false;
         while (!is_last_meta) {
@@ -532,14 +545,14 @@ namespace takio::detail {
                             std::string kv = vr.read_string(static_cast<size_t>(clen), "Truncated FLAC Vorbis comment");
                             size_t const eq = kv.find('=');
                             if (eq != std::string::npos && eq > 0u) {
-                                append_multivalue_tag(out.tags, kv.substr(0u, eq), kv.substr(eq + 1u));
+                                append_multivalue_tag(out.tags, tag_lower_index, kv.substr(0u, eq), kv.substr(eq + 1u));
                             }
                         }
                     }
                 }
             } else if (btype == 6u) {
                 if (bspan.size() <= kMaxFlacPictureRawBytes && is_valid_flac_picture_block(bspan)) {
-                    append_multivalue_tag(out.tags, "METADATA_BLOCK_PICTURE", base64_encode(bspan));
+                    append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE", base64_encode(bspan));
                 }
             }
         }

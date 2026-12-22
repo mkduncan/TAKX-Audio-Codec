@@ -421,6 +421,47 @@ def main() -> int:
         rb = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(bad_pic_flac), str(bad_pic_takx)])
         check(rb.returncode == 0 and bad_pic_takx.is_file(), "malformed PICTURE block skipped safely without crash", rb.stderr.strip()[:160])
 
+        print("\n=== 7. Large cover picture (>100 KiB) does not break FFmpeg MP3 export ===")
+        if shutil.which("ffmpeg") is not None:
+            enc_probe = run_cmd(["ffmpeg", "-hide_banner", "-encoders"])
+            if "libmp3lame" in enc_probe.stdout:
+                big_img = make_minimal_jpeg() + (b"\x00" * 120_000)
+                big_pic_raw = build_picture_block(3, "image/jpeg", "Large Cover", 1, 1, 24, 0, big_img)
+                big_flac = tmp / "big_pic.flac"
+                big_takx = tmp / "big_pic.takx"
+                big_mp3 = tmp / "big_pic.mp3"
+                write_flac_with_metadata(big_flac, pcm, [("TITLE", "BigCoverTrack")], [big_pic_raw])
+                re_big = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(big_flac), str(big_takx)])
+                rd_big = run_cmd([takc, "-d", "-overwrite", "-q", str(big_takx), str(big_mp3)])
+                check(
+                    re_big.returncode == 0 and rd_big.returncode == 0 and big_mp3.is_file() and big_mp3.stat().st_size > 0,
+                    "TAK-X with 120 KiB cover picture exports cleanly to MP3 via FFmpeg",
+                    (re_big.stderr + rd_big.stderr).strip()[:200],
+                )
+            else:
+                print("  [SKIP] ffmpeg missing libmp3lame encoder")
+        else:
+            print("  [SKIP] ffmpeg not installed")
+
+        print("\n=== 8. Many distinct VorbisComments merge case-insensitively without stalling ===")
+        many_tags = [(f"K{i:05d}", f"v{i}") for i in range(20000)]
+        many_tags.append(("k00000", "merged_dup"))
+        many_tags.append(("K19999", "merged_last"))
+        many_flac = tmp / "many_tags.flac"
+        many_takx = tmp / "many_tags.takx"
+        write_flac_with_metadata(many_flac, pcm, many_tags, [])
+        rm_enc = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(many_flac), str(many_takx)])
+        check(rm_enc.returncode == 0 and many_takx.is_file(), "20,000-tag FLAC encodes to TAK-X cleanly", rm_enc.stderr.strip()[:160])
+        rm_fi = run_cmd([takc, "-fi", str(many_takx)])
+        check(
+            rm_fi.returncode == 0
+            and "K00000 = v0" in rm_fi.stdout
+            and "K00000 = merged_dup" in rm_fi.stdout
+            and "K19999 = v19999" in rm_fi.stdout
+            and "K19999 = merged_last" in rm_fi.stdout,
+            "-fi confirms case-insensitive merge across 20,000 distinct VorbisComment keys",
+        )
+
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

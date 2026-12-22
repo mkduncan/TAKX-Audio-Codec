@@ -676,15 +676,17 @@ namespace takio::detail {
 
         if (opts.copy_tags) {
             for (const auto &[k, v] : tags) {
-                if (!k.empty()) {
-                    std::string kv;
-                    kv.reserve(k.size() + 1u + v.size());
-                    kv.append(k);
-                    kv.push_back('=');
-                    kv.append(v);
-                    args.emplace_back("-metadata");
-                    args.push_back(std::move(kv));
-                }
+                if (k.empty()) continue;
+                // Picture payloads (base64 METADATA_BLOCK_PICTURE) can exceed OS per-argument
+                // limits (e.g., Linux MAX_ARG_STRLEN / Windows command line) and are not text tags.
+                if (to_lower_ascii(k) == "metadata_block_picture") continue;
+                std::string kv;
+                kv.reserve(k.size() + 1u + v.size());
+                kv.append(k);
+                kv.push_back('=');
+                kv.append(v);
+                args.emplace_back("-metadata");
+                args.push_back(std::move(kv));
             }
         }
         if (!muxer.empty()) {
