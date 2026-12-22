@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+name: Byte-Exact Corpus Compare (v2.11.1 vs main)
+
+on:
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare-bytes:
+    name: Compare encoded bytes (${{ matrix.corpus }}, ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - corpus: v1
+            manifest: tools/public_corpus.json
+            out_json: byte_compare_v2111_v1.json
+          - corpus: v2
+            manifest: tools/public_corpus_v2.json
+            out_json: byte_compare_v2111_v2.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify codec tree matches origin/main
+        run: |
+          git fetch --no-tags origin main
+          git diff --exit-code origin/main -- include/ src/ CMakeLists.txt
+
+      - name: Install build, FFmpeg, and archive dependencies
+        run: bash tools/ci_apt_install.sh cmake ninja-build g++ python3 curl ffmpeg
+
+      - name: Run byte-compare self-test
+        run: python3 tools/compare_corpus_bytes.py --self-test
+
+      - name: Download and verify published v2.11.1 takc binary
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 \
+            "https://github.com/mkduncan/TAKX-Audio-Codec/releases/download/v2.11.1/takx-linux-x64.tar.gz" \
+            -o /tmp/takx-v2.11.1-linux-x64.tar.gz
+          echo "74e87b524b4352a70168aa45d1e1fc8b0adbad9285f998c410d8f37cffc2fd9f  /tmp/takx-v2.11.1-linux-x64.tar.gz" | sha256sum -c -
+          rm -rf /tmp/v2111_rel
+          mkdir -p /tmp/v2111_rel
+          tar -C /tmp/v2111_rel -xzf /tmp/takx-v2.11.1-linux-x64.tar.gz
+          /tmp/v2111_rel/takx-linux-x64/takc --version
+          /tmp/v2111_rel/takx-linux-x64/takc --version | grep -q "2.11.1"
+
+      - name: Build main takc CLI
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel --target takc
+          ./build/bin/takc --version
+
+      - name: Cache public corpus source FLACs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
+
+      - name: Compare SHA-256 of encoded corpus outputs (v2.11.1 vs main)
+        run: |
+          python3 -u tools/compare_corpus_bytes.py \
+            --manifest "${{ matrix.manifest }}" \
+            --corpus "${{ matrix.corpus }}" \
+            --cache-dir bench_corpus_cache \
+            --baseline-takc /tmp/v2111_rel/takx-linux-x64/takc \
+            --candidate-takc ./build/bin/takc \
+            --baseline-label v2.11.1 \
+            --baseline-archive-sha256 74e87b524b4352a70168aa45d1e1fc8b0adbad9285f998c410d8f37cffc2fd9f \
+            --candidate-commit "$(git rev-parse HEAD)" \
+            --main-commit "$(git rev-parse origin/main)" \
+            --json "${{ matrix.out_json }}"
+
+      - name: Summarize byte-comparison results
+        if: always()
+        run: |
+          if [ -f "${{ matrix.out_json }}" ]; then
+            SHA=$(sha256sum "${{ matrix.out_json }}" | awk '{print $1}')
+            echo "${{ matrix.out_json }} sha256=${SHA}"
+            {
+              python3 tools/compare_corpus_bytes.py --render-summary "${{ matrix.out_json }}"
+              echo ""
+              echo "JSON SHA-256: \`${SHA}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "WARNING: ${{ matrix.out_json }} was not produced" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload byte-comparison JSON artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: byte-compare-v2111-${{ matrix.corpus }}
+          retention-days: 14
+          path: ${{ matrix.out_json }}
+          if-no-files-found: ignore
