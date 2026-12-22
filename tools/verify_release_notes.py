@@ -556,6 +556,16 @@ def latest_matching_run(runs: list[RunInfo], wf: str, *, require_success: bool) 
     return matching[0] if matching else None
 
 
+def all_passing_timing_runs(runs: list[RunInfo]) -> list[RunInfo]:
+    matching = [
+        r
+        for r in runs
+        if r.name == TIMING_WORKFLOW and r.status == "completed" and r.conclusion == "success"
+    ]
+    matching.sort(key=lambda r: (r.created_at, r.run_id))
+    return matching
+
+
 def check_changelog_dates(
     repo: str,
     current_tag: str,
@@ -1122,23 +1132,23 @@ def check_gate(
             if wf == "Build & Test":
                 cov_run = latest
 
-    t_latest = latest_matching_run(runs, TIMING_WORKFLOW, require_success=True)
-    if t_latest is None:
+    timing_runs = all_passing_timing_runs(runs)
+    if not timing_runs:
         errors.append(f"Required workflow '{TIMING_WORKFLOW}' has no passing run on {target_sha[:12]}")
     else:
-        passed_runs.append(t_latest)
-        timing_run = t_latest
+        passed_runs.extend(timing_runs)
+        timing_run = timing_runs[-1]
 
     if cov_run is not None:
         arts = provider.list_artifacts(repo, cov_run.run_id)
         if not any(a.get("name") == COV_ARTIFACT and not a.get("expired", False) for a in arts):
             errors.append(f"Missing non-expired '{COV_ARTIFACT}' artifact on Build & Test run {cov_run.run_id}")
 
-    if timing_run is not None:
-        arts = provider.list_artifacts(repo, timing_run.run_id)
+    for tr in timing_runs:
+        arts = provider.list_artifacts(repo, tr.run_id)
         if not any(a.get("name") == TIMING_ARTIFACT and not a.get("expired", False) for a in arts):
             errors.append(
-                f"Missing non-expired '{TIMING_ARTIFACT}' artifact on Public Corpus Timing Ratio run {timing_run.run_id}"
+                f"Missing non-expired '{TIMING_ARTIFACT}' artifact on Public Corpus Timing Ratio run {tr.run_id}"
             )
 
     check_fuzz_gate(repo, target_sha, tag, provider, runs, errors, work_dir=work_dir)
@@ -1199,42 +1209,49 @@ def generate_notes(
         errors.append(f"Invalid coverage_summary.json from run {cov_run.run_id}: {exc}")
         return None, errors
 
-    t_dir = work_dir / "timing"
-    if not provider.download_artifact(repo, timing_run.run_id, TIMING_ARTIFACT, t_dir):
-        errors.append(f"Failed to download '{TIMING_ARTIFACT}' from timing run {timing_run.run_id}")
-        return None, errors
-    t_json = next(t_dir.rglob("timing_ratios.json"), None)
-    if t_json is None or not t_json.is_file():
-        errors.append(f"Artifact '{TIMING_ARTIFACT}' from run {timing_run.run_id} is missing timing_ratios.json")
-        return None, errors
-    try:
-        td = json.loads(t_json.read_text(encoding="utf-8"))
-        presets = td.get("presets") or []
-        if not presets:
-            raise ValueError("presets array is empty")
-        bl = td.get("baseline", {}).get("label", "baseline")
-        n_runs = td.get("methodology", {}).get("runs", 5)
-        rows = [
-            f"**Tagged-Commit Timing Ratios (`Public Corpus Timing Ratio` run [`{timing_run.run_id}`]({timing_run.html_url}) "
-            f"on `{timing_run.head_sha[:7]}`, Corpus v1, AB/BA median of {n_runs}, `>1.00x` = faster than `{bl}`):**\n",
-            "| Preset | Baseline (B) | Candidate (B) | Delta (B) | Encode Ratio | Decode Ratio |",
-            "| :--- | ---: | ---: | ---: | ---: | ---: |",
-        ]
-        for p in presets:
-            db = int(p["delta_bytes"])
-            db_s = "0" if db == 0 else f"{db:+,}"
-            rows.append(
-                f"| `-{p['preset']}` | `{int(p['baseline_bytes']):,}` | `{int(p['candidate_bytes']):,}` | "
-                f"`{db_s}` | `{float(p['encode_ratio']):.2f}x` | `{float(p['decode_ratio']):.2f}x` |"
-            )
-        timing_block = "\n".join(rows)
-    except Exception as exc:
-        errors.append(f"Invalid timing_ratios.json from run {timing_run.run_id}: {exc}")
-        return None, errors
+    all_sha_runs = provider.list_runs_for_sha(repo, target_sha)
+    timing_runs = all_passing_timing_runs(all_sha_runs) or [timing_run]
+    timing_blocks: list[str] = []
+    for tr in timing_runs:
+        t_dir = work_dir / f"timing_{tr.run_id}"
+        if not provider.download_artifact(repo, tr.run_id, TIMING_ARTIFACT, t_dir):
+            errors.append(f"Failed to download '{TIMING_ARTIFACT}' from timing run {tr.run_id}")
+            return None, errors
+        t_json = next(t_dir.rglob("timing_ratios.json"), None)
+        if t_json is None or not t_json.is_file():
+            errors.append(f"Artifact '{TIMING_ARTIFACT}' from run {tr.run_id} is missing timing_ratios.json")
+            return None, errors
+        try:
+            td = json.loads(t_json.read_text(encoding="utf-8"))
+            presets = td.get("presets") or []
+            if not presets:
+                raise ValueError("presets array is empty")
+            cpu_model = str(td.get("cpu_model", "")).strip()
+            if not cpu_model:
+                raise ValueError("missing non-empty cpu_model")
+            bl = td.get("baseline", {}).get("label", "baseline")
+            n_runs = td.get("methodology", {}).get("runs", 5)
+            rows = [
+                f"**Tagged-Commit Timing Ratios (`Public Corpus Timing Ratio` run [`{tr.run_id}`]({tr.html_url}) "
+                f"on `{tr.head_sha[:7]}`, CPU: `{cpu_model}`, Corpus v1, AB/BA median of {n_runs}, `>1.00x` = faster than `{bl}`):**\n",
+                "| Preset | Baseline (B) | Candidate (B) | Delta (B) | Encode Ratio | Decode Ratio |",
+                "| :--- | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for p in presets:
+                db = int(p["delta_bytes"])
+                db_s = "0" if db == 0 else f"{db:+,}"
+                rows.append(
+                    f"| `-{p['preset']}` | `{int(p['baseline_bytes']):,}` | `{int(p['candidate_bytes']):,}` | "
+                    f"`{db_s}` | `{float(p['encode_ratio']):.2f}x` | `{float(p['decode_ratio']):.2f}x` |"
+                )
+            timing_blocks.append("\n".join(rows))
+        except Exception as exc:
+            errors.append(f"Invalid timing_ratios.json from run {tr.run_id}: {exc}")
+            return None, errors
+    timing_block = "\n\n".join(timing_blocks)
 
     # Optional: summarize any passing Scheduled libFuzzer Fuzzing runs on the exact tagged commit.
     fuzz_lines: list[str] = []
-    all_sha_runs = provider.list_runs_for_sha(repo, target_sha)
     fuzz_runs = sorted(
         [
             r
@@ -1437,7 +1454,7 @@ def run_self_test() -> int:
             "regions": {"percent": 88.0, "covered": 88, "count": 100},
             "branches": {"percent": 78.0, "covered": 39, "count": 50},
         }}]})
-        tim_txt = json.dumps({"baseline": {"label": "v2.6.0"}, "methodology": {"runs": 5}, "presets": [
+        tim_txt = json.dumps({"cpu_model": "AMD EPYC 9V45 96-Core Processor", "baseline": {"label": "v2.6.0"}, "methodology": {"runs": 5}, "presets": [
             {"preset": "p4m", "baseline_bytes": 100, "candidate_bytes": 100, "delta_bytes": 0, "encode_ratio": 1.5, "decode_ratio": 1.0}
         ]})
         return runs, arts, trees, {"coverage_summary.json": cov_txt, "timing_ratios.json": tim_txt}
@@ -1584,7 +1601,30 @@ def run_self_test() -> int:
     run_case("missing_cov_artifact", lambda ro, r, e, ar, d, t, f: ar[48000000001].clear(), False)
     run_case("expired_timing_artifact", lambda ro, r, e, ar, d, t, f: ar[48000000005][0].update({"expired": True}), False)
     run_case("cov_download_failure", lambda ro, r, e, ar, d, t, f: d.remove(COV_ARTIFACT), False)
-    run_case("empty_timing_presets", lambda ro, r, e, ar, d, t, f: f.update({"timing_ratios.json": '{"presets":[]}'}), False)
+    run_case("empty_timing_presets", lambda ro, r, e, ar, d, t, f: f.update({"timing_ratios.json": '{"cpu_model":"AMD EPYC 9V45 96-Core Processor","presets":[]}'}), False)
+    run_case("missing_timing_cpu_model_rejected", lambda ro, r, e, ar, d, t, f: f.update({"timing_ratios.json": '{"baseline":{"label":"v2.6.0"},"methodology":{"runs":5},"presets":[{"preset":"p4m","baseline_bytes":100,"candidate_bytes":100,"delta_bytes":0,"encode_ratio":1.5,"decode_ratio":1.0}]}'}), False)
+
+    total += 1
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td) / "repo"
+        (root / "docs").mkdir(parents=True)
+        (root / "CHANGELOG.md").write_text("# CL\n\n## [2.8.0] - 2026-12-18\n- OK on `aaaa111` (run `48000000004`).\n", encoding="utf-8")
+        (root / "README.md").write_text("Bench ([48000000004](https://github.com/o/r/actions/runs/48000000004) on `aaaa111`).\n", encoding="utf-8")
+        (root / "docs" / "VERIFICATION.md").write_text("| 2026-12-18 | `aaaa111` | `Bench` (`48000000004`) | `2/2` | PASS |\n", encoding="utf-8")
+        runs, arts, trees, files = make_base()
+        t2 = RunInfo(48000000006, "Public Corpus Timing Ratio", "completed", "success", sha, "main", "2026-12-18T02:00:00Z", "https://github.com/o/r/actions/runs/48000000006")
+        runs.append(t2)
+        arts[48000000006] = [{"name": TIMING_ARTIFACT, "expired": False}]
+        dl_by_run = {
+            (48000000005, TIMING_ARTIFACT): {"timing_ratios.json": files["timing_ratios.json"]},
+            (48000000006, TIMING_ARTIFACT): {"timing_ratios.json": json.dumps({"cpu_model": "AMD EPYC 9V74 80-Core Processor", "baseline": {"label": "v2.6.0"}, "methodology": {"runs": 5}, "presets": [{"preset": "p4m", "baseline_bytes": 100, "candidate_bytes": 100, "delta_bytes": 0, "encode_ratio": 1.6, "decode_ratio": 1.0}]})},
+        }
+        prov = StubProvider(runs, {}, arts, {COV_ARTIFACT, TIMING_ARTIFACT}, trees, files, dl_files_by_run=dl_by_run)
+        notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
+        assert not errs and notes, f"errs={errs}"
+        assert "48000000005" in notes and "48000000006" in notes, notes
+        assert "AMD EPYC 9V45 96-Core Processor" in notes and "AMD EPYC 9V74 80-Core Processor" in notes, notes
+        print("  [PASS] multiple_timing_runs_with_cpu_models_rendered -> OK")
 
     def bad_cited_fail_url(ro, r, e, ar, d, t, f):
         e[48000000055] = RunInfo(48000000055, "Bench", "completed", "failure", sha, "main", "2026-12-18T00:00:00Z", "https://github.com/o/r/actions/runs/48000000055")
