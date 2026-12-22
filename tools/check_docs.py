@@ -882,13 +882,17 @@ def check_competitor_timing(errors: list[str]) -> None:
         errors.append(f"Invalid JSON in competitor timing archive: {exc}")
         return
 
-    from bench_competitor_timing import CODEC_ORDER, RATIO_SPECS, check_agreement, render_table_markdown
+    from bench_competitor_timing import check_agreement, render_table_markdown, specs_for_schema
     from bench_public import load_manifest
 
     _, manifest_sha = load_manifest(ROOT / "tools" / "public_corpus.json")
+    svs: list[int] = []
     for idx, doc in ((1, doc1), (2, doc2)):
-        if int(doc.get("schema_version", -1)) != 1:
-            errors.append(f"competitor_timing_win64_run{idx}.json schema_version != 1")
+        sv = doc.get("schema_version", -1)
+        if not isinstance(sv, int) or sv not in (1, 2):
+            errors.append(f"competitor_timing_win64_run{idx}.json schema_version ({sv!r}) not in (1, 2)")
+        else:
+            svs.append(sv)
         if doc.get("verified_bit_exact") is not True:
             errors.append(f"competitor_timing_win64_run{idx}.json missing verified_bit_exact=true")
         if not str(doc.get("commit", "")).strip():
@@ -899,6 +903,13 @@ def check_competitor_timing(errors: list[str]) -> None:
             errors.append(
                 f"competitor_timing_win64_run{idx}.json manifest_sha256 does not match tools/public_corpus.json"
             )
+    if len(svs) != 2 or svs[0] != svs[1]:
+        errors.append(
+            f"competitor timing schema_version mismatch: run1={doc1.get('schema_version')!r} "
+            f"vs run2={doc2.get('schema_version')!r}"
+        )
+        return
+    codec_order, ratio_specs = specs_for_schema(svs[0])
     if doc1.get("commit") != doc2.get("commit"):
         errors.append(
             f"competitor timing commit mismatch: run1={doc1.get('commit')!r} vs run2={doc2.get('commit')!r}"
@@ -908,7 +919,7 @@ def check_competitor_timing(errors: list[str]) -> None:
 
     c1 = doc1.get("codecs", {})
     c2 = doc2.get("codecs", {})
-    for ck in CODEC_ORDER:
+    for ck in codec_order:
         if ck not in c1 or ck not in c2:
             errors.append(f"competitor timing missing codec {ck!r}")
             continue
@@ -919,7 +930,7 @@ def check_competitor_timing(errors: list[str]) -> None:
 
     r1 = doc1.get("ratios", {})
     r2 = doc2.get("ratios", {})
-    for rkey, _tk, _ck, _tl, _cl in RATIO_SPECS:
+    for rkey, _tk, _ck, _tl, _cl in ratio_specs:
         if rkey not in r1 or rkey not in r2:
             errors.append(f"competitor timing missing ratio {rkey!r}")
             continue
