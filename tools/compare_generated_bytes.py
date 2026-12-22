@@ -41,7 +41,7 @@ PRESET_SCHEDULE: tuple[tuple[str, int, bool, bool], ...] = (
     *[("p0", 0, False, False)] * 25,
     *[("p1", 1, False, False)] * 20,
     *[("p2", 2, False, False)] * 16,
-    *[("p2", 2, True, False)] * 4,
+    *[("p2e", 2, True, False)] * 4,
     *[("p3", 3, False, False)] * 15,
     *[("p4", 4, False, False)] * 10,
     *[("p4m", 4, True, True)] * 10,
@@ -484,7 +484,7 @@ def run_cli_spot_check(
             wav_p = td / f"spot_{fi}.wav"
             wav_p.write_bytes(canonical_wav_bytes(pcm, 44100, ch, bps, sample_format=sfmt))
             presets_to_run: list[tuple[str, str]] = [
-                ("takx", p) for p in ("p0", "p1", "p2", "p3", "p4", "p4m")
+                ("takx", p) for p in ("p0", "p1", "p2", "p2e", "p3", "p4", "p4m")
             ]
             if sfmt == "pcm":
                 presets_to_run.extend([("compat", "p2"), ("compat", "p4m")])
@@ -595,8 +595,21 @@ def run_self_test() -> int:
         presets.add(ci["preset_label"])
     check(
         "generator_covers_all_formats_and_presets",
-        len(fmts) == 6 and presets == {"p0", "p1", "p2", "p3", "p4", "p4m"},
+        len(fmts) == 6 and presets == {"p0", "p1", "p2", "p2e", "p3", "p4", "p4m"},
         f"fmts={sorted(fmts)} presets={sorted(presets)}",
+    )
+
+    # Verify extra_search=True case is labeled p2e and not authorized by takx/-p2
+    allowed_only_p2 = parse_changelog_byte_changes("## [2.13.0]\n- Byte change: `takx/-p2` (`all`)\n", "2.13.0")
+    p2e_base = [(0, "p2e", 1, 2, 44100, 64, 240, "a" * 64)]
+    p2e_cand = [(0, "p2e", 1, 2, 44100, 64, 240, "b" * 64)]
+    r_p2e_blocked = compare_results(p2e_base, p2e_cand, allowed_only_p2, min_count=1)
+    allowed_p2e = parse_changelog_byte_changes("## [2.13.0]\n- Byte change: `takx/-p2e` (`all`)\n", "2.13.0")
+    r_p2e_ok = compare_results(p2e_base, p2e_cand, allowed_p2e, min_count=1)
+    check(
+        "p2e_distinct_from_p2_allowlist",
+        (r_p2e_blocked["passed"] is False) and (r_p2e_blocked["unlisted_diff_count"] == 1) and (r_p2e_ok["passed"] is True),
+        f"p2_blocks_p2e={not r_p2e_blocked['passed']} p2e_allows_p2e={r_p2e_ok['passed']}",
     )
 
     sha_a = "a" * 64
