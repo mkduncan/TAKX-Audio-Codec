@@ -66,6 +66,7 @@ namespace takx::detail {
             int const per_fd_keep_base = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3);
             int const max_per_mode = 1;
 
+            ChannelPlanCache ch_cache;
             std::vector<StereoCand> top_cands;
             double best_fd0_base = std::numeric_limits<double>::infinity();
             double best_fd1_base = std::numeric_limits<double>::infinity();
@@ -77,8 +78,8 @@ namespace takx::detail {
                 std::vector<StereoCand> cands;
                 const auto &L = fd_work[0];
                 const auto &R = fd_work[1];
-                double const cL = quick_channel_cost(L.data(), n_samples);
-                double const cR = quick_channel_cost(R.data(), n_samples);
+                double const cL = quick_channel_cost_cached(&ch_cache, L);
+                double const cR = quick_channel_cost_cached(&ch_cache, R);
 
                 // Mode 0: Independent
                 cands.push_back({cL + cR, 0u, fd, 0u, {}, fd_work, 0.0, false});
@@ -87,21 +88,21 @@ namespace takx::detail {
                 std::vector<int64_t> diff_rl(static_cast<size_t>(n_samples));
                 for (int i = 0; i < n_samples; ++i)
                     diff_rl[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] - L[static_cast<size_t>(i)];
-                double const c_rl = quick_channel_cost(diff_rl.data(), n_samples);
+                double const c_rl = quick_channel_cost_cached(&ch_cache, diff_rl);
                 cands.push_back({cL + c_rl, 0u, fd, 1u, {}, {L, diff_rl}, 0.0, false});
 
                 // Mode 2: L - R, R
                 std::vector<int64_t> diff_lr(static_cast<size_t>(n_samples));
                 for (int i = 0; i < n_samples; ++i)
                     diff_lr[static_cast<size_t>(i)] = L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)];
-                double const c_lr = quick_channel_cost(diff_lr.data(), n_samples);
+                double const c_lr = quick_channel_cost_cached(&ch_cache, diff_lr);
                 cands.push_back({c_lr + cR, 0u, fd, 2u, {}, {diff_lr, R}, 0.0, false});
 
                 // Mode 3: Standard M-S Lifting (S = L - R, M = R + (S >> 1))
                 std::vector<int64_t> M(static_cast<size_t>(n_samples));
                 for (int i = 0; i < n_samples; ++i)
                     M[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] + (diff_lr[static_cast<size_t>(i)] >> 1);
-                double const cM = quick_channel_cost(M.data(), n_samples);
+                double const cM = quick_channel_cost_cached(&ch_cache, M);
                 cands.push_back({cM + c_lr, 0u, fd, 3u, {}, {M, diff_lr}, 0.0, false});
 
                 double const fd_base = std::min({cL + cR, cL + c_rl, c_lr + cR, cM + c_lr});
@@ -370,7 +371,6 @@ namespace takx::detail {
                 }
             }
 
-            ChannelPlanCache ch_cache;
             if (top_cands.size() > 1u) {
                 for (auto &sc : top_cands) {
                     FrameStats dummy_st{};
@@ -551,13 +551,14 @@ namespace takx::detail {
 
         std::vector<uint8_t> nd_fds = {0u};
         if (preset >= 2 && n_samples >= 64) nd_fds.push_back(1u);
+        ChannelPlanCache nd_ch_cache;
         bool added_mono_fd2 = false;
         if (channels == 1 && preset >= 3 && n_samples >= 128) {
             std::vector<std::vector<int64_t>> fd1_w, fd2_w;
             if (apply_frame_diff_fwd(1u, fd1_w) && apply_frame_diff_fwd(2u, fd2_w)) {
-                double const c0 = quick_channel_cost(base_work[0].data(), n_samples);
-                double const c1 = quick_channel_cost(fd1_w[0].data(), n_samples);
-                double const c2 = quick_channel_cost(fd2_w[0].data(), n_samples);
+                double const c0 = quick_channel_cost_cached(&nd_ch_cache, base_work[0]);
+                double const c1 = quick_channel_cost_cached(&nd_ch_cache, fd1_w[0]);
+                double const c2 = quick_channel_cost_cached(&nd_ch_cache, fd2_w[0]);
                 double const tol = 1.005;
                 if (c1 <= c0 * 1.02 && c2 <= c1 * tol) {
                     nd_fds.push_back(2u);
@@ -571,7 +572,6 @@ namespace takx::detail {
             NdCand nc;
             if (build_nd_cand(fd, nc)) nd_cands.push_back(std::move(nc));
         }
-        ChannelPlanCache nd_ch_cache;
         if (nd_cands.size() > 1u) {
             for (auto &nc : nd_cands) {
                 FrameStats dummy_st{};

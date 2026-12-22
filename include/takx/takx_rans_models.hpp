@@ -316,7 +316,7 @@ namespace takx {
         struct FastGgdModel {
             std::array<uint16_t, kFastSyms> freqs{};
             std::array<uint16_t, kFastSyms> cdfs{};
-            std::array<uint16_t, kFastSyms> cost_q6{};
+            std::array<uint16_t, 32> cost_q6{};
         };
 
         inline const std::array<std::array<FastGgdModel, 24>, 8> &get_fast_ggd_bank() noexcept {
@@ -508,14 +508,27 @@ namespace takx {
             constexpr int kSegLen = 64;
             int const num_segs = (len + kSegLen - 1) >> kSegShift;
             uint32_t hist[24][kFastSyms]{};
+            uint32_t li_mask = 0u;
             for (int b = 0; b < num_segs; ++b) {
                 int const s0 = b << kSegShift;
                 int const s1 = std::min(len, s0 + kSegLen);
+                uint64_t seg_or = 0ULL;
+                uint64_t seg_sum = 0ULL;
+                for (int i = s0; i < s1; ++i) {
+                    uint64_t const a = abs_r[i];
+                    seg_or |= a;
+                    seg_sum += a;
+                }
                 double sum_a = 0.0;
-                for (int i = s0; i < s1; ++i) sum_a += static_cast<double>(abs_r[i]);
+                if ((seg_or >> 47) == 0ULL) [[likely]] {
+                    sum_a = static_cast<double>(seg_sum);
+                } else {
+                    for (int i = s0; i < s1; ++i) sum_a += static_cast<double>(abs_r[i]);
+                }
                 int const cm = fast_mu_to_center_m(sum_a / static_cast<double>(s1 - s0));
                 int kb = 0, li = 0;
                 fast_mode_to_kb_lut(cm, kb, li);
+                li_mask |= (1u << li);
                 uint32_t *h = hist[li];
                 for (int i = s0; i < s1; ++i) {
                     uint64_t const q = abs_r[i] >> kb;
@@ -531,7 +544,10 @@ namespace takx {
             int s0 = 4, s1 = 3;
             for (int sh = 0; sh < 8; ++sh) {
                 uint64_t cost = 0;
-                for (int li = 0; li < 24; ++li) {
+                uint32_t mask = li_mask;
+                while (mask != 0u) {
+                    int const li = std::countr_zero(mask);
+                    mask &= mask - 1u;
                     const auto &cq = bank[static_cast<size_t>(sh)][static_cast<size_t>(li)].cost_q6;
                     const uint32_t *h = hist[li];
                     for (int s = 0; s < kFastSyms; ++s) {
