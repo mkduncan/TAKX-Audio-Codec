@@ -49,6 +49,11 @@ def extract_uncovered_pc_lines(log_text: str) -> tuple[str | None, list[str]]:
     return header, uncovered
 
 
+def _is_unresolved_path(fpath: str) -> bool:
+    s = fpath.strip()
+    return not s or s in ("?", "??", "<invalid>") or s.startswith("??")
+
+
 def _default_symbolize(fuzz_bin: pathlib.Path, pcs: list[str]) -> tuple[int, str, str]:
     proc = subprocess.run(
         ["llvm-symbolizer", f"--obj={fuzz_bin}", "--no-inlines"],
@@ -95,7 +100,10 @@ def audit_uncovered_pcs(
         out.append(ln)
         ms = SYMBOLIZED_LOC_RE.search(ln)
         if ms:
-            resolved.append((ms.group(1), int(ms.group(2))))
+            fpath, lineno = ms.group(1), int(ms.group(2))
+            if _is_unresolved_path(fpath):
+                return False, "", f"unresolved UNCOVERED_PC location: {ln.strip()}"
+            resolved.append((fpath, lineno))
             continue
         mh = HEX_PC_RE.search(ln)
         if mh:
@@ -114,13 +122,28 @@ def audit_uncovered_pcs(
         out.append("\n--- llvm-symbolizer output ---")
         out.append(sym_out.strip())
         # Parse llvm-symbolizer output (one location line per address block: <file>:<line>:<col>).
+        sym_resolved: list[tuple[str, int]] = []
         for block in [b.strip() for b in sym_out.strip().split("\n\n") if b.strip()]:
             blines = [x.strip() for x in block.splitlines() if x.strip()]
+            fn_ln = blines[0] if len(blines) >= 2 else ""
             loc_ln = blines[-1]
             ml = re.match(r"^(.+?):(\d+)(?::\d+)?$", loc_ln)
             if not ml:
                 return False, "", f"could not parse llvm-symbolizer location line: {loc_ln}"
-            resolved.append((ml.group(1), int(ml.group(2))))
+            fpath, lineno = ml.group(1), int(ml.group(2))
+            if fn_ln == "??" or _is_unresolved_path(fpath):
+                return False, "", f"unresolved llvm-symbolizer location: {fn_ln or '<none>'} at {loc_ln}"
+            sym_resolved.append((fpath, lineno))
+        if len(sym_resolved) != len(hex_pcs):
+            return (
+                False,
+                "",
+                f"llvm-symbolizer returned {len(sym_resolved)} location(s) for {len(hex_pcs)} hex PC(s)",
+            )
+        resolved.extend(sym_resolved)
+
+    if resolved and not any(lineno > 0 for _fp, lineno in resolved):
+        return False, "", "all uncovered edge locations have line 0 (missing debug line info)"
 
     if missing_edges > 0 and len(resolved) != missing_edges:
         return (
@@ -343,6 +366,43 @@ def run_self_test() -> int:
     miss_log = "COVERED_FUNC: hits: 50 edges: 18/20 takx_rewrite_tags\n"
     ok11, _txt11, err11 = audit_uncovered_pcs(miss_log, pathlib.Path("src/takx/takx_c.cpp"))
     cases.append(("missing_uncovered_pcs_rejected", not ok11 and "found 0" in err11, err11))
+
+    # 12. Hex UNCOVERED_PC audit rejects unresolved ??/??:0:0 symbolizer output
+    ok12, _txt12, err12 = audit_uncovered_pcs(
+        hex_log,
+        pathlib.Path("src/takx/takx_c.cpp"),
+        symbolize_fn=lambda _b, _p: (0, "??\n??:0:0\n\n??\n??:0:0\n", ""),
+    )
+    cases.append(("hex_audit_unresolved_rejected", not ok12 and "unresolved" in err12, err12))
+
+    # 13. Symbolized UNCOVERED_PC audit rejects ??:0
+    sym_unk_log = (
+        "COVERED_FUNC: hits: 50 edges: 19/20 takx_rewrite_tags\n"
+        "  UNCOVERED_PC: ??:0\n"
+    )
+    ok13, _txt13, err13 = audit_uncovered_pcs(sym_unk_log, pathlib.Path("src/takx/takx_c.cpp"))
+    cases.append(("symbolized_audit_unresolved_rejected", not ok13 and "unresolved" in err13, err13))
+
+    # 14. All-line-0 entries rejected while mixed positive + EH :0 entries pass
+    all_zero_log = (
+        "COVERED_FUNC: hits: 50 edges: 18/20 takx_rewrite_tags\n"
+        "  UNCOVERED_PC: /repo/src/takx/takx_c.cpp:0\n"
+        "  UNCOVERED_PC: /repo/src/takx/takx_c.cpp:0\n"
+    )
+    mixed_zero_log = (
+        "COVERED_FUNC: hits: 50 edges: 18/20 takx_rewrite_tags\n"
+        "  UNCOVERED_PC: /repo/src/takx/takx_c.cpp:1145\n"
+        "  UNCOVERED_PC: /usr/include/c++/14/bits/stl_tree.h:0\n"
+    )
+    ok14a, _txt14a, err14a = audit_uncovered_pcs(all_zero_log, pathlib.Path("src/takx/takx_c.cpp"))
+    ok14b, _txt14b, err14b = audit_uncovered_pcs(mixed_zero_log, pathlib.Path("src/takx/takx_c.cpp"))
+    cases.append(
+        (
+            "line_zero_only_rejected_mixed_allowed",
+            (not ok14a and "line 0" in err14a) and ok14b,
+            f"all_zero=({ok14a},{err14a}) mixed=({ok14b},{err14b})",
+        )
+    )
 
     failed = 0
     for name, ok, msg in cases:
