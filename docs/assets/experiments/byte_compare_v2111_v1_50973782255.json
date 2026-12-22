@@ -1,0 +1,580 @@
+{
+  "schema_version": 1,
+  "corpus": "v1",
+  "manifest": "tools/public_corpus.json",
+  "manifest_sha256": "7a4b26e18209cfef9f5ec0eb4e304c6563f21085107a92e04f54dcfefc015185",
+  "tracks_count": 6,
+  "presets": [
+    "p0",
+    "p1",
+    "p2",
+    "p2e",
+    "p3",
+    "p4",
+    "p4m"
+  ],
+  "compat_presets": [
+    "p2",
+    "p4m"
+  ],
+  "baseline": {
+    "label": "v2.11.1",
+    "version": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)",
+    "archive_sha256": "74e87b524b4352a70168aa45d1e1fc8b0adbad9285f998c410d8f37cffc2fd9f",
+    "takc_sha256": "151b3f02f793e1d026f1dfd8df1b289c61cb92efdea5212746bd112e70ba4248"
+  },
+  "candidate": {
+    "commit": "a26528ce06195a920c010c6c7c04d33487f3af9c",
+    "main_commit": "1d058d94ff23c2f1bf9c1318fbd947626258615b",
+    "version": "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.12.0)",
+    "takc_sha256": "e2e7de700b58ac580144ee45a113cd8f1b1912bd152bc8790d93d478fcae0556"
+  },
+  "total_pairs": 54,
+  "equal_pairs": 54,
+  "diff_count": 0,
+  "all_equal": true,
+  "verified_bit_exact": true,
+  "diffs": [],
+  "pairs": [
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p0",
+      "baseline_bytes": 2208692,
+      "candidate_bytes": 2208692,
+      "baseline_sha256": "eeb70087d541dfa3c4d650c384090fa86d0179cba94bd0557b3321192b380ac0",
+      "candidate_sha256": "eeb70087d541dfa3c4d650c384090fa86d0179cba94bd0557b3321192b380ac0",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p1",
+      "baseline_bytes": 2000822,
+      "candidate_bytes": 2000822,
+      "baseline_sha256": "b01a331f6e9291cf78680eca378dc1b7a4395958079bc306d93ada1fa09e0974",
+      "candidate_sha256": "b01a331f6e9291cf78680eca378dc1b7a4395958079bc306d93ada1fa09e0974",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p2",
+      "baseline_bytes": 1975610,
+      "candidate_bytes": 1975610,
+      "baseline_sha256": "a2a02e03a6a3415764e43202b205030544b22d2965b24c135d3acf8d5c7bb65e",
+      "candidate_sha256": "a2a02e03a6a3415764e43202b205030544b22d2965b24c135d3acf8d5c7bb65e",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p2e",
+      "baseline_bytes": 1975221,
+      "candidate_bytes": 1975221,
+      "baseline_sha256": "bf845b4fe0d5dd55cbe2e57de88167a58c1f43b04e6dec170a3471c8ff3e1ecb",
+      "candidate_sha256": "bf845b4fe0d5dd55cbe2e57de88167a58c1f43b04e6dec170a3471c8ff3e1ecb",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p3",
+      "baseline_bytes": 1950650,
+      "candidate_bytes": 1950650,
+      "baseline_sha256": "cd068d032275a0235e4cd84314c02230be8416adaf0c7ee9385031f7714fe6eb",
+      "candidate_sha256": "cd068d032275a0235e4cd84314c02230be8416adaf0c7ee9385031f7714fe6eb",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p4",
+      "baseline_bytes": 1946762,
+      "candidate_bytes": 1946762,
+      "baseline_sha256": "37758875f9d1680d7853fd06693220d8cf968faf7b3d7cecec18ec5fee29ee45",
+      "candidate_sha256": "37758875f9d1680d7853fd06693220d8cf968faf7b3d7cecec18ec5fee29ee45",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "takx",
+      "preset": "p4m",
+      "baseline_bytes": 1939736,
+      "candidate_bytes": 1939736,
+      "baseline_sha256": "bda5d9441fd8cfb7cefadd9491b5c519c20d04c9edd51b166b5b6b57ff0b9609",
+      "candidate_sha256": "bda5d9441fd8cfb7cefadd9491b5c519c20d04c9edd51b166b5b6b57ff0b9609",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "compat",
+      "preset": "p2",
+      "baseline_bytes": 2014771,
+      "candidate_bytes": 2014771,
+      "baseline_sha256": "7520e46b5ddae767f9f65f32c62ceb5c4bb292488ae00f33871c3e6f7340da0d",
+      "candidate_sha256": "7520e46b5ddae767f9f65f32c62ceb5c4bb292488ae00f33871c3e6f7340da0d",
+      "equal": true
+    },
+    {
+      "track_id": "01_chopin_cello_sonata_scherzo_16b_44k",
+      "mode": "compat",
+      "preset": "p4m",
+      "baseline_bytes": 1962454,
+      "candidate_bytes": 1962454,
+      "baseline_sha256": "7df9af36d89f09b88c3ecdd3515bc84030e62529db65b769fab6caf884788403",
+      "candidate_sha256": "7df9af36d89f09b88c3ecdd3515bc84030e62529db65b769fab6caf884788403",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p0",
+      "baseline_bytes": 2253311,
+      "candidate_bytes": 2253311,
+      "baseline_sha256": "08ba6fb61dfc3b37cc6e73d5eda383087c50d4e82da45891055000b30440c93c",
+      "candidate_sha256": "08ba6fb61dfc3b37cc6e73d5eda383087c50d4e82da45891055000b30440c93c",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p1",
+      "baseline_bytes": 1715790,
+      "candidate_bytes": 1715790,
+      "baseline_sha256": "7103150f997ee0d1cd6c1422e4ca6b3aeb26cdccbb6404f7aee0c3f546690c66",
+      "candidate_sha256": "7103150f997ee0d1cd6c1422e4ca6b3aeb26cdccbb6404f7aee0c3f546690c66",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p2",
+      "baseline_bytes": 1669668,
+      "candidate_bytes": 1669668,
+      "baseline_sha256": "4c88d6e54070d13e857020b87ae08dca142057eda409a83f8c09b7b5ee1cab16",
+      "candidate_sha256": "4c88d6e54070d13e857020b87ae08dca142057eda409a83f8c09b7b5ee1cab16",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p2e",
+      "baseline_bytes": 1668859,
+      "candidate_bytes": 1668859,
+      "baseline_sha256": "0955af92140d3b0a88eaad3f53be1f6b3ff9442175a487b5c3f3fc293814762e",
+      "candidate_sha256": "0955af92140d3b0a88eaad3f53be1f6b3ff9442175a487b5c3f3fc293814762e",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p3",
+      "baseline_bytes": 1639321,
+      "candidate_bytes": 1639321,
+      "baseline_sha256": "9e407c50ac067c996d188bb061dc83bbd4bec07e1c85162242163c3c610358c9",
+      "candidate_sha256": "9e407c50ac067c996d188bb061dc83bbd4bec07e1c85162242163c3c610358c9",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p4",
+      "baseline_bytes": 1636532,
+      "candidate_bytes": 1636532,
+      "baseline_sha256": "f5de86a11cc9b8a303232334779a40eb44a2c8135d34e5ade5a8b4788ed472b7",
+      "candidate_sha256": "f5de86a11cc9b8a303232334779a40eb44a2c8135d34e5ade5a8b4788ed472b7",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "takx",
+      "preset": "p4m",
+      "baseline_bytes": 1629002,
+      "candidate_bytes": 1629002,
+      "baseline_sha256": "0f4057f38fac3519b65ad7b4bf0514337943b3f532ee9aea3333014cf7972a7a",
+      "candidate_sha256": "0f4057f38fac3519b65ad7b4bf0514337943b3f532ee9aea3333014cf7972a7a",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "compat",
+      "preset": "p2",
+      "baseline_bytes": 1706492,
+      "candidate_bytes": 1706492,
+      "baseline_sha256": "b9e40b5f56689034ee508775e2e4a33a877fe14ea28a03f7df14da595dfb9a2b",
+      "candidate_sha256": "b9e40b5f56689034ee508775e2e4a33a877fe14ea28a03f7df14da595dfb9a2b",
+      "equal": true
+    },
+    {
+      "track_id": "02_chopin_etude_op10_12_16b_48k",
+      "mode": "compat",
+      "preset": "p4m",
+      "baseline_bytes": 1660475,
+      "candidate_bytes": 1660475,
+      "baseline_sha256": "8a4fa4a75622295a03899864575b2be8dfc56c2a76fdfa7f280cca3e31782691",
+      "candidate_sha256": "8a4fa4a75622295a03899864575b2be8dfc56c2a76fdfa7f280cca3e31782691",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p0",
+      "baseline_bytes": 2147426,
+      "candidate_bytes": 2147426,
+      "baseline_sha256": "dea2b639216a6b86b6bcc9f1adf075145154c6376c0f7945fded49c1657bb76c",
+      "candidate_sha256": "dea2b639216a6b86b6bcc9f1adf075145154c6376c0f7945fded49c1657bb76c",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p1",
+      "baseline_bytes": 1421178,
+      "candidate_bytes": 1421178,
+      "baseline_sha256": "edaec24de6856aa810b157532113794807a78b95f89a39e4e71c3ccefe61925c",
+      "candidate_sha256": "edaec24de6856aa810b157532113794807a78b95f89a39e4e71c3ccefe61925c",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p2",
+      "baseline_bytes": 1378397,
+      "candidate_bytes": 1378397,
+      "baseline_sha256": "94b4ca67c63c7368b76809818dbfd20175939b0f80520eb1341fffcff4e66ae9",
+      "candidate_sha256": "94b4ca67c63c7368b76809818dbfd20175939b0f80520eb1341fffcff4e66ae9",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p2e",
+      "baseline_bytes": 1377090,
+      "candidate_bytes": 1377090,
+      "baseline_sha256": "146c4e38e7e006c2a8de73fdc488e3c58cb196137be16671a214883ea86bb51f",
+      "candidate_sha256": "146c4e38e7e006c2a8de73fdc488e3c58cb196137be16671a214883ea86bb51f",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p3",
+      "baseline_bytes": 1355695,
+      "candidate_bytes": 1355695,
+      "baseline_sha256": "b92c3c1ab8739953f1c61dcaca523b43b8e717ae454b0be94b904f112cf9efdc",
+      "candidate_sha256": "b92c3c1ab8739953f1c61dcaca523b43b8e717ae454b0be94b904f112cf9efdc",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p4",
+      "baseline_bytes": 1352954,
+      "candidate_bytes": 1352954,
+      "baseline_sha256": "7124b7f162b8e0206c2d82cc02c2c3ca9c52ae4ec0da465263340273ba987703",
+      "candidate_sha256": "7124b7f162b8e0206c2d82cc02c2c3ca9c52ae4ec0da465263340273ba987703",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "takx",
+      "preset": "p4m",
+      "baseline_bytes": 1342841,
+      "candidate_bytes": 1342841,
+      "baseline_sha256": "b974fa82c0c3a1fe8b88dcfc1ff0ebcfbe48ef94b27c11f9e09af140ee949e3d",
+      "candidate_sha256": "b974fa82c0c3a1fe8b88dcfc1ff0ebcfbe48ef94b27c11f9e09af140ee949e3d",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "compat",
+      "preset": "p2",
+      "baseline_bytes": 1414753,
+      "candidate_bytes": 1414753,
+      "baseline_sha256": "1c00c042fb4d4881b381e1d68317f08e0725d8eb5cc0a79e5a74f543984e15d6",
+      "candidate_sha256": "1c00c042fb4d4881b381e1d68317f08e0725d8eb5cc0a79e5a74f543984e15d6",
+      "equal": true
+    },
+    {
+      "track_id": "03_chopin_polonaise_op53_16b_44k",
+      "mode": "compat",
+      "preset": "p4m",
+      "baseline_bytes": 1364953,
+      "candidate_bytes": 1364953,
+      "baseline_sha256": "4d4fa7a992e361237baffc799aad13eaa4afcfafff4906121595fc9bff529c43",
+      "candidate_sha256": "4d4fa7a992e361237baffc799aad13eaa4afcfafff4906121595fc9bff529c43",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p0",
+      "baseline_bytes": 5741895,
+      "candidate_bytes": 5741895,
+      "baseline_sha256": "02f3813b663fc65b191e76122da2536972e65fdf1dca2b472895090e4b28517e",
+      "candidate_sha256": "02f3813b663fc65b191e76122da2536972e65fdf1dca2b472895090e4b28517e",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p1",
+      "baseline_bytes": 5550302,
+      "candidate_bytes": 5550302,
+      "baseline_sha256": "7a1aaf5a4769424cf6b055b71f47e9d9f23a04c063dcaea4b3608c2dd6964901",
+      "candidate_sha256": "7a1aaf5a4769424cf6b055b71f47e9d9f23a04c063dcaea4b3608c2dd6964901",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p2",
+      "baseline_bytes": 5523230,
+      "candidate_bytes": 5523230,
+      "baseline_sha256": "43d03ac6f1dd5270378b1093f15a2030cc2e72fcfdea530161d274a0ae0008fb",
+      "candidate_sha256": "43d03ac6f1dd5270378b1093f15a2030cc2e72fcfdea530161d274a0ae0008fb",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p2e",
+      "baseline_bytes": 5522126,
+      "candidate_bytes": 5522126,
+      "baseline_sha256": "7c03ffb2b42c2731764dc3f7f74be4e7391d71be97426f015692d7e3bae0c078",
+      "candidate_sha256": "7c03ffb2b42c2731764dc3f7f74be4e7391d71be97426f015692d7e3bae0c078",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p3",
+      "baseline_bytes": 5499761,
+      "candidate_bytes": 5499761,
+      "baseline_sha256": "f32d2bbd34781e03b002bedb717de1ec29a273978792fcfc9651c44a904ac30a",
+      "candidate_sha256": "f32d2bbd34781e03b002bedb717de1ec29a273978792fcfc9651c44a904ac30a",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p4",
+      "baseline_bytes": 5498022,
+      "candidate_bytes": 5498022,
+      "baseline_sha256": "f205d52f52817c310dcc3411c8506ed3fadd7a882a3e8a9e093c2f8bdcc69283",
+      "candidate_sha256": "f205d52f52817c310dcc3411c8506ed3fadd7a882a3e8a9e093c2f8bdcc69283",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "takx",
+      "preset": "p4m",
+      "baseline_bytes": 5492919,
+      "candidate_bytes": 5492919,
+      "baseline_sha256": "0ac0b610f56cad7d50ba555a0e5219969ee32d511c16f2d3e8258a3a8f08d802",
+      "candidate_sha256": "0ac0b610f56cad7d50ba555a0e5219969ee32d511c16f2d3e8258a3a8f08d802",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "compat",
+      "preset": "p2",
+      "baseline_bytes": 5580446,
+      "candidate_bytes": 5580446,
+      "baseline_sha256": "2848ddc32911163d6e87fb1561ebdfcb26644440aa0773f320e973909566634a",
+      "candidate_sha256": "2848ddc32911163d6e87fb1561ebdfcb26644440aa0773f320e973909566634a",
+      "equal": true
+    },
+    {
+      "track_id": "04_mozart_figaro_overture_24b_48k",
+      "mode": "compat",
+      "preset": "p4m",
+      "baseline_bytes": 5524240,
+      "candidate_bytes": 5524240,
+      "baseline_sha256": "8e3beed438f4891d6121425d4c1d99ae629cc4ca7da354274dd9de41e869c74c",
+      "candidate_sha256": "8e3beed438f4891d6121425d4c1d99ae629cc4ca7da354274dd9de41e869c74c",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p0",
+      "baseline_bytes": 5230131,
+      "candidate_bytes": 5230131,
+      "baseline_sha256": "ed88e18c74cbece8be01fbd66793dced736f6a6ab0ef3b3828edf60ad0c0b29b",
+      "candidate_sha256": "ed88e18c74cbece8be01fbd66793dced736f6a6ab0ef3b3828edf60ad0c0b29b",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p1",
+      "baseline_bytes": 4032402,
+      "candidate_bytes": 4032402,
+      "baseline_sha256": "705726d8d2eab846870314f105564f1ee03d4219746ee8fd52b57e876e3efa65",
+      "candidate_sha256": "705726d8d2eab846870314f105564f1ee03d4219746ee8fd52b57e876e3efa65",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p2",
+      "baseline_bytes": 3988208,
+      "candidate_bytes": 3988208,
+      "baseline_sha256": "b5cbe8e6352fc14cdebfd5a5f83ad7fbc117508216576e6e514407bbb4f15850",
+      "candidate_sha256": "b5cbe8e6352fc14cdebfd5a5f83ad7fbc117508216576e6e514407bbb4f15850",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p2e",
+      "baseline_bytes": 3986531,
+      "candidate_bytes": 3986531,
+      "baseline_sha256": "4db24d35271cf7486632974f8d74a9518acf53a47f11f0ab5872b2486a6ab78a",
+      "candidate_sha256": "4db24d35271cf7486632974f8d74a9518acf53a47f11f0ab5872b2486a6ab78a",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p3",
+      "baseline_bytes": 3966383,
+      "candidate_bytes": 3966383,
+      "baseline_sha256": "56ba0a43a85ee021564540c5391d8200641dd782e45d838c5e638c9ded20168a",
+      "candidate_sha256": "56ba0a43a85ee021564540c5391d8200641dd782e45d838c5e638c9ded20168a",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p4",
+      "baseline_bytes": 3963913,
+      "candidate_bytes": 3963913,
+      "baseline_sha256": "af4cc65cd42b42b79354c048a0a3e3360260782baa0ab76f817ab3bab8b9f327",
+      "candidate_sha256": "af4cc65cd42b42b79354c048a0a3e3360260782baa0ab76f817ab3bab8b9f327",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "takx",
+      "preset": "p4m",
+      "baseline_bytes": 3939277,
+      "candidate_bytes": 3939277,
+      "baseline_sha256": "7b075be4a2f21ef08544fd50239b4d172a308cee31065d85c63b09a3c7e02651",
+      "candidate_sha256": "7b075be4a2f21ef08544fd50239b4d172a308cee31065d85c63b09a3c7e02651",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "compat",
+      "preset": "p2",
+      "baseline_bytes": 4055610,
+      "candidate_bytes": 4055610,
+      "baseline_sha256": "acebc984f806e6b51dcf46c69ded0465017880d82e03e2c056d99b97a6375f98",
+      "candidate_sha256": "acebc984f806e6b51dcf46c69ded0465017880d82e03e2c056d99b97a6375f98",
+      "equal": true
+    },
+    {
+      "track_id": "05_beethoven_quartet_op18_6_24b_48k",
+      "mode": "compat",
+      "preset": "p4m",
+      "baseline_bytes": 3997825,
+      "candidate_bytes": 3997825,
+      "baseline_sha256": "496a30617c2c38ce4f30c39b7a760b730e960c878f7a8dd7f08d96208a70da17",
+      "candidate_sha256": "496a30617c2c38ce4f30c39b7a760b730e960c878f7a8dd7f08d96208a70da17",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p0",
+      "baseline_bytes": 9614717,
+      "candidate_bytes": 9614717,
+      "baseline_sha256": "b6bbcb779c97fe82e5e7721a4532190c409fb24a0d0e8632dfdb5800131c562e",
+      "candidate_sha256": "b6bbcb779c97fe82e5e7721a4532190c409fb24a0d0e8632dfdb5800131c562e",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p1",
+      "baseline_bytes": 8212716,
+      "candidate_bytes": 8212716,
+      "baseline_sha256": "87f73fad565de8ccb45eba692ac7099ed049ab49269e541d08471a0bdb3bf649",
+      "candidate_sha256": "87f73fad565de8ccb45eba692ac7099ed049ab49269e541d08471a0bdb3bf649",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p2",
+      "baseline_bytes": 8176985,
+      "candidate_bytes": 8176985,
+      "baseline_sha256": "dab734dcac5b5f6397506a353c5dfebfc1a27407cf38d464decc5cffb1812a42",
+      "candidate_sha256": "dab734dcac5b5f6397506a353c5dfebfc1a27407cf38d464decc5cffb1812a42",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p2e",
+      "baseline_bytes": 8175379,
+      "candidate_bytes": 8175379,
+      "baseline_sha256": "5f4e71e7d3591429be43c876672f51282924ca2225a014abf9c1a1bb746ba941",
+      "candidate_sha256": "5f4e71e7d3591429be43c876672f51282924ca2225a014abf9c1a1bb746ba941",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p3",
+      "baseline_bytes": 8129378,
+      "candidate_bytes": 8129378,
+      "baseline_sha256": "681788c87648ef35971a9f43f07f1b06a55490efbafbe6de23ed58f01b69b813",
+      "candidate_sha256": "681788c87648ef35971a9f43f07f1b06a55490efbafbe6de23ed58f01b69b813",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p4",
+      "baseline_bytes": 8124911,
+      "candidate_bytes": 8124911,
+      "baseline_sha256": "bfb19f728228af455190cdaa7f76048fac977036f93368dc29d117225ebceede",
+      "candidate_sha256": "bfb19f728228af455190cdaa7f76048fac977036f93368dc29d117225ebceede",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "takx",
+      "preset": "p4m",
+      "baseline_bytes": 8105240,
+      "candidate_bytes": 8105240,
+      "baseline_sha256": "a40e4c3c8fb08e33edbc82a0ad51f7e4bb89cc5c1f5fd1afcf69027a3b668305",
+      "candidate_sha256": "a40e4c3c8fb08e33edbc82a0ad51f7e4bb89cc5c1f5fd1afcf69027a3b668305",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "compat",
+      "preset": "p2",
+      "baseline_bytes": 8202331,
+      "candidate_bytes": 8202331,
+      "baseline_sha256": "b0cf3137a6a75f725fc13b8708c8eca791f63ddd8f244471304c9f2d14d40b09",
+      "candidate_sha256": "b0cf3137a6a75f725fc13b8708c8eca791f63ddd8f244471304c9f2d14d40b09",
+      "equal": true
+    },
+    {
+      "track_id": "06_bach_open_goldberg_var4_24b_96k",
+      "mode": "compat",
+      "preset": "p4m",
+      "baseline_bytes": 8152774,
+      "candidate_bytes": 8152774,
+      "baseline_sha256": "27e0dea1153390c7381645e49d3cbd56361d0873faa7cf91032f1d7d3739d6f8",
+      "candidate_sha256": "27e0dea1153390c7381645e49d3cbd56361d0873faa7cf91032f1d7d3739d6f8",
+      "equal": true
+    }
+  ]
+}
