@@ -4838,6 +4838,13 @@ TEST_CASE("pr83_probe_eval_cache_prog_rev") {
 namespace {
 #if TAK_X86_SIMD
 #if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("sse2")))
+#endif
+    uint32_t call_hsum_epi32_128(int32_t a, int32_t b, int32_t c, int32_t d) {
+        return takx::simd::hsum_epi32_128(_mm_set_epi32(d, c, b, a));
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
     __attribute__((target("avx2,fma")))
 #endif
     double call_hsum_pd_256(double a, double b, double c, double d) {
@@ -4869,6 +4876,11 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
 #if TAK_X86_SIMD
         {
             ScopedTakxSimd const on(false);
+            if (takx::simd::cpu_supports_sse2()) {
+                uint32_t const got = call_hsum_epi32_128(11, -23, 37, 41);
+                uint32_t const exp = static_cast<uint32_t>(11 + (-23) + 37 + 41);
+                CHECK_EQ(got, exp);
+            }
             if (takx::simd::cpu_supports_avx2_fma()) {
                 double const got = call_hsum_pd_256(1.25, -2.5, 3.75, 4.5);
                 double const exp = 1.25 + (-2.5) + 3.75 + 4.5;
@@ -5317,7 +5329,7 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                 for (int blk = 0; blk * B < kLen; ++blk) {
                     int const m = blk % (B + 1);
                     for (int k = 0; k < B && blk * B + k < kLen; ++k) {
-                        size_t const idx = static_cast<size_t>(blk * B + k);
+                        size_t const idx = static_cast<size_t>(blk) * static_cast<size_t>(B) + static_cast<size_t>(k);
                         sig[idx] = (k < m) ? (((blk + k) & 1) ? 12000LL : -12000LL) : 0LL;
                         reg_src[idx] = (m == 0) ? 0LL : (((blk + k) & 1) ? 100LL : -100LL);
                     }
