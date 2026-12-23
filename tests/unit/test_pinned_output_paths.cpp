@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -286,6 +287,20 @@ TEST_CASE("pinned_burg_fsq_summation_order") {
             uint64_t const got_ipd_w = double_bits(takx::simd::burg_update_and_dot_inplace_d_simd<true>(
                 f.data(), b.data(), wp_next, kN, kRefl, n_out, d_out));
             CHECK_EQ(hex_u64(got_ipd_w), hex_u64(kExpInplaceDotW));
+
+            for (const double *wp : {static_cast<const double *>(nullptr), wp_next}) {
+                std::vector<double> f_ref = f0, b_ref = b0, f_fast = f0, b_fast = b0;
+                double n_ref = 0.0, d_ref = 0.0, n_fast = 0.0, d_fast = 0.0;
+                double const sq_ref = takx::simd::burg_update_and_dot_inplace_d_simd<false>(
+                    f_ref.data(), b_ref.data(), wp, kN, kRefl, n_ref, d_ref);
+                double const sq_fast = takx::simd::burg_update_and_dot_inplace_fast_d_simd(
+                    f_fast.data(), b_fast.data(), wp, kN, kRefl, n_fast, d_fast);
+                CHECK(std::abs(sq_fast - sq_ref) <= 1e-12 * std::max(1.0, std::abs(sq_ref)));
+                CHECK_EQ(hex_u64(double_bits(n_fast)), hex_u64(double_bits(n_ref)));
+                CHECK_EQ(hex_u64(double_bits(d_fast)), hex_u64(double_bits(d_ref)));
+                CHECK_EQ(std::memcmp(f_fast.data(), f_ref.data(), static_cast<size_t>(kN) * sizeof(double)), 0);
+                CHECK_EQ(std::memcmp(b_fast.data(), b_ref.data(), static_cast<size_t>(kN) * sizeof(double)), 0);
+            }
         }
     }
 
