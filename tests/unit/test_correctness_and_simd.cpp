@@ -4429,6 +4429,7 @@ TEST_CASE("item9_round8_cache_nlms_hiblk_shortlist_bit_exact") {
                         CHECK(os == oc);
                         CHECK_EQ(ss.E, sc.E);
                         CHECK_EQ(ss.err_ema, sc.err_ema);
+                        CHECK_EQ(ss.pos, sc.pos);
                         CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
                     }
                 }
@@ -5305,6 +5306,7 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                         CHECK(os == oc);
                         CHECK_EQ(ss.E, sc.E);
                         CHECK_EQ(ss.err_ema, sc.err_ema);
+                        CHECK_EQ(ss.pos, sc.pos);
                         CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
                     }
                 }
@@ -5355,6 +5357,7 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                         CHECK(os == oc);
                         CHECK_EQ(ss.E, sc.E);
                         CHECK_EQ(ss.err_ema, sc.err_ema);
+                        CHECK_EQ(ss.pos, sc.pos);
                         CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
                     }
                 }
@@ -5406,6 +5409,7 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                         CHECK(os == oc);
                         CHECK_EQ(ss.E, sc.E);
                         CHECK_EQ(ss.err_ema, sc.err_ema);
+                        CHECK_EQ(ss.pos, sc.pos);
                         CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
                     }
                 }
@@ -5470,6 +5474,7 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                         CHECK(os == oc);
                         CHECK_EQ(ss.E, sc.E);
                         CHECK_EQ(ss.err_ema, sc.err_ema);
+                        CHECK_EQ(ss.pos, sc.pos);
                         CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
                     }
                 }

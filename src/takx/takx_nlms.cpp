@@ -3937,6 +3937,7 @@ namespace takx::detail {
             vst1q_s16(state.w + 8, vw1);
             state.E = E;
             state.err_ema = err_ema;
+            state.pos = end_i;
         }
 
         template <int T, int B, bool FastShift>
@@ -4170,6 +4171,7 @@ namespace takx::detail {
             }
             state.E = E;
             state.err_ema = err_ema;
+            state.pos = end_i;
         }
 
         template <int B, bool FastShift>
