@@ -216,48 +216,6 @@ jobs:
             Pop-Location
           }
 
-      - name: Verify installed find_package(takx CONFIG) consumer, licenses & MIT-only component (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          install_prefix="/tmp/takx_install"
-          rm -rf build_install build_fp build_fp_mit "${install_prefix}" "${install_prefix}_mit" /tmp/takx_to_wav_shared /tmp/c_shared_out.wav
-          cmake -B build_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="${install_prefix}" -DTAKX_BUILD_SHARED=ON -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
-          cmake --build build_install --parallel
-          cmake --install build_install --prefix "${install_prefix}"
-          test -f "${install_prefix}/share/licenses/takx/LICENSE"
-          test -f "${install_prefix}/share/licenses/takx/LICENSE-LGPL-2.1"
-          test -f "${install_prefix}/share/licenses/takx/NOTICE"
-          cmake -S examples/find_package_consumer -B build_fp -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${install_prefix}"
-          cmake --build build_fp --parallel
-          ./build_fp/consumer_example
-          cmake --install build_install --component takx_mit --prefix "${install_prefix}_mit"
-          test -f "${install_prefix}_mit/share/licenses/takx/LICENSE"
-          test -f "${install_prefix}_mit/share/licenses/takx/NOTICE"
-          test ! -e "${install_prefix}_mit/share/licenses/takx/LICENSE-LGPL-2.1"
-          test ! -e "${install_prefix}_mit/include/tak_decoder"
-          test ! -e "${install_prefix}_mit/include/tak_encoder"
-          test ! -e "${install_prefix}_mit/lib/libtakdec_core.a"
-          test ! -e "${install_prefix}_mit/lib/libtakenc_core.a"
-          cmake -S examples/find_package_consumer -B build_fp_mit -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${install_prefix}_mit"
-          cmake --build build_fp_mit --parallel
-          ./build_fp_mit/consumer_example
-          test -f "${install_prefix}_mit/include/takx/takx.h"
-          test -f "${install_prefix}_mit/lib/pkgconfig/takx.pc"
-          test -f "${install_prefix}_mit/lib/libtakx.dylib"
-          cc -std=c11 -Wall -Wextra -Werror examples/takx_to_wav.c -I"${install_prefix}_mit/include" -L"${install_prefix}_mit/lib" -ltakx -Wl,-rpath,"${install_prefix}_mit/lib" -o /tmp/takx_to_wav_shared
-          /tmp/takx_to_wav_shared tests/conformance/vectors/feat_decorr_1_5_6_7_postfir.takx /tmp/c_shared_out.wav
-          test -s /tmp/c_shared_out.wav
-
-      - name: Verify FetchContent consumer (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          rm -rf build_fc
-          cmake -S examples/fetchcontent_consumer -B build_fc -DCMAKE_BUILD_TYPE=Release
-          cmake --build build_fc --parallel
-          ./build_fc/consumer_example
-
       - name: Upload Binary Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -303,6 +261,9 @@ jobs:
         include:
           - name: Linux x64
             os: ubuntu-24.04
+            install_prefix: /tmp/takx_install
+          - name: macOS ARM64
+            os: macos-15
             install_prefix: /tmp/takx_install
           - name: Windows x64
             os: windows-2022
@@ -397,6 +358,8 @@ jobs:
         include:
           - name: Linux x64
             os: ubuntu-24.04
+          - name: macOS ARM64
+            os: macos-15
           - name: Windows x64
             os: windows-2022
     steps:
@@ -547,6 +510,20 @@ jobs:
             -instr-profile=build_cov/takx.profdata \
             -ignore-filename-regex='tests/|examples/' \
             > build_cov/coverage_summary.json
+          llvm-cov show --use-color=false \
+            build_cov/bin/takc \
+            -object=build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takx_c_api_tests \
+            -object=build_cov/bin/takx_library_example \
+            -instr-profile=build_cov/takx.profdata \
+            include/takx/simd_primitives.hpp > build_cov/simd_primitives_cov.txt
+          llvm-cov show --use-color=false \
+            build_cov/bin/takc \
+            -object=build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takx_c_api_tests \
+            -object=build_cov/bin/takx_library_example \
+            -instr-profile=build_cov/takx.profdata \
+            src/takx/takx_nlms.cpp > build_cov/takx_nlms_cov.txt
 
       - name: Upload coverage report artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -556,6 +533,8 @@ jobs:
           path: |
             build_cov/coverage_report.txt
             build_cov/coverage_summary.json
+            build_cov/simd_primitives_cov.txt
+            build_cov/takx_nlms_cov.txt
 
   published-notes:
     name: Published Release Notes Check
