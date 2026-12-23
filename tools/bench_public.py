@@ -587,111 +587,80 @@ def _run_track(spec: dict, cdir: Path, t: dict, allow_unsupported: bool = False)
         dec_path.unlink(missing_ok=True)
 
 
-def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -> dict:
+def assemble_benchmark_doc(
+    manifest: dict,
+    manifest_sha: str,
+    rows_input: list[tuple[str, str, str, list[dict]]],
+    used_tools: set[str],
+) -> dict:
+    """Aggregate per-track codec results into the canonical deterministic benchmark JSON document."""
     sv = int(manifest.get("schema_version", 1))
-    specs = filter_specs(build_specs(args), args.codecs)
-    if not specs:
-        raise RuntimeError("No codecs selected or configured; pass --takc and/or comparison tool binaries.")
+    tracks = manifest["tracks"]
+    total_pcm = sum(int(t["pcm_bytes"]) for t in tracks)
+    int_pcm = sum(int(t["pcm_bytes"]) for t in tracks if t.get("sample_format", "pcm") == "pcm")
+    total_dur = sum(float(t["duration_s"]) for t in tracks)
 
-    cache_dir = Path(args.cache_dir).resolve()
-    with tempfile.TemporaryDirectory(prefix="takx_pub_bench_") as td_s:
-        work_dir = Path(td_s)
-        tracks = prepare_excerpts(manifest, cache_dir, work_dir, args.flac)
-        total_pcm = sum(int(t["pcm_bytes"]) for t in tracks)
-        int_pcm = sum(int(t["pcm_bytes"]) for t in tracks if t.get("sample_format", "pcm") == "pcm")
-        total_dur = sum(float(t["duration_s"]) for t in tracks)
-
-        rows: list[dict] = []
-        used_tools: set[str] = set()
-        for spec in specs:
-            cdir = work_dir / spec["key"]
-            cdir.mkdir(parents=True, exist_ok=True)
-            total_bytes = 0
-            per_track: list[dict] = []
-            row_work: dict[str, int] = {k: 0 for k in WORK_KEYS}
-            all_have_work = spec["key"].startswith("takx_")
-            allow_unsup = (sv == 2) and (not spec["key"].startswith("takx_"))
-
-            if tracks and spec["tool_id"] in {"flac", "wavpack", "mac", "ofr"}:
-                with ThreadPoolExecutor(max_workers=min(len(tracks), os.cpu_count() or 1)) as ex:
-                    results = list(ex.map(lambda tr: _run_track(spec, cdir, tr, allow_unsup), tracks))
+    rows: list[dict] = []
+    for codec, key, cli, per_track in rows_input:
+        total_bytes = 0
+        row_work: dict[str, int] = {k: 0 for k in WORK_KEYS}
+        all_have_work = key.startswith("takx_")
+        supported_tracks = 0
+        all_supported = True
+        for pe in per_track:
+            sz = pe.get("bytes")
+            if sz is not None:
+                total_bytes += int(sz)
+                supported_tracks += 1
             else:
-                results = [_run_track(spec, cdir, tr, allow_unsup) for tr in tracks]
-
-            supported_tracks = 0
-            all_supported = True
-            for sz, track_entry, tw in results:
-                if sz is not None:
-                    total_bytes += sz
-                    supported_tracks += 1
-                else:
-                    all_supported = False
-                if tw is not None:
-                    for k, v in tw.items():
-                        row_work[k] += v
-                else:
-                    all_have_work = False
-                per_track.append(track_entry)
-
-            if sv == 1 or all_supported:
-                print(
-                    f"[bench] {spec['key']}: {total_bytes} B ({100.0 * total_bytes / total_pcm:.2f}%)",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                all_supported = False
+            tw = pe.get("work")
+            if tw is not None:
+                for k, v in tw.items():
+                    row_work[k] += int(v)
             else:
-                print(
-                    f"[bench] {spec['key']}: Unsupported ({supported_tracks}/{len(tracks)} tracks, {total_bytes} B partial)",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                all_have_work = False
 
-            if spec["tool_id"]:
-                used_tools.add(spec["tool_id"])
-
-            if sv == 1:
-                row_entry: dict = {
-                    "codec": spec["codec"],
-                    "key": spec["key"],
-                    "cli": spec["cli"],
-                    "bytes": total_bytes,
-                    "ratio_pct": round(100.0 * total_bytes / total_pcm, 6),
-                    "per_track": per_track,
-                }
-            else:
-                int_pairs = [
-                    (tr, pe)
-                    for tr, pe in zip(tracks, per_track)
-                    if tr.get("sample_format", "pcm") == "pcm"
-                ]
-                all_int_supported = bool(int_pairs) and all(pe.get("bytes") is not None for _tr, pe in int_pairs)
-                int_bytes = sum(int(pe["bytes"]) for _tr, pe in int_pairs) if all_int_supported else None
-                row_entry = {
-                    "codec": spec["codec"],
-                    "key": spec["key"],
-                    "cli": spec["cli"],
-                    "supported_tracks": supported_tracks,
-                    "total_tracks": len(tracks),
-                    "all_supported": all_supported,
-                    "bytes": total_bytes if all_supported else None,
-                    "ratio_pct": round(100.0 * total_bytes / total_pcm, 6) if all_supported else None,
-                    "int_bytes": int_bytes,
-                    "int_ratio_pct": round(100.0 * int_bytes / int_pcm, 6) if (all_int_supported and int_pcm > 0) else None,
-                    "per_track": per_track,
-                }
-            if all_have_work and tracks:
-                row_entry["work"] = row_work
-            rows.append(row_entry)
+        if sv == 1:
+            row_entry: dict = {
+                "codec": codec,
+                "key": key,
+                "cli": cli,
+                "bytes": total_bytes,
+                "ratio_pct": round(100.0 * total_bytes / total_pcm, 6),
+                "per_track": per_track,
+            }
+        else:
+            int_pairs = [
+                (tr, pe)
+                for tr, pe in zip(tracks, per_track)
+                if tr.get("sample_format", "pcm") == "pcm"
+            ]
+            all_int_supported = bool(int_pairs) and all(pe.get("bytes") is not None for _tr, pe in int_pairs)
+            int_bytes = sum(int(pe["bytes"]) for _tr, pe in int_pairs) if all_int_supported else None
+            row_entry = {
+                "codec": codec,
+                "key": key,
+                "cli": cli,
+                "supported_tracks": supported_tracks,
+                "total_tracks": len(tracks),
+                "all_supported": all_supported,
+                "bytes": total_bytes if all_supported else None,
+                "ratio_pct": round(100.0 * total_bytes / total_pcm, 6) if all_supported else None,
+                "int_bytes": int_bytes,
+                "int_ratio_pct": round(100.0 * int_bytes / int_pcm, 6) if (all_int_supported and int_pcm > 0) else None,
+                "per_track": per_track,
+            }
+        if all_have_work and tracks:
+            row_entry["work"] = row_work
+        rows.append(row_entry)
 
     comp_tools = {
         k: manifest["comparison_tools"][k]
         for k in sorted(used_tools)
         if k in manifest.get("comparison_tools", {})
     }
-    manifest_tracks = [
-        {k: v for k, v in t.items()}
-        for t in manifest["tracks"]
-    ]
+    manifest_tracks = [{k: v for k, v in t.items()} for t in tracks]
 
     if sv == 1:
         rows.sort(key=lambda r: (r["bytes"], r["key"]))
@@ -741,6 +710,168 @@ def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -
         "verified_bit_exact": True,
         "rows": rows,
     }
+
+
+def merge_shards(manifest: dict, manifest_sha: str, shard_paths: list[Path]) -> dict:
+    """Validate and merge sharded benchmark JSON outputs into the canonical document."""
+    if not shard_paths:
+        raise ValueError("merge_shards requires at least one shard JSON file")
+    sv = int(manifest.get("schema_version", 1))
+    expected_ids = [t["id"] for t in manifest["tracks"]]
+    expected_id_set = set(expected_ids)
+
+    shards = [json.loads(p.read_text(encoding="utf-8")) for p in shard_paths]
+    seen_indices: set[int] = set()
+    ref_codec_keys: set[str] | None = None
+    codec_meta: dict[str, tuple[str, str]] = {}
+    codec_per_track: dict[str, dict[str, dict]] = {}
+    used_tools: set[str] = set()
+
+    for sp, doc in zip(shard_paths, shards):
+        if int(doc.get("schema_version", -1)) != sv:
+            raise ValueError(f"{sp}: schema_version {doc.get('schema_version')!r} != {sv}")
+        if doc.get("corpus_manifest_sha256") != manifest_sha:
+            raise ValueError(f"{sp}: corpus_manifest_sha256 mismatch")
+        sh = doc.get("shard")
+        if not isinstance(sh, dict):
+            raise ValueError(f"{sp}: missing shard metadata")
+        s_idx = int(sh.get("index", -1))
+        s_cnt = int(sh.get("count", -1))
+        if s_cnt != len(shard_paths):
+            raise ValueError(f"{sp}: shard.count {s_cnt} != {len(shard_paths)} file(s) provided")
+        if s_idx < 0 or s_idx >= s_cnt:
+            raise ValueError(f"{sp}: invalid shard index {s_idx} for count {s_cnt}")
+        if s_idx in seen_indices:
+            raise ValueError(f"{sp}: duplicate shard index {s_idx}")
+        seen_indices.add(s_idx)
+
+        used_tools.update(doc.get("used_tools", []))
+        rows = doc.get("rows")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"{sp}: missing or empty rows list")
+        cur_keys = {str(r["key"]) for r in rows}
+        if ref_codec_keys is None:
+            ref_codec_keys = cur_keys
+        elif cur_keys != ref_codec_keys:
+            raise ValueError(f"{sp}: codec keys {sorted(cur_keys)} != {sorted(ref_codec_keys)}")
+
+        for r in rows:
+            key = str(r["key"])
+            if key not in codec_meta:
+                codec_meta[key] = (str(r["codec"]), str(r["cli"]))
+                codec_per_track[key] = {}
+            for pe in r.get("per_track", []):
+                tid = str(pe["id"])
+                if tid not in expected_id_set:
+                    raise ValueError(f"{sp}: unexpected track id {tid!r} in codec {key}")
+                if tid in codec_per_track[key]:
+                    raise ValueError(f"{sp}: duplicate track id {tid!r} in codec {key}")
+                codec_per_track[key][tid] = pe
+
+    if seen_indices != set(range(len(shard_paths))):
+        raise ValueError(f"shard indices {sorted(seen_indices)} do not cover 0..{len(shard_paths) - 1}")
+
+    rows_input: list[tuple[str, str, str, list[dict]]] = []
+    assert ref_codec_keys is not None
+    for key in sorted(ref_codec_keys):
+        pt_map = codec_per_track[key]
+        missing = [tid for tid in expected_ids if tid not in pt_map]
+        if missing:
+            raise ValueError(f"codec {key} missing track(s) after merge: {missing}")
+        codec_label, cli = codec_meta[key]
+        ordered = [pt_map[tid] for tid in expected_ids]
+        rows_input.append((codec_label, key, cli, ordered))
+
+    return assemble_benchmark_doc(manifest, manifest_sha, rows_input, used_tools)
+
+
+def run_benchmark(manifest: dict, manifest_sha: str, args: argparse.Namespace) -> dict:
+    sv = int(manifest.get("schema_version", 1))
+    shard_index = int(getattr(args, "shard_index", 0))
+    shard_count = int(getattr(args, "shard_count", 1))
+    if shard_count < 1 or shard_index < 0 or shard_index >= shard_count:
+        raise ValueError(f"Invalid shard specification: index={shard_index}, count={shard_count}")
+
+    specs = filter_specs(build_specs(args), args.codecs)
+    if not specs:
+        raise RuntimeError("No codecs selected or configured; pass --takc and/or comparison tool binaries.")
+
+    if shard_count > 1:
+        shard_tracks = [t for idx, t in enumerate(manifest["tracks"]) if idx % shard_count == shard_index]
+        eff_manifest = {**manifest, "tracks": shard_tracks}
+        print(
+            f"[bench] shard {shard_index}/{shard_count}: running {len(shard_tracks)}/{len(manifest['tracks'])} tracks",
+            file=sys.stderr,
+            flush=True,
+        )
+    else:
+        shard_tracks = manifest["tracks"]
+        eff_manifest = manifest
+
+    cache_dir = Path(args.cache_dir).resolve()
+    with tempfile.TemporaryDirectory(prefix="takx_pub_bench_") as td_s:
+        work_dir = Path(td_s)
+        tracks = prepare_excerpts(eff_manifest, cache_dir, work_dir, args.flac)
+        total_pcm = sum(int(t["pcm_bytes"]) for t in tracks)
+
+        rows_input: list[tuple[str, str, str, list[dict]]] = []
+        used_tools: set[str] = set()
+        for spec in specs:
+            cdir = work_dir / spec["key"]
+            cdir.mkdir(parents=True, exist_ok=True)
+            total_bytes = 0
+            per_track: list[dict] = []
+            supported_tracks = 0
+            all_supported = True
+            allow_unsup = (sv == 2) and (not spec["key"].startswith("takx_"))
+
+            if tracks and spec["tool_id"] in {"flac", "wavpack", "mac", "ofr"}:
+                with ThreadPoolExecutor(max_workers=min(len(tracks), os.cpu_count() or 1)) as ex:
+                    results = list(ex.map(lambda tr: _run_track(spec, cdir, tr, allow_unsup), tracks))
+            else:
+                results = [_run_track(spec, cdir, tr, allow_unsup) for tr in tracks]
+
+            for sz, track_entry, _tw in results:
+                if sz is not None:
+                    total_bytes += sz
+                    supported_tracks += 1
+                else:
+                    all_supported = False
+                per_track.append(track_entry)
+
+            if sv == 1 or all_supported:
+                pct = (100.0 * total_bytes / total_pcm) if total_pcm > 0 else 0.0
+                print(
+                    f"[bench] {spec['key']}: {total_bytes} B ({pct:.2f}%)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[bench] {spec['key']}: Unsupported ({supported_tracks}/{len(tracks)} tracks, {total_bytes} B partial)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+            if spec["tool_id"]:
+                used_tools.add(spec["tool_id"])
+            rows_input.append((spec["codec"], spec["key"], spec["cli"], per_track))
+
+    if shard_count > 1:
+        return {
+            "schema_version": sv,
+            "corpus_name": manifest["corpus_name"],
+            "corpus_manifest_sha256": manifest_sha,
+            "shard": {"index": shard_index, "count": shard_count},
+            "used_tools": sorted(used_tools),
+            "tracks": [{k: v for k, v in t.items()} for t in shard_tracks],
+            "rows": [
+                {"codec": codec, "key": key, "cli": cli, "per_track": per_track}
+                for codec, key, cli, per_track in rows_input
+            ],
+        }
+
+    return assemble_benchmark_doc(manifest, manifest_sha, rows_input, used_tools)
 
 
 def render_v2_table_markdown(doc: dict) -> str:
@@ -1045,6 +1176,96 @@ def run_self_tests() -> int:
         v = check_preset_monotonicity(v2_doc)
         expect("monotonic_pass_committed_v2", not v, str(v))
 
+    # Shard round-trip and negative validation tests against committed v1 & v2 benchmark JSONs.
+    def _split_into_shards(doc: dict, count: int) -> list[dict]:
+        used_tools = sorted(doc.get("comparison_tools", {}).keys())
+        tracks = doc["tracks"]
+        shards_out: list[dict] = []
+        for s_idx in range(count):
+            s_tracks = [t for i, t in enumerate(tracks) if i % count == s_idx]
+            s_ids = {t["id"] for t in s_tracks}
+            s_rows = [
+                {
+                    "codec": r["codec"],
+                    "key": r["key"],
+                    "cli": r["cli"],
+                    "per_track": [pt for pt in r["per_track"] if pt["id"] in s_ids],
+                }
+                for r in doc["rows"]
+            ]
+            shards_out.append(
+                {
+                    "schema_version": doc["schema_version"],
+                    "corpus_name": doc["corpus_name"],
+                    "corpus_manifest_sha256": doc["corpus_manifest_sha256"],
+                    "shard": {"index": s_idx, "count": count},
+                    "used_tools": used_tools,
+                    "tracks": s_tracks,
+                    "rows": s_rows,
+                }
+            )
+        return shards_out
+
+    def _expect_merge_error(label: str, man: dict, msha: str, shard_docs: list[dict], td: Path) -> None:
+        paths: list[Path] = []
+        for idx, sdoc in enumerate(shard_docs):
+            sp = td / f"{label}_{idx}.json"
+            sp.write_text(json.dumps(sdoc, indent=2) + "\n", encoding="utf-8", newline="\n")
+            paths.append(sp)
+        try:
+            merge_shards(man, msha, paths)
+            expect(label, False, "expected ValueError but merge succeeded")
+        except ValueError:
+            expect(label, True, "")
+
+    with tempfile.TemporaryDirectory(prefix="takx_shard_selftest_") as td_s:
+        td = Path(td_s)
+        for tag, man_rel, bench_rel in (
+            ("v1", "tools/public_corpus.json", "docs/assets/benchmark_public.json"),
+            ("v2", "tools/public_corpus_v2.json", "docs/assets/benchmark_public_v2.json"),
+        ):
+            mp = ROOT / man_rel
+            bp = ROOT / bench_rel
+            if mp.is_file() and bp.is_file():
+                man, msha = load_manifest(mp)
+                raw_expected = bp.read_text(encoding="utf-8").replace("\r\n", "\n")
+                doc_expected = json.loads(raw_expected)
+                sdocs = _split_into_shards(doc_expected, 2)
+                sp0 = td / f"{tag}_s0.json"
+                sp1 = td / f"{tag}_s1.json"
+                sp0.write_text(json.dumps(sdocs[0], indent=2) + "\n", encoding="utf-8", newline="\n")
+                sp1.write_text(json.dumps(sdocs[1], indent=2) + "\n", encoding="utf-8", newline="\n")
+                merged = merge_shards(man, msha, [sp0, sp1])
+                raw_merged = json.dumps(merged, indent=2) + "\n"
+                expect(
+                    f"shard_merge_byte_exact_{tag}",
+                    raw_merged == raw_expected,
+                    f"len {len(raw_merged)} vs {len(raw_expected)}",
+                )
+                if tag == "v2":
+                    # Missing shard (only shard 0 passed)
+                    _expect_merge_error("shard_merge_missing_shard", man, msha, [sdocs[0]], td)
+                    # Duplicate shard index
+                    dup = copy.deepcopy(sdocs[1])
+                    dup["shard"]["index"] = 0
+                    _expect_merge_error("shard_merge_duplicate_index", man, msha, [sdocs[0], dup], td)
+                    # Duplicate track across shards
+                    dup_tr = copy.deepcopy(sdocs[1])
+                    dup_tr["rows"][0]["per_track"].append(sdocs[0]["rows"][0]["per_track"][0])
+                    _expect_merge_error("shard_merge_duplicate_track", man, msha, [sdocs[0], dup_tr], td)
+                    # Missing track
+                    miss_tr = copy.deepcopy(sdocs[1])
+                    miss_tr["rows"][0]["per_track"].pop()
+                    _expect_merge_error("shard_merge_missing_track", man, msha, [sdocs[0], miss_tr], td)
+                    # Mismatched manifest SHA
+                    bad_sha = copy.deepcopy(sdocs[1])
+                    bad_sha["corpus_manifest_sha256"] = "0" * 64
+                    _expect_merge_error("shard_merge_manifest_sha_mismatch", man, msha, [sdocs[0], bad_sha], td)
+                    # Mismatched codec keys
+                    bad_keys = copy.deepcopy(sdocs[1])
+                    bad_keys["rows"].pop()
+                    _expect_merge_error("shard_merge_codec_key_mismatch", man, msha, [sdocs[0], bad_keys], td)
+
     failed = [c for c in checks if not c[1]]
     if failed:
         for name, _, detail in failed:
@@ -1168,6 +1389,9 @@ def main() -> int:
     ap.add_argument("--check-p4m-no-loss", metavar="JSON_PATH", help="Verify takx_p4m is no larger than Monkey's Audio and TAK-compat on every track")
     ap.add_argument("--baseline", metavar="JSON_PATH", help="Optional committed benchmark JSON supplying competitor rows for --check-p4m-no-loss subset runs")
     ap.add_argument("--self-test", action="store_true", help="Run self-tests for benchmark gates and exit")
+    ap.add_argument("--shard-index", type=int, default=0, help="Zero-based track shard index (default 0)")
+    ap.add_argument("--shard-count", type=int, default=1, help="Total number of track shards (default 1)")
+    ap.add_argument("--merge-shards", nargs="+", metavar="SHARD_JSON", help="Merge sharded benchmark JSON files into canonical JSON")
     args = ap.parse_args()
 
     if args.self_test:
@@ -1237,6 +1461,16 @@ def main() -> int:
     manifest, manifest_sha = load_manifest(manifest_path)
     validate_manifest(manifest)
 
+    if args.merge_shards:
+        doc = merge_shards(manifest, manifest_sha, [Path(p) for p in args.merge_shards])
+        if args.json:
+            out_p = Path(args.json)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+        else:
+            sys.stdout.write(render_table_markdown(doc))
+        return 0
+
     if args.validate_manifest:
         print(
             f"PASS [public_corpus]: {len(manifest['tracks'])} tracks, "
@@ -1246,8 +1480,9 @@ def main() -> int:
         return 0
 
     doc = run_benchmark(manifest, manifest_sha, args)
-    table_md = render_table_markdown(doc)
-    sys.stdout.write(table_md)
+    if args.shard_count == 1:
+        table_md = render_table_markdown(doc)
+        sys.stdout.write(table_md)
 
     if args.json:
         out_p = Path(args.json)
