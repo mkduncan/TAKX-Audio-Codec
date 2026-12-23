@@ -108,14 +108,17 @@ jobs:
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh ${{ matrix.apt_packages }}
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         run: brew install ffmpeg
 
       - name: Install Windows dependencies (pinned FFmpeg)
         if: runner.os == 'Windows'
+        timeout-minutes: 10
         run: choco install ffmpeg --version=9.0.2 --no-progress -y
 
       - name: Configure CMake (POSIX)
@@ -231,6 +234,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake clang
 
       - name: Build with ASan + UBSan
@@ -269,6 +273,7 @@ jobs:
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake gcc g++ pkg-config
 
       - name: Build and install TAKX libraries (POSIX)
@@ -362,6 +367,7 @@ jobs:
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake g++
 
       - name: Build and run FetchContent consumer (POSIX)
@@ -388,6 +394,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install tools
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake ninja-build g++ clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
@@ -458,6 +465,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake ninja-build clang llvm ffmpeg flac python3-mutagen
 
       - name: Configure and build with source-based coverage
@@ -502,6 +510,20 @@ jobs:
             -instr-profile=build_cov/takx.profdata \
             -ignore-filename-regex='tests/|examples/' \
             > build_cov/coverage_summary.json
+          llvm-cov show --use-color=false \
+            build_cov/bin/takc \
+            -object=build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takx_c_api_tests \
+            -object=build_cov/bin/takx_library_example \
+            -instr-profile=build_cov/takx.profdata \
+            include/takx/simd_primitives.hpp > build_cov/simd_primitives_cov.txt
+          llvm-cov show --use-color=false \
+            build_cov/bin/takc \
+            -object=build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takx_c_api_tests \
+            -object=build_cov/bin/takx_library_example \
+            -instr-profile=build_cov/takx.profdata \
+            src/takx/takx_nlms.cpp > build_cov/takx_nlms_cov.txt
 
       - name: Upload coverage report artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -511,6 +533,8 @@ jobs:
           path: |
             build_cov/coverage_report.txt
             build_cov/coverage_summary.json
+            build_cov/simd_primitives_cov.txt
+            build_cov/takx_nlms_cov.txt
 
   published-notes:
     name: Published Release Notes Check
