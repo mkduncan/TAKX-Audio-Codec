@@ -4850,6 +4850,15 @@ namespace {
     double call_hsum_pd_256(double a, double b, double c, double d) {
         return takx::simd::hsum_pd_256(_mm256_set_pd(d, c, b, a));
     }
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((target("avx2")))
+#endif
+    double call_burg_update_and_dot_inplace_fast_d_avx2(double *f_inout, double *b_inout, const double *wp_next, int n,
+                                                        double k, double &next_num_out, double &next_den_out) {
+        return takx::simd::burg_update_and_dot_inplace_fast_d_avx2(f_inout, b_inout, wp_next, n, k, next_num_out,
+                                                                   next_den_out);
+    }
 #endif
 } // namespace
 
@@ -4885,6 +4894,42 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                 double const got = call_hsum_pd_256(1.25, -2.5, 3.75, 4.5);
                 double const exp = 1.25 + (-2.5) + 3.75 + 4.5;
                 CHECK_EQ(std::bit_cast<uint64_t>(got), std::bit_cast<uint64_t>(exp));
+            }
+            if (takx::simd::cpu_supports_avx2()) {
+                uint32_t rng = 0x601600A2u;
+                for (int const n : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 33}) {
+                    std::vector<double> f0(static_cast<size_t>(n));
+                    std::vector<double> b0(static_cast<size_t>(n));
+                    std::vector<double> w(static_cast<size_t>(n));
+                    for (int i = 0; i < n; ++i) {
+                        rng = rng * 1664525u + 1013904223u;
+                        f0[static_cast<size_t>(i)] = static_cast<double>(static_cast<int32_t>(rng) >> 12) * 0.25;
+                        rng = rng * 1664525u + 1013904223u;
+                        b0[static_cast<size_t>(i)] = static_cast<double>(static_cast<int32_t>(rng) >> 12) * 0.25;
+                        rng = rng * 1664525u + 1013904223u;
+                        w[static_cast<size_t>(i)] = 0.25 + static_cast<double>(rng & 1023u) / 1024.0;
+                    }
+                    for (bool const use_w : {false, true}) {
+                        const double *wp = (use_w && n > 1) ? (w.data() + 1) : nullptr;
+                        for (double const k : {-0.75, 0.0, 0.625}) {
+                            std::vector<double> fa = f0, ba = b0, fs = f0, bs = b0;
+                            double na = 0.0, da = 0.0, ns = 0.0, ds = 0.0;
+                            double const ra =
+                                call_burg_update_and_dot_inplace_fast_d_avx2(fa.data(), ba.data(), wp, n, k, na, da);
+                            double rs = 0.0;
+                            {
+                                ScopedTakxSimd const off(true);
+                                rs = takx::simd::burg_update_and_dot_inplace_d_simd<false>(fs.data(), bs.data(), wp, n,
+                                                                                           k, ns, ds);
+                            }
+                            CHECK(std::abs(ra - rs) <= 1e-12 * std::max(1.0, std::abs(rs)));
+                            CHECK_EQ(std::bit_cast<uint64_t>(na), std::bit_cast<uint64_t>(ns));
+                            CHECK_EQ(std::bit_cast<uint64_t>(da), std::bit_cast<uint64_t>(ds));
+                            CHECK_EQ(std::memcmp(fa.data(), fs.data(), static_cast<size_t>(n) * sizeof(double)), 0);
+                            CHECK_EQ(std::memcmp(ba.data(), bs.data(), static_cast<size_t>(n) * sizeof(double)), 0);
+                        }
+                    }
+                }
             }
         }
 #endif
@@ -5504,6 +5549,55 @@ TEST_CASE("item6_simd_primitives_and_nlms_fast_vs_scalar_parity") {
                 std::vector<int64_t> in_s(16, 0), out_s(16, 0);
                 in_s[4] = kSampleSafetyLimit + 100LL;
                 CHECK_THROWS_CONTAINS(run_nlms_decode(in_s.data(), out_s.data(), 16, 1u, 0, nullptr), "overflow");
+            }
+        }
+    }
+
+    // 8. High-amplitude FastShift == true (shift_s == 0) encode-range parity with !always_safe_sum (T=64,128; B=4,8).
+    {
+        constexpr int kLen = 384;
+        std::vector<int64_t> sig(static_cast<size_t>(kLen), 0);
+        uint32_t rng = 0x60160088u;
+        for (int i = 0; i < kLen; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            int64_t const mag = 200000LL + static_cast<int64_t>(rng & 0x3FFFu);
+            sig[static_cast<size_t>(i)] = ((i & 1) != 0) ? mag : -mag;
+        }
+        for (uint8_t const tc : {uint8_t{2u}, uint8_t{3u}}) {
+            int const T = kHuberTaps[tc];
+            for (uint8_t const bc : {uint8_t{0u}, uint8_t{1u}}) {
+                for (bool const leak : {false, true}) {
+                    HuberNlmsStage st{};
+                    st.tap_code = tc;
+                    st.mu_code = 7u;
+                    st.batch_code = bc;
+                    st.leak = leak;
+                    st.shift_s = 0;
+                    st.huber_code = leak ? 2u : 0u;
+                    st.init_reg_code = 0u;
+                    std::vector<int16_t> reg;
+                    uint64_t init_E = 0ULL;
+                    prepare_huber_nlms_reg(sig.data(), kLen, T, false, st.shift_s, reg, init_E);
+                    HuberNlmsState ss{}, sc{};
+                    ss.E = sc.E = init_E;
+                    for (int j = 0; j < T; ++j) {
+                        ss.w[j] = sc.w[j] = ((j & 1) != 0) ? int16_t{15000} : int16_t{-15000};
+                    }
+                    std::vector<int64_t> os(static_cast<size_t>(kLen), 0), oc(static_cast<size_t>(kLen), 0);
+                    {
+                        ScopedTakxSimd const on(false);
+                        run_huber_nlms_encode_range(sig.data(), reg.data(), os.data(), 0, kLen, kLen, st, ss);
+                    }
+                    {
+                        ScopedTakxSimd const off(true);
+                        run_huber_nlms_encode_range(sig.data(), reg.data(), oc.data(), 0, kLen, kLen, st, sc);
+                    }
+                    CHECK(os == oc);
+                    CHECK_EQ(ss.E, sc.E);
+                    CHECK_EQ(ss.err_ema, sc.err_ema);
+                    CHECK_EQ(ss.pos, sc.pos);
+                    CHECK_EQ(std::memcmp(ss.w, sc.w, sizeof(ss.w)), 0);
+                }
             }
         }
     }
