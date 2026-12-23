@@ -298,8 +298,10 @@ TEST_CASE("pinned_burg_fsq_summation_order") {
                 CHECK(std::abs(sq_fast - sq_ref) <= 1e-12 * std::max(1.0, std::abs(sq_ref)));
                 CHECK_EQ(hex_u64(double_bits(n_fast)), hex_u64(double_bits(n_ref)));
                 CHECK_EQ(hex_u64(double_bits(d_fast)), hex_u64(double_bits(d_ref)));
-                CHECK_EQ(std::memcmp(f_fast.data(), f_ref.data(), static_cast<size_t>(kN) * sizeof(double)), 0);
-                CHECK_EQ(std::memcmp(b_fast.data(), b_ref.data(), static_cast<size_t>(kN) * sizeof(double)), 0);
+                for (size_t i = 0; i < static_cast<size_t>(kN); ++i) {
+                    CHECK_EQ(hex_u64(double_bits(f_fast[i])), hex_u64(double_bits(f_ref[i])));
+                    CHECK_EQ(hex_u64(double_bits(b_fast[i])), hex_u64(double_bits(b_ref[i])));
+                }
             }
         }
     }
