@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.12.0](https://img.shields.io/badge/Version-2.12.0-informational.svg)](include/takx/version.hpp)
+[![Version: 2.13.0](https://img.shields.io/badge/Version-2.13.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -289,6 +289,10 @@ takc -d -V=2 output.tak portable.mp3
 takc -p4m legacy.tak upgraded.takx
 takc -p2 upgraded.takx compat.tak
 
+# FLAC <-> TAK-X preserves embedded cover art (METADATA_BLOCK_PICTURE) & multi-valued UTF-8 tags
+takc -e -x -p2 album_track.flac album_track.takx
+takc -d album_track.takx restored.flac
+
 # Psychoacoustic hybrid mode: playable lossy core + bit-exact lossless restoration sidecar
 takc -x -p2 -lossy3 -c input.wav hybrid.takx      # writes hybrid.takx + hybrid.takxc
 takc -d -noc hybrid.takx lossy_only.wav           # standalone lossy decode
@@ -446,15 +450,15 @@ Every test script prints a `SUMMARY [<suite>]: PASS=..., FAIL=..., TOTAL=...` li
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured in GitHub Actions CI on `1d058d9` (`main` merge of PR #85, [Build & Test run `50955542645`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50955542645), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-22`) across all 19 coverage CTest suites (excluding `tests/` and `examples/`, 61 files total — 59 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI on `7a74d20` (tagged `v2.12.0`, [Build & Test run `50992963813`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50992963813), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-22`) across all 19 coverage CTest suites (excluding `tests/` and `examples/`, 61 files total — 59 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `takx_core` (MIT) | `26` | `94.07%` (`28,391/30,182`) | `96.33%` (`683/709`) | `91.70%` (`15,564/16,973`) | `84.76%` (`10,822/12,768`) |
+| `takx_core` (MIT) | `26` | `94.06%` (`28,390/30,182`) | `96.33%` (`683/709`) | `91.62%` (`15,551/16,973`) | `84.50%` (`10,789/12,768`) |
 | `tak_compat` (LGPL-2.1+) | `23` | `90.19%` (`7,762/8,606`) | `94.27%` (`247/262`) | `88.15%` (`4,882/5,538`) | `79.66%` (`3,368/4,228`) |
 | `tak_io` (MIT) | `7` | `80.62%` (`3,182/3,947`) | `97.32%` (`109/112`) | `79.81%` (`2,909/3,645`) | `65.61%` (`1,950/2,972`) |
 | `cli` (LGPL-2.1+) | `5` | `70.84%` (`2,148/3,032`) | `89.66%` (`52/58`) | `76.09%` (`1,855/2,438`) | `61.72%` (`1,211/1,962`) |
-| **Total (`include/` + `src/`)** | **`61`** | **`90.64%`** (`41,483/45,767`) | **`95.62%`** (`1,091/1,141`) | **`88.17%`** (`25,210/28,594`) | **`79.12%`** (`17,351/21,930`) |
+| **Total (`include/` + `src/`)** | **`61`** | **`90.64%`** (`41,482/45,767`) | **`95.62%`** (`1,091/1,141`) | **`88.12%`** (`25,197/28,594`) | **`78.97%`** (`17,318/21,930`) |
 
 - **CI log visibility & coverage:** `Linux x64 (GCC)`, `Linux ARM64 (GCC)`, and `macOS ARM64` run `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks (`ubuntu-24.04-arm` also runs `tools/bench_arm64_decode.py`); `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.

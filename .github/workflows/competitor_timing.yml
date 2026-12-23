@@ -16,7 +16,7 @@ on:
         default: "3"
         type: string
       competitor_encode_repeats:
-        description: "Encode passes averaged per iteration for fast competitors (flac_8, ref_tak_p4m)"
+        description: "Encode passes averaged per iteration for fast encoders (flac_8, ref_tak_p0/p2/p4m, takx_p0)"
         required: false
         default: "3"
         type: string
@@ -189,9 +189,14 @@ jobs:
               td = pathlib.Path(td_s)
               for name, enc_cmd, dec_cmd in (
                   (
-                      "takc",
-                      [str(takc), "-e", "-x", "-p0", "-tn1", "-overwrite", "-q", str(src), str(td / "a.takx")],
-                      [str(takc), "-d", "-tn1", "-overwrite", "-q", str(td / "a.takx"), str(td / "a.wav")],
+                      "takc_p0",
+                      [str(takc), "-e", "-x", "-p0", "-tn1", "-overwrite", "-q", str(src), str(td / "a0.takx")],
+                      [str(takc), "-d", "-tn1", "-overwrite", "-q", str(td / "a0.takx"), str(td / "a0.wav")],
+                  ),
+                  (
+                      "takc_p2",
+                      [str(takc), "-e", "-x", "-p2", "-tn1", "-overwrite", "-q", str(src), str(td / "a2.takx")],
+                      [str(takc), "-d", "-tn1", "-overwrite", "-q", str(td / "a2.takx"), str(td / "a2.wav")],
                   ),
                   (
                       "flac",
@@ -199,9 +204,14 @@ jobs:
                       [str(flac), "-d", "-f", "-s", "-o", str(td / "b.wav"), str(td / "b.flac")],
                   ),
                   (
-                      "ref_tak",
-                      [str(reft), "-e", "-p0", "-tn1", "-overwrite", "-silent", str(src), str(td / "c.tak")],
-                      [str(reft), "-d", "-overwrite", "-silent", str(td / "c.tak"), str(td / "c.wav")],
+                      "ref_tak_p0",
+                      [str(reft), "-e", "-p0", "-tn1", "-overwrite", "-silent", str(src), str(td / "c0.tak")],
+                      [str(reft), "-d", "-overwrite", "-silent", str(td / "c0.tak"), str(td / "c0.wav")],
+                  ),
+                  (
+                      "ref_tak_p2",
+                      [str(reft), "-e", "-p2", "-tn1", "-overwrite", "-silent", str(src), str(td / "c2.tak")],
+                      [str(reft), "-d", "-overwrite", "-silent", str(td / "c2.tak"), str(td / "c2.wav")],
                   ),
               ):
                   subprocess.run(enc_cmd, check=True)

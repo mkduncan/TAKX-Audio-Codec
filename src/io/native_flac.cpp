@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
 #include "audio_transcoder_internal.hpp"
+#include <string_view>
+#include <unordered_map>
 
 namespace takio::detail {
 
@@ -8,6 +10,157 @@ namespace takio::detail {
         // =====================================================================
         // Native Pure-C++20 RFC 9639 FLAC (.flac) Lossless Decoder & Encoder
         // =====================================================================
+        constexpr size_t kMaxFlacMetaBlockBytes = 0xFFFFFFu;
+        constexpr size_t kMaxTagValueBytes = 16u << 20;
+        constexpr size_t kMaxFlacPictureRawBytes = 12u << 20; // <= 16 MiB after base64 expansion
+
+        bool ieq_ascii(std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Validates exact RFC 9639 section 8.8 METADATA_BLOCK_PICTURE binary layout without overflow.
+        bool is_valid_flac_picture_block(std::span<const uint8_t> data) noexcept {
+            if (data.size() < 32u || data.size() > kMaxFlacMetaBlockBytes) return false;
+            size_t off = 4u; // picture_type (u32 BE)
+            if (data.size() - off < 4u) return false;
+            uint32_t const mime_len = rd_be32(data.data() + off);
+            off += 4u;
+            if (static_cast<size_t>(mime_len) > data.size() - off) return false;
+            off += static_cast<size_t>(mime_len);
+            if (data.size() - off < 4u) return false;
+            uint32_t const desc_len = rd_be32(data.data() + off);
+            off += 4u;
+            if (static_cast<size_t>(desc_len) > data.size() - off) return false;
+            off += static_cast<size_t>(desc_len);
+            // width (4) + height (4) + depth (4) + colors (4) + data_len (4)
+            if (data.size() - off < 20u) return false;
+            uint32_t const pic_len = rd_be32(data.data() + off + 16u);
+            off += 20u;
+            return static_cast<size_t>(pic_len) == data.size() - off;
+        }
+
+        std::string base64_encode(std::span<const uint8_t> raw) {
+            static constexpr char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string out;
+            out.reserve(((raw.size() + 2u) / 3u) * 4u);
+            size_t i = 0u;
+            while (i + 3u <= raw.size()) {
+                uint32_t const n = (static_cast<uint32_t>(raw[i]) << 16) | (static_cast<uint32_t>(raw[i + 1u]) << 8) |
+                                   static_cast<uint32_t>(raw[i + 2u]);
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 6) & 0x3Fu]);
+                out.push_back(kAlpha[n & 0x3Fu]);
+                i += 3u;
+            }
+            size_t const rem = raw.size() - i;
+            if (rem == 1u) {
+                uint32_t const n = static_cast<uint32_t>(raw[i]) << 16;
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back('=');
+                out.push_back('=');
+            } else if (rem == 2u) {
+                uint32_t const n = (static_cast<uint32_t>(raw[i]) << 16) | (static_cast<uint32_t>(raw[i + 1u]) << 8);
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 6) & 0x3Fu]);
+                out.push_back('=');
+            }
+            return out;
+        }
+
+        int base64_val(unsigned char c) noexcept {
+            if (c >= 'A' && c <= 'Z') return static_cast<int>(c - 'A');
+            if (c >= 'a' && c <= 'z') return static_cast<int>(c - 'a') + 26;
+            if (c >= '0' && c <= '9') return static_cast<int>(c - '0') + 52;
+            if (c == '+') return 62;
+            if (c == '/') return 63;
+            return -1;
+        }
+
+        bool base64_decode(std::string_view text, std::vector<uint8_t> &out) {
+            out.clear();
+            std::string clean;
+            clean.reserve(text.size());
+            for (char const ch : text) {
+                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
+                clean.push_back(ch);
+            }
+            if (clean.empty() || (clean.size() % 4u) != 0u) return false;
+            size_t const groups = clean.size() / 4u;
+            out.reserve(groups * 3u);
+            for (size_t g = 0u; g < groups; ++g) {
+                size_t const base = g * 4u;
+                unsigned char const c0 = static_cast<unsigned char>(clean[base]);
+                unsigned char const c1 = static_cast<unsigned char>(clean[base + 1u]);
+                unsigned char const c2 = static_cast<unsigned char>(clean[base + 2u]);
+                unsigned char const c3 = static_cast<unsigned char>(clean[base + 3u]);
+                int const v0 = base64_val(c0);
+                int const v1 = base64_val(c1);
+                if (v0 < 0 || v1 < 0) return false;
+                bool const pad2 = (c2 == '=');
+                bool const pad3 = (c3 == '=');
+                if (pad2 && !pad3) return false;
+                if ((pad2 || pad3) && (g + 1u != groups)) return false;
+                int const v2 = pad2 ? 0 : base64_val(c2);
+                int const v3 = pad3 ? 0 : base64_val(c3);
+                if (v2 < 0 || v3 < 0) return false;
+                uint32_t const n = (static_cast<uint32_t>(v0) << 18) | (static_cast<uint32_t>(v1) << 12) |
+                                   (static_cast<uint32_t>(v2) << 6) | static_cast<uint32_t>(v3);
+                out.push_back(static_cast<uint8_t>((n >> 16) & 0xFFu));
+                if (!pad2) out.push_back(static_cast<uint8_t>((n >> 8) & 0xFFu));
+                if (!pad3) out.push_back(static_cast<uint8_t>(n & 0xFFu));
+            }
+            return true;
+        }
+
+        std::vector<std::string> split_multivalue(const std::string &val) {
+            std::vector<std::string> parts;
+            size_t start = 0u;
+            while (true) {
+                size_t const nul = val.find('\0', start);
+                if (nul == std::string::npos) {
+                    parts.push_back(val.substr(start));
+                    break;
+                }
+                parts.push_back(val.substr(start, nul - start));
+                start = nul + 1u;
+            }
+            return parts;
+        }
+
+        using TagMap = std::map<std::string, std::string>;
+        using TagLowerIndex = std::unordered_map<std::string, TagMap::iterator>;
+
+        void append_multivalue_tag(TagMap &tags, TagLowerIndex &lower_index, const std::string &key,
+                                   const std::string &value) {
+            if (key.empty() || value.size() > kMaxTagValueBytes) return;
+            std::string lk = to_lower_ascii(key);
+            if (auto idx = lower_index.find(lk); idx != lower_index.end()) {
+                std::string &ev = idx->second->second;
+                if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
+                    ev.push_back('\0');
+                    ev.append(value);
+                }
+                return;
+            }
+            auto [it, inserted] = tags.emplace(key, value);
+            if (!inserted) {
+                std::string &ev = it->second;
+                if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
+                    ev.push_back('\0');
+                    ev.append(value);
+                }
+            }
+            lower_index.emplace(std::move(lk), it);
+        }
         uint8_t flac_crc8(const uint8_t *data, size_t len) noexcept {
             uint8_t crc = 0u;
             for (size_t i = 0; i < len; ++i) {
@@ -358,6 +511,7 @@ namespace takio::detail {
         uint64_t si_total_samples = 0ULL;
         std::array<uint8_t, 16> si_md5{};
         DecodedAudio out;
+        TagLowerIndex tag_lower_index;
 
         bool is_last_meta = false;
         while (!is_last_meta) {
@@ -391,10 +545,14 @@ namespace takio::detail {
                             std::string kv = vr.read_string(static_cast<size_t>(clen), "Truncated FLAC Vorbis comment");
                             size_t const eq = kv.find('=');
                             if (eq != std::string::npos && eq > 0u) {
-                                out.tags[kv.substr(0u, eq)] = kv.substr(eq + 1u);
+                                append_multivalue_tag(out.tags, tag_lower_index, kv.substr(0u, eq), kv.substr(eq + 1u));
                             }
                         }
                     }
+                }
+            } else if (btype == 6u) {
+                if (bspan.size() <= kMaxFlacPictureRawBytes && is_valid_flac_picture_block(bspan)) {
+                    append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE", base64_encode(bspan));
                 }
             }
         }
@@ -898,8 +1056,56 @@ namespace takio::detail {
         hdr.insert(hdr.end(), {'f', 'L', 'a', 'C'});
 
         // Metadata Block 0: STREAMINFO (34 bytes)
-        bool const has_vc = !tags.empty();
-        hdr.push_back(has_vc ? 0x00u : 0x80u);
+        struct MetaBlock {
+            uint8_t type = 0u;
+            std::vector<uint8_t> payload;
+        };
+        std::vector<std::string> vc_entries;
+        std::vector<std::vector<uint8_t>> picture_blocks;
+        for (const auto &[k, v] : tags) {
+            if (k.empty() || k.find('=') != std::string::npos) continue;
+            bool const is_pic = ieq_ascii(k, "METADATA_BLOCK_PICTURE");
+            for (const auto &part : split_multivalue(v)) {
+                if (is_pic) {
+                    std::vector<uint8_t> raw_pic;
+                    if (base64_decode(part, raw_pic) && is_valid_flac_picture_block(raw_pic)) {
+                        picture_blocks.push_back(std::move(raw_pic));
+                        continue;
+                    }
+                }
+                std::string entry;
+                entry.reserve(k.size() + 1u + part.size());
+                entry.append(k);
+                entry.push_back('=');
+                entry.append(part);
+                vc_entries.push_back(std::move(entry));
+            }
+        }
+
+        std::vector<MetaBlock> extra_blocks;
+        if (!vc_entries.empty()) {
+            std::vector<uint8_t> vc;
+            const char *vendor = "takc";
+            push_le32(vc, 4u);
+            vc.insert(vc.end(), vendor, vendor + 4);
+            push_le32(vc, static_cast<uint32_t>(vc_entries.size()));
+            for (const auto &entry : vc_entries) {
+                push_le32(vc, static_cast<uint32_t>(entry.size()));
+                vc.insert(vc.end(), entry.begin(), entry.end());
+            }
+            if (vc.size() > kMaxFlacMetaBlockBytes) {
+                throw std::runtime_error("FLAC VORBIS_COMMENT block exceeds 16 MiB metadata limit");
+            }
+            extra_blocks.push_back({4u, std::move(vc)});
+        }
+        for (auto &pic : picture_blocks) {
+            if (pic.size() > kMaxFlacMetaBlockBytes) {
+                throw std::runtime_error("FLAC PICTURE block exceeds 16 MiB metadata limit");
+            }
+            extra_blocks.push_back({6u, std::move(pic)});
+        }
+
+        hdr.push_back(extra_blocks.empty() ? 0x80u : 0x00u);
         push_be24(hdr, 34u);
         push_be16(hdr, min_bs);
         push_be16(hdr, max_bs);
@@ -911,30 +1117,11 @@ namespace takio::detail {
         push_be64(hdr, si_x);
         hdr.insert(hdr.end(), md5_dig.begin(), md5_dig.end());
 
-        // Metadata Block 4: VORBIS_COMMENT (little-endian lengths)
-        if (has_vc) {
-            std::vector<uint8_t> vc;
-            const char *vendor = "takc";
-            push_le32(vc, 4u);
-            vc.insert(vc.end(), vendor, vendor + 4);
-            uint32_t valid_cnt = 0u;
-            for (const auto &[k, v] : tags) {
-                if (!k.empty() && k.find('=') == std::string::npos) ++valid_cnt;
-            }
-            push_le32(vc, valid_cnt);
-            for (const auto &[k, v] : tags) {
-                if (k.empty() || k.find('=') != std::string::npos) continue;
-                std::string entry;
-                entry.reserve(k.size() + 1u + v.size());
-                entry.append(k);
-                entry.push_back('=');
-                entry.append(v);
-                push_le32(vc, static_cast<uint32_t>(entry.size()));
-                vc.insert(vc.end(), entry.begin(), entry.end());
-            }
-            hdr.push_back(0x84u); // is_last=1, type=4
-            push_be24(hdr, static_cast<uint32_t>(vc.size()));
-            hdr.insert(hdr.end(), vc.begin(), vc.end());
+        for (size_t bi = 0u; bi < extra_blocks.size(); ++bi) {
+            bool const is_last = (bi + 1u == extra_blocks.size());
+            hdr.push_back(static_cast<uint8_t>((is_last ? 0x80u : 0x00u) | (extra_blocks[bi].type & 0x7Fu)));
+            push_be24(hdr, static_cast<uint32_t>(extra_blocks[bi].payload.size()));
+            hdr.insert(hdr.end(), extra_blocks[bi].payload.begin(), extra_blocks[bi].payload.end());
         }
         os.write(reinterpret_cast<const char *>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
 

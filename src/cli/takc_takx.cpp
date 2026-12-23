@@ -91,7 +91,21 @@ namespace takc_cli {
             if (!info.tags.empty()) {
                 std::cout << "Tags:                 " << info.tags.size() << " item(s)\n";
                 for (const auto &[k, v] : info.tags) {
-                    std::cout << "  " << k << " = " << v << "\n";
+                    std::string lk = k;
+                    for (char &c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    bool const is_pic = (lk == "metadata_block_picture");
+                    size_t pos = 0u;
+                    while (true) {
+                        size_t const nul = v.find('\0', pos);
+                        std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
+                        if (is_pic) {
+                            std::cout << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                        } else {
+                            std::cout << "  " << k << " = " << part << "\n";
+                        }
+                        if (nul == std::string::npos) break;
+                        pos = nul + 1u;
+                    }
                 }
             }
             return 0;

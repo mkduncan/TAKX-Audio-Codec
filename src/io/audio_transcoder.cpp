@@ -493,7 +493,22 @@ namespace takio {
                    << "File size:            " << fsize << " bytes\n";
                 if (!dec.tags.empty()) {
                     os << "Tags:                 " << dec.tags.size() << " item(s)\n";
-                    for (const auto &[k, v] : dec.tags) os << "  " << k << " = " << v << "\n";
+                    for (const auto &[k, v] : dec.tags) {
+                        bool const is_pic = (to_lower_ascii(k) == "metadata_block_picture");
+                        size_t pos = 0u;
+                        while (true) {
+                            size_t const nul = v.find('\0', pos);
+                            std::string const part =
+                                (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
+                            if (is_pic) {
+                                os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                            } else {
+                                os << "  " << k << " = " << part << "\n";
+                            }
+                            if (nul == std::string::npos) break;
+                            pos = nul + 1u;
+                        }
+                    }
                 }
                 return 0;
             }
@@ -512,7 +527,21 @@ namespace takio {
             os << "\nFile size:            " << fsize << " bytes\n";
             if (!pr.tags.empty()) {
                 os << "Tags:                 " << pr.tags.size() << " item(s)\n";
-                for (const auto &[k, v] : pr.tags) os << "  " << k << " = " << v << "\n";
+                for (const auto &[k, v] : pr.tags) {
+                    bool const is_pic = (to_lower_ascii(k) == "metadata_block_picture");
+                    size_t pos = 0u;
+                    while (true) {
+                        size_t const nul = v.find('\0', pos);
+                        std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
+                        if (is_pic) {
+                            os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                        } else {
+                            os << "  " << k << " = " << part << "\n";
+                        }
+                        if (nul == std::string::npos) break;
+                        pos = nul + 1u;
+                    }
+                }
             }
             return 0;
         } catch (const std::exception &e) {

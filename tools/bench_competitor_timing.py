@@ -35,9 +35,9 @@ from bench_public import extract_wav_pcm, load_manifest, prepare_excerpts, sha25
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / "tools" / "public_corpus.json"
 
-CODEC_ORDER = ("takx_p4m_1thr", "takx_p4m_auto", "flac_8", "ref_tak_p4m")
+SCHEMA_V1_CODEC_ORDER = ("takx_p4m_1thr", "takx_p4m_auto", "flac_8", "ref_tak_p4m")
 
-RATIO_SPECS = (
+SCHEMA_V1_RATIO_SPECS = (
     (
         "takx_p4m_1thr_vs_flac_8",
         "takx_p4m_1thr",
@@ -67,6 +67,118 @@ RATIO_SPECS = (
         "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
     ),
 )
+
+SCHEMA_V2_CODEC_ORDER = (
+    "takx_p0_1thr",
+    "takx_p0_auto",
+    "takx_p2_1thr",
+    "takx_p2_auto",
+    "takx_p4m_1thr",
+    "takx_p4m_auto",
+    "flac_8",
+    "ref_tak_p0",
+    "ref_tak_p2",
+    "ref_tak_p4m",
+)
+
+SCHEMA_V2_RATIO_SPECS = (
+    (
+        "takx_p0_1thr_vs_flac_8",
+        "takx_p0_1thr",
+        "flac_8",
+        "TAK-X `-p0` (`-tn1`)",
+        "FLAC 1.5.0 `-8` (1-thr)",
+    ),
+    (
+        "takx_p0_1thr_vs_ref_tak_p0",
+        "takx_p0_1thr",
+        "ref_tak_p0",
+        "TAK-X `-p0` (`-tn1`)",
+        "Reference TAK 2.3.3 `-p0` (`-tn1`)",
+    ),
+    (
+        "takx_p0_auto_vs_flac_8",
+        "takx_p0_auto",
+        "flac_8",
+        "TAK-X `-p0` (`-tn0` auto)",
+        "FLAC 1.5.0 `-8` (1-thr)",
+    ),
+    (
+        "takx_p0_auto_vs_ref_tak_p0",
+        "takx_p0_auto",
+        "ref_tak_p0",
+        "TAK-X `-p0` (`-tn0` auto)",
+        "Reference TAK 2.3.3 `-p0` (`-tn1`)",
+    ),
+    (
+        "takx_p2_1thr_vs_flac_8",
+        "takx_p2_1thr",
+        "flac_8",
+        "TAK-X `-p2` (`-tn1`)",
+        "FLAC 1.5.0 `-8` (1-thr)",
+    ),
+    (
+        "takx_p2_1thr_vs_ref_tak_p2",
+        "takx_p2_1thr",
+        "ref_tak_p2",
+        "TAK-X `-p2` (`-tn1`)",
+        "Reference TAK 2.3.3 `-p2` (`-tn1`)",
+    ),
+    (
+        "takx_p2_auto_vs_flac_8",
+        "takx_p2_auto",
+        "flac_8",
+        "TAK-X `-p2` (`-tn0` auto)",
+        "FLAC 1.5.0 `-8` (1-thr)",
+    ),
+    (
+        "takx_p2_auto_vs_ref_tak_p2",
+        "takx_p2_auto",
+        "ref_tak_p2",
+        "TAK-X `-p2` (`-tn0` auto)",
+        "Reference TAK 2.3.3 `-p2` (`-tn1`)",
+    ),
+    (
+        "takx_p4m_1thr_vs_flac_8",
+        "takx_p4m_1thr",
+        "flac_8",
+        "TAK-X `-p4m` (`-tn1`)",
+        "FLAC 1.5.0 `-8` (1-thr)",
+    ),
+    (
+        "takx_p4m_1thr_vs_ref_tak_p4m",
+        "takx_p4m_1thr",
+        "ref_tak_p4m",
+        "TAK-X `-p4m` (`-tn1`)",
+        "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
+    ),
+    (
+        "takx_p4m_auto_vs_flac_8",
+        "takx_p4m_auto",
+        "flac_8",
+        "TAK-X `-p4m` (`-tn0` auto)",
+        "FLAC 1.5.0 `-8` (1-thr)",
+    ),
+    (
+        "takx_p4m_auto_vs_ref_tak_p4m",
+        "takx_p4m_auto",
+        "ref_tak_p4m",
+        "TAK-X `-p4m` (`-tn0` auto)",
+        "Reference TAK 2.3.3 `-p4m` (`-tn1`)",
+    ),
+)
+
+CODEC_ORDER = SCHEMA_V2_CODEC_ORDER
+RATIO_SPECS = SCHEMA_V2_RATIO_SPECS
+FAST_ENCODE_CODECS = ("flac_8", "ref_tak_p0", "ref_tak_p2", "ref_tak_p4m", "takx_p0_1thr", "takx_p0_auto")
+
+
+def specs_for_schema(schema_version: int) -> tuple[tuple[str, ...], tuple[tuple[str, str, str, str, str], ...]]:
+    if schema_version == 1:
+        return SCHEMA_V1_CODEC_ORDER, SCHEMA_V1_RATIO_SPECS
+    if schema_version == 2:
+        return SCHEMA_V2_CODEC_ORDER, SCHEMA_V2_RATIO_SPECS
+    raise ValueError(f"Unsupported competitor timing schema_version: {schema_version!r}")
 
 
 def _get_version_line(cmd: list[str]) -> str:
@@ -100,6 +212,38 @@ def _build_codec_defs(takc_bin: Path, flac_bin: Path, ref_takc_bin: Path) -> dic
     flac_s = str(flac_bin.resolve())
     ref_s = str(ref_takc_bin.resolve())
     return {
+        "takx_p0_1thr": {
+            "label": "TAK-X -p0 (-tn1)",
+            "ext": ".takx",
+            "enc_cli": "takc -e -x -p0 -tn1 -overwrite -q",
+            "dec_cli": "takc -d -tn1 -overwrite -q",
+            "enc_cmd": lambda i, o, b=takc_s: [b, "-e", "-x", "-p0", "-tn1", "-overwrite", "-q", str(i), str(o)],
+            "dec_cmd": lambda i, o, b=takc_s: [b, "-d", "-tn1", "-overwrite", "-q", str(i), str(o)],
+        },
+        "takx_p0_auto": {
+            "label": "TAK-X -p0 (-tn0)",
+            "ext": ".takx",
+            "enc_cli": "takc -e -x -p0 -tn0 -overwrite -q",
+            "dec_cli": "takc -d -tn0 -overwrite -q",
+            "enc_cmd": lambda i, o, b=takc_s: [b, "-e", "-x", "-p0", "-tn0", "-overwrite", "-q", str(i), str(o)],
+            "dec_cmd": lambda i, o, b=takc_s: [b, "-d", "-tn0", "-overwrite", "-q", str(i), str(o)],
+        },
+        "takx_p2_1thr": {
+            "label": "TAK-X -p2 (-tn1)",
+            "ext": ".takx",
+            "enc_cli": "takc -e -x -p2 -tn1 -overwrite -q",
+            "dec_cli": "takc -d -tn1 -overwrite -q",
+            "enc_cmd": lambda i, o, b=takc_s: [b, "-e", "-x", "-p2", "-tn1", "-overwrite", "-q", str(i), str(o)],
+            "dec_cmd": lambda i, o, b=takc_s: [b, "-d", "-tn1", "-overwrite", "-q", str(i), str(o)],
+        },
+        "takx_p2_auto": {
+            "label": "TAK-X -p2 (-tn0)",
+            "ext": ".takx",
+            "enc_cli": "takc -e -x -p2 -tn0 -overwrite -q",
+            "dec_cli": "takc -d -tn0 -overwrite -q",
+            "enc_cmd": lambda i, o, b=takc_s: [b, "-e", "-x", "-p2", "-tn0", "-overwrite", "-q", str(i), str(o)],
+            "dec_cmd": lambda i, o, b=takc_s: [b, "-d", "-tn0", "-overwrite", "-q", str(i), str(o)],
+        },
         "takx_p4m_1thr": {
             "label": "TAK-X -p4m (-tn1)",
             "ext": ".takx",
@@ -123,6 +267,22 @@ def _build_codec_defs(takc_bin: Path, flac_bin: Path, ref_takc_bin: Path) -> dic
             "dec_cli": "flac -d -f -s",
             "enc_cmd": lambda i, o, b=flac_s: [b, "-f", "-s", "-8", "--no-padding", "-o", str(o), str(i)],
             "dec_cmd": lambda i, o, b=flac_s: [b, "-d", "-f", "-s", "-o", str(o), str(i)],
+        },
+        "ref_tak_p0": {
+            "label": "Reference TAK 2.3.3 -p0 (-tn1)",
+            "ext": ".tak",
+            "enc_cli": "Takc.exe -e -p0 -tn1 -overwrite -silent",
+            "dec_cli": "Takc.exe -d -overwrite -silent",
+            "enc_cmd": lambda i, o, b=ref_s: [b, "-e", "-p0", "-tn1", "-overwrite", "-silent", str(i), str(o)],
+            "dec_cmd": lambda i, o, b=ref_s: [b, "-d", "-overwrite", "-silent", str(i), str(o)],
+        },
+        "ref_tak_p2": {
+            "label": "Reference TAK 2.3.3 -p2 (-tn1)",
+            "ext": ".tak",
+            "enc_cli": "Takc.exe -e -p2 -tn1 -overwrite -silent",
+            "dec_cli": "Takc.exe -d -overwrite -silent",
+            "enc_cmd": lambda i, o, b=ref_s: [b, "-e", "-p2", "-tn1", "-overwrite", "-silent", str(i), str(o)],
+            "dec_cmd": lambda i, o, b=ref_s: [b, "-d", "-overwrite", "-silent", str(i), str(o)],
         },
         "ref_tak_p4m": {
             "label": "Reference TAK 2.3.3 -p4m (-tn1)",
@@ -218,13 +378,24 @@ def _pct_diff(r1: float, r2: float) -> float:
 def check_agreement(doc1: dict, doc2: dict, max_diff_pct: float = 5.0) -> list[str]:
     """Validate two competitor timing JSON reports agree within max_diff_pct on every ratio."""
     errors: list[str] = []
+    svs: list[int] = []
     for idx, d in ((1, doc1), (2, doc2)):
-        if int(d.get("schema_version", -1)) != 1:
-            errors.append(f"run{idx}: schema_version ({d.get('schema_version')}) != 1")
+        sv = d.get("schema_version", -1)
+        if not isinstance(sv, int) or sv not in (1, 2):
+            errors.append(f"run{idx}: schema_version ({sv!r}) not in (1, 2)")
+        else:
+            svs.append(sv)
         if d.get("verified_bit_exact") is not True:
             errors.append(f"run{idx}: verified_bit_exact must be true")
         if not str(d.get("commit", "")).strip():
             errors.append(f"run{idx}: missing non-empty commit SHA")
+
+    if len(svs) == 2 and svs[0] != svs[1]:
+        errors.append(f"schema_version mismatch: run1={svs[0]} vs run2={svs[1]}")
+        return errors
+    if len(svs) != 2:
+        return errors
+    codec_order, ratio_specs = specs_for_schema(svs[0])
 
     if doc1.get("commit") != doc2.get("commit"):
         errors.append(f"commit mismatch: run1={doc1.get('commit')!r} vs run2={doc2.get('commit')!r}")
@@ -243,7 +414,7 @@ def check_agreement(doc1: dict, doc2: dict, max_diff_pct: float = 5.0) -> list[s
 
     c1 = doc1.get("codecs", {})
     c2 = doc2.get("codecs", {})
-    for ck in CODEC_ORDER:
+    for ck in codec_order:
         if ck not in c1 or ck not in c2:
             errors.append(f"missing codec entry {ck!r} (present: run1={ck in c1}, run2={ck in c2})")
             continue
@@ -254,7 +425,7 @@ def check_agreement(doc1: dict, doc2: dict, max_diff_pct: float = 5.0) -> list[s
 
     r1_map = doc1.get("ratios", {})
     r2_map = doc2.get("ratios", {})
-    for rkey, _tk, _ck, _tl, _cl in RATIO_SPECS:
+    for rkey, _tk, _ck, _tl, _cl in ratio_specs:
         if rkey not in r1_map or rkey not in r2_map:
             errors.append(f"missing ratio key {rkey!r} (present: run1={rkey in r1_map}, run2={rkey in r2_map})")
             continue
@@ -275,6 +446,7 @@ def check_agreement(doc1: dict, doc2: dict, max_diff_pct: float = 5.0) -> list[s
 
 def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
     """Render a ratio-only Markdown table with zero hosted-runner absolute timings."""
+    _, ratio_specs = specs_for_schema(int(doc1.get("schema_version", 1)))
     runs = int(doc1["methodology"]["runs"])
     dec_rep = int(doc1["methodology"]["decode_repeats"])
     comp_enc_rep = int(doc1["methodology"].get("competitor_encode_repeats", 1))
@@ -294,7 +466,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
             "| TAK-X Mode | Competitor | Encode Ratio | Decode Ratio |",
             "| :--- | :--- | ---: | ---: |",
         ]
-        for rkey, _tk, _ck, tlabel, clabel in RATIO_SPECS:
+        for rkey, _tk, _ck, tlabel, clabel in ratio_specs:
             row = doc1["ratios"][rkey]
             enc_s = _format_ratio(float(row["encode_ratio"]))
             dec_s = _format_ratio(float(row["decode_ratio"]))
@@ -315,7 +487,7 @@ def render_table_markdown(doc1: dict, doc2: dict | None = None) -> str:
         "| TAK-X Mode | Competitor | Enc Ratio (Run 1 / Run 2) | Enc Diff | Dec Ratio (Run 1 / Run 2) | Dec Diff |",
         "| :--- | :--- | ---: | ---: | ---: | ---: |",
     ]
-    for rkey, _tk, _ck, tlabel, clabel in RATIO_SPECS:
+    for rkey, _tk, _ck, tlabel, clabel in ratio_specs:
         r1 = doc1["ratios"][rkey]
         r2 = doc2["ratios"][rkey]
         e1, e2 = float(r1["encode_ratio"]), float(r2["encode_ratio"])
@@ -392,9 +564,10 @@ def run_benchmark(args: argparse.Namespace) -> int:
 
         # Rotate execution order across iterations so no codec consistently runs first or last.
         for r in range(args.runs):
-            order = CODEC_ORDER[r:] + CODEC_ORDER[:r]
+            shift = r % len(CODEC_ORDER)
+            order = CODEC_ORDER[shift:] + CODEC_ORDER[:shift]
             for ck in order:
-                reps = args.competitor_encode_repeats if ck in ("flac_8", "ref_tak_p4m") else 1
+                reps = args.competitor_encode_repeats if ck in FAST_ENCODE_CODECS else 1
                 iter_total = 0.0
                 for rep in range(reps):
                     keep = r == 0 and rep == 0
@@ -417,11 +590,15 @@ def run_benchmark(args: argparse.Namespace) -> int:
         dec_scratch = work_dir / "dec_scratch"
         for ck in CODEC_ORDER:
             _run_decode_pass(ck, codec_defs[ck], tracks, enc_dirs[ck], dec_scratch / f"warm_{ck}", True)
-        print("[competitor-timing] decode warmup + bit-exact PCM check complete for all 4 codecs", flush=True)
+        print(
+            f"[competitor-timing] decode warmup + bit-exact PCM check complete for all {len(CODEC_ORDER)} codecs",
+            flush=True,
+        )
 
         dec_times: dict[str, list[float]] = {ck: [] for ck in CODEC_ORDER}
         for r in range(args.runs):
-            order = CODEC_ORDER[r:] + CODEC_ORDER[:r]
+            shift = r % len(CODEC_ORDER)
+            order = CODEC_ORDER[shift:] + CODEC_ORDER[:shift]
             verify_final = r == (args.runs - 1)
             for ck in order:
                 iter_total = 0.0
@@ -479,7 +656,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         manifest_rel = str(manifest_path)
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "corpus": "public_corpus_v1",
         "manifest": manifest_rel,
         "manifest_sha256": manifest_sha,
@@ -519,9 +696,11 @@ def _make_synthetic_doc(
     scale: float = 1.0,
     total_bytes_delta: int = 0,
     cpu_model: str = "AMD EPYC 7763 64-Core Processor",
+    schema_version: int = 2,
 ) -> dict:
+    codec_order, ratio_specs = specs_for_schema(schema_version)
     codecs = {}
-    for idx, ck in enumerate(CODEC_ORDER):
+    for idx, ck in enumerate(codec_order):
         codecs[ck] = {
             "label": ck,
             "total_bytes": 1_000_000 + idx * 10_000 + (total_bytes_delta if ck == "takx_p4m_1thr" else 0),
@@ -532,9 +711,9 @@ def _make_synthetic_doc(
             "decode_runs_s": [1.0],
         }
     ratios = {}
-    for rkey, takx_k, comp_k, tlabel, clabel in RATIO_SPECS:
+    for rkey, takx_k, comp_k, tlabel, clabel in ratio_specs:
         base_enc = 0.0085 if comp_k == "flac_8" else 0.0150
-        base_dec = 1.15 if takx_k == "takx_p4m_auto" else 0.55
+        base_dec = 1.15 if takx_k.endswith("_auto") else 0.55
         ratios[rkey] = {
             "takx_key": takx_k,
             "competitor_key": comp_k,
@@ -544,7 +723,7 @@ def _make_synthetic_doc(
             "decode_ratio": round(base_dec, 6),
         }
     return {
-        "schema_version": 1,
+        "schema_version": schema_version,
         "corpus": "public_corpus_v1",
         "manifest": "tools/public_corpus.json",
         "manifest_sha256": "0" * 64,
@@ -574,49 +753,78 @@ def run_self_test() -> int:
             failed += 1
             print(f"  [FAIL] {label}{' -> ' + detail if detail else ''}", file=sys.stderr)
 
-    d1 = _make_synthetic_doc()
-    d2_ok = _make_synthetic_doc(scale=1.035)
+    d1 = _make_synthetic_doc(schema_version=2)
+    d2_ok = _make_synthetic_doc(scale=1.035, schema_version=2)
     errs = check_agreement(d1, d2_ok, 5.0)
-    check("agreement_within_5pct_ok", len(errs) == 0, str(errs))
+    check("v2_agreement_within_5pct_ok", len(errs) == 0, str(errs))
 
-    d2_drift = _make_synthetic_doc(scale=1.055)
+    d2_drift = _make_synthetic_doc(scale=1.055, schema_version=2)
     errs = check_agreement(d1, d2_drift, 5.0)
-    check("agreement_5_5pct_rejected", any("disagreement" in e for e in errs), str(errs[:1]))
+    check("v2_agreement_5_5pct_rejected", any("disagreement" in e for e in errs), str(errs[:1]))
 
-    d2_bytes = _make_synthetic_doc(total_bytes_delta=1)
+    d2_bytes = _make_synthetic_doc(total_bytes_delta=1, schema_version=2)
     errs = check_agreement(d1, d2_bytes, 5.0)
-    check("agreement_byte_mismatch_rejected", any("byte total mismatch" in e for e in errs), str(errs[:1]))
+    check("v2_agreement_byte_mismatch_rejected", any("byte total mismatch" in e for e in errs), str(errs[:1]))
 
-    d2_commit = _make_synthetic_doc(commit="b" * 40)
+    d2_commit = _make_synthetic_doc(commit="b" * 40, schema_version=2)
     errs = check_agreement(d1, d2_commit, 5.0)
-    check("agreement_commit_mismatch_rejected", any("commit mismatch" in e for e in errs), str(errs[:1]))
+    check("v2_agreement_commit_mismatch_rejected", any("commit mismatch" in e for e in errs), str(errs[:1]))
 
-    d2_cpu = _make_synthetic_doc(cpu_model="INTEL(R) XEON(R) PLATINUM 8573C")
+    d2_cpu = _make_synthetic_doc(cpu_model="INTEL(R) XEON(R) PLATINUM 8573C", schema_version=2)
     errs = check_agreement(d1, d2_cpu, 5.0)
-    check("agreement_cpu_model_mismatch_rejected", any("cpu_model mismatch" in e for e in errs), str(errs[:1]))
+    check("v2_agreement_cpu_model_mismatch_rejected", any("cpu_model mismatch" in e for e in errs), str(errs[:1]))
 
-    d2_unver = _make_synthetic_doc()
+    d2_unver = _make_synthetic_doc(schema_version=2)
     d2_unver["verified_bit_exact"] = False
     errs = check_agreement(d1, d2_unver, 5.0)
-    check("agreement_unverified_rejected", any("verified_bit_exact" in e for e in errs), str(errs[:1]))
+    check("v2_agreement_unverified_rejected", any("verified_bit_exact" in e for e in errs), str(errs[:1]))
 
-    d2_miss = _make_synthetic_doc()
-    del d2_miss["ratios"]["takx_p4m_auto_vs_ref_tak_p4m"]
-    errs = check_agreement(d1, d2_miss, 5.0)
-    check("agreement_missing_ratio_rejected", any("missing ratio key" in e for e in errs), str(errs[:1]))
+    for missing_key in (
+        "takx_p0_1thr_vs_flac_8",
+        "takx_p2_auto_vs_ref_tak_p2",
+        "takx_p4m_auto_vs_ref_tak_p4m",
+    ):
+        d2_miss = _make_synthetic_doc(schema_version=2)
+        del d2_miss["ratios"][missing_key]
+        errs = check_agreement(d1, d2_miss, 5.0)
+        check(
+            f"v2_missing_{missing_key}_rejected",
+            any("missing ratio key" in e for e in errs),
+            str(errs[:1]),
+        )
+
+    v1_a = _make_synthetic_doc(schema_version=1)
+    v1_b = _make_synthetic_doc(scale=1.02, schema_version=1)
+    errs = check_agreement(v1_a, v1_b, 5.0)
+    check("v1_legacy_agreement_ok", len(errs) == 0, str(errs))
+
+    errs = check_agreement(v1_a, d1, 5.0)
+    check("schema_version_mismatch_rejected", any("schema_version mismatch" in e for e in errs), str(errs[:1]))
 
     md_single = render_table_markdown(d1)
     md_pair = render_table_markdown(d1, d2_ok)
+    md_v1 = render_table_markdown(v1_a, v1_b)
     abs_time_re = re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds|min|mins|minutes)\b", re.IGNORECASE)
     check(
         "render_table_no_abs_times",
-        not abs_time_re.search(md_single) and not abs_time_re.search(md_pair),
+        not abs_time_re.search(md_single) and not abs_time_re.search(md_pair) and not abs_time_re.search(md_v1),
         "clean ratio-only Markdown",
     )
     check(
         "render_table_names_cpu",
         "AMD EPYC 7763 64-Core Processor" in md_single and "AMD EPYC 7763 64-Core Processor" in md_pair,
         "cpu_model present in single and pair footnotes",
+    )
+    check(
+        "render_table_v2_has_all_presets",
+        all(p in md_pair for p in ("`-p0`", "`-p2`", "`-p4m`"))
+        and len([ln for ln in md_pair.splitlines() if ln.startswith("| TAK-X `-")]) == 12,
+        "12 rows covering -p0, -p2, -p4m",
+    )
+    check(
+        "render_table_v1_has_4_rows",
+        len([ln for ln in md_v1.splitlines() if ln.startswith("| TAK-X `-")]) == 4,
+        "4 legacy v1 rows preserved",
     )
 
     print(f"SUMMARY [bench_competitor_timing_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
@@ -683,7 +891,8 @@ def main() -> int:
                 print(f"  - {e}", file=sys.stderr)
             return 1
         max_seen = 0.0
-        for rkey, _tk, _ck, _tl, _cl in RATIO_SPECS:
+        _, ratio_specs = specs_for_schema(int(d1["schema_version"]))
+        for rkey, _tk, _ck, _tl, _cl in ratio_specs:
             for field in ("encode_ratio", "decode_ratio"):
                 diff = _pct_diff(float(d1["ratios"][rkey][field]), float(d2["ratios"][rkey][field]))
                 max_seen = max(max_seen, diff)

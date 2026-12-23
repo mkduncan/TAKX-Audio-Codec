@@ -382,7 +382,31 @@ static int run_takc_main(int argc, char **argv) {
                 std::cerr << "Error: invalid tag '" << kv << "' (expected key=value).\n";
                 return 1;
             }
-            cfg.ape_tags[kv.substr(0, eq)] = kv.substr(eq + 1);
+            std::string const tkey = kv.substr(0, eq);
+            std::string const tval = kv.substr(eq + 1);
+            auto ieq = [](const std::string &a, const std::string &b) {
+                if (a.size() != b.size()) return false;
+                for (size_t idx = 0; idx < a.size(); ++idx) {
+                    if (std::tolower(static_cast<unsigned char>(a[idx])) !=
+                        std::tolower(static_cast<unsigned char>(b[idx]))) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            bool merged = false;
+            for (auto &[ek, ev] : cfg.ape_tags) {
+                if (ieq(ek, tkey)) {
+                    constexpr size_t kMaxTagVal = 16u << 20;
+                    if (ev.size() <= kMaxTagVal - 1u && tval.size() <= kMaxTagVal - ev.size() - 1u) {
+                        ev.push_back('\0');
+                        ev.append(tval);
+                    }
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) cfg.ape_tags[tkey] = tval;
         } else if (arg == "-md5") {
             cfg.write_md5 = true;
             check_md5 = true;
