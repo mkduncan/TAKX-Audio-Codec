@@ -108,14 +108,17 @@ jobs:
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh ${{ matrix.apt_packages }}
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         run: brew install ffmpeg
 
       - name: Install Windows dependencies (pinned FFmpeg)
         if: runner.os == 'Windows'
+        timeout-minutes: 10
         run: choco install ffmpeg --version=9.0.2 --no-progress -y
 
       - name: Configure CMake (POSIX)
@@ -213,6 +216,48 @@ jobs:
             Pop-Location
           }
 
+      - name: Verify installed find_package(takx CONFIG) consumer, licenses & MIT-only component (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          install_prefix="/tmp/takx_install"
+          rm -rf build_install build_fp build_fp_mit "${install_prefix}" "${install_prefix}_mit" /tmp/takx_to_wav_shared /tmp/c_shared_out.wav
+          cmake -B build_install -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="${install_prefix}" -DTAKX_BUILD_SHARED=ON -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build_install --parallel
+          cmake --install build_install --prefix "${install_prefix}"
+          test -f "${install_prefix}/share/licenses/takx/LICENSE"
+          test -f "${install_prefix}/share/licenses/takx/LICENSE-LGPL-2.1"
+          test -f "${install_prefix}/share/licenses/takx/NOTICE"
+          cmake -S examples/find_package_consumer -B build_fp -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${install_prefix}"
+          cmake --build build_fp --parallel
+          ./build_fp/consumer_example
+          cmake --install build_install --component takx_mit --prefix "${install_prefix}_mit"
+          test -f "${install_prefix}_mit/share/licenses/takx/LICENSE"
+          test -f "${install_prefix}_mit/share/licenses/takx/NOTICE"
+          test ! -e "${install_prefix}_mit/share/licenses/takx/LICENSE-LGPL-2.1"
+          test ! -e "${install_prefix}_mit/include/tak_decoder"
+          test ! -e "${install_prefix}_mit/include/tak_encoder"
+          test ! -e "${install_prefix}_mit/lib/libtakdec_core.a"
+          test ! -e "${install_prefix}_mit/lib/libtakenc_core.a"
+          cmake -S examples/find_package_consumer -B build_fp_mit -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${install_prefix}_mit"
+          cmake --build build_fp_mit --parallel
+          ./build_fp_mit/consumer_example
+          test -f "${install_prefix}_mit/include/takx/takx.h"
+          test -f "${install_prefix}_mit/lib/pkgconfig/takx.pc"
+          test -f "${install_prefix}_mit/lib/libtakx.dylib"
+          cc -std=c11 -Wall -Wextra -Werror examples/takx_to_wav.c -I"${install_prefix}_mit/include" -L"${install_prefix}_mit/lib" -ltakx -Wl,-rpath,"${install_prefix}_mit/lib" -o /tmp/takx_to_wav_shared
+          /tmp/takx_to_wav_shared tests/conformance/vectors/feat_decorr_1_5_6_7_postfir.takx /tmp/c_shared_out.wav
+          test -s /tmp/c_shared_out.wav
+
+      - name: Verify FetchContent consumer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          rm -rf build_fc
+          cmake -S examples/fetchcontent_consumer -B build_fc -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_fc --parallel
+          ./build_fc/consumer_example
+
       - name: Upload Binary Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -231,6 +276,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake clang
 
       - name: Build with ASan + UBSan
@@ -258,9 +304,6 @@ jobs:
           - name: Linux x64
             os: ubuntu-24.04
             install_prefix: /tmp/takx_install
-          - name: macOS ARM64
-            os: macos-15
-            install_prefix: /tmp/takx_install
           - name: Windows x64
             os: windows-2022
             install_prefix: C:/takx_install
@@ -269,6 +312,7 @@ jobs:
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake gcc g++ pkg-config
 
       - name: Build and install TAKX libraries (POSIX)
@@ -353,8 +397,6 @@ jobs:
         include:
           - name: Linux x64
             os: ubuntu-24.04
-          - name: macOS ARM64
-            os: macos-15
           - name: Windows x64
             os: windows-2022
     steps:
@@ -362,6 +404,7 @@ jobs:
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake g++
 
       - name: Build and run FetchContent consumer (POSIX)
@@ -388,6 +431,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install tools
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake ninja-build g++ clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
@@ -458,6 +502,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: bash tools/ci_apt_install.sh cmake ninja-build clang llvm ffmpeg flac python3-mutagen
 
       - name: Configure and build with source-based coverage

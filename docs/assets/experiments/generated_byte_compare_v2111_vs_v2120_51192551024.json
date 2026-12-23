@@ -1,0 +1,42 @@
+{
+  "count": 10000,
+  "min_count": 10000,
+  "count_ok": true,
+  "equal_count": 10000,
+  "diff_count": 0,
+  "listed_diff_count": 0,
+  "unlisted_diff_count": 0,
+  "presets_tested": [
+    "p0",
+    "p1",
+    "p2",
+    "p2e",
+    "p3",
+    "p4",
+    "p4m"
+  ],
+  "formats_tested": [
+    "FLOAT32",
+    "FLOAT64",
+    "INT16",
+    "INT24",
+    "INT32",
+    "INT8"
+  ],
+  "diffs_sample": [],
+  "unlisted_diffs_sample": [],
+  "passed": true,
+  "baseline_label": "v2.11.1",
+  "baseline_lib_sha256": "72873dfe57d027d08fc33688bba4e25215bf2ddf5b643af8d05a16f126389f27",
+  "candidate_lib_sha256": "32e189aeeb579c09035a3c825f922d60ca4ee49c81ace085a4d08cc3c7deeaae",
+  "current_version": "2.12.0",
+  "seed": 20261222,
+  "cli_spot_check": {
+    "total": 25,
+    "equal": 25,
+    "diff_count": 0,
+    "unlisted_diff_count": 0,
+    "diffs": [],
+    "passed": true
+  }
+}
