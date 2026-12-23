@@ -52,19 +52,19 @@ concurrency:
 
 jobs:
   public-benchmark:
-    name: Public Corpus Benchmark (${{ matrix.corpus }}, ubuntu-24.04)
+    name: Public Corpus Benchmark (${{ matrix.label }}, ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
         include: >-
           ${{
             (github.event_name != 'workflow_dispatch' || inputs.corpus == 'all' || inputs.corpus == '')
-              && fromJson('[{"corpus":"v1","manifest":"tools/public_corpus.json","committed":"docs/assets/benchmark_public.json","out_json":"benchmark_public.json"},{"corpus":"v2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2.json"}]')
+              && fromJson('[{"corpus":"v1","shard_index":0,"shard_count":1,"label":"v1","manifest":"tools/public_corpus.json","committed":"docs/assets/benchmark_public.json","out_json":"benchmark_public.json"},{"corpus":"v2","shard_index":0,"shard_count":2,"label":"v2 shard 1/2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2_shard0.json"},{"corpus":"v2","shard_index":1,"shard_count":2,"label":"v2 shard 2/2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2_shard1.json"}]')
             || (inputs.corpus == 'v1'
-              && fromJson('[{"corpus":"v1","manifest":"tools/public_corpus.json","committed":"docs/assets/benchmark_public.json","out_json":"benchmark_public.json"}]')
-              || fromJson('[{"corpus":"v2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2.json"}]'))
+              && fromJson('[{"corpus":"v1","shard_index":0,"shard_count":1,"label":"v1","manifest":"tools/public_corpus.json","committed":"docs/assets/benchmark_public.json","out_json":"benchmark_public.json"}]')
+              || fromJson('[{"corpus":"v2","shard_index":0,"shard_count":2,"label":"v2 shard 1/2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2_shard0.json"},{"corpus":"v2","shard_index":1,"shard_count":2,"label":"v2 shard 2/2","manifest":"tools/public_corpus_v2.json","committed":"docs/assets/benchmark_public_v2.json","out_json":"benchmark_public_v2_shard1.json"}]'))
           }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,6 +82,7 @@ jobs:
           fi
 
       - name: Install build, FFmpeg, and Wine dependencies
+        timeout-minutes: 10
         run: |
           if [ "${{ steps.scope.outputs.need_tools }}" = "true" ]; then
             bash tools/ci_apt_install.sh --i386 cmake ninja-build g++ python3 curl unzip xz-utils ffmpeg wine wine64 wine32
@@ -109,6 +110,7 @@ jobs:
 
       - name: Fetch, SHA-256 verify, and prepare comparison codecs
         if: steps.scope.outputs.need_tools == 'true'
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           mkdir -p bench_tools/archives bench_tools/bin bench_tools/tak233 bench_tools/halac
@@ -228,6 +230,8 @@ jobs:
               --manifest "${{ matrix.manifest }}" \
               --cache-dir bench_corpus_cache \
               --codecs "${CODECS}" \
+              --shard-index "${{ matrix.shard_index }}" \
+              --shard-count "${{ matrix.shard_count }}" \
               --takc ./build/bin/takc \
               --ref-takc ./bench_tools/tak233/Takc.exe \
               --flac ./bench_tools/bin/flac \
@@ -241,11 +245,14 @@ jobs:
               --manifest "${{ matrix.manifest }}" \
               --cache-dir bench_corpus_cache \
               --codecs "${CODECS}" \
+              --shard-index "${{ matrix.shard_index }}" \
+              --shard-count "${{ matrix.shard_count }}" \
               --takc ./build/bin/takc \
               --json "${{ matrix.out_json }}"
           fi
 
       - name: Summarize benchmark JSON and SHA-256
+        if: matrix.shard_count == 1
         run: |
           SHA=$(sha256sum "${{ matrix.out_json }}" | awk '{print $1}')
           echo "${{ matrix.out_json }} sha256=$SHA"
@@ -258,21 +265,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify TAK-X preset ladder monotonicity
+        if: matrix.shard_count == 1
         run: python3 tools/bench_public.py --check-monotonic "${{ matrix.out_json }}"
 
-      - name: Verify TAK-X -p4m has no per-track losses on Corpus v2
-        if: matrix.corpus == 'v2'
-        run: |
-          CODECS="${{ inputs.codecs || 'all' }}"
-          if [ "$CODECS" = "all" ]; then
-            python3 tools/bench_public.py --check-p4m-no-loss "${{ matrix.out_json }}"
-          elif python3 -c "import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if any(r.get('key') == 'takx_p4m' for r in d.get('rows', [])) else 1)" "${{ matrix.out_json }}"; then
-            python3 tools/bench_public.py --check-p4m-no-loss "${{ matrix.out_json }}" --baseline "${{ matrix.committed }}"
-          else
-            echo "Skipping -p4m no-loss check for subset '${CODECS}' without takx_p4m"
-          fi
-
       - name: Verify fresh benchmark JSON matches committed JSON
+        if: matrix.shard_count == 1
         run: |
           CODECS="${{ inputs.codecs || 'all' }}"
           if [ "$CODECS" = "all" ]; then
@@ -281,16 +278,138 @@ jobs:
             python3 tools/bench_public.py --diff-subset "${{ matrix.out_json }}" "${{ matrix.committed }}"
           fi
 
+      - name: Upload benchmark shard JSON artifact
+        if: always() && matrix.shard_count > 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-corpus-benchmark-shard-${{ matrix.corpus }}-${{ matrix.shard_index }}
+          retention-days: 7
+          path: ${{ matrix.out_json }}
+          if-no-files-found: ignore
+
+      - name: Upload benchmark JSON artifact
+        if: always() && matrix.shard_count == 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-corpus-benchmark-json-${{ matrix.corpus }}
+          retention-days: 14
+          path: ${{ matrix.out_json }}
+          if-no-files-found: ignore
+
+  verify-benchmark-v2:
+    name: Merge & Verify Corpus v2 Benchmark
+    needs: public-benchmark
+    if: success() && (github.event_name != 'workflow_dispatch' || inputs.corpus == 'all' || inputs.corpus == '' || inputs.corpus == 'v2')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Corpus v2 benchmark shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: shards
+          pattern: public-corpus-benchmark-shard-v2-*
+          merge-multiple: true
+
+      - name: Merge Corpus v2 benchmark shards
+        run: |
+          python3 tools/bench_public.py \
+            --manifest tools/public_corpus_v2.json \
+            --merge-shards shards/benchmark_public_v2_shard0.json shards/benchmark_public_v2_shard1.json \
+            --json benchmark_public_v2.json
+
+      - name: Summarize merged benchmark JSON and SHA-256
+        run: |
+          SHA=$(sha256sum benchmark_public_v2.json | awk '{print $1}')
+          echo "benchmark_public_v2.json sha256=$SHA"
+          {
+            echo "## Public Corpus Benchmark (v2)"
+            echo ""
+            echo "Deterministic \`benchmark_public_v2.json\` SHA-256: \`${SHA}\`"
+            echo ""
+            python3 tools/bench_public.py --render-table benchmark_public_v2.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify TAK-X preset ladder monotonicity
+        run: python3 tools/bench_public.py --check-monotonic benchmark_public_v2.json
+
+      - name: Verify TAK-X -p4m has no per-track losses on Corpus v2
+        run: |
+          CODECS="${{ inputs.codecs || 'all' }}"
+          if [ "$CODECS" = "all" ]; then
+            python3 tools/bench_public.py --check-p4m-no-loss benchmark_public_v2.json
+          elif python3 -c "import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if any(r.get('key') == 'takx_p4m' for r in d.get('rows', [])) else 1)" benchmark_public_v2.json; then
+            python3 tools/bench_public.py --check-p4m-no-loss benchmark_public_v2.json --baseline docs/assets/benchmark_public_v2.json
+          else
+            echo "Skipping -p4m no-loss check for subset '${CODECS}' without takx_p4m"
+          fi
+
+      - name: Verify fresh benchmark JSON matches committed JSON
+        run: |
+          CODECS="${{ inputs.codecs || 'all' }}"
+          if [ "$CODECS" = "all" ]; then
+            python3 tools/bench_public.py --compare benchmark_public_v2.json docs/assets/benchmark_public_v2.json
+          else
+            python3 tools/bench_public.py --diff-subset benchmark_public_v2.json docs/assets/benchmark_public_v2.json
+          fi
+
+      - name: Upload merged benchmark JSON artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-corpus-benchmark-json-v2
+          retention-days: 14
+          path: benchmark_public_v2.json
+          if-no-files-found: ignore
+
+  compare-corpus-bytes:
+    name: Compare Corpus Bytes (${{ matrix.corpus }}, ubuntu-24.04)
+    if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{
+            (github.event_name != 'workflow_dispatch' || inputs.corpus == 'all' || inputs.corpus == '')
+              && fromJson('[{"corpus":"v1","manifest":"tools/public_corpus.json"},{"corpus":"v2","manifest":"tools/public_corpus_v2.json"}]')
+            || (inputs.corpus == 'v1'
+              && fromJson('[{"corpus":"v1","manifest":"tools/public_corpus.json"}]')
+              || fromJson('[{"corpus":"v2","manifest":"tools/public_corpus_v2.json"}]'))
+          }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install build and FFmpeg dependencies
+        timeout-minutes: 10
+        run: bash tools/ci_apt_install.sh cmake ninja-build g++ python3 ffmpeg
+
+      - name: Self-test corpus byte comparison tool
+        run: python3 tools/compare_corpus_bytes.py --self-test
+
+      - name: Build takc CLI
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel --target takc
+
+      - name: Cache public corpus source FLACs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
+
       - name: Resolve previous release tag for byte comparison
         id: prev_rel
-        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
         run: |
           PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
           echo "Previous release tag: ${PREV_TAG}"
           echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Cache previous release takc archive
-        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: prev_release_cache
@@ -298,7 +417,7 @@ jobs:
 
       - name: Download and SHA-256 verify last release takc
         id: prev_bin
-        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           PREV_TAG: ${{ steps.prev_rel.outputs.tag }}
@@ -319,7 +438,6 @@ jobs:
           test -x "${dest}/extracted/takx-linux-x64/takc"
 
       - name: Compare encoded corpus bytes (SHA-256) against last release
-        if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
         env:
           PREV_TAG: ${{ steps.prev_rel.outputs.tag }}
           ARCHIVE_SHA: ${{ steps.prev_bin.outputs.archive_sha256 }}
@@ -354,13 +472,4 @@ jobs:
           name: corpus-byte-compare-${{ matrix.corpus }}
           retention-days: 14
           path: byte_compare_${{ matrix.corpus }}.json
-          if-no-files-found: ignore
-
-      - name: Upload benchmark JSON artifact
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: public-corpus-benchmark-json-${{ matrix.corpus }}
-          retention-days: 14
-          path: ${{ matrix.out_json }}
           if-no-files-found: ignore
