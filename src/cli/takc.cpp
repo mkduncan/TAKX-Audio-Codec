@@ -59,7 +59,9 @@ static void print_help(const char *prog_name) {
            "outputs)\n"
         << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc)\n"
         << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
-        << "  -t                Test mode: decode and verify, write no audio\n"
+        << "  -t                Test mode: decode and verify, write no audio (supports folder input)\n"
+        << "  --verify          Verify a file or recursively verify a folder of .tak/.takx files\n"
+        << "                    (CRC-32 + MD5; names damaged files on stderr, prints summary, exits 0 or 1)\n"
         << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
         << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
         << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
@@ -138,6 +140,8 @@ static int run_takc_main(int argc, char **argv) {
     std::string seek_spec;
     bool force_encode = false;
     bool force_decode = false;
+    bool explicit_decode = false;
+    bool verify_flag = false;
     bool test_only = false;
     bool check_md5 = false;
     bool quiet = false;
@@ -158,9 +162,12 @@ static int run_takc_main(int argc, char **argv) {
             force_encode = true;
         } else if (arg == "-d") {
             force_decode = true;
+            explicit_decode = true;
         } else if (arg == "-t") {
             test_only = true;
             force_decode = true;
+        } else if (arg == "--verify") {
+            verify_flag = true;
         } else if (arg == "--formats" || arg == "-formats") {
             takio::print_supported_formats(std::cout);
             return EXIT_SUCCESS;
@@ -461,12 +468,27 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
+    if (verify_flag && (force_encode || explicit_decode || want_file_info || recover_damaged)) {
+        std::cerr << "Error: --verify cannot be combined with -e, -d, -fi, or --recover.\n";
+        return 1;
+    }
+
+    if (verify_flag && !output_file.empty()) {
+        std::cerr << "Error: --verify takes a single input file or folder, not an output path.\n";
+        return 1;
+    }
+
     if (input_file.empty()) {
         std::cerr << "Error: No input file specified.\n";
         return 1;
     }
 
     bool const from_stdin = (input_file == "-");
+    if (verify_flag && from_stdin) {
+        test_only = true;
+        force_decode = true;
+        check_md5 = true;
+    }
     if (from_stdin && !want_file_info && !force_encode && !force_decode) {
         std::cerr << "Error: specify -e, -d, -t, or -fi when reading from stdin ('-').\n";
         return 1;
@@ -475,8 +497,21 @@ static int run_takc_main(int argc, char **argv) {
     if (!from_stdin) {
         std::error_code dir_ec;
         if (std::filesystem::is_directory(path_from_utf8(input_file), dir_ec) && !dir_ec) {
-            if (want_file_info || force_decode || test_only || recover_damaged) {
-                std::cerr << "Error: folder input is supported in encode mode (-e) only.\n";
+            if (verify_flag || test_only) {
+                if (want_file_info || force_encode || explicit_decode || recover_damaged || !output_file.empty()) {
+                    std::cerr << "Error: folder verify (--verify / -t) takes a single folder with no output path.\n";
+                    return 1;
+                }
+                FolderVerifyOptions vopts;
+                vopts.input_dir = input_file;
+                vopts.threads = cfg.threads;
+                vopts.no_correction = no_correction;
+                vopts.require_correction = require_correction;
+                vopts.quiet = quiet;
+                return do_folder_verify(vopts);
+            }
+            if (want_file_info || force_decode || recover_damaged) {
+                std::cerr << "Error: folder input is supported in encode (-e) and verify (--verify / -t) modes only.\n";
                 return 1;
             }
             if (output_file == "-") {
@@ -502,6 +537,16 @@ static int run_takc_main(int argc, char **argv) {
             fopts.takx_no_adaptive = takx_no_adaptive;
             fopts.quiet = quiet;
             return do_folder_convert(fopts);
+        }
+        if (verify_flag) {
+            std::error_code ex_ec;
+            if (!std::filesystem::exists(path_from_utf8(input_file), ex_ec) || ex_ec) {
+                std::cerr << "Error: path '" << input_file << "' does not exist.\n";
+                return 1;
+            }
+            test_only = true;
+            force_decode = true;
+            check_md5 = true;
         }
     }
 

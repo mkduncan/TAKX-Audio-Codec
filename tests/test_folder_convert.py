@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 mkduncan
-"""End-to-end verification suite for recursive folder conversion in takc.
+"""End-to-end verification suite for recursive folder conversion and --verify in takc.
 
-Uses Python standard library only. Works standalone against a packaged takc
-binary via `--takc <path>`, positional `<path>`, or `TAKC_BIN`.
+Works standalone against a packaged takc binary via `--takc <path>`, positional
+`<path>`, or `TAKC_BIN`. Uses mutagen and/or metaflac when installed (required
+when `--require-independent-reader` is passed).
 """
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import math
 import os
 import re
+import select
+import shutil
 import signal
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +58,38 @@ def crc16_flac(data: bytes) -> int:
         for _ in range(8):
             crc = ((crc << 1) ^ 0x8005) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
     return crc
+
+
+def make_minimal_png(width: int = 2, height: int = 2, seed: int = 0) -> bytes:
+    """Create a valid minimal RGB PNG image."""
+
+    def chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I4s", len(payload), ctype) + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            rows.extend(((x * 110 + seed * 7) & 0xFF, (y * 90 + seed * 13) & 0xFF, (200 - seed * 3) & 0xFF))
+    idat = zlib.compress(bytes(rows))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+def build_picture_block(
+    pic_type: int, mime: str, desc: str, width: int, height: int, depth: int, colors: int, data: bytes
+) -> bytes:
+    mime_b = mime.encode("ascii")
+    desc_b = desc.encode("utf-8")
+    return (
+        struct.pack(">II", pic_type, len(mime_b))
+        + mime_b
+        + struct.pack(">I", len(desc_b))
+        + desc_b
+        + struct.pack(">IIIII", width, height, depth, colors, len(data))
+        + data
+    )
 
 
 def make_pcm16_stereo(n_frames: int, seed: int, sr: int = 44100) -> bytes:
@@ -91,7 +128,6 @@ def write_wav_16s(path: Path, pcm_le: bytes, sr: int = 44100) -> None:
 def write_aiff_16s(path: Path, pcm_le: bytes, sr: int = 44100) -> None:
     n_frames = len(pcm_le) // 4
     pcm_be = pcm16_le_to_be(pcm_le)
-    # IEEE 754 80-bit extended representation for 44100 Hz
     if sr == 44100:
         sr_ext = b"\x40\x0e\xac\x44\x00\x00\x00\x00\x00\x00"
     elif sr == 48000:
@@ -105,7 +141,6 @@ def write_aiff_16s(path: Path, pcm_le: bytes, sr: int = 44100) -> None:
 
 
 def write_caf_16s(path: Path, pcm_le: bytes, sr: int = 44100) -> None:
-    # Big-endian Apple Core Audio Format with lpcm descriptor (little-endian 16-bit signed int)
     caff_hdr = struct.pack(">4sHH", b"caff", 1, 0)
     desc_payload = struct.pack(">d4sIIIII", float(sr), b"lpcm", 2, 4, 1, 2, 16)
     desc_chunk = struct.pack(">4sq", b"desc", len(desc_payload)) + desc_payload
@@ -116,12 +151,17 @@ def write_caf_16s(path: Path, pcm_le: bytes, sr: int = 44100) -> None:
 
 def write_au_16s(path: Path, pcm_le: bytes, sr: int = 44100) -> None:
     pcm_be = pcm16_le_to_be(pcm_le)
-    # Encoding 3 = 16-bit linear PCM (big-endian)
     hdr = struct.pack(">4sIIIII", b".snd", 24, len(pcm_be), 3, sr, 2)
     path.write_bytes(hdr + pcm_be)
 
 
-def write_flac_16s_verbatim(path: Path, pcm_le: bytes, sr: int = 44100, tags: dict[str, str] | None = None) -> None:
+def write_flac_16s_verbatim(
+    path: Path,
+    pcm_le: bytes,
+    sr: int = 44100,
+    tags: list[tuple[str, str]] | None = None,
+    picture_blocks: list[bytes] | None = None,
+) -> None:
     """Write a minimal RFC 9639 compliant FLAC using verbatim frames."""
     n_frames = len(pcm_le) // 4
     ch = 2
@@ -130,20 +170,30 @@ def write_flac_16s_verbatim(path: Path, pcm_le: bytes, sr: int = 44100, tags: di
 
     block_size = min(1024, n_frames) if n_frames > 0 else 1024
     packed = (sr << 44) | ((ch - 1) << 41) | ((bps - 1) << 36) | n_frames
-    streaminfo = struct.pack(">HH", block_size, block_size) + b"\x00\x00\x00\x00\x00\x00" + packed.to_bytes(8, "big") + md5_digest
+    streaminfo = (
+        struct.pack(">HH", block_size, block_size)
+        + b"\x00\x00\x00\x00\x00\x00"
+        + packed.to_bytes(8, "big")
+        + md5_digest
+    )
 
-    out = bytearray(b"fLaC")
-    has_tags = bool(tags)
-    si_hdr = (0x00 if has_tags else 0x80) | 0
-    out += bytes([si_hdr]) + len(streaminfo).to_bytes(3, "big") + streaminfo
-
-    if has_tags and tags is not None:
+    extra: list[tuple[int, bytes]] = []
+    if tags:
         vendor = b"takx-folder-test"
         vc = bytearray(struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", len(tags)))
-        for k, v in tags.items():
+        for k, v in tags:
             entry = f"{k}={v}".encode("utf-8")
             vc += struct.pack("<I", len(entry)) + entry
-        out += bytes([0x80 | 4]) + len(vc).to_bytes(3, "big") + vc
+        extra.append((4, bytes(vc)))
+    if picture_blocks:
+        for pb in picture_blocks:
+            extra.append((6, pb))
+
+    out = bytearray(b"fLaC")
+    out += bytes([0x00 if extra else 0x80]) + len(streaminfo).to_bytes(3, "big") + streaminfo
+    for idx, (btype, payload) in enumerate(extra):
+        is_last = 0x80 if (idx + 1 == len(extra)) else 0x00
+        out += bytes([is_last | btype]) + len(payload).to_bytes(3, "big") + payload
 
     sr_code = {44100: 0b1001, 48000: 0b1010, 22050: 0b1000}.get(sr)
     if sr_code is None:
@@ -153,7 +203,6 @@ def write_flac_16s_verbatim(path: Path, pcm_le: bytes, sr: int = 44100, tags: di
     frame_no = 0
     while pos < n_frames:
         bs = min(block_size, n_frames - pos)
-        # Header: sync 0xFFF8, block_size_code=0b0111 (16-bit size-1 follows), sr_code, ch-1, bps=16 (0b100)
         hdr = bytearray(struct.pack(">HBB", 0xFFF8, (0b0111 << 4) | sr_code, ((ch - 1) << 4) | (0b100 << 1)))
         hdr.append(frame_no & 0x7F)
         hdr += struct.pack(">H", bs - 1)
@@ -163,7 +212,7 @@ def write_flac_16s_verbatim(path: Path, pcm_le: bytes, sr: int = 44100, tags: di
         ch_l = samples[0::2]
         ch_r = samples[1::2]
         frame = bytearray(hdr)
-        frame.append(0x02)  # VERBATIM subframe, no wasted bits
+        frame.append(0x02)
         frame += struct.pack(f">{bs}h", *ch_l)
         frame.append(0x02)
         frame += struct.pack(f">{bs}h", *ch_r)
@@ -189,6 +238,38 @@ def read_wav_pcm(path: Path) -> bytes:
     raise RuntimeError(f"No data chunk in {path}")
 
 
+def read_with_mutagen(path: Path) -> tuple[dict[str, list[str]], list[tuple]]:
+    from mutagen.flac import FLAC
+
+    af = FLAC(str(path))
+    tags: dict[str, list[str]] = {}
+    if af.tags:
+        for k in af.tags.keys():
+            tags[k.upper()] = list(af.tags[k])
+    pics = [(p.type, p.mime, p.desc, p.width, p.height, p.depth, p.colors, bytes(p.data)) for p in af.pictures]
+    return tags, pics
+
+
+def read_with_metaflac(path: Path) -> tuple[dict[str, list[str]], list[bytes]]:
+    r = subprocess.run(
+        ["metaflac", "--export-tags-to=-", str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"metaflac --export-tags-to=- failed: {r.stderr}")
+    tags: dict[str, list[str]] = {}
+    for line in r.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            tags.setdefault(k.upper(), []).append(v)
+    rp = subprocess.run(["metaflac", "--export-picture-to=-", str(path)], capture_output=True)
+    pics = [rp.stdout] if rp.returncode == 0 and rp.stdout else []
+    return tags, pics
+
+
 def parse_summary(stdout_text: str) -> tuple[int, int, int, int, int, int]:
     m_files = re.search(
         r"Files:\s+(\d+)\s+total\s+\((\d+)\s+converted,\s+(\d+)\s+skipped,\s+(\d+)\s+failed\)",
@@ -207,19 +288,127 @@ def parse_summary(stdout_text: str) -> tuple[int, int, int, int, int, int]:
     )
 
 
+def parse_verify_summary(stdout_text: str) -> tuple[int, int, int, int, int]:
+    m_files = re.search(r"Files:\s+(\d+)\s+total\s+\((\d+)\s+verified,\s+(\d+)\s+failed\)", stdout_text)
+    m_bytes = re.search(r"Bytes:\s+(\d+)\s+verified", stdout_text)
+    m_fail = re.search(r"Failures:\s+(\d+)", stdout_text)
+    if not m_files or not m_bytes or not m_fail:
+        raise AssertionError(f"Missing verify summary in stdout:\n{stdout_text}")
+    return (
+        int(m_files.group(1)),
+        int(m_files.group(2)),
+        int(m_files.group(3)),
+        int(m_bytes.group(1)),
+        int(m_fail.group(1)),
+    )
+
+
+def is_clean_3line_summary(stdout_text: str) -> bool:
+    if "\r" in stdout_text or "[OK]" in stdout_text:
+        return False
+    lines = stdout_text.strip().splitlines()
+    return (
+        len(lines) == 3
+        and lines[0].startswith("Files: ")
+        and lines[1].startswith("Bytes: ")
+        and lines[2].startswith("Failures: ")
+    )
+
+
 def run_takc(takc: str, args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run([takc, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
+def run_with_pty(cmd: list[str], tag_token: str, timeout_s: float = 60.0) -> tuple[int, str, list[float]]:
+    """Run cmd with stdout attached to a real POSIX PTY and record progress timestamps."""
+    import pty
+
+    master_fd, slave_fd = pty.openpty()
+    t_start = time.monotonic()
+    proc = subprocess.Popen(cmd, stdout=slave_fd, stderr=subprocess.PIPE, close_fds=True)
+    os.close(slave_fd)
+
+    buf = bytearray()
+    progress_times: list[float] = []
+    deadline = t_start + timeout_s
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                proc.kill()
+                raise TimeoutError(f"PTY command timed out after {timeout_s}s: {cmd}")
+            rlist, _, _ = select.select([master_fd], [], [], min(0.2, remaining))
+            if rlist:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError as exc:
+                    if exc.errno == errno.EIO:
+                        break
+                    raise
+                if not chunk:
+                    break
+                now = time.monotonic()
+                buf.extend(chunk)
+                text_chunk = chunk.decode("utf-8", errors="replace")
+                if "\r" in text_chunk or tag_token in text_chunk or "%" in text_chunk:
+                    progress_times.append(now)
+            elif proc.poll() is not None:
+                # Drain any trailing buffered bytes before exiting.
+                try:
+                    chunk = os.read(master_fd, 4096)
+                    if chunk:
+                        buf.extend(chunk)
+                        continue
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                break
+    finally:
+        os.close(master_fd)
+
+    rc = proc.wait(timeout=10.0)
+    t_end = time.monotonic()
+    if progress_times:
+        # Include start and end boundaries to detect any >1s stall at start or tail.
+        all_times = [t_start, *progress_times, t_end]
+    else:
+        all_times = [t_start, t_end]
+    return rc, buf.decode("utf-8", errors="replace"), all_times
+
+
+def max_gap(timestamps: list[float]) -> float:
+    if len(timestamps) < 2:
+        return 0.0
+    return max(b - a for a, b in zip(timestamps, timestamps[1:]))
+
+
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser()
     parser.add_argument("takc_pos", nargs="?", default=None)
     parser.add_argument("--takc", dest="takc_opt", default=None)
+    parser.add_argument("--require-independent-reader", action="store_true")
     ns = parser.parse_args()
     takc = resolve_takc(ns.takc_opt or ns.takc_pos)
 
     if not os.path.exists(takc):
         print(f"[FAIL] takc binary not found: {takc}")
+        return 1
+
+    has_mutagen = False
+    try:
+        import mutagen.flac  # noqa: F401
+
+        has_mutagen = True
+    except ImportError:
+        has_mutagen = False
+    has_metaflac = shutil.which("metaflac") is not None
+
+    if ns.require_independent_reader and not (has_mutagen or has_metaflac):
+        print("[FAIL] --require-independent-reader set, but neither mutagen nor metaflac is available")
         return 1
 
     passed = 0
@@ -255,7 +444,7 @@ def main() -> int:
         ]
 
         expected_hashes: dict[Path, str] = {}
-        flac_tags_expected: dict[Path, dict[str, str]] = {}
+        flac_meta_expected: dict[Path, tuple[Path, list[tuple[str, str]], dict[str, list[str]], list[tuple], bytes]] = {}
         total_generated = 200
         per_fmt = total_generated // len(formats)
 
@@ -271,27 +460,48 @@ def main() -> int:
             rel_out = rel_src.with_suffix(".takx")
             expected_hashes[rel_out] = hashlib.sha256(pcm).hexdigest()
             if ext == ".flac":
-                tags = {"ARTIST": f"Artist_{stem_prefix}_{idx:03d}", "TITLE": f"Track_{idx:03d}"}
-                writer(full_src, pcm, tags=tags)
-                flac_tags_expected[rel_out] = tags
+                tags_list = [
+                    ("ARTIST", f"Artist_{stem_prefix}_{idx:03d}"),
+                    ("ARTIST", f"Guest_{idx:03d}"),
+                    ("GENRE", "Jazz"),
+                    ("GENRE", "Live"),
+                    ("TITLE", f"Track_{idx:03d}"),
+                    ("ALBUM", f"アルバム_{idx % 5}"),
+                ]
+                png = make_minimal_png(2, 2, seed=idx % 17)
+                desc = f"Front Cover — {stem_prefix}_{idx:03d}"
+                pic_block = build_picture_block(3, "image/png", desc, 2, 2, 24, 0, png)
+                writer(full_src, pcm, tags=tags_list, picture_blocks=[pic_block])
+                exp_tags_map: dict[str, list[str]] = {}
+                for k, v in tags_list:
+                    exp_tags_map.setdefault(k.upper(), []).append(v)
+                exp_pics = [(3, "image/png", desc, 2, 2, 24, 0, png)]
+                flac_meta_expected[rel_out] = (full_src, tags_list, exp_tags_map, exp_pics, png)
             else:
                 writer(full_src, pcm)
 
-        # Also plant an ignored non-audio file to verify unknown extensions are skipped cleanly
         (src_root / "cover.txt").write_text("not audio", encoding="utf-8")
 
         print(f"=== 1. Convert {total_generated} files across 5 formats & Unicode nested folders ===")
-        r1 = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_root)])
+        r1 = run_takc(takc, ["-e", "-x", "-p2", str(src_root), str(out_root)])
         check(r1.returncode == 0, "initial 200-file folder convert exits 0", r1.stderr.strip()[:200])
+        check(
+            is_clean_3line_summary(r1.stdout),
+            "non-TTY convert stdout contains only 3-line summary",
+            repr(r1.stdout[:200]),
+        )
         tot, conv, skip, fail_cnt, b_before, b_after = parse_summary(r1.stdout)
         check(
             (tot, conv, skip, fail_cnt) == (200, 200, 0, 0),
             "initial summary counts match 200/200/0/0",
             f"got {tot}/{conv}/{skip}/{fail_cnt}",
         )
-        check(b_before > 0 and b_after > 0 and b_after < b_before, "bytes summary positive & compressed", f"{b_before} -> {b_after}")
+        check(
+            b_before > 0 and b_after > 0 and b_after < b_before,
+            "bytes summary positive & compressed",
+            f"{b_before} -> {b_after}",
+        )
 
-        # Verify every single output decodes to its source PCM SHA-256 and FLAC tags survived
         decode_tmp = tmp / "decoded_check.wav"
         mismatches = 0
         tag_mismatches = 0
@@ -303,21 +513,113 @@ def main() -> int:
             rd = run_takc(takc, ["-d", "-overwrite", "-q", str(full_out), str(decode_tmp)])
             if rd.returncode != 0 or hashlib.sha256(read_wav_pcm(decode_tmp)).hexdigest() != exp_hash:
                 mismatches += 1
-            if rel_out in flac_tags_expected:
+            if rel_out in flac_meta_expected:
                 rfi = run_takc(takc, ["-fi", str(full_out)])
-                for k, v in flac_tags_expected[rel_out].items():
+                _, tags_list, _, _, _ = flac_meta_expected[rel_out]
+                for k, v in tags_list:
                     if f"{k} = {v}" not in rfi.stdout:
                         tag_mismatches += 1
+                if "METADATA_BLOCK_PICTURE = <embedded picture:" not in rfi.stdout:
+                    tag_mismatches += 1
         check(mismatches == 0, f"all {len(expected_hashes)} decoded PCM SHA-256 hashes match", f"mismatches={mismatches}")
-        check(tag_mismatches == 0, f"all {len(flac_tags_expected)} FLAC metadata tag sets preserved", f"mismatches={tag_mismatches}")
+        check(
+            tag_mismatches == 0,
+            f"all {len(flac_meta_expected)} FLAC multi-valued tags & cover-art summaries preserved in .takx",
+            f"mismatches={tag_mismatches}",
+        )
+
+        # Decode 5 FLAC-sourced .takx files (one per Unicode subfolder) back to .flac and verify via mutagen/metaflac.
+        sample_flacs: list[Path] = []
+        seen_parents: set[Path] = set()
+        for rel_out in sorted(flac_meta_expected.keys()):
+            if rel_out.parent not in seen_parents:
+                seen_parents.add(rel_out.parent)
+                sample_flacs.append(rel_out)
+        check(len(sample_flacs) == 5, "selected 5 FLAC samples across all Unicode subfolders", f"got {len(sample_flacs)}")
+        if has_mutagen or has_metaflac:
+            rt_flac_ok = True
+            rt_detail = ""
+            for idx_s, rel_out in enumerate(sample_flacs):
+                _, _, exp_tags_map, exp_pics, exp_png = flac_meta_expected[rel_out]
+                out_flac = tmp / f"rt_sample_{idx_s}.flac"
+                rd_fl = run_takc(takc, ["-d", "-overwrite", "-q", str(out_root / rel_out), str(out_flac)])
+                if rd_fl.returncode != 0 or not out_flac.is_file():
+                    rt_flac_ok = False
+                    rt_detail = f"decode failed for {rel_out}: {rd_fl.stderr.strip()[:120]}"
+                    break
+                if has_mutagen:
+                    got_tags, got_pics = read_with_mutagen(out_flac)
+                    if got_tags != exp_tags_map or got_pics != exp_pics:
+                        rt_flac_ok = False
+                        rt_detail = f"mutagen mismatch for {rel_out}: tags={got_tags} pics={len(got_pics)}"
+                        break
+                if has_metaflac:
+                    mf_tags, mf_pics = read_with_metaflac(out_flac)
+                    if mf_tags != exp_tags_map or len(mf_pics) != 1 or mf_pics[0] != exp_png:
+                        rt_flac_ok = False
+                        rt_detail = f"metaflac mismatch for {rel_out}"
+                        break
+            check(rt_flac_ok, "independent reader confirms tags & cover picture bytes survive FLAC -> TAK-X -> FLAC", rt_detail)
+        else:
+            print("  [SKIP] neither mutagen nor metaflac installed for decoded FLAC check")
 
         print("\n=== 2. Incremental rerun skips up-to-date files ===")
-        r2 = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_root)])
+        r2 = run_takc(takc, ["-e", "-x", "-p2", str(src_root), str(out_root)])
         check(r2.returncode == 0, "second run exits 0")
+        check(
+            is_clean_3line_summary(r2.stdout),
+            "non-TTY second run stdout contains only 3-line summary",
+            repr(r2.stdout[:200]),
+        )
         tot2, conv2, skip2, fail2, _, _ = parse_summary(r2.stdout)
-        check((tot2, conv2, skip2, fail2) == (200, 0, 200, 0), "second run converts 0 and skips 200", f"got {tot2}/{conv2}/{skip2}/{fail2}")
+        check(
+            (tot2, conv2, skip2, fail2) == (200, 0, 200, 0),
+            "second run converts 0 and skips 200",
+            f"got {tot2}/{conv2}/{skip2}/{fail2}",
+        )
 
-        print("\n=== 3. Modify 1 file + add 1 new file -> converts exactly 2 ===")
+        print("\n=== 3. takc --verify on clean and damaged 200-file folders ===")
+        rv_ok = run_takc(takc, ["--verify", str(out_root)])
+        check(rv_ok.returncode == 0, "--verify on clean 200-file folder exits 0", rv_ok.stderr.strip()[:200])
+        check(
+            is_clean_3line_summary(rv_ok.stdout),
+            "non-TTY --verify stdout contains only 3-line summary",
+            repr(rv_ok.stdout[:200]),
+        )
+        v_tot, v_ok, v_fail, v_bytes, v_fail2 = parse_verify_summary(rv_ok.stdout)
+        check(
+            (v_tot, v_ok, v_fail, v_fail2) == (200, 200, 0, 0) and v_bytes > 0,
+            "--verify clean summary matches 200/200/0",
+            f"got {v_tot}/{v_ok}/{v_fail} bytes={v_bytes}",
+        )
+
+        out_damaged = tmp / "encoded_damaged"
+        shutil.copytree(out_root, out_damaged)
+        dmg_target = out_damaged / subdirs[2] / "Песня_002.takx"
+        dmg_bytes = bytearray(dmg_target.read_bytes())
+        dmg_bytes[len(dmg_bytes) // 2] ^= 0x55
+        dmg_target.write_bytes(bytes(dmg_bytes))
+
+        rv_dmg = run_takc(takc, ["--verify", str(out_damaged)])
+        check(rv_dmg.returncode == 1, "--verify with 1 damaged file exits 1", f"got {rv_dmg.returncode}")
+        check(
+            is_clean_3line_summary(rv_dmg.stdout),
+            "non-TTY damaged --verify stdout contains only 3-line summary",
+            repr(rv_dmg.stdout[:200]),
+        )
+        d_tot, d_ok, d_fail, _, d_fail2 = parse_verify_summary(rv_dmg.stdout)
+        check(
+            (d_tot, d_ok, d_fail, d_fail2) == (200, 199, 1, 1),
+            "--verify damaged summary matches 200/199/1",
+            f"got {d_tot}/{d_ok}/{d_fail}",
+        )
+        check(
+            "Песня_002.takx" in rv_dmg.stderr,
+            "--verify names the damaged file on stderr",
+            rv_dmg.stderr.strip()[:200],
+        )
+
+        print("\n=== 4. Modify 1 file + add 1 new file -> converts exactly 2 ===")
         mod_src = src_root / subdirs[0] / "曲_000.wav"
         mod_pcm = make_pcm16_stereo(2560, 9999)
         write_wav_16s(mod_src, mod_pcm)
@@ -331,11 +633,19 @@ def main() -> int:
         r3 = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_root)])
         check(r3.returncode == 0, "incremental update exits 0")
         tot3, conv3, skip3, fail3, _, _ = parse_summary(r3.stdout)
-        check((tot3, conv3, skip3, fail3) == (201, 2, 199, 0), "incremental update converts 2, skips 199", f"got {tot3}/{conv3}/{skip3}/{fail3}")
+        check(
+            (tot3, conv3, skip3, fail3) == (201, 2, 199, 0),
+            "incremental update converts 2, skips 199",
+            f"got {tot3}/{conv3}/{skip3}/{fail3}",
+        )
         rd_mod = run_takc(takc, ["-d", "-overwrite", "-q", str(out_root / subdirs[0] / "曲_000.takx"), str(decode_tmp)])
-        check(rd_mod.returncode == 0 and hashlib.sha256(read_wav_pcm(decode_tmp)).hexdigest() == hashlib.sha256(mod_pcm).hexdigest(), "modified file re-encoded with updated PCM")
+        check(
+            rd_mod.returncode == 0
+            and hashlib.sha256(read_wav_pcm(decode_tmp)).hexdigest() == hashlib.sha256(mod_pcm).hexdigest(),
+            "modified file re-encoded with updated PCM",
+        )
 
-        print("\n=== 4. Planted corrupt input is reported while rest finish ===")
+        print("\n=== 5. Planted corrupt input is reported while rest finish ===")
         corrupt_rel = subdirs[2] / "Песня_corrupt.flac"
         corrupt_src = src_root / corrupt_rel
         corrupt_src.write_bytes(b"fLaC\x80\x00\x00\x05corrupt_payload")
@@ -343,27 +653,30 @@ def main() -> int:
         r4 = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_corrupt_test)])
         check(r4.returncode == 1, "corrupt input causes exit code 1", f"got {r4.returncode}")
         tot4, conv4, skip4, fail4, _, _ = parse_summary(r4.stdout)
-        check((tot4, conv4, skip4, fail4) == (202, 201, 0, 1), "corrupt run converts 201 and reports 1 failure", f"got {tot4}/{conv4}/{skip4}/{fail4}")
+        check(
+            (tot4, conv4, skip4, fail4) == (202, 201, 0, 1),
+            "corrupt run converts 201 and reports 1 failure",
+            f"got {tot4}/{conv4}/{skip4}/{fail4}",
+        )
         check("Песня_corrupt.flac" in r4.stderr, "corrupt filename reported on stderr")
         check(not (out_corrupt_test / corrupt_rel.with_suffix(".takx")).exists(), "no final .takx written for corrupt input")
 
-        print("\n=== 5. Interrupted run leaves no partial file under a final name ===")
+        print("\n=== 6. Interrupted run leaves no partial file under a final name ===")
         intr_src = tmp / "intr_src"
         intr_out = tmp / "intr_out"
         intr_src.mkdir()
-        for i in range(12):
+        for i in range(16):
             p = intr_src / f"long_{i:02d}.wav"
-            write_wav_16s(p, make_pcm16_stereo(44100, 500 + i))
+            write_wav_16s(p, make_pcm16_stereo(88200, 500 + i))
 
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         proc = subprocess.Popen(
-            [takc, "-e", "-x", "-p4", "-q", str(intr_src), str(intr_out)],
+            [takc, "-e", "-x", "-p4m", "-tn1", "-q", str(intr_src), str(intr_out)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             creationflags=creationflags,
         )
-        # Wait until at least one file has finalized AND a subsequent file is mid-write, then terminate.
-        deadline = time.time() + 25.0
+        deadline = time.time() + 45.0
         saw_temp = False
         while time.time() < deadline and proc.poll() is None:
             if intr_out.exists():
@@ -377,7 +690,7 @@ def main() -> int:
                     break
                 if n_final >= 2:
                     break
-            time.sleep(0.02)
+            time.sleep(0.01)
 
         interrupted_alive = proc.poll() is None
         if interrupted_alive:
@@ -398,19 +711,73 @@ def main() -> int:
             if rt.returncode != 0:
                 bad_partials.append(ff.name)
         check(
-            interrupted_alive and len(final_files) >= 1 and len(final_files) < 12 and saw_temp,
+            interrupted_alive and len(final_files) >= 1 and len(final_files) < 16 and saw_temp,
             "run was interrupted mid-conversion after finalizing >=1 file",
             f"alive={interrupted_alive}, final={len(final_files)}, saw_temp={saw_temp}",
         )
-        check(len(bad_partials) == 0, "interrupted run left 0 invalid files under final .takx names", f"checked={len(final_files)}, bad={bad_partials}")
+        check(
+            len(bad_partials) == 0,
+            "interrupted run left 0 invalid files under final .takx names",
+            f"checked={len(final_files)}, bad={bad_partials}",
+        )
 
-        # Rerun after interrupt must complete all 12/12 cleanly
         r5 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(intr_src), str(intr_out)])
         check(r5.returncode == 0, "post-interrupt rerun exits 0")
         tot5, conv5, skip5, fail5, _, _ = parse_summary(r5.stdout)
-        check(tot5 == 12 and (conv5 + skip5) == 12 and fail5 == 0, "post-interrupt rerun reaches 12/12 valid outputs", f"got {tot5}/{conv5}/{skip5}/{fail5}")
+        check(
+            tot5 == 16 and (conv5 + skip5) == 16 and fail5 == 0,
+            "post-interrupt rerun reaches 16/16 valid outputs",
+            f"got {tot5}/{conv5}/{skip5}/{fail5}",
+        )
 
-        print("\n=== 6. Nested output directory skip & collision detection ===")
+        print("\n=== 7. Real TTY progress check (>= 1/s on terminal) ===")
+        if os.name == "posix":
+            tty_src = tmp / "tty_src"
+            tty_out = tmp / "tty_out"
+            tty_src.mkdir()
+            for i in range(8):
+                write_wav_16s(tty_src / f"tty_{i:02d}.wav", make_pcm16_stereo(88200, 900 + i))
+            p_rc, p_out, p_times = run_with_pty(
+                [takc, "-e", "-x", "-p4m", "-tn1", str(tty_src), str(tty_out)],
+                tag_token="[encode",
+                timeout_s=90.0,
+            )
+            enc_gap = max_gap(p_times)
+            enc_updates = max(0, len(p_times) - 2)
+            check(
+                p_rc == 0 and "[encode" in p_out and enc_updates >= 2 and enc_gap <= 1.0,
+                "TTY folder encode emits progress >= 1/s",
+                f"rc={p_rc}, updates={enc_updates}, max_gap={enc_gap:.3f}s",
+            )
+            ptot, pconv, pskip, pfail, _, _ = parse_summary(p_out)
+            check(
+                (ptot, pconv, pskip, pfail) == (8, 8, 0, 0),
+                "TTY folder encode prints final summary 8/8/0/0",
+                f"got {ptot}/{pconv}/{pskip}/{pfail}",
+            )
+
+            v_rc, v_out, v_times = run_with_pty(
+                [takc, "--verify", str(out_root)],
+                tag_token="[verify",
+                timeout_s=60.0,
+            )
+            ver_gap = max_gap(v_times)
+            ver_updates = max(0, len(v_times) - 2)
+            check(
+                v_rc == 0 and ("[verify" in v_out or "%" in v_out) and ver_updates >= 1 and ver_gap <= 1.0,
+                "TTY --verify emits progress >= 1/s",
+                f"rc={v_rc}, updates={ver_updates}, max_gap={ver_gap:.3f}s",
+            )
+            vt, vo, vf, _, vf2 = parse_verify_summary(v_out)
+            check(
+                (vt, vo, vf, vf2) == (201, 201, 0, 0),
+                "TTY --verify prints final summary 201/201/0",
+                f"got {vt}/{vo}/{vf}",
+            )
+        else:
+            print("  [SKIP] POSIX pty progress test skipped on Windows")
+
+        print("\n=== 8. Nested output directory skip & collision detection ===")
         nested_src = tmp / "nested_src"
         nested_out = nested_src / "takx_out"
         nested_src.mkdir()
@@ -419,7 +786,11 @@ def main() -> int:
         write_wav_16s(nested_out / "ignore_me.wav", make_pcm16_stereo(1024, 9))
         r6 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(nested_src), str(nested_out)])
         tot6, conv6, skip6, fail6, _, _ = parse_summary(r6.stdout)
-        check(r6.returncode == 0 and (tot6, conv6, skip6, fail6) == (1, 1, 0, 0), "nested output dir is skipped cleanly", f"got {tot6}/{conv6}/{skip6}/{fail6}")
+        check(
+            r6.returncode == 0 and (tot6, conv6, skip6, fail6) == (1, 1, 0, 0),
+            "nested output dir is skipped cleanly",
+            f"got {tot6}/{conv6}/{skip6}/{fail6}",
+        )
 
         col_src = tmp / "col_src"
         col_out = tmp / "col_out"
@@ -428,7 +799,11 @@ def main() -> int:
         write_aiff_16s(col_src / "same.aiff", make_pcm16_stereo(1024, 3))
         r7 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(col_src), str(col_out)])
         tot7, conv7, skip7, fail7, _, _ = parse_summary(r7.stdout)
-        check(r7.returncode == 1 and (tot7, conv7, skip7, fail7) == (2, 0, 0, 2), "destination collision fails both entries without silent clobber", f"got {tot7}/{conv7}/{skip7}/{fail7}")
+        check(
+            r7.returncode == 1 and (tot7, conv7, skip7, fail7) == (2, 0, 0, 2),
+            "destination collision fails both entries without silent clobber",
+            f"got {tot7}/{conv7}/{skip7}/{fail7}",
+        )
 
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

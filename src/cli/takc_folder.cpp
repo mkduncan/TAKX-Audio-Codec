@@ -71,6 +71,214 @@ namespace takc_cli {
 #endif
         };
 
+        std::string truncate_utf8_tail(const std::string &utf8, size_t max_codepoints, size_t &est_cols_out) {
+            std::vector<size_t> starts;
+            starts.reserve(utf8.size() + 1u);
+            for (size_t i = 0; i < utf8.size();) {
+                starts.push_back(i);
+                unsigned char const c = static_cast<unsigned char>(utf8[i]);
+                size_t len = 1u;
+                if ((c & 0xE0u) == 0xC0u) {
+                    len = 2u;
+                } else if ((c & 0xF0u) == 0xE0u) {
+                    len = 3u;
+                } else if ((c & 0xF8u) == 0xF0u) {
+                    len = 4u;
+                }
+                i = (i + len <= utf8.size()) ? (i + len) : utf8.size();
+            }
+            size_t const n_cp = starts.size();
+            std::string out;
+            if (n_cp <= max_codepoints) {
+                out = utf8;
+            } else {
+                size_t const keep = (max_codepoints > 3u) ? (max_codepoints - 3u) : max_codepoints;
+                size_t const start_byte = starts[n_cp - keep];
+                out = (max_codepoints > 3u) ? ("..." + utf8.substr(start_byte)) : utf8.substr(start_byte);
+            }
+            size_t cols = 0u;
+            for (size_t i = 0; i < out.size();) {
+                unsigned char const c = static_cast<unsigned char>(out[i]);
+                if (c < 0x80u) {
+                    ++cols;
+                    ++i;
+                } else {
+                    size_t len = 1u;
+                    if ((c & 0xE0u) == 0xC0u) {
+                        len = 2u;
+                    } else if ((c & 0xF0u) == 0xE0u) {
+                        len = 3u;
+                    } else if ((c & 0xF8u) == 0xF0u) {
+                        len = 4u;
+                    }
+                    cols += 2u;
+                    i = (i + len <= out.size()) ? (i + len) : out.size();
+                }
+            }
+            est_cols_out = cols;
+            return out;
+        }
+
+        class FolderProgressReporter {
+          public:
+            FolderProgressReporter(const char *mode, size_t total, bool enabled)
+                : mode_(mode), total_(total), enabled_(enabled), start_(std::chrono::steady_clock::now()) {
+                if (!enabled_) return;
+                {
+                    std::lock_guard<std::mutex> const lk(mu_);
+                    emit_locked();
+                }
+                ticker_ = std::thread([this]() { ticker_loop(); });
+            }
+
+            ~FolderProgressReporter() { finish(done_, failed_); }
+
+            FolderProgressReporter(const FolderProgressReporter &) = delete;
+            FolderProgressReporter &operator=(const FolderProgressReporter &) = delete;
+            FolderProgressReporter(FolderProgressReporter &&) = delete;
+            FolderProgressReporter &operator=(FolderProgressReporter &&) = delete;
+
+            void set_current(const std::string &rel_utf8) {
+                if (!enabled_) return;
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (finished_) return;
+                current_ = rel_utf8;
+                auto const now = std::chrono::steady_clock::now();
+                if (!emitted_ || now - last_emit_ >= std::chrono::milliseconds(200)) {
+                    emit_locked();
+                }
+            }
+
+            void advance(size_t done, size_t failed) {
+                if (!enabled_) return;
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (finished_) return;
+                done_ = done;
+                failed_ = failed;
+                auto const now = std::chrono::steady_clock::now();
+                if (!emitted_ || now - last_emit_ >= std::chrono::milliseconds(200)) {
+                    emit_locked();
+                }
+            }
+
+            void report_error(const std::string &line) {
+                if (!enabled_) {
+                    std::cerr << line << "\n";
+                    std::cerr.flush();
+                    return;
+                }
+                std::lock_guard<std::mutex> const lk(mu_);
+                clear_locked();
+                std::cerr << line << "\n";
+                std::cerr.flush();
+                if (!finished_) {
+                    emit_locked();
+                }
+            }
+
+            void finish(size_t done, size_t failed) {
+                if (!enabled_) return;
+                bool need_join = false;
+                {
+                    std::lock_guard<std::mutex> const lk(mu_);
+                    if (!finished_) {
+                        done_ = done;
+                        failed_ = failed;
+                        if (!emitted_ || done_ != last_done_) {
+                            emit_locked();
+                        }
+                        clear_locked();
+                        finished_ = true;
+                        stop_ = true;
+                        need_join = true;
+                    }
+                }
+                if (need_join) {
+                    cv_.notify_all();
+                    if (ticker_.joinable()) {
+                        ticker_.join();
+                    }
+                }
+            }
+
+          private:
+            void ticker_loop() {
+                std::unique_lock<std::mutex> lk(mu_);
+                while (!stop_) {
+                    cv_.wait_for(lk, std::chrono::milliseconds(250), [this]() { return stop_; });
+                    if (stop_ || finished_) break;
+                    emit_locked();
+                }
+            }
+
+            void emit_locked() {
+                auto const now = std::chrono::steady_clock::now();
+                long long const elapsed_s = std::chrono::duration_cast<std::chrono::seconds>(now - start_).count();
+                int const pct = (total_ > 0u) ? static_cast<int>((static_cast<uint64_t>(done_) * 100u) / total_) : 100;
+                char prefix[128]{};
+                int prefix_len = 0;
+                if (failed_ > 0u) {
+                    prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds %zu fail] ", mode_,
+                                               done_, total_, pct, elapsed_s, failed_);
+                } else {
+                    prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds] ", mode_, done_,
+                                               total_, pct, elapsed_s);
+                }
+                if (prefix_len < 0) prefix_len = 0;
+                size_t const max_cols = 78u;
+                size_t const pcols = static_cast<size_t>(prefix_len);
+                size_t max_tail_cp = 24u;
+                if (pcols >= max_cols) {
+                    max_tail_cp = 0u;
+                } else {
+                    size_t const avail_cols = max_cols - pcols;
+                    if (avail_cols < max_tail_cp * 2u) {
+                        max_tail_cp = std::min<size_t>(max_tail_cp, avail_cols / 2u);
+                    }
+                }
+                size_t tail_cols = 0u;
+                std::string tail;
+                if (max_tail_cp > 0u && !current_.empty()) {
+                    tail = truncate_utf8_tail(current_, max_tail_cp, tail_cols);
+                }
+                size_t const total_cols = pcols + tail_cols;
+                std::cout << '\r' << prefix << tail;
+                if (last_width_ > total_cols) {
+                    std::cout << std::string(last_width_ - total_cols, ' ');
+                }
+                std::cout.flush();
+                last_width_ = total_cols;
+                last_done_ = done_;
+                last_emit_ = now;
+                emitted_ = true;
+            }
+
+            void clear_locked() {
+                if (last_width_ == 0u) return;
+                std::cout << '\r' << std::string(last_width_, ' ') << '\r';
+                std::cout.flush();
+                last_width_ = 0u;
+            }
+
+            const char *mode_ = "";
+            size_t total_ = 0u;
+            bool enabled_ = false;
+            std::chrono::steady_clock::time_point start_;
+
+            std::mutex mu_;
+            std::condition_variable cv_;
+            std::thread ticker_;
+            bool stop_ = false;
+            bool finished_ = false;
+            bool emitted_ = false;
+            size_t done_ = 0u;
+            size_t last_done_ = 0u;
+            size_t failed_ = 0u;
+            size_t last_width_ = 0u;
+            std::string current_;
+            std::chrono::steady_clock::time_point last_emit_;
+        };
+
         bool is_temp_artifact_name(const std::string &filename) {
             return filename.find(".takc_tmp_") != std::string::npos || filename.find(".takx_tmp_") != std::string::npos;
         }
@@ -259,12 +467,7 @@ namespace takc_cli {
         std::vector<FolderFailure> failures;
         bool interrupted = false;
 
-        if (!opts.quiet) {
-            std::cout << (opts.use_takx ? "TAK-X Audio Codec " TAKX_VERSION_STRING "\n\n"
-                                        : "TAK Audio Compressor/Decompressor 2.3.3\n\n")
-                      << "Folder encode: " << opts.input_dir << " -> " << out_dir_utf8 << " (" << entries.size()
-                      << " file(s))\n";
-        }
+        FolderProgressReporter progress("encode", entries.size(), !opts.quiet && is_stdout_tty());
 
         for (const auto &e : entries) {
             if (g_folder_interrupted.load(std::memory_order_relaxed)) {
@@ -272,10 +475,13 @@ namespace takc_cli {
                 break;
             }
 
+            progress.set_current(e.rel_utf8);
+
             if (dest_counts[e.dest_key] > 1u) {
                 std::string const msg = "destination path collision for '" + e.dest_utf8 + "'";
-                std::cerr << "Error [" << e.rel_utf8 << "]: " << msg << "\n";
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
                 failures.push_back({e.rel_utf8, msg});
+                progress.advance(converted + skipped + failures.size(), failures.size());
                 continue;
             }
 
@@ -294,6 +500,7 @@ namespace takc_cli {
                     bytes_before += e.src_size;
                     bytes_after += dsz_ec ? 0u : static_cast<uint64_t>(dsz);
                     ++skipped;
+                    progress.advance(converted + skipped + failures.size(), failures.size());
                     continue;
                 }
             }
@@ -304,8 +511,9 @@ namespace takc_cli {
                 std::filesystem::create_directories(dest_parent, mk_ec);
                 if (mk_ec) {
                     std::string const msg = "cannot create output directory: " + mk_ec.message();
-                    std::cerr << "Error [" << e.rel_utf8 << "]: " << msg << "\n";
+                    progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
                     failures.push_back({e.rel_utf8, msg});
+                    progress.advance(converted + skipped + failures.size(), failures.size());
                     continue;
                 }
             }
@@ -412,16 +620,14 @@ namespace takc_cli {
                 bytes_before += e.src_size;
                 bytes_after += static_cast<uint64_t>(out_sz);
                 ++converted;
-
-                if (!opts.quiet) {
-                    std::cout << "  [OK] " << e.rel_utf8 << " (" << e.src_size << " -> " << out_sz << " B, "
-                              << format_percent_ratio(static_cast<uint64_t>(out_sz), e.src_size) << ")\n";
-                }
             } catch (const std::exception &ex) {
-                std::cerr << "Error [" << e.rel_utf8 << "]: " << ex.what() << "\n";
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + ex.what());
                 failures.push_back({e.rel_utf8, ex.what()});
             }
+            progress.advance(converted + skipped + failures.size(), failures.size());
         }
+
+        progress.finish(converted + skipped + failures.size(), failures.size());
 
         if (interrupted) {
             std::cerr << "Interrupted: stopped before completing remaining files.\n";
@@ -432,6 +638,117 @@ namespace takc_cli {
                   << failures.size() << " failed)\n"
                   << "Bytes: " << bytes_before << " before -> " << bytes_after << " after ("
                   << format_percent_ratio(bytes_after, bytes_before) << ")\n"
+                  << "Failures: " << failures.size() << "\n";
+
+        return (failures.empty() && !interrupted) ? 0 : 1;
+    }
+
+    int do_folder_verify(const FolderVerifyOptions &opts) {
+        std::filesystem::path const in_root = path_from_utf8(opts.input_dir);
+        std::error_code ec;
+        if (!std::filesystem::exists(in_root, ec) || !std::filesystem::is_directory(in_root, ec)) {
+            std::cerr << "Error: input folder '" << opts.input_dir << "' does not exist or is not a directory.\n";
+            return 1;
+        }
+
+        struct VerifyEntry {
+            std::string src_utf8;
+            std::string rel_utf8;
+            takio::AudioFormat fmt = takio::AudioFormat::Unknown;
+            uint64_t src_size = 0;
+        };
+
+        std::vector<VerifyEntry> entries;
+        auto const iter_opts = std::filesystem::directory_options::skip_permission_denied;
+        std::filesystem::recursive_directory_iterator it(in_root, iter_opts, ec);
+        if (ec) {
+            std::cerr << "Error: failed to scan input folder '" << opts.input_dir << "': " << ec.message() << "\n";
+            return 1;
+        }
+
+        for (std::filesystem::recursive_directory_iterator const end; it != end; it.increment(ec)) {
+            if (ec) {
+                ec.clear();
+                continue;
+            }
+            std::filesystem::path const cur = it->path();
+            std::string const cur_name = utf8_from_path(cur.filename());
+            if (!it->is_regular_file(ec) || ec) {
+                ec.clear();
+                continue;
+            }
+            if (is_temp_artifact_name(cur_name)) continue;
+
+            std::string const cur_utf8 = utf8_from_path(cur);
+            takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
+            // Select strictly by extension so zeroed or header-corrupted .takx/.tak files are never skipped.
+            if (fmt != takio::AudioFormat::Takx && fmt != takio::AudioFormat::Tak) continue;
+
+            std::filesystem::path const rel = cur.lexically_relative(in_root);
+            std::error_code sz_ec;
+            uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
+
+            VerifyEntry entry;
+            entry.src_utf8 = cur_utf8;
+            entry.rel_utf8 = utf8_from_path(rel);
+            entry.fmt = fmt;
+            entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
+            entries.push_back(std::move(entry));
+        }
+
+        std::sort(entries.begin(), entries.end(),
+                  [](const VerifyEntry &a, const VerifyEntry &b) { return a.rel_utf8 < b.rel_utf8; });
+
+        InterruptGuard const sig_guard;
+        size_t verified = 0;
+        uint64_t bytes_verified = 0;
+        std::vector<FolderFailure> failures;
+        bool interrupted = false;
+
+        FolderProgressReporter progress("verify", entries.size(), !opts.quiet && is_stdout_tty());
+
+        for (const auto &e : entries) {
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
+
+            progress.set_current(e.rel_utf8);
+
+            try {
+                bool const is_takx = (e.fmt == takio::AudioFormat::Takx) || takx::TakxCodec::is_takx_file(e.src_utf8);
+                if (is_takx) {
+                    takx::TakxDecodeOptions vopts;
+                    vopts.verify_only = true;
+                    vopts.verify_md5 = true;
+                    vopts.threads = opts.threads;
+                    vopts.ignore_correction = opts.no_correction;
+                    vopts.require_correction = opts.require_correction;
+                    takx::TakxCodec::decode_file(e.src_utf8, {}, vopts);
+                } else {
+                    if (do_decode(e.src_utf8, {}, /*test_only=*/true, /*check_md5=*/true, /*quiet=*/true,
+                                  opts.no_correction, {}, opts.require_correction, {}, opts.threads) != 0) {
+                        throw std::runtime_error("TAK verification failed");
+                    }
+                }
+                ++verified;
+                bytes_verified += e.src_size;
+            } catch (const std::exception &ex) {
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + ex.what());
+                failures.push_back({e.rel_utf8, ex.what()});
+            }
+            progress.advance(verified + failures.size(), failures.size());
+        }
+
+        progress.finish(verified + failures.size(), failures.size());
+
+        if (interrupted) {
+            std::cerr << "Interrupted: stopped before completing remaining files.\n";
+        }
+
+        size_t const total = entries.size();
+        std::cout << "Files: " << total << " total (" << verified << " verified, " << failures.size() << " failed)\n"
+                  << "Bytes: " << bytes_verified << " verified\n"
                   << "Failures: " << failures.size() << "\n";
 
         return (failures.empty() && !interrupted) ? 0 : 1;

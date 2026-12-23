@@ -28,6 +28,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -51,8 +52,15 @@
 inline void set_binary_mode(FILE *stream) {
     _setmode(_fileno(stream), _O_BINARY);
 }
+inline bool is_stdout_tty() noexcept {
+    return _isatty(_fileno(stdout)) != 0;
+}
 #else
+#include <unistd.h>
 inline void set_binary_mode(FILE *) {}
+inline bool is_stdout_tty() noexcept {
+    return isatty(STDOUT_FILENO) != 0;
+}
 #endif
 
 namespace takc_cli {
@@ -97,24 +105,24 @@ namespace takc_cli {
 
     inline void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tags,
                                      const std::map<std::string, std::string> &src_tags) {
-        auto ieq = [](const std::string &a, const std::string &b) {
-            if (a.size() != b.size()) return false;
-            for (size_t i = 0; i < a.size(); ++i) {
-                if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-                    return false;
+        auto to_lower_ascii = [](const std::string &s) {
+            std::string out;
+            out.reserve(s.size());
+            for (char const c : s) {
+                out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
             }
-            return true;
+            return out;
         };
+        std::unordered_set<std::string> seen;
+        seen.reserve(dst_cli_tags.size() + src_tags.size());
+        for (const auto &[dk, dv] : dst_cli_tags) {
+            (void)dv;
+            seen.insert(to_lower_ascii(dk));
+        }
         for (const auto &[k, v] : src_tags) {
-            bool exists = false;
-            for (const auto &[dk, dv] : dst_cli_tags) {
-                (void)dv;
-                if (ieq(dk, k)) {
-                    exists = true;
-                    break;
-                }
+            if (seen.insert(to_lower_ascii(k)).second) {
+                dst_cli_tags[k] = v;
             }
-            if (!exists) dst_cli_tags[k] = v;
         }
     }
 
@@ -284,7 +292,16 @@ namespace takc_cli {
         bool quiet = false;
     };
 
+    struct FolderVerifyOptions {
+        std::string input_dir;
+        int threads = 0;
+        bool no_correction = false;
+        bool require_correction = false;
+        bool quiet = false;
+    };
+
     int do_folder_convert(const FolderConvertOptions &opts);
+    int do_folder_verify(const FolderVerifyOptions &opts);
 
 } // namespace takc_cli
 
