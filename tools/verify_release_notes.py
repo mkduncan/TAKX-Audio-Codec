@@ -638,13 +638,14 @@ def check_changelog_dates(
     *,
     require_current_dated: bool = True,
 ) -> None:
-    """Enforce CHANGELOG.md section dates match GitHub Release UTC publication dates.
+    """Enforce CHANGELOG.md section dates match each tag's UTC date.
 
-    When `require_current_dated=True` (release gate / generation), `current_tag` must have a dated
-    heading matching its GitHub Release UTC date (or UTC today if unpublished). When `False`
-    (`--mode cited` during development), `current_tag` must use an undated heading `## [ver]` if
-    unpublished, and any date on an unpublished version (current or non-current, other than legacy
-    2.0.0 / 2.2.0) is rejected.
+    Checks dated headings against `provider.tag_utc_date(tag)` both before and after GitHub
+    Release publication, falling back to the GitHub Release `published_at` UTC date only when the
+    git tag is unavailable locally (or UTC today for unpublished pre-tag checks). When
+    `require_current_dated=False` (`--mode cited` during development), `current_tag` must use an
+    undated heading `## [ver]` if unpublished, and any date on an unpublished version (current or
+    non-current, other than legacy 2.0.0 / 2.2.0) is rejected.
     """
     try:
         published = provider.list_releases(repo)
@@ -659,11 +660,16 @@ def check_changelog_dates(
         ver, cl_date = m.group(1), m.group(2)
         tag = f"v{ver}"
         if tag in published:
-            pub_date = published[tag]
-            if cl_date != pub_date:
+            tag_date = provider.tag_utc_date(tag)
+            expected_date = tag_date if tag_date is not None else published[tag]
+            if cl_date != expected_date:
+                src_label = (
+                    f"tag {tag} UTC date is {tag_date}"
+                    if tag_date is not None
+                    else f"GitHub Release {tag} published_at UTC date is {published[tag]}"
+                )
                 errors.append(
-                    f"CHANGELOG.md date mismatch for [{ver}]: changelog has {cl_date}, "
-                    f"GitHub Release {tag} published_at UTC date is {pub_date}"
+                    f"CHANGELOG.md date mismatch for [{ver}]: changelog has {cl_date}, {src_label}"
                 )
         elif ver == cur_ver:
             if not require_current_dated:
@@ -2057,6 +2063,39 @@ def run_self_test() -> int:
     if not _td_bad_errs or "tag v2.13.0 UTC date is 2026-12-22" not in _td_bad_errs[0]:
         raise AssertionError(f"self-test [tag_utc_date_mismatch_rejected] expected FAIL, got errs={_td_bad_errs}")
     print(f"  [PASS] tag_utc_date_mismatch_rejected -> REJECTED: {_td_bad_errs[0]}")
+
+    _td_pub_prov = StubProvider(
+        _cl_runs, {}, _cl_arts, set(), _cl_trees, _cl_files,
+        releases={"v2.13.0": "2026-12-23"}, today="2026-12-23", tag_dates={"v2.13.0": "2026-12-22"},
+    )
+    total += 1
+    _td_pub_ok_cited: list[str] = []
+    _td_pub_ok_gate: list[str] = []
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-22\n- Release.\n", _td_pub_prov, _td_pub_ok_cited, require_current_dated=False)
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-22\n- Release.\n", _td_pub_prov, _td_pub_ok_gate, require_current_dated=True)
+    if _td_pub_ok_cited or _td_pub_ok_gate:
+        raise AssertionError(
+            f"self-test [published_tag_utc_date_after_midnight_ok] expected PASS in both modes, "
+            f"got cited={_td_pub_ok_cited}, gate={_td_pub_ok_gate}"
+        )
+    print("  [PASS] published_tag_utc_date_after_midnight_ok -> OK")
+
+    total += 1
+    _td_pub_bad_cited: list[str] = []
+    _td_pub_bad_gate: list[str] = []
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-23\n- Wrong day.\n", _td_pub_prov, _td_pub_bad_cited, require_current_dated=False)
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-23\n- Wrong day.\n", _td_pub_prov, _td_pub_bad_gate, require_current_dated=True)
+    if (
+        not _td_pub_bad_cited
+        or "tag v2.13.0 UTC date is 2026-12-22" not in _td_pub_bad_cited[0]
+        or not _td_pub_bad_gate
+        or "tag v2.13.0 UTC date is 2026-12-22" not in _td_pub_bad_gate[0]
+    ):
+        raise AssertionError(
+            f"self-test [published_tag_utc_date_mismatch_rejected] expected FAIL in both modes, "
+            f"got cited={_td_pub_bad_cited}, gate={_td_pub_bad_gate}"
+        )
+    print(f"  [PASS] published_tag_utc_date_mismatch_rejected -> REJECTED: {_td_pub_bad_cited[0]}")
 
     # README competitor timing freshness self-tests.
     def _run_fresh_case(label: str, tag: str, takc_ver: str, readme_txt: str, expect_ok: bool) -> None:
