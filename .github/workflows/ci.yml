@@ -524,6 +524,16 @@ jobs:
             -object=build_cov/bin/takx_library_example \
             -instr-profile=build_cov/takx.profdata \
             src/takx/takx_nlms.cpp > build_cov/takx_nlms_cov.txt
+          echo "=== DIAG: nm burg_update_and_dot in takc vs takx_unit_tests ==="
+          nm -C build_cov/bin/takc | grep burg_update_and_dot || true
+          echo "--- takx_unit_tests ---"
+          nm -C build_cov/bin/takx_unit_tests | grep burg_update_and_dot || true
+          echo "=== DIAG: llvm-cov report takx_unit_tests only ==="
+          llvm-cov report build_cov/bin/takx_unit_tests -instr-profile=build_cov/takx.profdata include/takx/simd_primitives.hpp || true
+          echo "=== DIAG: llvm-cov report takx_unit_tests FIRST ==="
+          llvm-cov report build_cov/bin/takx_unit_tests -object=build_cov/bin/takc -object=build_cov/bin/takx_c_api_tests -object=build_cov/bin/takx_library_example -instr-profile=build_cov/takx.profdata include/takx/simd_primitives.hpp || true
+          echo "=== DIAG: llvm-cov show --dump burg_update_and_dot ==="
+          llvm-cov show --dump build_cov/bin/takc -object=build_cov/bin/takx_unit_tests -instr-profile=build_cov/takx.profdata include/takx/simd_primitives.hpp 2>&1 | grep -E "burg_update_and_dot|hash-mismatch" | head -n 60 || true
 
       - name: Upload coverage report artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
