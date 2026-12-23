@@ -316,10 +316,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv ${{ matrix.install_extra }}
+        run: |
+          if [ "${{ matrix.asset }}" = "takx-linux-x64" ]; then
+            bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv flac python3-mutagen ${{ matrix.install_extra }}
+          else
+            bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv ${{ matrix.install_extra }}
+          fi
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
@@ -415,6 +422,40 @@ jobs:
           print(f"PASS: packaged takc encode+decode matches manifest {entry['name']} ({got_sha[:12]}..., {len(out_bytes)} B, <=60s)")
           PY
 
+          repo_dir="$PWD"
+          if [ "${{ matrix.asset }}" = "takx-linux-x64" ]; then
+            PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+            rm -rf /tmp/prev_rel_pkg
+            mkdir -p /tmp/prev_rel_pkg/extracted
+            GH_TOKEN="${{ github.token }}" gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
+              -p "SHA256SUMS.txt" -p "takx-linux-x64.tar.gz" -D /tmp/prev_rel_pkg --clobber
+            (cd /tmp/prev_rel_pkg && grep '  takx-linux-x64\.tar\.gz$' SHA256SUMS.txt | sha256sum -c -)
+            tar -C /tmp/prev_rel_pkg/extracted -xzf /tmp/prev_rel_pkg/takx-linux-x64.tar.gz
+            (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" \
+              --takc "$sdk/takc" \
+              --old-takc "/tmp/prev_rel_pkg/extracted/takx-linux-x64/takc" \
+              --require-independent-reader \
+              --require-both-readers \
+              --require-old-takc)
+          elif [ "${{ matrix.asset }}" = "takx-macos-arm64" ]; then
+            rm -rf /tmp/takx_cover_venv /tmp/prev_rel_pkg
+            python3 -m venv /tmp/takx_cover_venv
+            /tmp/takx_cover_venv/bin/python -m pip install --timeout 60 --retries 3 mutagen
+            PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+            mkdir -p /tmp/prev_rel_pkg/extracted
+            GH_TOKEN="${{ github.token }}" gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
+              -p "SHA256SUMS.txt" -p "takx-macos-arm64.tar.gz" -D /tmp/prev_rel_pkg --clobber
+            (cd /tmp/prev_rel_pkg && grep '  takx-macos-arm64\.tar\.gz$' SHA256SUMS.txt | shasum -a 256 -c -)
+            tar -C /tmp/prev_rel_pkg/extracted -xzf /tmp/prev_rel_pkg/takx-macos-arm64.tar.gz
+            (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_cover_art_and_tags.py" \
+              --takc "$sdk/takc" \
+              --old-takc "/tmp/prev_rel_pkg/extracted/takx-macos-arm64/takc" \
+              --require-independent-reader \
+              --require-old-takc)
+          else
+            (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" --takc "$sdk/takc")
+          fi
+
       - name: Package & Verify Extracted Archive SDK (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -484,6 +525,37 @@ jobs:
           ) -join "`n"
           $py | python - "$tmp\out.wav" "$tmp\ref.wav" "$sdk\takc.exe" "$tmp"
           if ($LASTEXITCODE -ne 0) { throw "PCM or packaged encode/decode manifest mismatch" }
+          $repoDir = (Get-Location).Path
+          $coverVenv = Join-Path $env:RUNNER_TEMP "takx_cover_venv"
+          if (Test-Path $coverVenv) { Remove-Item -Recurse -Force $coverVenv }
+          python -m venv $coverVenv
+          if ($LASTEXITCODE -ne 0) { throw "cover-art venv creation failed" }
+          & "$coverVenv\Scripts\python.exe" -m pip install --timeout 60 --retries 3 mutagen
+          if ($LASTEXITCODE -ne 0) { throw "mutagen install failed" }
+          $prevTag = (python (Join-Path $repoDir "tools\compare_corpus_bytes.py") --resolve-prev-tag).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $prevTag) { throw "failed to resolve previous release tag" }
+          $prevDir = Join-Path $env:RUNNER_TEMP "prev_rel_pkg"
+          if (Test-Path $prevDir) { Remove-Item -Recurse -Force $prevDir }
+          New-Item -ItemType Directory -Force "$prevDir\extracted" | Out-Null
+          $env:GH_TOKEN = "${{ github.token }}"
+          $zipName = "${{ matrix.asset }}.zip"
+          gh release download $prevTag --repo "${{ github.repository }}" -p "SHA256SUMS.txt" -p $zipName -D $prevDir --clobber
+          if ($LASTEXITCODE -ne 0) { throw "failed to download $prevTag $zipName" }
+          $sumLine = Get-Content (Join-Path $prevDir "SHA256SUMS.txt") | Where-Object { $_ -match ("  " + [regex]::Escape($zipName) + "$") } | Select-Object -First 1
+          if (-not $sumLine) { throw "missing SHA256SUMS.txt entry for $zipName" }
+          $expectedHash = ($sumLine -split '\s+')[0].ToLowerInvariant()
+          $actualHash = (Get-FileHash (Join-Path $prevDir $zipName) -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) { throw "SHA-256 mismatch for ${zipName}: $actualHash != $expectedHash" }
+          Expand-Archive -Path (Join-Path $prevDir $zipName) -DestinationPath "$prevDir\extracted" -Force
+          $oldTakc = Join-Path $prevDir "extracted\${{ matrix.asset }}\takc.exe"
+          if (-not (Test-Path $oldTakc)) { throw "missing previous release takc: $oldTakc" }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & "$coverVenv\Scripts\python.exe" (Join-Path $repoDir "tests\test_cover_art_and_tags.py") --takc "$sdk\takc.exe" --old-takc $oldTakc --require-independent-reader --require-old-takc
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc cover art & tags check failed" }
+          } finally {
+            Pop-Location
+          }
 
       - name: Build portable manylinux_2_28 libtakx.so.1
         if: matrix.build_manylinux
@@ -547,7 +619,7 @@ jobs:
           python3 -m venv /tmp/takx_wheel_venv
           /tmp/takx_wheel_venv/bin/python -m pip install --no-deps --no-index dist/takx-*.whl
           unset TAKX_LIBRARY
-          (cd /tmp && TAKC_BIN="$repo/${{ matrix.takc_bin }}" /tmp/takx_wheel_venv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
+          (cd /tmp && TAKC_BIN="/tmp/stranger_test/${{ matrix.asset }}/takc" /tmp/takx_wheel_venv/bin/python "$repo/bindings/python/test_takx_python.py" --from-wheel)
 
       - name: Build & Verify Python Wheel in Clean Venv (Windows)
         if: matrix.build_wheel && runner.os == 'Windows'
@@ -622,16 +694,6 @@ jobs:
             asset: takx-windows-x64
             wheel_glob: takx-*-py3-none-win_amd64.whl
             archive: zip
-          - label: macOS 15 ARM64
-            os: macos-15
-            asset: takx-macos-arm64
-            wheel_glob: takx-*-py3-none-macosx_14_0_arm64.whl
-            archive: tar.gz
-          - label: macOS 26 ARM64
-            os: macos-26
-            asset: takx-macos-arm64
-            wheel_glob: takx-*-py3-none-macosx_14_0_arm64.whl
-            archive: tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
