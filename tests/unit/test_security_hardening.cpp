@@ -846,6 +846,7 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
     };
 
     // Runs the patcher on a file with the given content and returns whether it changed anything.
+    size_t left_out = 0u;
     auto const patch_path =
         std::filesystem::temp_directory_path() /
         ("takx_multivalue_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
@@ -855,7 +856,7 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
             std::ofstream f(patch_path, std::ios::binary | std::ios::trunc);
             f.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         }
-        bool const changed = takio::detail::patch_multivalue_tags_in_file(patch_path.string(), fmt, file_tags);
+        bool const changed = takio::detail::patch_tags_in_file(patch_path.string(), fmt, file_tags, left_out);
         bytes = takio::detail::slurp_file_or_stdin(patch_path.string());
         std::filesystem::remove(patch_path);
         return changed;
@@ -1012,6 +1013,167 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         auto const trailing_orig = trailing;
         CHECK(!patch(trailing, takio::AudioFormat::M4a, tags));
         CHECK(trailing == trailing_orig);
+    }
+
+    // 4. FLAC picture parsing + MP3 APIC / MP4 covr embedding
+    {
+        auto b64_enc = [](const std::vector<uint8_t> &raw) {
+            static constexpr char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string out;
+            size_t i = 0u;
+            while (i + 3u <= raw.size()) {
+                uint32_t const n = (static_cast<uint32_t>(raw[i]) << 16) | (static_cast<uint32_t>(raw[i + 1u]) << 8) |
+                                   static_cast<uint32_t>(raw[i + 2u]);
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 6) & 0x3Fu]);
+                out.push_back(kAlpha[n & 0x3Fu]);
+                i += 3u;
+            }
+            size_t const rem = raw.size() - i;
+            if (rem == 1u) {
+                uint32_t const n = static_cast<uint32_t>(raw[i]) << 16;
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back('=');
+                out.push_back('=');
+            } else if (rem == 2u) {
+                uint32_t const n = (static_cast<uint32_t>(raw[i]) << 16) | (static_cast<uint32_t>(raw[i + 1u]) << 8);
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 6) & 0x3Fu]);
+                out.push_back('=');
+            }
+            return out;
+        };
+        auto make_pic_block = [](uint32_t type, const std::string &mime, const std::string &desc,
+                                 const std::vector<uint8_t> &img) {
+            std::vector<uint8_t> blk;
+            put_be32(blk, type);
+            put_be32(blk, static_cast<uint32_t>(mime.size()));
+            put_str(blk, mime.data(), mime.size());
+            put_be32(blk, static_cast<uint32_t>(desc.size()));
+            put_str(blk, desc.data(), desc.size());
+            put_be32(blk, 1u);
+            put_be32(blk, 1u);
+            put_be32(blk, 24u);
+            put_be32(blk, 0u);
+            put_be32(blk, static_cast<uint32_t>(img.size()));
+            blk.insert(blk.end(), img.begin(), img.end());
+            return blk;
+        };
+
+        std::vector<uint8_t> const jpeg_img{0xFFu, 0xD8u, 0xFFu, 0xE0u, 0x01u, 0x02u, 0xFFu, 0xD9u};
+        std::vector<uint8_t> const png_img{0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au, 0xAAu, 0xBBu};
+        auto const jpeg_blk = make_pic_block(3u, "image/jpeg", "Front", jpeg_img);
+        auto const png_blk = make_pic_block(4u, "image/jpeg", "Front", png_img);
+
+        takio::detail::FlacPicture parsed;
+        CHECK(takio::detail::parse_flac_picture_block(jpeg_blk, parsed));
+        CHECK_EQ(parsed.type, uint32_t{3});
+        CHECK(parsed.mime_type == "image/jpeg");
+        CHECK(parsed.description == "Front");
+        CHECK(std::equal(parsed.data.begin(), parsed.data.end(), jpeg_img.begin(), jpeg_img.end()));
+
+        // Truncated and overflowing picture lengths must be rejected.
+        std::vector<uint8_t> trunc_pic(jpeg_blk.begin(), jpeg_blk.begin() + 20);
+        CHECK(!takio::detail::parse_flac_picture_block(trunc_pic, parsed));
+        auto bad_len_pic = jpeg_blk;
+        bad_len_pic[4] = 0x7Fu; // mime_len huge
+        CHECK(!takio::detail::parse_flac_picture_block(bad_len_pic, parsed));
+        auto extra_byte_pic = jpeg_blk;
+        extra_byte_pic.push_back(0x42u);
+        CHECK(!takio::detail::parse_flac_picture_block(extra_byte_pic, parsed));
+
+        std::map<std::string, std::string> pic_tags;
+        pic_tags["METADATA_BLOCK_PICTURE"] = b64_enc(jpeg_blk) + std::string(1u, '\0') + b64_enc(png_blk);
+
+        // Both pictures go in front of the padding; equal descriptions are told apart.
+        std::vector<uint8_t> const audio_tail{0xFFu, 0xFBu, 0x90u, 0x64u, 0x55u, 0x66u};
+        std::vector<uint8_t> id3_body = make_id3_frame("TSSE", {0x03u, 'L'});
+        id3_body.insert(id3_body.end(), 16u, 0u); // padding
+        std::vector<uint8_t> mp3;
+        put_str(mp3, "ID3\x04\0\0", 6u);
+        put_synchsafe(mp3, static_cast<uint32_t>(id3_body.size()));
+        mp3.insert(mp3.end(), id3_body.begin(), id3_body.end());
+        mp3.insert(mp3.end(), audio_tail.begin(), audio_tail.end());
+        auto const plain_mp3 = mp3;
+        CHECK(patch(mp3, takio::AudioFormat::Mp3, pic_tags));
+        CHECK_EQ(left_out, size_t{0});
+        std::string const mp3_s(reinterpret_cast<const char *>(mp3.data()), mp3.size());
+        std::string const front_text("\x03image/jpeg\0\x03"
+                                     "Front\0\xFF\xD8\xFF",
+                                     22u);
+        std::string const back_text("\x03image/png\0\x04"
+                                    "Front (2)\0\x89PNG",
+                                    26u);
+        size_t const front_at = mp3_s.find(front_text);
+        size_t const back_at = mp3_s.find(back_text);
+        CHECK(front_at != std::string::npos);
+        CHECK(back_at != std::string::npos);
+        CHECK(front_at < back_at);
+        CHECK(mp3_s.ends_with(std::string(16u, '\0') +
+                              std::string(reinterpret_cast<const char *>(audio_tail.data()), audio_tail.size())));
+
+        // A picture that cannot be read, or a file that cannot be changed, is counted as left out.
+        std::map<std::string, std::string> bad_tags;
+        bad_tags["METADATA_BLOCK_PICTURE"] = "not base64";
+        auto unchanged = plain_mp3;
+        CHECK(!patch(unchanged, takio::AudioFormat::Mp3, bad_tags));
+        CHECK_EQ(left_out, size_t{1});
+        CHECK(unchanged == plain_mp3);
+        auto no_header = audio_tail;
+        no_header.resize(64u, 0x55u);
+        CHECK(!patch(no_header, takio::AudioFormat::Mp3, pic_tags));
+        CHECK_EQ(left_out, size_t{2});
+
+        // MP4 with moov after mdat gets covr box containing type=13 (JPEG) and type=14 (PNG).
+        std::vector<uint8_t> const ftyp = make_mp4_box("ftyp", {0x4Du, 0x34u, 0x41u, 0x20u});
+        std::vector<uint8_t> const mdat = make_mp4_box("mdat", {0xDEu, 0xADu, 0xBEu, 0xEFu});
+        std::vector<uint8_t> ilst_in;
+        auto ilst_box = make_mp4_box("ilst", ilst_in);
+        std::vector<uint8_t> meta_in(4u, 0u);
+        meta_in.insert(meta_in.end(), ilst_box.begin(), ilst_box.end());
+        auto meta_box = make_mp4_box("meta", meta_in);
+        auto udta_box = make_mp4_box("udta", meta_box);
+        auto moov_box = make_mp4_box("moov", udta_box);
+        std::vector<uint8_t> mp4;
+        mp4.insert(mp4.end(), ftyp.begin(), ftyp.end());
+        mp4.insert(mp4.end(), mdat.begin(), mdat.end());
+        mp4.insert(mp4.end(), moov_box.begin(), moov_box.end());
+        auto const plain_mp4 = mp4;
+        CHECK(patch(mp4, takio::AudioFormat::M4a, pic_tags));
+        CHECK_EQ(left_out, size_t{0});
+        size_t const moov_off = ftyp.size() + mdat.size();
+        CHECK_EQ(static_cast<size_t>(takio::detail::rd_be32(mp4.data() + moov_off)), mp4.size() - moov_off);
+        std::string const mp4_s(reinterpret_cast<const char *>(mp4.data()), mp4.size());
+        size_t const covr_pos = mp4_s.find("covr");
+        CHECK(covr_pos != std::string::npos);
+        CHECK(mp4_s.find("data\x00\x00\x00\x0D\x00\x00\x00\x00", covr_pos, 12u) != std::string::npos);
+        CHECK(mp4_s.find("data\x00\x00\x00\x0E\x00\x00\x00\x00", covr_pos, 12u) != std::string::npos);
+        // moov before mdat must refuse cover embedding untouched.
+        std::vector<uint8_t> fs_mp4;
+        fs_mp4.insert(fs_mp4.end(), ftyp.begin(), ftyp.end());
+        fs_mp4.insert(fs_mp4.end(), moov_box.begin(), moov_box.end());
+        fs_mp4.insert(fs_mp4.end(), mdat.begin(), mdat.end());
+        auto const fs_orig = fs_mp4;
+        CHECK(!patch(fs_mp4, takio::AudioFormat::M4a, pic_tags));
+        CHECK_EQ(left_out, size_t{2});
+        CHECK(fs_mp4 == fs_orig);
+
+        // M4A takes no GIF, whatever type the picture declares; MP3 keeps it.
+        std::vector<uint8_t> const gif_img{'G', 'I', 'F', '8', '9', 'a'};
+        std::map<std::string, std::string> gif_tags;
+        gif_tags["METADATA_BLOCK_PICTURE"] =
+            b64_enc(make_pic_block(3u, "image/png", "", gif_img)) + std::string(1u, '\0') + b64_enc(png_blk);
+        auto gif_mp4 = plain_mp4;
+        CHECK(patch(gif_mp4, takio::AudioFormat::M4a, gif_tags));
+        CHECK_EQ(left_out, size_t{1});
+        CHECK(std::string(gif_mp4.begin(), gif_mp4.end()).find("GIF89a") == std::string::npos);
+        auto gif_mp3 = plain_mp3;
+        CHECK(patch(gif_mp3, takio::AudioFormat::Mp3, gif_tags));
+        CHECK_EQ(left_out, size_t{0});
+        CHECK(std::string(gif_mp3.begin(), gif_mp3.end()).find("GIF89a") != std::string::npos);
     }
 }
 

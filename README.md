@@ -291,7 +291,7 @@ takc -p2 track.wv track.tak
 takc -d output.takx restored.wav
 takc -d output.takx restored.flac
 takc -d -b=160k output.takx portable.opus
-takc -d -V=2 output.tak portable.mp3
+takc -d -V=2 output.tak portable.mp3   # MP3 and M4A keep the tags and cover pictures
 
 # Direct .tak <-> .takx cross-codec transcoding (preserves tags & WAV archival metadata)
 takc -p4m legacy.tak upgraded.takx

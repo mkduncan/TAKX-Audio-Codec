@@ -9,6 +9,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ### Added
 - **FLAC cue sheets are kept (`src/io/native_flac.cpp`, `src/cli/takc.cpp`):** the CUESHEET block of a FLAC file is stored in the TAK-X file and written back byte for byte. A part cut out with `--seek` gets no cue sheet, because its positions refer to the whole recording; this now also holds for a `CUESHEET` text tag.
+- **Cover pictures in MP3 and M4A (`src/io/ffmpeg_bridge.cpp`):** pictures stored in a TAK or TAK-X file are written to MP3 with their type and description, and to M4A. M4A files take only JPEG and PNG; a warning says how many other pictures were left out.
 
 ## [2.13.0]
 

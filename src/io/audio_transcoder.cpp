@@ -686,11 +686,7 @@ namespace takio {
                         wmsg << dec.dropped_picture_sizes[wi] << " bytes";
                     }
                     wmsg << "); the pictures of one file may take up 12 MiB together.";
-                    if (opts.warnings != nullptr) {
-                        opts.warnings->push_back(wmsg.str());
-                    } else {
-                        std::cerr << wmsg.str() << "\n";
-                    }
+                    emit_warning(opts, wmsg.str());
                 }
                 if (opts.copy_tags) extracted_tags_out = dec.tags;
                 if (opts.target_pcm_bits != 0) {

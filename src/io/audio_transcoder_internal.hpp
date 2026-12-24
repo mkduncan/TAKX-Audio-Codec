@@ -29,6 +29,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -47,6 +48,14 @@ namespace takio::detail {
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         }
         return s;
+    }
+
+    inline void emit_warning(const TranscodeOptions &opts, const std::string &message) {
+        if (opts.warnings != nullptr) {
+            opts.warnings->push_back(message);
+        } else {
+            std::cerr << message << "\n";
+        }
     }
 
     inline uint16_t rd_le16(const uint8_t *p) noexcept {
@@ -236,6 +245,14 @@ namespace takio::detail {
 
     // --- native_flac.cpp ---
     bool is_valid_flac_cuesheet_block(std::span<const uint8_t> data) noexcept;
+    struct FlacPicture { // points into the parsed block
+        uint32_t type = 0u;
+        std::string_view mime_type;
+        std::string_view description;
+        std::span<const uint8_t> data;
+    };
+    bool parse_flac_picture_block(std::span<const uint8_t> block, FlacPicture &out) noexcept;
+    bool base64_decode(std::string_view text, std::vector<uint8_t> &out);
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags);
@@ -245,10 +262,11 @@ namespace takio::detail {
     void stream_file_to_stdout(const std::string &path);
     std::vector<std::string> split_multivalue_tag_parts(const std::string &value);
     std::string sanitize_ffmpeg_metadata_value(const std::string &value);
-    // Replaces the joined text FFmpeg wrote for repeated tags in an MP3 or MP4 file. Returns false, with the file
-    // unchanged, when there is nothing to replace or the file is not laid out as FFmpeg writes it.
-    bool patch_multivalue_tags_in_file(const std::string &path, AudioFormat fmt,
-                                       const std::map<std::string, std::string> &tags);
+    // Replaces the joined text FFmpeg wrote for repeated tags in an MP3 or MP4 file, and adds the pictures. Returns
+    // false, with the file unchanged, when there is nothing to write or the file is not laid out as FFmpeg writes it.
+    // `pictures_left_out` is the number of pictures in `tags` that are not in the file.
+    bool patch_tags_in_file(const std::string &path, AudioFormat fmt, const std::map<std::string, std::string> &tags,
+                            size_t &pictures_left_out);
     ProbedAudioInfo probe_with_ffprobe(const std::string &path);
     bool is_lossy_codec_name(const std::string &cn);
     void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,
