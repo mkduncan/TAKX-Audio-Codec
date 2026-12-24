@@ -40,6 +40,7 @@ on:
       - "v*"
   pull_request:
     branches: [ main, master ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
     paths:
       - "tools/bench_timing.py"
       - ".github/workflows/timing.yml"
@@ -54,6 +55,7 @@ concurrency:
 jobs:
   public-timing-ratio:
     name: Public Corpus Timing Ratio (v1, ubuntu-24.04)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:

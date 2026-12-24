@@ -25,6 +25,7 @@ on:
       - "v*"
   pull_request:
     branches: [ main, master ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
     paths:
       - "tools/bench_competitor_timing.py"
       - ".github/workflows/competitor_timing.yml"
@@ -39,6 +40,7 @@ concurrency:
 jobs:
   competitor-timing-win64:
     name: Competitor Timing Ratio (v1, windows-2025)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
