@@ -243,7 +243,7 @@ All 7 targets below are built with `-Wall -Wextra -Wpedantic -Werror` (or `/W4 /
 | macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest + scalar parity + Consumer jobs |
 | Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC | Build + CTest + Consumer jobs |
 
-Prebuilt macOS release archives target Apple Silicon (`arm64`) only; no Intel (`x86-64`) macOS runner is configured, and Intel macOS is untested.
+Releases after 2.13.0 also have an archive for Intel Macs (`takx-macos-intel.tar.gz`, macOS 14 or later). The release workflow builds it on an Intel Mac and runs the full test suite and the checks of the unpacked archive there; only the export through FFmpeg is not checked on Intel. Pull requests are tested on Apple Silicon only, and the Python wheels are for Apple Silicon.
 
 ### CMake (Recommended)
 
