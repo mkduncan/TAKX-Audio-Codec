@@ -1561,6 +1561,16 @@ def main() -> int:
                 f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
             )
 
+        # another output format must not silently become .takx.
+        other_out = tmp / "other_format"
+        for opt in ("--out-format=flac", "-f=wav"):
+            r = run_takc(takc, ["-e", opt, str(out_ab), str(other_out)])
+            check(
+                r.returncode == 1 and "folder conversion writes" in r.stderr and not other_out.exists(),
+                f"11b: -e {opt} <folder> is refused",
+                f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
+            )
+
         # 11c: nothing to do is not success.
         no_audio = tmp / "no_audio"
         no_audio.mkdir()

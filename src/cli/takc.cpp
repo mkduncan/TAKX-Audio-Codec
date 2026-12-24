@@ -546,6 +546,11 @@ static int run_takc_main(int argc, char **argv) {
                 std::cerr << "Error: cannot write folder conversion output to stdout ('-').\n";
                 return 1;
             }
+            if (!force_tak && !force_takx && !topts.out_format_hint.empty()) {
+                std::cerr << "Error: folder conversion writes .tak or .takx files only, not '" << topts.out_format_hint
+                          << "'; specify -tak or -x.\n";
+                return 1;
+            }
             if (cfg.write_correction && cfg.lossy_quality >= 0) {
                 std::cerr << "Error: hybrid correction sidecar (-c) is not supported in folder conversion mode.\n";
                 return 1;
@@ -560,7 +565,7 @@ static int run_takc_main(int argc, char **argv) {
             }
             fopts.topts = topts;
             fopts.topts.preset = cfg.preset;
-            fopts.use_takx = !force_tak && (force_takx || topts.out_format_hint != "tak");
+            fopts.use_takx = !force_tak;
             fopts.topts.target_is_tak233 = !fopts.use_takx;
             fopts.topts.target_is_lossy_tak = (cfg.lossy_quality >= 0);
             fopts.takx_no_pitch = takx_no_pitch;
