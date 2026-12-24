@@ -968,4 +968,149 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         CHECK(!patch_mp4_ilst_multivalue_bytes(faststart, tags));
         CHECK(faststart == orig);
     }
+
+    // 4. FLAC picture parsing + MP3 APIC / MP4 covr embedding
+    {
+        auto b64_enc = [](const std::vector<uint8_t> &raw) {
+            static constexpr char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string out;
+            size_t i = 0u;
+            while (i + 3u <= raw.size()) {
+                uint32_t const n = (static_cast<uint32_t>(raw[i]) << 16) | (static_cast<uint32_t>(raw[i + 1u]) << 8) |
+                                   static_cast<uint32_t>(raw[i + 2u]);
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 6) & 0x3Fu]);
+                out.push_back(kAlpha[n & 0x3Fu]);
+                i += 3u;
+            }
+            size_t const rem = raw.size() - i;
+            if (rem == 1u) {
+                uint32_t const n = static_cast<uint32_t>(raw[i]) << 16;
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back('=');
+                out.push_back('=');
+            } else if (rem == 2u) {
+                uint32_t const n = (static_cast<uint32_t>(raw[i]) << 16) | (static_cast<uint32_t>(raw[i + 1u]) << 8);
+                out.push_back(kAlpha[(n >> 18) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 12) & 0x3Fu]);
+                out.push_back(kAlpha[(n >> 6) & 0x3Fu]);
+                out.push_back('=');
+            }
+            return out;
+        };
+        auto make_pic_block = [](uint32_t type, const std::string &mime, const std::string &desc,
+                                 const std::vector<uint8_t> &img) {
+            std::vector<uint8_t> blk;
+            put_be32(blk, type);
+            put_be32(blk, static_cast<uint32_t>(mime.size()));
+            put_str(blk, mime.data(), mime.size());
+            put_be32(blk, static_cast<uint32_t>(desc.size()));
+            put_str(blk, desc.data(), desc.size());
+            put_be32(blk, 1u);
+            put_be32(blk, 1u);
+            put_be32(blk, 24u);
+            put_be32(blk, 0u);
+            put_be32(blk, static_cast<uint32_t>(img.size()));
+            blk.insert(blk.end(), img.begin(), img.end());
+            return blk;
+        };
+
+        std::vector<uint8_t> const jpeg_img{0xFFu, 0xD8u, 0xFFu, 0xE0u, 0x01u, 0x02u, 0xFFu, 0xD9u};
+        std::vector<uint8_t> const png_img{0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au, 0xAAu, 0xBBu};
+        auto const jpeg_blk = make_pic_block(3u, "image/jpeg", "Front", jpeg_img);
+        auto const png_blk = make_pic_block(4u, "image/png", "Back", png_img);
+
+        takio::detail::FlacPicture parsed;
+        CHECK(takio::detail::parse_flac_picture_block(jpeg_blk, parsed));
+        CHECK_EQ(parsed.picture_type, uint32_t{3});
+        CHECK_EQ(parsed.mime_type, std::string("image/jpeg"));
+        CHECK_EQ(parsed.description, std::string("Front"));
+        CHECK(parsed.data == jpeg_img);
+
+        // Truncated and overflowing picture lengths must be rejected.
+        std::vector<uint8_t> trunc_pic(jpeg_blk.begin(), jpeg_blk.begin() + 20);
+        CHECK(!takio::detail::parse_flac_picture_block(trunc_pic, parsed));
+        auto bad_len_pic = jpeg_blk;
+        bad_len_pic[4] = 0x7Fu; // mime_len huge
+        CHECK(!takio::detail::parse_flac_picture_block(bad_len_pic, parsed));
+        auto extra_byte_pic = jpeg_blk;
+        extra_byte_pic.push_back(0x42u);
+        CHECK(!takio::detail::parse_flac_picture_block(extra_byte_pic, parsed));
+
+        std::map<std::string, std::string> pic_tags;
+        pic_tags["METADATA_BLOCK_PICTURE"] = b64_enc(jpeg_blk) + std::string(1u, '\0') + b64_enc(png_blk);
+
+        // Headerless MP3 gets a clean ID3v2.4 header + both APIC frames.
+        std::vector<uint8_t> const audio_tail{0xFFu, 0xFBu, 0x90u, 0x64u, 0x55u, 0x66u};
+        std::vector<uint8_t> bare_mp3 = audio_tail;
+        CHECK(patch_mp3_id3v24_multivalue_bytes(bare_mp3, pic_tags));
+        CHECK_EQ(bare_mp3.size() > 10u + audio_tail.size(), true);
+        CHECK_EQ(bare_mp3[0], uint8_t{'I'});
+        CHECK_EQ(bare_mp3[3], uint8_t{4});
+        CHECK(std::equal(audio_tail.begin(), audio_tail.end(),
+                         bare_mp3.end() - static_cast<std::ptrdiff_t>(audio_tail.size())));
+        std::string const bare_s(reinterpret_cast<const char *>(bare_mp3.data()), bare_mp3.size());
+        CHECK(bare_s.find("APIC") != std::string::npos);
+        CHECK(bare_s.find("image/jpeg") != std::string::npos);
+        CHECK(bare_s.find("image/png") != std::string::npos);
+
+        // Existing ID3v2.4 MP3 with an old APIC frame + padding replaces old APIC before padding.
+        std::vector<uint8_t> old_apic;
+        old_apic.push_back(0x03u);
+        put_str(old_apic, "image/gif", 9u);
+        old_apic.push_back(0u);
+        old_apic.push_back(3u);
+        put_str(old_apic, "Old", 3u);
+        old_apic.push_back(0u);
+        old_apic.push_back(0x11u);
+        auto old_apic_frame = make_id3_frame("APIC", old_apic);
+        auto id3_body = old_apic_frame;
+        id3_body.insert(id3_body.end(), 16u, 0u); // padding
+        std::vector<uint8_t> mp3_with_apic;
+        put_str(mp3_with_apic, "ID3", 3u);
+        mp3_with_apic.push_back(4u);
+        mp3_with_apic.push_back(0u);
+        mp3_with_apic.push_back(0u);
+        put_synchsafe(mp3_with_apic, static_cast<uint32_t>(id3_body.size()));
+        mp3_with_apic.insert(mp3_with_apic.end(), id3_body.begin(), id3_body.end());
+        mp3_with_apic.insert(mp3_with_apic.end(), audio_tail.begin(), audio_tail.end());
+        CHECK(patch_mp3_id3v24_multivalue_bytes(mp3_with_apic, pic_tags));
+        std::string const rep_s(reinterpret_cast<const char *>(mp3_with_apic.data()), mp3_with_apic.size());
+        CHECK(rep_s.find("image/gif") == std::string::npos);
+        CHECK(rep_s.find("image/jpeg") != std::string::npos);
+        CHECK(rep_s.find("image/png") != std::string::npos);
+
+        // MP4 with moov after mdat gets covr box containing type=13 (JPEG) and type=14 (PNG).
+        std::vector<uint8_t> const ftyp = make_mp4_box("ftyp", {0x4Du, 0x34u, 0x41u, 0x20u});
+        std::vector<uint8_t> const mdat = make_mp4_box("mdat", {0xDEu, 0xADu, 0xBEu, 0xEFu});
+        std::vector<uint8_t> ilst_in;
+        auto ilst_box = make_mp4_box("ilst", ilst_in);
+        std::vector<uint8_t> meta_in(4u, 0u);
+        meta_in.insert(meta_in.end(), ilst_box.begin(), ilst_box.end());
+        auto meta_box = make_mp4_box("meta", meta_in);
+        auto udta_box = make_mp4_box("udta", meta_box);
+        auto moov_box = make_mp4_box("moov", udta_box);
+        std::vector<uint8_t> mp4;
+        mp4.insert(mp4.end(), ftyp.begin(), ftyp.end());
+        mp4.insert(mp4.end(), mdat.begin(), mdat.end());
+        mp4.insert(mp4.end(), moov_box.begin(), moov_box.end());
+        CHECK(patch_mp4_ilst_multivalue_bytes(mp4, pic_tags));
+        size_t const moov_off = ftyp.size() + mdat.size();
+        CHECK_EQ(static_cast<size_t>(takio::detail::rd_be32(mp4.data() + moov_off)), mp4.size() - moov_off);
+        std::string const mp4_s(reinterpret_cast<const char *>(mp4.data()), mp4.size());
+        size_t const covr_pos = mp4_s.find("covr");
+        CHECK(covr_pos != std::string::npos);
+        CHECK(mp4_s.find("data\x00\x00\x00\x0D\x00\x00\x00\x00", covr_pos, 12u) != std::string::npos);
+        CHECK(mp4_s.find("data\x00\x00\x00\x0E\x00\x00\x00\x00", covr_pos, 12u) != std::string::npos);
+        // moov before mdat must refuse cover embedding untouched.
+        std::vector<uint8_t> fs_mp4;
+        fs_mp4.insert(fs_mp4.end(), ftyp.begin(), ftyp.end());
+        fs_mp4.insert(fs_mp4.end(), moov_box.begin(), moov_box.end());
+        fs_mp4.insert(fs_mp4.end(), mdat.begin(), mdat.end());
+        auto const fs_orig = fs_mp4;
+        CHECK(!patch_mp4_ilst_multivalue_bytes(fs_mp4, pic_tags));
+        CHECK(fs_mp4 == fs_orig);
+    }
 }

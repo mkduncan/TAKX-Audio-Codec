@@ -540,6 +540,74 @@ def main() -> int:
                         f"mutagen {label} ©gen preserves all three GENRE values",
                         f"got={got_gen}",
                     )
+
+                print("\n=== 10. Cover art pictures embedded in MP3 and M4A via FFmpeg ===")
+                from mutagen.mp4 import MP4Cover
+
+                front_sha = hashlib.sha256(front_png).hexdigest()
+                back_sha = hashlib.sha256(back_jpg).hexdigest()
+
+                mp3_apics = list(mp3_t.tags.getall("APIC")) if mp3_t.tags else []
+                check(len(mp3_apics) == 2, f"mutagen MP3 reads both embedded APIC frames (got {len(mp3_apics)})")
+                if len(mp3_apics) == 2:
+                    by_type = {int(a.type): a for a in mp3_apics}
+                    check(
+                        3 in by_type
+                        and hashlib.sha256(by_type[3].data).hexdigest() == front_sha
+                        and by_type[3].mime == "image/png"
+                        and by_type[3].desc == "Front Cover — 日本語",
+                        "mutagen MP3 front PNG APIC matches SHA-256, MIME, type, and description",
+                    )
+                    check(
+                        4 in by_type
+                        and hashlib.sha256(by_type[4].data).hexdigest() == back_sha
+                        and by_type[4].mime == "image/jpeg"
+                        and by_type[4].desc == "Back",
+                        "mutagen MP3 back JPEG APIC matches SHA-256, MIME, type, and description",
+                    )
+
+                for label, fpath in (("M4A ALAC", exp_alac), ("M4A AAC", exp_aac)):
+                    m4a_t = MP4(str(fpath))
+                    covrs = list(m4a_t.get("covr", []))
+                    check(len(covrs) == 2, f"mutagen {label} reads both covr entries (got {len(covrs)})")
+                    if len(covrs) == 2:
+                        check(
+                            hashlib.sha256(bytes(covrs[0])).hexdigest() == front_sha
+                            and covrs[0].imageformat == MP4Cover.FORMAT_PNG,
+                            f"mutagen {label} front PNG covr matches SHA-256 and FORMAT_PNG",
+                        )
+                        check(
+                            hashlib.sha256(bytes(covrs[1])).hexdigest() == back_sha
+                            and covrs[1].imageformat == MP4Cover.FORMAT_JPEG,
+                            f"mutagen {label} back JPEG covr matches SHA-256 and FORMAT_JPEG",
+                        )
+
+                # Picture-only FLAC (zero text tags, single PNG cover) -> TAK-X -> MP3 & M4A
+                pic_only_flac = tmp / "pic_only.flac"
+                pic_only_takx = tmp / "pic_only.takx"
+                pic_only_mp3 = tmp / "pic_only.mp3"
+                pic_only_m4a = tmp / "pic_only.m4a"
+                write_flac_with_metadata(pic_only_flac, pcm, [], [pic_front_raw])
+                rp_e = run_cmd([takc, "-e", "-x", "-p0", "--backend=native", "-overwrite", "-q", str(pic_only_flac), str(pic_only_takx)])
+                rp_m = run_cmd([takc, "-d", "-overwrite", "-q", str(pic_only_takx), str(pic_only_mp3)])
+                rp_a = run_cmd([takc, "-d", "-overwrite", "-q", str(pic_only_takx), str(pic_only_m4a)])
+                check(
+                    rp_e.returncode == 0 and rp_m.returncode == 0 and rp_a.returncode == 0,
+                    "picture-only FLAC -> TAK-X -> MP3 and M4A exits 0",
+                    (rp_e.stderr + rp_m.stderr + rp_a.stderr).strip()[:200],
+                )
+                po_mp3_apics = list(MP3(str(pic_only_mp3)).tags.getall("APIC")) if MP3(str(pic_only_mp3)).tags else []
+                check(
+                    len(po_mp3_apics) == 1 and hashlib.sha256(po_mp3_apics[0].data).hexdigest() == front_sha,
+                    "mutagen reads picture-only MP3 APIC with exact SHA-256",
+                )
+                po_m4a_covrs = list(MP4(str(pic_only_m4a)).get("covr", []))
+                check(
+                    len(po_m4a_covrs) == 1
+                    and hashlib.sha256(bytes(po_m4a_covrs[0])).hexdigest() == front_sha
+                    and po_m4a_covrs[0].imageformat == MP4Cover.FORMAT_PNG,
+                    "mutagen reads picture-only M4A covr with exact SHA-256",
+                )
             else:
                 print("  [SKIP] mutagen not installed for FFmpeg MP3/M4A tag assertions")
         else:

@@ -25,9 +25,11 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -228,6 +230,19 @@ namespace takio::detail {
     void write_qoa_stream(std::ostream &os, const DecodedAudio &a);
 
     // --- native_flac.cpp ---
+    inline constexpr size_t kMaxFlacPictureRawBytes = 12u << 20; // <= 16 MiB after base64 expansion
+    struct FlacPicture {
+        uint32_t picture_type = 3u;
+        std::string mime_type;
+        std::string description;
+        uint32_t width = 0u;
+        uint32_t height = 0u;
+        uint32_t depth = 0u;
+        uint32_t colors = 0u;
+        std::vector<uint8_t> data;
+    };
+    bool base64_decode(std::string_view text, std::vector<uint8_t> &out);
+    bool parse_flac_picture_block(std::span<const uint8_t> data, FlacPicture &out);
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags);

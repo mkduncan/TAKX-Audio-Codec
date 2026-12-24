@@ -186,16 +186,74 @@ namespace takio::detail {
                        "day";
             return {};
         }
+
+        std::vector<FlacPicture> extract_flac_pictures_from_tags(const std::map<std::string, std::string> &tags) {
+            std::vector<FlacPicture> pictures;
+            for (const auto &[k, v] : tags) {
+                std::string const lk = to_lower_ascii(strip_nul_bytes(k));
+                if (lk != "metadata_block_picture") continue;
+                for (const auto &part : split_multivalue_tag_parts(v)) {
+                    std::vector<uint8_t> raw;
+                    if (!base64_decode(part, raw)) continue;
+                    FlacPicture pic;
+                    if (parse_flac_picture_block(raw, pic) && !pic.data.empty()) {
+                        pictures.push_back(std::move(pic));
+                    }
+                }
+            }
+            return pictures;
+        }
+
+        std::pair<std::string, uint32_t> resolve_picture_mime_and_mp4_type(const FlacPicture &pic) {
+            std::string mime = to_lower_ascii(strip_nul_bytes(pic.mime_type));
+            bool const is_jpeg_sig =
+                pic.data.size() >= 3u && pic.data[0] == 0xFFu && pic.data[1] == 0xD8u && pic.data[2] == 0xFFu;
+            bool const is_png_sig = pic.data.size() >= 8u && pic.data[0] == 0x89u && pic.data[1] == 'P' &&
+                                    pic.data[2] == 'N' && pic.data[3] == 'G' && pic.data[4] == 0x0Du &&
+                                    pic.data[5] == 0x0Au && pic.data[6] == 0x1Au && pic.data[7] == 0x0Au;
+            uint32_t mp4_type = 0u;
+            if (mime == "image/jpeg" || mime == "image/jpg" || is_jpeg_sig) {
+                mp4_type = 13u;
+                if (mime.empty()) mime = "image/jpeg";
+            } else if (mime == "image/png" || is_png_sig) {
+                mp4_type = 14u;
+                if (mime.empty()) mime = "image/png";
+            } else if (mime.empty()) {
+                mime = "application/octet-stream";
+            }
+            return {std::move(mime), mp4_type};
+        }
+
+        bool append_id3v24_apic_frames(std::vector<uint8_t> &body, const std::vector<FlacPicture> &pictures) {
+            bool added = false;
+            for (const auto &pic : pictures) {
+                auto const [mime, mp4_type] = resolve_picture_mime_and_mp4_type(pic);
+                (void)mp4_type;
+                std::string const desc = strip_nul_bytes(pic.description);
+                size_t const payload_sz = 1u + mime.size() + 1u + 1u + desc.size() + 1u + pic.data.size();
+                if (payload_sz >= kMaxSynchsafeSize) continue;
+                if (body.size() >= kMaxSynchsafeSize - 10u) break;
+                if (payload_sz > (kMaxSynchsafeSize - 10u - body.size())) continue;
+                body.insert(body.end(), {'A', 'P', 'I', 'C'});
+                uint8_t fsz_enc[4]{};
+                encode_synchsafe_u32(static_cast<uint32_t>(payload_sz), fsz_enc);
+                body.insert(body.end(), fsz_enc, fsz_enc + 4u);
+                body.push_back(0u);
+                body.push_back(0u);
+                body.push_back(0x03u); // UTF-8
+                body.insert(body.end(), mime.begin(), mime.end());
+                body.push_back(0u);
+                body.push_back(static_cast<uint8_t>(pic.picture_type <= 255u ? pic.picture_type : 3u));
+                body.insert(body.end(), desc.begin(), desc.end());
+                body.push_back(0u);
+                body.insert(body.end(), pic.data.begin(), pic.data.end());
+                added = true;
+            }
+            return added;
+        }
     } // namespace
 
     bool patch_mp3_id3v24_multivalue_bytes(std::vector<uint8_t> &mp3, const std::map<std::string, std::string> &tags) {
-        if (mp3.size() < 10u || mp3[0] != 'I' || mp3[1] != 'D' || mp3[2] != '3') return false;
-        // Require clean ID3v2.4 header without unsynchronisation, extended header, or footer flags.
-        if (mp3[3] != 4u || mp3[4] != 0u || mp3[5] != 0u) return false;
-        uint32_t tag_size = 0u;
-        if (!decode_synchsafe_u32(mp3.data() + 6u, tag_size)) return false;
-        if (static_cast<size_t>(tag_size) > mp3.size() - 10u) return false;
-
         std::map<std::string, std::vector<std::string>> std_frames;
         std::map<std::string, std::vector<std::string>> custom_frames;
         for (const auto &[k, v] : tags) {
@@ -210,17 +268,42 @@ namespace takio::detail {
                 custom_frames.try_emplace(lk, std::move(parts));
             }
         }
-        if (std_frames.empty() && custom_frames.empty()) return false;
+        auto const pictures = extract_flac_pictures_from_tags(tags);
+        if (std_frames.empty() && custom_frames.empty() && pictures.empty()) return false;
+
+        bool const has_id3 = mp3.size() >= 10u && mp3[0] == 'I' && mp3[1] == 'D' && mp3[2] == '3';
+        if (!has_id3) {
+            if (pictures.empty()) return false;
+            std::vector<uint8_t> body;
+            if (!append_id3v24_apic_frames(body, pictures) || body.size() >= kMaxSynchsafeSize) return false;
+            std::vector<uint8_t> rebuilt;
+            rebuilt.reserve(10u + body.size() + mp3.size());
+            rebuilt.insert(rebuilt.end(), {'I', 'D', '3', 4u, 0u, 0u});
+            uint8_t tsz_enc[4]{};
+            encode_synchsafe_u32(static_cast<uint32_t>(body.size()), tsz_enc);
+            rebuilt.insert(rebuilt.end(), tsz_enc, tsz_enc + 4u);
+            rebuilt.insert(rebuilt.end(), body.begin(), body.end());
+            rebuilt.insert(rebuilt.end(), mp3.begin(), mp3.end());
+            mp3 = std::move(rebuilt);
+            return true;
+        }
+
+        // Require clean ID3v2.4 header without unsynchronisation, extended header, or footer flags.
+        if (mp3[3] != 4u || mp3[4] != 0u || mp3[5] != 0u) return false;
+        uint32_t tag_size = 0u;
+        if (!decode_synchsafe_u32(mp3.data() + 6u, tag_size)) return false;
+        if (static_cast<size_t>(tag_size) > mp3.size() - 10u) return false;
 
         size_t const tag_end = 10u + static_cast<size_t>(tag_size);
         std::vector<uint8_t> body;
         body.reserve(static_cast<size_t>(tag_size) + 64u);
+        std::vector<uint8_t> padding_tail;
         bool modified = false;
         size_t pos = 10u;
         while (pos < tag_end) {
             if (mp3[pos] == 0u) {
-                body.insert(body.end(), mp3.begin() + static_cast<std::ptrdiff_t>(pos),
-                            mp3.begin() + static_cast<std::ptrdiff_t>(tag_end));
+                padding_tail.insert(padding_tail.end(), mp3.begin() + static_cast<std::ptrdiff_t>(pos),
+                                    mp3.begin() + static_cast<std::ptrdiff_t>(tag_end));
                 break;
             }
             if (tag_end - pos < 10u) return false;
@@ -228,6 +311,12 @@ namespace takio::detail {
             uint32_t frame_sz = 0u;
             if (!decode_synchsafe_u32(mp3.data() + pos + 4u, frame_sz)) return false;
             if (static_cast<size_t>(frame_sz) > tag_end - pos - 10u) return false;
+
+            if (!pictures.empty() && fid == "APIC") {
+                modified = true;
+                pos += 10u + static_cast<size_t>(frame_sz);
+                continue;
+            }
 
             uint8_t const flags0 = mp3[pos + 8u];
             uint8_t const flags1 = mp3[pos + 9u];
@@ -279,6 +368,14 @@ namespace takio::detail {
             pos += 10u + static_cast<size_t>(frame_sz);
         }
 
+        if (!pictures.empty() && append_id3v24_apic_frames(body, pictures)) {
+            modified = true;
+        }
+        if (!padding_tail.empty()) {
+            if (body.size() >= kMaxSynchsafeSize || padding_tail.size() > kMaxSynchsafeSize - body.size()) return false;
+            body.insert(body.end(), padding_tail.begin(), padding_tail.end());
+        }
+
         if (!modified || body.size() >= kMaxSynchsafeSize) return false;
         std::vector<uint8_t> rebuilt;
         rebuilt.reserve(10u + body.size() + (mp3.size() - tag_end));
@@ -302,7 +399,15 @@ namespace takio::detail {
             std::string const fourcc = mp4_ilst_fourcc_for_key(lk);
             if (!fourcc.empty()) ilst_map.try_emplace(fourcc, std::move(parts));
         }
-        if (ilst_map.empty()) return false;
+        std::vector<std::pair<uint32_t, std::vector<uint8_t>>> mp4_covers;
+        for (auto &pic : extract_flac_pictures_from_tags(tags)) {
+            auto const [mime, mp4_type] = resolve_picture_mime_and_mp4_type(pic);
+            (void)mime;
+            if (mp4_type == 13u || mp4_type == 14u) {
+                mp4_covers.emplace_back(mp4_type, std::move(pic.data));
+            }
+        }
+        if (ilst_map.empty() && mp4_covers.empty()) return false;
 
         // Walk top-level MP4 boxes safely; require moov strictly after mdat so chunk offsets stay valid.
         bool found_mdat = false;
@@ -344,6 +449,7 @@ namespace takio::detail {
             return false;
         }
 
+        constexpr uint64_t kMaxBox = std::numeric_limits<uint32_t>::max();
         std::vector<uint8_t> new_ilst_body;
         new_ilst_body.reserve(static_cast<size_t>(ilst_sz) + 64u);
         size_t const ilst_end = ilst_off + static_cast<size_t>(ilst_sz);
@@ -354,13 +460,18 @@ namespace takio::detail {
             uint32_t const item_sz = rd_be32(mp4.data() + ipos);
             if (item_sz < 8u || static_cast<size_t>(item_sz) > ilst_end - ipos) return false;
             std::string const fcc(reinterpret_cast<const char *>(mp4.data() + ipos + 4u), 4u);
+            if (!mp4_covers.empty() && fcc == "covr") {
+                modified = true;
+                ipos += static_cast<size_t>(item_sz);
+                continue;
+            }
             auto const it = ilst_map.find(fcc);
             if (it != ilst_map.end()) {
                 std::vector<uint8_t> item_payload;
                 for (const auto &part : it->second) {
-                    if (part.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()) - 16u) return false;
+                    if (part.size() > static_cast<size_t>(kMaxBox) - 16u) return false;
                     uint32_t const data_sz = static_cast<uint32_t>(16u + part.size());
-                    if (item_payload.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()) - data_sz) {
+                    if (item_payload.size() > static_cast<size_t>(kMaxBox) - data_sz) {
                         return false;
                     }
                     push_be32(item_payload, data_sz);
@@ -370,21 +481,45 @@ namespace takio::detail {
                     item_payload.insert(item_payload.end(), reinterpret_cast<const uint8_t *>(part.data()),
                                         reinterpret_cast<const uint8_t *>(part.data()) + part.size());
                 }
-                if (item_payload.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()) - 8u) return false;
-                push_be32(new_ilst_body, static_cast<uint32_t>(8u + item_payload.size()));
+                if (item_payload.size() > static_cast<size_t>(kMaxBox) - 8u) return false;
+                uint64_t const box_sz = 8ULL + static_cast<uint64_t>(item_payload.size());
+                if (new_ilst_body.size() > static_cast<size_t>(kMaxBox) - box_sz) return false;
+                push_be32(new_ilst_body, static_cast<uint32_t>(box_sz));
                 new_ilst_body.insert(new_ilst_body.end(), reinterpret_cast<const uint8_t *>(fcc.data()),
                                      reinterpret_cast<const uint8_t *>(fcc.data()) + 4u);
                 new_ilst_body.insert(new_ilst_body.end(), item_payload.begin(), item_payload.end());
                 modified = true;
             } else {
+                if (new_ilst_body.size() > static_cast<size_t>(kMaxBox) - item_sz) return false;
                 new_ilst_body.insert(new_ilst_body.end(), mp4.begin() + static_cast<std::ptrdiff_t>(ipos),
                                      mp4.begin() + static_cast<std::ptrdiff_t>(ipos + item_sz));
             }
             ipos += static_cast<size_t>(item_sz);
         }
-        if (ipos != ilst_end || !modified) return false;
+        if (ipos != ilst_end) return false;
 
-        constexpr uint64_t kMaxBox = std::numeric_limits<uint32_t>::max();
+        if (!mp4_covers.empty()) {
+            std::vector<uint8_t> covr_payload;
+            for (const auto &[mp4_type, img] : mp4_covers) {
+                if (img.size() > static_cast<size_t>(kMaxBox) - 16u) return false;
+                uint32_t const data_sz = static_cast<uint32_t>(16u + img.size());
+                if (covr_payload.size() > static_cast<size_t>(kMaxBox) - data_sz) return false;
+                push_be32(covr_payload, data_sz);
+                covr_payload.insert(covr_payload.end(), {'d', 'a', 't', 'a'});
+                push_be32(covr_payload, mp4_type);
+                push_be32(covr_payload, 0u); // default locale
+                covr_payload.insert(covr_payload.end(), img.begin(), img.end());
+            }
+            if (covr_payload.size() > static_cast<size_t>(kMaxBox) - 8u) return false;
+            uint64_t const covr_sz = 8ULL + static_cast<uint64_t>(covr_payload.size());
+            if (new_ilst_body.size() > static_cast<size_t>(kMaxBox) - covr_sz) return false;
+            push_be32(new_ilst_body, static_cast<uint32_t>(covr_sz));
+            new_ilst_body.insert(new_ilst_body.end(), {'c', 'o', 'v', 'r'});
+            new_ilst_body.insert(new_ilst_body.end(), covr_payload.begin(), covr_payload.end());
+            modified = true;
+        }
+        if (!modified) return false;
+
         if (new_ilst_body.size() > static_cast<size_t>(kMaxBox) - 8u) return false;
         uint64_t const new_ilst_sz = 8ULL + static_cast<uint64_t>(new_ilst_body.size());
         int64_t const delta = static_cast<int64_t>(new_ilst_sz) - static_cast<int64_t>(ilst_sz);
@@ -1018,13 +1153,17 @@ namespace takio::detail {
         }
 
         bool has_multivalue_tag = false;
+        bool has_picture_tag = false;
         if (opts.copy_tags) {
             for (const auto &[k, v] : tags) {
                 std::string const clean_k = strip_nul_bytes(k);
                 if (clean_k.empty()) continue;
                 // Picture payloads (base64 METADATA_BLOCK_PICTURE) can exceed OS per-argument
-                // limits (e.g., Linux MAX_ARG_STRLEN / Windows command line) and are not text tags.
-                if (to_lower_ascii(clean_k) == "metadata_block_picture") continue;
+                // limits (e.g., Linux MAX_ARG_STRLEN / Windows command line) and are embedded post-mux.
+                if (to_lower_ascii(clean_k) == "metadata_block_picture") {
+                    has_picture_tag = true;
+                    continue;
+                }
                 if (split_multivalue_tag_parts(v).size() >= 2u) has_multivalue_tag = true;
                 std::string const clean_v = sanitize_ffmpeg_metadata_value(v);
                 std::string kv;
@@ -1035,6 +1174,9 @@ namespace takio::detail {
                 args.emplace_back("-metadata");
                 args.push_back(std::move(kv));
             }
+        }
+        if (out_fmt == AudioFormat::Mp3) {
+            args.insert(args.end(), {"-id3v2_version", "4"});
         }
         if (!muxer.empty()) {
             args.insert(args.end(), {"-f", muxer});
@@ -1059,7 +1201,7 @@ namespace takio::detail {
         if (r.exit_code != 0) {
             throw std::runtime_error("FFmpeg failed encoding '" + output_path + "': " + r.output);
         }
-        if (opts.copy_tags && has_multivalue_tag &&
+        if (opts.copy_tags && (has_multivalue_tag || has_picture_tag) &&
             (out_fmt == AudioFormat::Mp3 || out_fmt == AudioFormat::M4a || out_fmt == AudioFormat::Alac)) {
             std::vector<uint8_t> out_bytes = slurp_file_or_stdin(target_out);
             bool const patched = (out_fmt == AudioFormat::Mp3) ? patch_mp3_id3v24_multivalue_bytes(out_bytes, tags)

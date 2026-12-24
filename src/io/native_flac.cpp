@@ -12,7 +12,6 @@ namespace takio::detail {
         // =====================================================================
         constexpr size_t kMaxFlacMetaBlockBytes = 0xFFFFFFu;
         constexpr size_t kMaxTagValueBytes = 16u << 20;
-        constexpr size_t kMaxFlacPictureRawBytes = 12u << 20; // <= 16 MiB after base64 expansion
 
         bool ieq_ascii(std::string_view a, std::string_view b) noexcept {
             if (a.size() != b.size()) return false;
@@ -83,42 +82,6 @@ namespace takio::detail {
             if (c == '+') return 62;
             if (c == '/') return 63;
             return -1;
-        }
-
-        bool base64_decode(std::string_view text, std::vector<uint8_t> &out) {
-            out.clear();
-            std::string clean;
-            clean.reserve(text.size());
-            for (char const ch : text) {
-                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
-                clean.push_back(ch);
-            }
-            if (clean.empty() || (clean.size() % 4u) != 0u) return false;
-            size_t const groups = clean.size() / 4u;
-            out.reserve(groups * 3u);
-            for (size_t g = 0u; g < groups; ++g) {
-                size_t const base = g * 4u;
-                unsigned char const c0 = static_cast<unsigned char>(clean[base]);
-                unsigned char const c1 = static_cast<unsigned char>(clean[base + 1u]);
-                unsigned char const c2 = static_cast<unsigned char>(clean[base + 2u]);
-                unsigned char const c3 = static_cast<unsigned char>(clean[base + 3u]);
-                int const v0 = base64_val(c0);
-                int const v1 = base64_val(c1);
-                if (v0 < 0 || v1 < 0) return false;
-                bool const pad2 = (c2 == '=');
-                bool const pad3 = (c3 == '=');
-                if (pad2 && !pad3) return false;
-                if ((pad2 || pad3) && (g + 1u != groups)) return false;
-                int const v2 = pad2 ? 0 : base64_val(c2);
-                int const v3 = pad3 ? 0 : base64_val(c3);
-                if (v2 < 0 || v3 < 0) return false;
-                uint32_t const n = (static_cast<uint32_t>(v0) << 18) | (static_cast<uint32_t>(v1) << 12) |
-                                   (static_cast<uint32_t>(v2) << 6) | static_cast<uint32_t>(v3);
-                out.push_back(static_cast<uint8_t>((n >> 16) & 0xFFu));
-                if (!pad2) out.push_back(static_cast<uint8_t>((n >> 8) & 0xFFu));
-                if (!pad3) out.push_back(static_cast<uint8_t>(n & 0xFFu));
-            }
-            return true;
         }
 
         std::vector<std::string> split_multivalue(const std::string &val) {
@@ -489,6 +452,79 @@ namespace takio::detail {
         }
 
     } // namespace
+
+    bool base64_decode(std::string_view text, std::vector<uint8_t> &out) {
+        out.clear();
+        std::string clean;
+        clean.reserve(text.size());
+        for (char const ch : text) {
+            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
+            clean.push_back(ch);
+        }
+        if (clean.empty() || (clean.size() % 4u) != 0u) return false;
+        size_t const groups = clean.size() / 4u;
+        out.reserve(groups * 3u);
+        for (size_t g = 0u; g < groups; ++g) {
+            size_t const base = g * 4u;
+            unsigned char const c0 = static_cast<unsigned char>(clean[base]);
+            unsigned char const c1 = static_cast<unsigned char>(clean[base + 1u]);
+            unsigned char const c2 = static_cast<unsigned char>(clean[base + 2u]);
+            unsigned char const c3 = static_cast<unsigned char>(clean[base + 3u]);
+            int const v0 = base64_val(c0);
+            int const v1 = base64_val(c1);
+            if (v0 < 0 || v1 < 0) return false;
+            bool const pad2 = (c2 == '=');
+            bool const pad3 = (c3 == '=');
+            if (pad2 && !pad3) return false;
+            if ((pad2 || pad3) && (g + 1u != groups)) return false;
+            int const v2 = pad2 ? 0 : base64_val(c2);
+            int const v3 = pad3 ? 0 : base64_val(c3);
+            if (v2 < 0 || v3 < 0) return false;
+            uint32_t const n = (static_cast<uint32_t>(v0) << 18) | (static_cast<uint32_t>(v1) << 12) |
+                               (static_cast<uint32_t>(v2) << 6) | static_cast<uint32_t>(v3);
+            out.push_back(static_cast<uint8_t>((n >> 16) & 0xFFu));
+            if (!pad2) out.push_back(static_cast<uint8_t>((n >> 8) & 0xFFu));
+            if (!pad3) out.push_back(static_cast<uint8_t>(n & 0xFFu));
+        }
+        return true;
+    }
+
+    bool parse_flac_picture_block(std::span<const uint8_t> data, FlacPicture &out) {
+        out = FlacPicture{};
+        if (data.size() < 32u || data.size() > kMaxFlacPictureRawBytes) return false;
+        size_t off = 0u;
+        uint32_t const picture_type = rd_be32(data.data() + off);
+        off += 4u;
+        if (data.size() - off < 4u) return false;
+        uint32_t const mime_len = rd_be32(data.data() + off);
+        off += 4u;
+        if (static_cast<size_t>(mime_len) > data.size() - off) return false;
+        std::string mime(reinterpret_cast<const char *>(data.data() + off), static_cast<size_t>(mime_len));
+        off += static_cast<size_t>(mime_len);
+        if (data.size() - off < 4u) return false;
+        uint32_t const desc_len = rd_be32(data.data() + off);
+        off += 4u;
+        if (static_cast<size_t>(desc_len) > data.size() - off) return false;
+        std::string desc(reinterpret_cast<const char *>(data.data() + off), static_cast<size_t>(desc_len));
+        off += static_cast<size_t>(desc_len);
+        if (data.size() - off < 20u) return false;
+        uint32_t const width = rd_be32(data.data() + off);
+        uint32_t const height = rd_be32(data.data() + off + 4u);
+        uint32_t const depth = rd_be32(data.data() + off + 8u);
+        uint32_t const colors = rd_be32(data.data() + off + 12u);
+        uint32_t const pic_len = rd_be32(data.data() + off + 16u);
+        off += 20u;
+        if (static_cast<size_t>(pic_len) != data.size() - off) return false;
+        out.picture_type = picture_type;
+        out.mime_type = std::move(mime);
+        out.description = std::move(desc);
+        out.width = width;
+        out.height = height;
+        out.depth = depth;
+        out.colors = colors;
+        out.data.assign(data.begin() + static_cast<std::ptrdiff_t>(off), data.end());
+        return true;
+    }
 
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size) {
         takx::ByteReader mr(data, size);
