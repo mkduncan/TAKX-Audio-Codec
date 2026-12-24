@@ -306,34 +306,8 @@ namespace takc_cli {
             uint64_t dst_size = 0;
             std::string cfg_hash;
             std::string sidecar_sig;
-            std::string src_rel_key; // source path below the input folder
-            std::string root_id;     // hash of the input folder's absolute path
-            std::string sample_hash; // see sample_source_hash()
+            std::string src_key;
         };
-
-        // MD5 over up to sixteen 64 KiB pieces spread evenly over the file (all of a file of at
-        // most 1 MiB). It tells a moved input folder from another folder whose files have the same
-        // names, sizes, and times, and is read only then. Empty when the file cannot be read.
-        std::string sample_source_hash(const std::filesystem::path &path, uint64_t size) {
-            constexpr uint64_t kPiece = 64u << 10;
-            constexpr uint64_t kPieces = 16u;
-            std::ifstream ifs(path, std::ios::binary);
-            if (!ifs) return {};
-            takenc::MD5 md5;
-            std::vector<char> buf(static_cast<size_t>(kPiece));
-            uint64_t const last = (size > kPiece) ? size - kPiece : 0u;
-            for (uint64_t i = 0; i < kPieces; ++i) {
-                uint64_t const off = (size <= kPiece * kPieces) ? i * kPiece : (last / (kPieces - 1u)) * i;
-                if (off >= size) break;
-                size_t const want = static_cast<size_t>(std::min(kPiece, size - off));
-                ifs.seekg(static_cast<std::streamoff>(off));
-                ifs.read(buf.data(), static_cast<std::streamsize>(want));
-                if (ifs.gcount() != static_cast<std::streamsize>(want)) return {};
-                md5.update(reinterpret_cast<const uint8_t *>(buf.data()), want);
-            }
-            md5.finalize();
-            return md5.to_string();
-        }
 
         std::string compute_folder_config_fingerprint(const FolderConvertOptions &opts) {
             takenc::MD5 md5;
@@ -453,37 +427,7 @@ namespace takc_cli {
 
         std::string state_header_line() {
             using Period = std::filesystem::file_time_type::period;
-            return "TAKC_FOLDER_STATE 5 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
-        }
-
-        std::string state_entry_line(const std::string &key, const SourceState &st) {
-            return hex_encode_utf8(key) + '\t' + std::to_string(st.src_size) + '\t' +
-                   std::to_string(st.src_mtime_ticks) + '\t' + std::to_string(st.dst_size) + '\t' + st.cfg_hash + '\t' +
-                   st.sidecar_sig + '\t' + hex_encode_utf8(st.src_rel_key) + '\t' + st.root_id + '\t' + st.sample_hash;
-        }
-
-        bool parse_state_entry(const std::string &line, std::string &key, SourceState &st) {
-            std::vector<std::string> f;
-            for (size_t start = 0u;;) {
-                size_t const tab = line.find('\t', start);
-                f.push_back(line.substr(start, tab - start));
-                if (tab == std::string::npos) break;
-                start = tab + 1u;
-            }
-            if (f.size() != 9u || !hex_decode_utf8(f[0], key) || !hex_decode_utf8(f[6], st.src_rel_key)) return false;
-            try {
-                st.src_size = std::stoull(f[1]);
-                st.src_mtime_ticks = std::stoll(f[2]);
-                st.dst_size = std::stoull(f[3]);
-            } catch (const std::exception &) {
-                return false;
-            }
-            st.cfg_hash = f[4];
-            st.sidecar_sig = f[5];
-            st.root_id = f[7];
-            st.sample_hash = f[8];
-            return !st.cfg_hash.empty() && !st.sidecar_sig.empty() && !st.src_rel_key.empty() && !st.root_id.empty() &&
-                   !st.sample_hash.empty();
+            return "TAKC_FOLDER_STATE 4 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
         }
 
         std::unordered_map<std::string, SourceState> load_folder_state(const std::filesystem::path &state_path,
@@ -500,9 +444,33 @@ namespace takc_cli {
             while (std::getline(ifs, line)) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 if (line.empty()) continue;
+                size_t const t1 = line.find('\t');
+                if (t1 == std::string::npos) continue;
+                size_t const t2 = line.find('\t', t1 + 1u);
+                if (t2 == std::string::npos) continue;
+                size_t const t3 = line.find('\t', t2 + 1u);
+                if (t3 == std::string::npos) continue;
+                size_t const t4 = line.find('\t', t3 + 1u);
+                if (t4 == std::string::npos) continue;
+                size_t const t5 = line.find('\t', t4 + 1u);
+                if (t5 == std::string::npos) continue;
+                size_t const t6 = line.find('\t', t5 + 1u);
+                if (t6 == std::string::npos) continue;
                 std::string key;
-                SourceState st;
-                if (parse_state_entry(line, key, st)) map[std::move(key)] = std::move(st);
+                if (!hex_decode_utf8(line.substr(0u, t1), key)) continue;
+                try {
+                    SourceState st;
+                    st.src_size = std::stoull(line.substr(t1 + 1u, t2 - t1 - 1u));
+                    st.src_mtime_ticks = std::stoll(line.substr(t2 + 1u, t3 - t2 - 1u));
+                    st.dst_size = std::stoull(line.substr(t3 + 1u, t4 - t3 - 1u));
+                    st.cfg_hash = line.substr(t4 + 1u, t5 - t4 - 1u);
+                    st.sidecar_sig = line.substr(t5 + 1u, t6 - t5 - 1u);
+                    if (!hex_decode_utf8(line.substr(t6 + 1u), st.src_key)) continue;
+                    if (st.cfg_hash.empty() || st.sidecar_sig.empty() || st.src_key.empty()) continue;
+                    map[std::move(key)] = std::move(st);
+                } catch (const std::exception &) {
+                    continue;
+                }
             }
             return map;
         }
@@ -516,7 +484,8 @@ namespace takc_cli {
                 ofs << state_header_line() << '\n';
                 header_written = true;
             }
-            ofs << state_entry_line(key, st) << '\n';
+            ofs << hex_encode_utf8(key) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t' << st.dst_size
+                << '\t' << st.cfg_hash << '\t' << st.sidecar_sig << '\t' << hex_encode_utf8(st.src_key) << '\n';
             ofs.flush();
         }
 
@@ -538,7 +507,10 @@ namespace takc_cli {
                 if (!ofs) return;
                 ofs << state_header_line() << '\n';
                 for (const auto &k : keys) {
-                    ofs << state_entry_line(k, state_map.at(k)) << '\n';
+                    const SourceState &st = state_map.at(k);
+                    ofs << hex_encode_utf8(k) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t'
+                        << st.dst_size << '\t' << st.cfg_hash << '\t' << st.sidecar_sig << '\t'
+                        << hex_encode_utf8(st.src_key) << '\n';
                 }
                 ofs.flush();
                 if (!ofs) return;
@@ -599,7 +571,6 @@ namespace takc_cli {
             std::string dest_utf8;
             std::string dest_key;
             std::string rel_dest_key;
-            std::string rel_src_key;
             takio::AudioFormat in_fmt = takio::AudioFormat::Unknown;
             uint64_t src_size = 0;
         };
@@ -618,14 +589,6 @@ namespace takc_cli {
             }
 #endif
             return s;
-        }
-
-        std::string input_root_id(const std::filesystem::path &canonical_root) {
-            std::string const key = normalize_collision_key(canonical_root);
-            takenc::MD5 md5;
-            md5.update(reinterpret_cast<const uint8_t *>(key.data()), key.size());
-            md5.finalize();
-            return md5.to_string();
         }
 
         std::string format_percent_ratio(uint64_t after, uint64_t before) {
@@ -790,7 +753,6 @@ namespace takc_cli {
                 entry.dest_utf8 = utf8_from_path(dest_fs);
                 entry.dest_key = normalize_collision_key(dest_fs);
                 entry.rel_dest_key = normalize_collision_key(dest_rel);
-                entry.rel_src_key = normalize_collision_key(rel);
                 entry.in_fmt = fmt;
                 std::error_code sz_ec;
                 uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
@@ -810,7 +772,6 @@ namespace takc_cli {
 
         std::filesystem::path const state_path = out_root / ".takc_state.tsv";
         std::string const cur_cfg_hash = compute_folder_config_fingerprint(opts);
-        std::string const cur_root_id = input_root_id(in_base);
         bool state_header_ok = false;
         std::unordered_map<std::string, SourceState> state_map = load_folder_state(state_path, state_header_ok);
 
@@ -821,12 +782,6 @@ namespace takc_cli {
         uint64_t bytes_after = 0;
         std::vector<FolderFailure> failures = std::move(scan_failures);
         bool interrupted = false;
-        bool state_moved = false;
-
-        if (entries.empty() && failures.empty()) {
-            std::cerr << "Error: no supported audio file found in '" << opts.input_dir << "'.\n";
-            return 1;
-        }
 
         FolderProgressReporter progress("encode", entries.size(), !opts.quiet && is_stdout_tty());
 
@@ -852,32 +807,29 @@ namespace takc_cli {
             long long const cur_src_ticks =
                 have_src_mtime ? static_cast<long long>(cur_src_mtime.time_since_epoch().count()) : 0LL;
             std::string const cur_sidecar_sig = compute_sidecar_sig(e, opts);
+            std::error_code sc_ec;
+            std::filesystem::path const src_canon = std::filesystem::weakly_canonical(e.src_fs, sc_ec);
+            std::string const cur_src_key = normalize_collision_key(sc_ec ? e.src_fs.lexically_normal() : src_canon);
 
-            // Incremental skip: tracked destinations skip when source path (below the input folder) + size
-            // + mtime + dest size + config hash + sidecar signature all match, and update automatically when
-            // stale; untracked destinations require -overwrite (or prompt). When the input folder has
-            // another path than the recorded one, it was moved or is a different folder: the content
-            // sample tells which.
+            // Incremental skip: tracked destinations skip when source path + size + mtime + dest size
+            // + config hash + sidecar signature all match, and update automatically when stale; untracked
+            // destinations require -overwrite (or prompt).
             std::error_code st_ec;
             bool const dest_exists =
                 std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
             if (!opts.cfg.overwrite && !st_ec && dest_exists) {
                 auto const state_it = state_map.find(e.rel_dest_key);
                 if (state_it != state_map.end()) {
-                    SourceState &known = state_it->second;
                     if (have_src_mtime && cur_sidecar_sig != "err") {
                         std::error_code dsz_ec;
                         uintmax_t const dsz = std::filesystem::file_size(e.dest_fs, dsz_ec);
-                        if (!dsz_ec && known.src_size == e.src_size && known.src_mtime_ticks == cur_src_ticks &&
-                            known.dst_size == static_cast<uint64_t>(dsz) && known.cfg_hash == cur_cfg_hash &&
-                            known.sidecar_sig == cur_sidecar_sig && known.src_rel_key == e.rel_src_key &&
-                            is_valid_existing_tak(e.dest_utf8, opts.use_takx) &&
-                            (known.root_id == cur_root_id ||
-                             known.sample_hash == sample_source_hash(e.src_fs, e.src_size))) {
-                            if (known.root_id != cur_root_id) {
-                                known.root_id = cur_root_id;
-                                state_moved = true;
-                            }
+                        if (!dsz_ec && state_it->second.src_size == e.src_size &&
+                            state_it->second.src_mtime_ticks == cur_src_ticks &&
+                            state_it->second.dst_size == static_cast<uint64_t>(dsz) &&
+                            state_it->second.cfg_hash == cur_cfg_hash &&
+                            state_it->second.sidecar_sig == cur_sidecar_sig &&
+                            state_it->second.src_key == cur_src_key &&
+                            is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
                             bytes_before += e.src_size;
                             bytes_after += static_cast<uint64_t>(dsz);
                             ++skipped;
@@ -920,8 +872,6 @@ namespace takc_cli {
             std::string const tmp_dest = make_sibling_temp_path(e.dest_utf8);
             PartialOutputFile tmp_guard;
             tmp_guard.track(tmp_dest);
-
-            std::string const cur_sample = sample_source_hash(e.src_fs, e.src_size);
 
             try {
                 takenc::EncoderConfig eff_cfg = opts.cfg;
@@ -1060,10 +1010,9 @@ namespace takc_cli {
                 atomic_replace_file(tmp_dest, e.dest_utf8);
                 tmp_guard.keep();
 
-                if (have_src_mtime && cur_sidecar_sig != "err" && !cur_sample.empty()) {
+                if (have_src_mtime && cur_sidecar_sig != "err") {
                     SourceState st{e.src_size,   cur_src_ticks,   static_cast<uint64_t>(out_sz),
-                                   cur_cfg_hash, cur_sidecar_sig, e.rel_src_key,
-                                   cur_root_id,  cur_sample};
+                                   cur_cfg_hash, cur_sidecar_sig, cur_src_key};
                     state_map[e.rel_dest_key] = st;
                     append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
                 }
@@ -1080,7 +1029,7 @@ namespace takc_cli {
 
         progress.finish(converted + skipped + failures.size(), failures.size());
 
-        if ((converted > 0u || state_moved) && !interrupted) {
+        if (converted > 0u && !interrupted) {
             write_folder_state_atomic(state_path, state_map);
         }
 
@@ -1135,11 +1084,6 @@ namespace takc_cli {
             entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
             entries.push_back(std::move(entry));
         });
-
-        if (entries.empty() && scan_failures.empty()) {
-            std::cerr << "Error: no .takx or .tak file found in '" << opts.input_dir << "'.\n";
-            return 1;
-        }
 
         std::sort(entries.begin(), entries.end(),
                   [](const VerifyEntry &a, const VerifyEntry &b) { return a.rel_utf8 < b.rel_utf8; });

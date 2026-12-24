@@ -192,7 +192,7 @@ namespace takio::detail {
         // Int8 is unsigned uint8_t [0..255] (WAV convention); Int16/24/32 signed LE; Float32/64 IEEE LE.
         std::vector<uint8_t> wav_pcm;
         std::map<std::string, std::string> tags;
-        std::vector<size_t> dropped_picture_sizes; // embedded pictures that exceed the tag limits
+        std::vector<size_t> skipped_oversized_pictures;
     };
 
     struct ProbedAudioInfo {

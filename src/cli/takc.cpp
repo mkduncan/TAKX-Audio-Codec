@@ -117,16 +117,12 @@ static void print_help(const char *prog_name) {
         << "\n"
         << "Folder Mode:\n"
         << "  " << prog_name << " -e [-x|-tak] [-p#] <in_dir> [out_dir]\n"
-        << "                    Recursively encodes supported audio files via atomic temp rename and\n"
-        << "                    decode-verifies each output. <out_dir>/.takc_state.tsv records what was\n"
-        << "                    converted: a file is converted again when its size, modification time,\n"
-        << "                    or correction file changes, or when other options are given. Both folders\n"
-        << "                    may be moved. A file in <out_dir> that takc did not record is only\n"
-        << "                    replaced with -overwrite. Embedded FLAC pictures over 12 MiB are not\n"
-        << "                    stored; a warning names the file.\n"
+        << "                    Recursively encodes supported audio files via atomic temp rename,\n"
+        << "                    decode-verifies each output, and skips unchanged files tracked in\n"
+        << "                    <out_dir>/.takc_state.tsv (re-encodes if source size or mtime differs).\n"
+        << "                    Emits one stderr warning when a FLAC picture exceeds 12 MiB.\n"
         << "  " << prog_name << " --verify <dir>\n"
-        << "                    Recursively verifies CRC-32/CRC-24 and stored MD5 for .takx/.tak files;\n"
-        << "                    exits 1 when a file is damaged or the folder has none.\n"
+        << "                    Recursively verifies CRC-32/CRC-24 and stored MD5 for .takx/.tak files.\n"
         << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
         << "Exit codes: 0 on success, 1 on any error or declined overwrite, 2 on partial recovery (--recover).\n\n";
@@ -486,12 +482,6 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
-    if (verify_flag && !seek_spec.empty()) {
-        std::cerr << "Error: --verify checks the whole file and cannot be combined with --seek "
-                     "(use -t --seek to test a range).\n";
-        return 1;
-    }
-
     if (verify_flag && !output_file.empty()) {
         std::cerr << "Error: --verify takes a single input file or folder, not an output path.\n";
         return 1;
@@ -516,15 +506,6 @@ static int run_takc_main(int argc, char **argv) {
     if (!from_stdin) {
         std::error_code dir_ec;
         if (std::filesystem::is_directory(path_from_utf8(input_file), dir_ec) && !dir_ec) {
-            if (!explicit_corr_file.empty()) {
-                std::cerr << "Error: a correction file path (-c=<path>) cannot be given for a folder; correction "
-                             "files are found beside each file.\n";
-                return 1;
-            }
-            if (!seek_spec.empty()) {
-                std::cerr << "Error: --seek cannot be used with a folder.\n";
-                return 1;
-            }
             if (verify_flag || test_only) {
                 if (want_file_info || force_encode || explicit_decode || recover_damaged || !output_file.empty()) {
                     std::cerr << "Error: folder verify (--verify / -t) takes a single folder with no output path.\n";
@@ -548,6 +529,11 @@ static int run_takc_main(int argc, char **argv) {
             }
             if (cfg.write_correction && cfg.lossy_quality >= 0) {
                 std::cerr << "Error: hybrid correction sidecar (-c) is not supported in folder conversion mode.\n";
+                return 1;
+            }
+            if (!explicit_corr_file.empty()) {
+                std::cerr << "Error: explicit correction file path (-c=<path>) is not supported in folder "
+                             "conversion mode.\n";
                 return 1;
             }
             FolderConvertOptions fopts;

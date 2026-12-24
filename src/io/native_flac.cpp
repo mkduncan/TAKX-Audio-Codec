@@ -139,25 +139,27 @@ namespace takio::detail {
         using TagMap = std::map<std::string, std::string>;
         using TagLowerIndex = std::unordered_map<std::string, TagMap::iterator>;
 
-        // Returns false when the value does not fit into the limit of one tag.
-        bool append_multivalue_tag(TagMap &tags, TagLowerIndex &lower_index, const std::string &key,
+        void append_multivalue_tag(TagMap &tags, TagLowerIndex &lower_index, const std::string &key,
                                    const std::string &value) {
-            if (key.empty() || value.size() > kMaxTagValueBytes) return false;
-            auto append_value = [&value](std::string &ev) {
-                if (ev.size() > kMaxTagValueBytes - 1u || value.size() > kMaxTagValueBytes - ev.size() - 1u)
-                    return false;
-                ev.push_back('\0');
-                ev.append(value);
-                return true;
-            };
+            if (key.empty() || value.size() > kMaxTagValueBytes) return;
             std::string lk = to_lower_ascii(key);
             if (auto idx = lower_index.find(lk); idx != lower_index.end()) {
-                return append_value(idx->second->second);
+                std::string &ev = idx->second->second;
+                if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
+                    ev.push_back('\0');
+                    ev.append(value);
+                }
+                return;
             }
             auto [it, inserted] = tags.emplace(key, value);
-            bool const stored = inserted || append_value(it->second);
+            if (!inserted) {
+                std::string &ev = it->second;
+                if (ev.size() <= kMaxTagValueBytes - 1u && value.size() <= kMaxTagValueBytes - ev.size() - 1u) {
+                    ev.push_back('\0');
+                    ev.append(value);
+                }
+            }
             lower_index.emplace(std::move(lk), it);
-            return stored;
         }
         uint8_t flac_crc8(const uint8_t *data, size_t len) noexcept {
             uint8_t crc = 0u;
@@ -550,10 +552,11 @@ namespace takio::detail {
                 }
             } else if (btype == 6u) {
                 if (is_valid_flac_picture_block(bspan)) {
-                    if (bspan.size() > kMaxFlacPictureRawBytes ||
-                        !append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE",
-                                               base64_encode(bspan))) {
-                        out.dropped_picture_sizes.push_back(bspan.size());
+                    if (bspan.size() <= kMaxFlacPictureRawBytes) {
+                        append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE",
+                                              base64_encode(bspan));
+                    } else {
+                        out.skipped_oversized_pictures.push_back(bspan.size());
                     }
                 }
             }

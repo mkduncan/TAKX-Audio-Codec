@@ -669,15 +669,16 @@ namespace takio {
             }
 
             if (!fallback_ffmpeg) {
-                if (opts.copy_tags && !dec.dropped_picture_sizes.empty()) {
+                if (opts.copy_tags && !dec.skipped_oversized_pictures.empty()) {
+                    constexpr size_t kFlacPicLimitBytes = 12u << 20;
                     std::ostringstream wmsg;
-                    wmsg << "Warning: " << dec.dropped_picture_sizes.size() << " embedded picture(s) in '" << input_path
-                         << "' not stored (size: ";
-                    for (size_t wi = 0; wi < dec.dropped_picture_sizes.size(); ++wi) {
+                    wmsg << "Warning: skipped " << dec.skipped_oversized_pictures.size()
+                         << " oversized embedded FLAC picture(s) in '" << input_path << "' (size: ";
+                    for (size_t wi = 0; wi < dec.skipped_oversized_pictures.size(); ++wi) {
                         if (wi > 0u) wmsg << ", ";
-                        wmsg << dec.dropped_picture_sizes[wi] << " bytes";
+                        wmsg << dec.skipped_oversized_pictures[wi] << " bytes";
                     }
-                    wmsg << "); the pictures of one file may take up 12 MiB together.";
+                    wmsg << "; limit: " << kFlacPicLimitBytes << " bytes).";
                     if (opts.warnings != nullptr) {
                         opts.warnings->push_back(wmsg.str());
                     } else {
