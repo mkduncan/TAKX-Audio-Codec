@@ -816,3 +816,64 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
         CHECK_EQ(count_entries(), before);
     }
 }
+
+TEST_CASE("flac_cuesheet_validation") {
+    using takio::detail::is_valid_flac_cuesheet_block;
+
+    auto make_track = [](uint64_t offset, uint8_t num, const char *isrc, uint8_t flags,
+                         const std::vector<std::pair<uint64_t, uint8_t>> &indices) {
+        std::vector<uint8_t> t;
+        put_be64(t, offset);
+        t.push_back(num);
+        std::string isrc_s(isrc);
+        isrc_s.resize(12u, '\0');
+        t.insert(t.end(), isrc_s.begin(), isrc_s.end());
+        t.push_back(flags);
+        t.insert(t.end(), 13u, 0u);
+        t.push_back(static_cast<uint8_t>(indices.size()));
+        for (const auto &[ioff, inum] : indices) {
+            put_be64(t, ioff);
+            t.push_back(inum);
+            t.insert(t.end(), 3u, 0u);
+        }
+        return t;
+    };
+
+    std::vector<uint8_t> cue;
+    std::string mcn = "1234567890123";
+    mcn.resize(128u, '\0');
+    cue.insert(cue.end(), mcn.begin(), mcn.end());
+    put_be64(cue, 88200ULL); // lead-in
+    cue.push_back(0x80u);    // is_cd = 1
+    cue.insert(cue.end(), 258u, 0u);
+    cue.push_back(3u); // 2 audio tracks + lead-out
+    auto t1 = make_track(0ULL, 1u, "USRC17607839", 0x00u, {{0ULL, 0u}, {588ULL, 1u}});
+    auto t2 = make_track(88200ULL, 2u, "", 0x40u, {{0ULL, 1u}});
+    auto tl = make_track(176400ULL, 170u, "", 0x00u, {});
+    cue.insert(cue.end(), t1.begin(), t1.end());
+    cue.insert(cue.end(), t2.begin(), t2.end());
+    cue.insert(cue.end(), tl.begin(), tl.end());
+
+    CHECK(is_valid_flac_cuesheet_block(cue));
+
+    // Reject too-short block (< 396 bytes)
+    std::vector<uint8_t> too_short(395u, 0u);
+    CHECK(!is_valid_flac_cuesheet_block(too_short));
+
+    // Reject zero tracks
+    std::vector<uint8_t> zero_tracks(396u, 0u);
+    CHECK(!is_valid_flac_cuesheet_block(zero_tracks));
+
+    // Reject truncated track header
+    std::vector<uint8_t> trunc_track(cue.begin(), cue.begin() + 410);
+    CHECK(!is_valid_flac_cuesheet_block(trunc_track));
+
+    // Reject truncated index entry
+    std::vector<uint8_t> trunc_idx(cue.begin(), cue.end() - 5);
+    CHECK(!is_valid_flac_cuesheet_block(trunc_idx));
+
+    // Reject trailing extra byte
+    auto extra = cue;
+    extra.push_back(0u);
+    CHECK(!is_valid_flac_cuesheet_block(extra));
+}

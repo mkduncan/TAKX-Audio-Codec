@@ -490,6 +490,23 @@ namespace takio::detail {
 
     } // namespace
 
+    // Validates exact RFC 9639 section 8.7 METADATA_BLOCK_CUESHEET framing without overflow.
+    bool is_valid_flac_cuesheet_block(std::span<const uint8_t> data) noexcept {
+        if (data.size() < 396u || data.size() > kMaxFlacPictureRawBytes) return false;
+        uint8_t const num_tracks = data[395];
+        if (num_tracks == 0u) return false;
+        size_t off = 396u;
+        for (uint32_t ti = 0u; ti < num_tracks; ++ti) {
+            if (data.size() - off < 36u) return false;
+            uint8_t const num_indices = data[off + 35u];
+            off += 36u;
+            size_t const idx_bytes = static_cast<size_t>(num_indices) * 12u;
+            if (idx_bytes > data.size() - off) return false;
+            off += idx_bytes;
+        }
+        return off == data.size();
+    }
+
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size) {
         takx::ByteReader mr(data, size);
         // Skip optional prepended ID3v2 header present in some wild FLAC files.
@@ -506,6 +523,7 @@ namespace takio::detail {
         mr.skip(4u, "Invalid FLAC stream marker (expected fLaC)");
 
         bool got_streaminfo = false;
+        bool seen_cuesheet = false;
         uint32_t si_sr = 0u;
         uint16_t si_ch = 0u, si_bps = 0u;
         uint64_t si_total_samples = 0ULL;
@@ -549,6 +567,11 @@ namespace takio::detail {
                             }
                         }
                     }
+                }
+            } else if (btype == 5u) {
+                if (!seen_cuesheet && is_valid_flac_cuesheet_block(bspan)) {
+                    seen_cuesheet = true;
+                    append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_CUESHEET", base64_encode(bspan));
                 }
             } else if (btype == 6u) {
                 if (bspan.size() <= kMaxFlacPictureRawBytes && is_valid_flac_picture_block(bspan)) {
@@ -1061,15 +1084,25 @@ namespace takio::detail {
             std::vector<uint8_t> payload;
         };
         std::vector<std::string> vc_entries;
+        std::vector<uint8_t> cuesheet_block;
         std::vector<std::vector<uint8_t>> picture_blocks;
         for (const auto &[k, v] : tags) {
             if (k.empty() || k.find('=') != std::string::npos) continue;
             bool const is_pic = ieq_ascii(k, "METADATA_BLOCK_PICTURE");
+            bool const is_cue = ieq_ascii(k, "METADATA_BLOCK_CUESHEET");
             for (const auto &part : split_multivalue(v)) {
                 if (is_pic) {
                     std::vector<uint8_t> raw_pic;
                     if (base64_decode(part, raw_pic) && is_valid_flac_picture_block(raw_pic)) {
                         picture_blocks.push_back(std::move(raw_pic));
+                        continue;
+                    }
+                } else if (is_cue) {
+                    std::vector<uint8_t> raw_cue;
+                    if (base64_decode(part, raw_cue) && is_valid_flac_cuesheet_block(raw_cue)) {
+                        if (cuesheet_block.empty()) {
+                            cuesheet_block = std::move(raw_cue);
+                        }
                         continue;
                     }
                 }
@@ -1097,6 +1130,12 @@ namespace takio::detail {
                 throw std::runtime_error("FLAC VORBIS_COMMENT block exceeds 16 MiB metadata limit");
             }
             extra_blocks.push_back({4u, std::move(vc)});
+        }
+        if (!cuesheet_block.empty()) {
+            if (cuesheet_block.size() > kMaxFlacMetaBlockBytes) {
+                throw std::runtime_error("FLAC CUESHEET block exceeds 16 MiB metadata limit");
+            }
+            extra_blocks.push_back({5u, std::move(cuesheet_block)});
         }
         for (auto &pic : picture_blocks) {
             if (pic.size() > kMaxFlacMetaBlockBytes) {

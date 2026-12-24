@@ -25,6 +25,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -228,6 +229,7 @@ namespace takio::detail {
     void write_qoa_stream(std::ostream &os, const DecodedAudio &a);
 
     // --- native_flac.cpp ---
+    bool is_valid_flac_cuesheet_block(std::span<const uint8_t> data) noexcept;
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags);
