@@ -25,6 +25,7 @@ on:
       - "v*"
   pull_request:
     branches: [ main, master ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
     paths:
       - "tools/bench_competitor_timing.py"
       - ".github/workflows/competitor_timing.yml"
@@ -39,6 +40,7 @@ concurrency:
 jobs:
   competitor-timing-win64:
     name: Competitor Timing Ratio (v1, windows-2025)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -62,8 +64,16 @@ jobs:
           ./build/bin/Release/takc.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Cache Windows comparison codecs (keyed on pinned SHA-256s)
+      - name: Cache Windows comparison codecs (keyed on pinned SHA-256s, write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools_win64
+          key: bench-tools-win2025-v1-f2c1c765-40d26992
+
+      - name: Restore Windows comparison codecs cache (PR/branch read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_tools_win64
           key: bench-tools-win2025-v1-f2c1c765-40d26992
@@ -220,8 +230,16 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Cache public corpus v1 source FLACs
+      - name: Cache public corpus v1 source FLACs (write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v1-${{ hashFiles('tools/public_corpus.json') }}
+
+      - name: Restore public corpus v1 source FLACs cache (PR/branch read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_corpus_cache
           key: public-corpus-v1-${{ hashFiles('tools/public_corpus.json') }}

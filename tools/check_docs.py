@@ -353,6 +353,7 @@ def run_self_test() -> int:
         is_published: bool = False,
         release_prep: bool = False,
         utc_today: str = "2026-12-21",
+        tag_utc_date: str | None = None,
     ) -> list[str]:
         e: list[str] = []
         check_changelog_version_heading(
@@ -363,6 +364,7 @@ def run_self_test() -> int:
             is_published=is_published,
             release_prep=release_prep,
             utc_today=utc_today,
+            tag_utc_date=tag_utc_date,
         )
         return e
 
@@ -411,6 +413,28 @@ def run_self_test() -> int:
             _cl_heading_errs("2.12.0", None, "## [2.12.0]\n\n[2.12.0]: https://example.com\n", release_prep=True),
             lambda e: any("missing dated heading" in msg for msg in e),
         ),
+        (
+            "changelog_tag_uses_tag_utc_date_after_midnight_ok",
+            _cl_heading_errs(
+                "2.13.0",
+                "v2.13.0",
+                "## [2.13.0] - 2026-12-22\n\n[2.13.0]: https://example.com\n",
+                utc_today="2026-12-23",
+                tag_utc_date="2026-12-22",
+            ),
+            lambda e: len(e) == 0,
+        ),
+        (
+            "changelog_tag_wrong_utc_date_rejected",
+            _cl_heading_errs(
+                "2.13.0",
+                "v2.13.0",
+                "## [2.13.0] - 2026-12-23\n\n[2.13.0]: https://example.com\n",
+                utc_today="2026-12-23",
+                tag_utc_date="2026-12-22",
+            ),
+            lambda e: any("tag v2.13.0 UTC date is 2026-12-22" in msg for msg in e),
+        ),
     ]
     for label, errs, pred in cl_cases:
         if pred(errs):
@@ -418,6 +442,53 @@ def run_self_test() -> int:
             print(f"  [PASS] {label} -> {'OK' if not errs else 'REJECTED: ' + errs[0]}")
         else:
             failed += 1
+            print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
+
+    def _fresh_errs(ver: str, readme_txt: str, tv1: str, tv2: str) -> list[str]:
+        e: list[str] = []
+        check_readme_figure_freshness(
+            ver,
+            readme_txt,
+            {"tool_versions": {"takc": tv1}},
+            {"tool_versions": {"takc": tv2}},
+            e,
+        )
+        return e
+
+    rm_unexplained = (
+        "### Encode & Decode Speed Ratios vs FLAC -8 and Reference TAK 2.3.3 (CI, Windows x64)\n"
+        "Measured on older commit.\n"
+        "<!-- COMPETITOR_TIMING_TABLE_END -->\n"
+    )
+    rm_explained = (
+        "### Encode & Decode Speed Ratios vs FLAC -8 and Reference TAK 2.3.3 (CI, Windows x64)\n"
+        "Measured on 2.11.1; encoder speed is unchanged from 2.11.1.\n"
+        "<!-- COMPETITOR_TIMING_TABLE_END -->\n"
+    )
+    fresh_cases = [
+        (
+            "readme_freshness_current_version_ok",
+            _fresh_errs("2.13.0", rm_unexplained, "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.13.0)", "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.13.0)"),
+            lambda e: len(e) == 0,
+        ),
+        (
+            "readme_freshness_older_unexplained_rejected",
+            _fresh_errs("2.13.0", rm_unexplained, "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)", "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)"),
+            lambda e: any("older than release 2.13.0" in msg for msg in e),
+        ),
+        (
+            "readme_freshness_older_explained_ok",
+            _fresh_errs("2.13.0", rm_explained, "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)", "TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec 2.11.1)"),
+            lambda e: len(e) == 0,
+        ),
+    ]
+    for label, errs, pred in fresh_cases:
+        if pred(errs):
+            passed += 1
+            print(f"  [PASS] {label} -> {'OK' if not errs else 'REJECTED: ' + errs[0]}")
+        else:
+            failed += 1
+            print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
             print(f"  [FAIL] {label} -> got errs={errs}", file=sys.stderr)
 
     # Fuzz seed and corpus-replay count drift self-tests.
@@ -500,6 +571,79 @@ def tag_exists_locally(tag: str) -> bool:
         return False
 
 
+def git_tag_utc_date(tag: str) -> str | None:
+    """Return the UTC 'YYYY-MM-DD' date of git tag `tag`, or None if absent locally."""
+    try:
+        proc = subprocess.run(
+            ["git", "for-each-ref", "--format=%(creatordate:unix)", f"refs/tags/{tag}"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        raw = proc.stdout.strip()
+        if not raw or not raw.isdigit():
+            return None
+        return datetime.fromtimestamp(int(raw), tz=timezone.utc).strftime("%Y-%m-%d")
+    except OSError:
+        return None
+
+
+_FRESHNESS_EXPLANATION_RE = re.compile(
+    r"\b(unchanged from|unchanged since|byte-identical|no codec change|no encoder/decoder change|carry-over)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_semver_tuple(ver_str: str) -> tuple[int, int, int] | None:
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", ver_str.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _extract_takx_doc_version(doc: dict) -> str | None:
+    tv = doc.get("tool_versions")
+    if not isinstance(tv, dict):
+        return None
+    takc_s = str(tv.get("takc", ""))
+    m = re.search(r"TAKX Audio Codec\s+(\d+\.\d+\.\d+)", takc_s)
+    return m.group(1) if m else None
+
+
+def check_readme_figure_freshness(
+    ver: str,
+    readme_text: str,
+    comp_doc1: dict,
+    comp_doc2: dict,
+    errors: list[str],
+) -> None:
+    """Fail if archived competitor timing figures are older than `ver` unless README explains why."""
+    target_sv = _parse_semver_tuple(ver)
+    if target_sv is None:
+        return
+    start_hdr = "### Encode & Decode Speed Ratios"
+    end_marker = "<!-- COMPETITOR_TIMING_TABLE_END -->"
+    i0 = readme_text.find(start_hdr)
+    i1 = readme_text.find(end_marker)
+    section = readme_text[i0 : i1 + len(end_marker)] if (i0 >= 0 and i1 > i0) else readme_text
+    for idx, doc in ((1, comp_doc1), (2, comp_doc2)):
+        meas_ver = _extract_takx_doc_version(doc)
+        if not meas_ver:
+            continue
+        meas_sv = _parse_semver_tuple(meas_ver)
+        if meas_sv is not None and meas_sv < target_sv:
+            has_ver = meas_ver in section
+            has_reason = bool(_FRESHNESS_EXPLANATION_RE.search(section))
+            if not (has_ver and has_reason):
+                errors.append(
+                    f"README.md competitor timing run{idx} figures are from {meas_ver}, older than release {ver}, "
+                    f"without naming {meas_ver} and explaining why they still apply"
+                )
+
+
 def check_changelog_version_heading(
     ver: str,
     tag: str | None,
@@ -509,14 +653,21 @@ def check_changelog_version_heading(
     is_published: bool = False,
     release_prep: bool = False,
     utc_today: str | None = None,
+    tag_utc_date: str | None = None,
 ) -> None:
-    """Reject dates on unpublished versions in dev mode; require dated heading for tag or release-prep."""
+    """Reject dates on unpublished versions in dev mode; require dated heading matching tag UTC date or release-prep UTC today."""
     dated_m = re.search(rf"^## \[{re.escape(ver)}\] - (\d{{4}}-\d{{2}}-\d{{2}})\s*$", changelog, re.MULTILINE)
     undated_m = re.search(rf"^## \[{re.escape(ver)}\]\s*$", changelog, re.MULTILINE)
     if tag is not None or release_prep:
         ctx = f"tag {tag}" if tag is not None else "release-prep"
         if not dated_m:
             errors.append(f"CHANGELOG.md missing dated heading '## [{ver}] - YYYY-MM-DD' for {ctx}")
+        elif tag is not None and tag_utc_date is not None:
+            if dated_m.group(1) != tag_utc_date:
+                errors.append(
+                    f"CHANGELOG.md date mismatch for [{ver}]: "
+                    f"changelog has {dated_m.group(1)}, tag {tag} UTC date is {tag_utc_date}"
+                )
         elif release_prep and tag is None and not is_published:
             today = utc_today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
             if dated_m.group(1) != today:
@@ -572,6 +723,7 @@ def check_versions(tag: str | None, errors: list[str], *, release_prep: bool = F
         errors,
         is_published=tag_exists_locally(f"v{ver}"),
         release_prep=release_prep,
+        tag_utc_date=git_tag_utc_date(tag) if tag is not None else None,
     )
 
     if tag is not None:
@@ -868,7 +1020,7 @@ def check_retired_laptop_markers_text(label: str, text: str, errors: list[str]) 
             errors.append(f"{label}: contains retired 2.1.0 laptop speed marker {marker!r}")
 
 
-def check_competitor_timing(errors: list[str]) -> None:
+def check_competitor_timing(errors: list[str], ver: str = "") -> None:
     p1 = ROOT / "docs" / "assets" / "competitor_timing_win64_run1.json"
     p2 = ROOT / "docs" / "assets" / "competitor_timing_win64_run2.json"
     for p in (p1, p2):
@@ -959,6 +1111,8 @@ def check_competitor_timing(errors: list[str]) -> None:
     cpu_model_1 = str(doc1.get("cpu_model", "")).strip()
     if cpu_model_1 and cpu_model_1 not in actual_md:
         errors.append(f"README.md competitor timing table does not name cpu_model {cpu_model_1!r}")
+    if ver:
+        check_readme_figure_freshness(ver, readme, doc1, doc2, errors)
 
 
 def check_spdx(errors: list[str]) -> None:
@@ -1456,7 +1610,7 @@ def main() -> int:
     check_benchmarks(errors)
     check_public_benchmark(errors)
     check_public_benchmark_v2(errors)
-    check_competitor_timing(errors)
+    check_competitor_timing(errors, ver=ver)
     check_coverage(errors)
     check_spdx(errors)
     check_mit_library_purity(errors)
