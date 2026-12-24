@@ -377,6 +377,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-24 | `35187f4` (`PR #99` pre-revert) | `Build & Test` ([51553206219](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553206219)) | `0/1` FAIL | Superseded: `clang-tidy` fail (`test_security_hardening.cpp` used reverted helpers) |
 | 2026-12-24 | `f75f87b` (`PR #99` proof) | `Build & Test` ([51553714008](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553714008)) | `1/3` FAIL | Linux `28/35` dropped values 2–3; Windows `15/21` NUL-truncated cmdline |
 | 2026-12-24 | `a9d0448` (`PR #98` draft) | `Build & Test` ([51553192436](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553192436)) | `3/3` PASS | Draft green: Linux `37/37` + Windows `33/33` `--require-ffmpeg-export` (`ARTIST`/`GENRE` x3) |
+| 2026-12-24 | `b5e0d34` (`PR #100` fuzz) | `fuzz.yml` ([51553818134](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553818134)) | `2/2` PASS | `fuzz_takx_c_decode`: `104/106` branches (`2` audited), `252,548` units, `572` MB RSS, `0` crashes |
+| 2026-12-24 | `b5e0d34` (`PR #100` draft) | `Build & Test` ([51553821585](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553821585)) | `3/3` PASS | Draft quick checks green (`Code Quality` + `Linux x64` + `Windows x64`) |
 
 ---
 
