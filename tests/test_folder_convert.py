@@ -1469,6 +1469,63 @@ def main() -> int:
         else:
             print("  [SKIP] 10g: inaccessible directory chmod 000 check skipped on Windows/root")
 
+        # 10h: source path identity bound in incremental state (switching input folders).
+        src_a = tmp / "p2_src_a"
+        src_b = tmp / "p2_src_b"
+        out_ab = tmp / "p2_out_ab"
+        src_a.mkdir()
+        src_b.mkdir()
+        pcm_a = make_pcm16_stereo(11025, 901)
+        pcm_b = make_pcm16_stereo(11025, 902)
+        wav_a = src_a / "track.wav"
+        wav_b = src_b / "track.wav"
+        write_wav_16s(wav_a, pcm_a)
+        write_wav_16s(wav_b, pcm_b)
+        same_ns = 1_700_000_000_000_000_000
+        os.utime(wav_a, ns=(same_ns, same_ns))
+        os.utime(wav_b, ns=(same_ns, same_ns))
+        sha_a = hashlib.sha256(pcm_a).hexdigest()
+        sha_b = hashlib.sha256(pcm_b).hexdigest()
+        assert wav_a.stat().st_size == wav_b.stat().st_size and sha_a != sha_b
+
+        dec_ab = tmp / "dec_ab.wav"
+        ra1 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(src_a), str(out_ab)])
+        a1t, a1c, a1s, a1f, _, _ = parse_summary(ra1.stdout)
+        rda1 = run_takc(takc, ["-d", "-overwrite", "-q", str(out_ab / "track.takx"), str(dec_ab)])
+        check(
+            ra1.returncode == 0
+            and (a1t, a1c, a1s, a1f) == (1, 1, 0, 0)
+            and rda1.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_ab)).hexdigest() == sha_a,
+            "10h: initial convert from src_a matches src_a PCM",
+            f"rc={ra1.returncode}, got {a1t}/{a1c}/{a1s}/{a1f}",
+        )
+        ra2 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(src_a), str(out_ab)])
+        a2t, a2c, a2s, a2f, _, _ = parse_summary(ra2.stdout)
+        check(
+            ra2.returncode == 0 and (a2t, a2c, a2s, a2f) == (1, 0, 1, 0),
+            "10h: rerun from src_a skips unchanged file",
+            f"rc={ra2.returncode}, got {a2t}/{a2c}/{a2s}/{a2f}",
+        )
+        rb1 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(src_b), str(out_ab)])
+        b1t, b1c, b1s, b1f, _, _ = parse_summary(rb1.stdout)
+        rdb1 = run_takc(takc, ["-d", "-overwrite", "-q", str(out_ab / "track.takx"), str(dec_ab)])
+        check(
+            rb1.returncode == 0
+            and (b1t, b1c, b1s, b1f) == (1, 1, 0, 0)
+            and rdb1.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_ab)).hexdigest() == sha_b,
+            "10h: switching to src_b (same name/size/mtime) re-converts to src_b PCM",
+            f"rc={rb1.returncode}, got {b1t}/{b1c}/{b1s}/{b1f}",
+        )
+        rb2 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(src_b), str(out_ab)])
+        b2t, b2c, b2s, b2f, _, _ = parse_summary(rb2.stdout)
+        check(
+            rb2.returncode == 0 and (b2t, b2c, b2s, b2f) == (1, 0, 1, 0),
+            "10h: rerun from src_b skips unchanged file",
+            f"rc={rb2.returncode}, got {b2t}/{b2c}/{b2s}/{b2f}",
+        )
+
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
