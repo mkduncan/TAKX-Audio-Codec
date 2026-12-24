@@ -187,8 +187,16 @@ jobs:
           echo "Previous release tag: ${PREV_TAG}"
           echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache previous release archive
+      - name: Cache previous release archive (write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: prev_release_cache
+          key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}
+
+      - name: Restore previous release archive cache (PR/branch read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: prev_release_cache
           key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}
