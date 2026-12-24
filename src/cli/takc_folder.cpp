@@ -14,6 +14,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <sys/stat.h>
 #endif
 
 namespace takc_cli {
@@ -619,6 +621,27 @@ namespace takc_cli {
             return s;
         }
 
+        // Names one file whatever its path is called. Whether two names mean the same file depends on the file
+        // system (case, Unicode form), so equal names alone do not find every collision. Empty when unknown.
+        std::string file_identity(const std::filesystem::path &p) {
+#ifdef _WIN32
+            HANDLE const h =
+                CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE) return {};
+            BY_HANDLE_FILE_INFORMATION info{};
+            bool const ok = GetFileInformationByHandle(h, &info) != 0;
+            CloseHandle(h);
+            if (!ok) return {};
+            return std::to_string(info.dwVolumeSerialNumber) + ":" + std::to_string(info.nFileIndexHigh) + ":" +
+                   std::to_string(info.nFileIndexLow);
+#else
+            struct stat info{};
+            if (::stat(p.c_str(), &info) != 0) return {};
+            return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
+#endif
+        }
+
         std::string input_root_id(const std::filesystem::path &canonical_root) {
             std::string const key = normalize_collision_key(canonical_root);
             takenc::MD5 md5;
@@ -811,6 +834,13 @@ namespace takc_cli {
         bool state_header_ok = false;
         std::unordered_map<std::string, SourceState> state_map = load_folder_state(state_path, state_header_ok);
 
+        // Outputs of this run by file identity, with the source that each belongs to.
+        std::unordered_map<std::string, std::string> finished_outputs;
+        auto const remember_output = [&finished_outputs](const FolderEntry &e) {
+            std::string const id = file_identity(e.dest_fs);
+            if (!id.empty()) finished_outputs.emplace(id, e.rel_utf8);
+        };
+
         InterruptGuard const sig_guard;
         size_t converted = 0;
         size_t skipped = 0;
@@ -858,6 +888,17 @@ namespace takc_cli {
             std::error_code st_ec;
             bool const dest_exists =
                 std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
+            if (dest_exists) {
+                auto const other = finished_outputs.find(file_identity(e.dest_fs));
+                if (other != finished_outputs.end()) {
+                    std::string const msg = "destination path collision for '" + e.dest_utf8 +
+                                            "': on this file system it is the output of '" + other->second + "'";
+                    progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                    failures.push_back({e.rel_utf8, msg});
+                    progress.advance(converted + skipped + failures.size(), failures.size());
+                    continue;
+                }
+            }
             if (!opts.cfg.overwrite && !st_ec && dest_exists) {
                 auto const state_it = state_map.find(e.rel_dest_key);
                 if (state_it != state_map.end()) {
@@ -878,6 +919,7 @@ namespace takc_cli {
                             bytes_before += e.src_size;
                             bytes_after += static_cast<uint64_t>(dsz);
                             ++skipped;
+                            remember_output(e);
                             progress.advance(converted + skipped + failures.size(), failures.size());
                             continue;
                         }
@@ -1069,6 +1111,7 @@ namespace takc_cli {
 
                 atomic_replace_file(tmp_dest, e.dest_utf8);
                 tmp_guard.keep();
+                remember_output(e);
 
                 if (have_src_mtime && cur_sidecar_sig != "err" && !cur_sample.empty()) {
                     SourceState st{e.src_size,   cur_src_ticks,   static_cast<uint64_t>(out_sz),

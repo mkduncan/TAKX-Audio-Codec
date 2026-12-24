@@ -1083,6 +1083,34 @@ def main() -> int:
             f"got {tot7}/{conv7}/{skip7}/{fail7}",
         )
 
+        # Two names that only the file system treats as one: the first output stays, also with -overwrite.
+        case_src = tmp / "case_src"
+        case_out = tmp / "case_out"
+        case_src.mkdir()
+        first_pcm = make_pcm16_stereo(1024, 4)
+        write_aiff_16s(case_src / "\u00c4rger.aiff", first_pcm)
+        write_wav_16s(case_src / "\u00e4rger.wav", make_pcm16_stereo(1024, 5))
+        same_name = (case_src / "\u00c4RGER.aiff").exists()
+        for label, extra, expected in (
+            ("first run", [], (2, 1, 0, 1)),
+            ("second run", [], (2, 0, 1, 1)),
+            ("-overwrite", ["-overwrite"], (2, 1, 0, 1)),
+        ):
+            rc = run_takc(takc, ["-e", "-x", "-p0", "-q", *extra, str(case_src), str(case_out)])
+            got = parse_summary(rc.stdout)[:4]
+            if not same_name:
+                expected = (2, 0, 2, 0) if label == "second run" else (2, 2, 0, 0)
+            case_wav = tmp / "case.wav"
+            run_takc(takc, ["-d", "-overwrite", "-q", str(case_out / "\u00c4rger.takx"), str(case_wav)])
+            check(
+                got == expected
+                and rc.returncode == int(same_name)
+                and ("collision" in rc.stderr) == same_name
+                and read_wav_pcm(case_wav) == first_pcm,
+                f"names that differ only in case keep the first output ({label}, one name: {same_name})",
+                f"got {got}, rc={rc.returncode}, stderr={rc.stderr!r}",
+            )
+
         print("\n=== 9. Oversized (> 12 MiB) FLAC picture emits one warning ===")
         big_src = tmp / "big_pic_src"
         big_out = tmp / "big_pic_out"
