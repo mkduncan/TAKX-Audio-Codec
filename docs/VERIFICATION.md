@@ -463,6 +463,15 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `proof/item5-compare-2111-2120` | `ece590a` | [#94](https://github.com/mkduncan/TAKX-Audio-Codec/pull/94) (closed) | Closed unmerged after recording `51192551024` (`10,000/10,000` equal, `cli_spot_check` `25/25`) & archiving `docs/assets/experiments/generated_byte_compare_v2111_vs_v2120_51192551024.json`; redundant `51192550548`/`51192550441`/`51192550443` cancelled; branch deleted, commits retained at `refs/pull/94/head`. |
 | `feat/item5-cover-art-and-tags` | `ef322a9` | [#90](https://github.com/mkduncan/TAKX-Audio-Codec/pull/90) (merged -> `87eb0c8`) | Merged (`25/25` PR CI `51196875158` att 2 / `51196875093` / `51196875091` / `51196875146` + `12/12` `release.yml` dry-run `51196865920`) and deleted. |
 | `proof/item2-ffmpeg-repeated-tags-fail` | `f75f87b` | [#99](https://github.com/mkduncan/TAKX-Audio-Codec/pull/99) (closed) | Never-merged defect-proof PR (`35187f4` `51553206219` `0/1` FAIL pre-revert clang-tidy; `f75f87b` `51553714008` `1/3` FAIL Linux `28/35` & Windows `15/21` repeated-tag export); closed unmerged and deleted (commits at `refs/pull/99/head`). |
+| `ci/fw1-weekly-release-depth-fuzz` | `5692fb5` | [#102](https://github.com/mkduncan/TAKX-Audio-Codec/pull/102) (merged) | Merged and deleted. |
+| `feat/fw4-macos-intel-archive` | `7707e21` | none | Merged through `feat/cue-sheets-pictures-progress`, with the newer archive checks added; deleted. |
+| `feat/item9-single-file-progress` | `14c6508` | none | Written anew, smaller, in `feat/cue-sheets-pictures-progress`; deleted unmerged. |
+| `feat/item7-folder-decode`, `feat/item8-folder-dry-run`, `feat/item10-parallel-folder` | `5158c2a`, `fe65704`, `2496710` | none | Replaced by the folder commands of 2.13.0 (#89); deleted unmerged. |
+| `feat/item3-generated-inputs-coverage`, `feat/item4-folder-convert`, `fix/item2-ffmpeg-repeated-tags` | `e9dbf0e`, `2703376`, `74d4cdf` | [#89](https://github.com/mkduncan/TAKX-Audio-Codec/pull/89) | Merged with #89; deleted. |
+| `feat/item12-p4e-preset` | `bd81e78` | none | Changes what `-p4e` writes today and was never measured on a corpus; deleted unmerged. |
+| `feat/fw5-replaygain` | `4939ac6` | none | Has a second copy of the tag rewriter that the fuzz tests do not cover; deleted unmerged. |
+| `feat/fw3-24bit-corpus` | `3aa200d` | none | Its download addresses and hashes were never tried in CI; deleted unmerged. |
+| `perf/fw2-p4m-decode-speed` | `aafa0a5` | none | AVX2 code without tests against the scalar code, never timed in CI; deleted unmerged. |
 
 ---
 
