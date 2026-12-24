@@ -1662,6 +1662,36 @@ def main() -> int:
                 f"tags={got_t}, pics={len(got_p)}",
             )
 
+        # 11f: the correction file of an older .takx must not end up beside a new one.
+        corr_src = tmp / "corr_src"
+        corr_out = tmp / "corr_out"
+        corr_src.mkdir()
+        corr_out.mkdir()
+        write_wav_16s(corr_src / "song.wav", make_pcm16_stereo(8192, 1400))
+        old_wav = tmp / "corr_old.wav"
+        write_wav_16s(old_wav, make_pcm16_stereo(8192, 1401))
+        old_takx = corr_out / "song.takx"
+        r = run_takc(takc, ["-e", "-x", "-lossy0", "-c", "-q", str(old_wav), str(old_takx)])
+        old_pair = {p.name: p.read_bytes() for p in corr_out.iterdir()}
+        check(r.returncode == 0 and set(old_pair) == {"song.takx", "song.takxc"}, "11f: older hybrid pair created")
+        convert = ["-e", "-x", "-lossy0", "-overwrite", "-q", str(corr_src), str(corr_out)]
+        r = run_takc(takc, convert)
+        check(
+            r.returncode == 1
+            and "song.takxc" in r.stderr
+            and {p.name: p.read_bytes() for p in corr_out.iterdir()} == old_pair,
+            "11f: the pair is reported and left as it was",
+            f"rc={r.returncode}, stderr={r.stderr.strip()[:160]!r}",
+        )
+        (corr_out / "song.takxc").unlink()
+        r = run_takc(takc, convert)
+        r_verify = run_takc(takc, ["--verify", "-q", str(corr_out)])
+        check(
+            r.returncode == 0 and r_verify.returncode == 0,
+            "11f: without the old correction file it converts, and the result verifies",
+            f"rc={r.returncode}, verify rc={r_verify.returncode}",
+        )
+
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

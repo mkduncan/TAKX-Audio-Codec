@@ -901,6 +901,20 @@ namespace takc_cli {
                 }
             }
 
+            // A correction file beside the destination belongs to the file that would be replaced. Decoding
+            // the new file would pick it up and fail.
+            std::error_code corr_ec;
+            std::string const dest_correction = e.dest_utf8 + "c";
+            if (std::filesystem::exists(path_from_utf8(dest_correction), corr_ec) || corr_ec) {
+                std::string const msg = "'" + dest_correction +
+                                        "' is the correction file of another recording or version; move or delete it "
+                                        "before converting";
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                failures.push_back({e.rel_utf8, msg});
+                progress.advance(converted + skipped + failures.size(), failures.size());
+                continue;
+            }
+
             std::error_code mk_ec;
             std::filesystem::path const dest_parent = e.dest_fs.parent_path();
             if (!dest_parent.empty()) {
