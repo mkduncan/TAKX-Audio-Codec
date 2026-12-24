@@ -460,10 +460,10 @@ namespace takio::detail {
 
     bool patch_multivalue_tags_in_file(const std::string &path, AudioFormat fmt,
                                        const std::map<std::string, std::string> &tags) {
-        // PROOF ONLY: load the file and a second copy of it, as the code did before the fix.
-        std::vector<uint8_t> const whole = slurp_file_or_stdin(path);
-        std::vector<uint8_t> const rebuilt = whole;
-        if (rebuilt.empty()) return false;
+        // PROOF ONLY: load the file twice, as the code before the fix needed.
+        std::vector<uint8_t> whole = slurp_file_or_stdin(path);
+        whole.insert(whole.end(), whole.size(), uint8_t{1});
+        if (whole.back() != 1u) return false;
         return (fmt == AudioFormat::Mp3) ? patch_mp3_file(path, tags) : patch_mp4_file(path, tags);
     }
 
