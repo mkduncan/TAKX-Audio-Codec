@@ -1196,9 +1196,7 @@ TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, cons
 
                 uint64_t seek_table_offset = 0u;
                 if (had_seek_table) {
-                    if (seek_entries.size() > static_cast<size_t>(kMaxSeekTableEntries)) {
-                        return TAKX_ERR_OUT_OF_RANGE;
-                    }
+                    // The audio-frame loop enforces seek_entries.size() <= kMaxSeekTableEntries.
                     seek_table_offset = bytes_written;
                     auto const st_payload = serialize_seek_table_payload(seek_entries);
                     st = cb_write_chunk(*out_cb, kChunkSeekTable, st_payload, bytes_written);
@@ -1242,7 +1240,7 @@ TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, cons
             if (type == kChunkWaveMeta) {
                 validate_wave_meta(payload);
                 if (!cb_write_all(*out_cb, raw_hdr, sizeof(raw_hdr)) ||
-                    (!payload.empty() && !cb_write_all(*out_cb, payload.data(), payload.size())) ||
+                    !cb_write_all(*out_cb, payload.data(), payload.size()) ||
                     !cb_write_all(*out_cb, crc_b, sizeof(crc_b))) {
                     return TAKX_ERR_IO;
                 }
