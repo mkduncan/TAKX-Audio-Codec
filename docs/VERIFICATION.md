@@ -472,6 +472,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/fw5-replaygain` | `4939ac6` | none | Has a second copy of the tag rewriter that the fuzz tests do not cover; deleted unmerged. |
 | `feat/fw3-24bit-corpus` | `3aa200d` | none | Its download addresses and hashes were never tried in CI; deleted unmerged. |
 | `perf/fw2-p4m-decode-speed` | `aafa0a5` | none | AVX2 code without tests against the scalar code, never timed in CI; deleted unmerged. |
+| `perf/item11-p2-speed` | `a8fc439` | none | `-p2` encodes only 1.04x and 1.05x as fast as 2.12.0 ([51682803483](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51682803483), [51682806500](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51682806500)); the goal was 1.25x; deleted unmerged. |
 
 ---
 
