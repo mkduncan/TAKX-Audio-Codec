@@ -23,6 +23,11 @@ on:
         description: 'Minimum stereo/wide (>=2 ch, >=2 frames) inputs required per preset in fuzz_takx_encode (0 = no floor; >0 shards across 7 runners)'
         required: false
         default: '0'
+      release_depth:
+        description: 'Run all 6 targets at release depth (1800s sharded encode + 600s other targets + verify_release_notes fuzz-logs gate)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -40,6 +45,9 @@ jobs:
       matrix: ${{ steps.build-matrix.outputs.matrix }}
       has_encode: ${{ steps.build-matrix.outputs.has_encode }}
       expected_encode_logs: ${{ steps.build-matrix.outputs.expected_encode_logs }}
+      release_depth: ${{ steps.build-matrix.outputs.release_depth }}
+      min_mf: ${{ steps.build-matrix.outputs.min_mf }}
+      min_stereo: ${{ steps.build-matrix.outputs.min_stereo }}
     steps:
       - name: Build filtered fuzz matrix
         id: build-matrix
@@ -47,15 +55,27 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           TARGET_FILTER: ${{ inputs.target_filter || 'all' }}
           DUR: ${{ inputs.duration_seconds || '120' }}
+          MIN_MF: ${{ inputs.min_multiframe_per_preset || '0' }}
           MIN_STEREO: ${{ inputs.min_stereo_multiframe_per_preset || '0' }}
+          RELEASE_DEPTH: ${{ inputs.release_depth || 'false' }}
         run: |
           python3 - <<'PY'
           import json, os, sys
 
           event = os.environ["EVENT_NAME"]
-          filt = "all" if event != "workflow_dispatch" else (os.environ.get("TARGET_FILTER") or "all").strip()
-          dur = max(60, int(os.environ.get("DUR") or "120"))
-          min_stereo = int(os.environ.get("MIN_STEREO") or "0")
+          release_depth = (event == "schedule") or (os.environ.get("RELEASE_DEPTH", "false").lower() == "true")
+          if release_depth:
+              filt = "all"
+              non_enc_dur = 600
+              enc_dur = 1800
+              min_mf = 100
+              min_stereo = 100
+          else:
+              filt = "all" if event != "workflow_dispatch" else (os.environ.get("TARGET_FILTER") or "all").strip()
+              non_enc_dur = max(60, int(os.environ.get("DUR") or "120"))
+              enc_dur = non_enc_dur
+              min_mf = int(os.environ.get("MIN_MF") or "0")
+              min_stereo = int(os.environ.get("MIN_STEREO") or "0")
 
           targets = [
               ("fuzz_takx_decode", "tests/fuzz/corpus/takx tests/conformance/vectors tests/conformance/v2_1_1/vectors tests/conformance/invalid"),
@@ -93,6 +113,7 @@ jobs:
                               "shard": shard,
                               "label": f"{target} [{shard}]",
                               "seeds": seeds,
+                              "duration": enc_dur,
                           })
                           expected_logs += n_logs
                   else:
@@ -101,22 +122,27 @@ jobs:
                           "shard": "all",
                           "label": target,
                           "seeds": seeds,
+                          "duration": enc_dur,
                       })
-                      expected_logs += 11 if dur >= 600 else 7
+                      expected_logs += 11 if enc_dur >= 600 else 7
               else:
                   include.append({
                       "target": target,
                       "shard": "",
                       "label": target,
                       "seeds": seeds,
+                      "duration": non_enc_dur,
                   })
 
           matrix_json = json.dumps({"include": include}, separators=(",", ":"))
-          print(f"Planned {len(include)} fuzz job(s): {[x['label'] for x in include]}")
+          print(f"Planned {len(include)} fuzz job(s) (release_depth={release_depth}, min_mf={min_mf}, min_stereo={min_stereo}): {[(x['label'], x['duration']) for x in include]}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"matrix={matrix_json}\n")
               fh.write(f"has_encode={'true' if has_encode else 'false'}\n")
               fh.write(f"expected_encode_logs={expected_logs}\n")
+              fh.write(f"release_depth={'true' if release_depth else 'false'}\n")
+              fh.write(f"min_mf={min_mf}\n")
+              fh.write(f"min_stereo={min_stereo}\n")
           PY
 
   libfuzzer:
@@ -151,7 +177,7 @@ jobs:
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
-          DUR: ${{ github.event.inputs.duration_seconds || '120' }}
+          DUR: ${{ matrix.duration }}
           SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
@@ -491,8 +517,8 @@ jobs:
 
       - name: Check combined per-preset and per-channel floors
         env:
-          MIN_MF: ${{ github.event.inputs.min_multiframe_per_preset || '0' }}
-          MIN_STEREO: ${{ github.event.inputs.min_stereo_multiframe_per_preset || '0' }}
+          MIN_MF: ${{ needs.plan.outputs.min_mf }}
+          MIN_STEREO: ${{ needs.plan.outputs.min_stereo }}
           EXP_LOGS: ${{ needs.plan.outputs.expected_encode_logs }}
         run: |
           python3 tools/check_fuzz_encode_stats.py \
@@ -501,3 +527,28 @@ jobs:
             --min-mf "$MIN_MF" \
             --min-stereo-mf "$MIN_STEREO" \
             --min-logs "$EXP_LOGS"
+
+  verify-release-depth-logs:
+    name: Verify release-depth fuzz logs (all 6 targets)
+    needs: [plan, libfuzzer]
+    if: success() && needs.plan.outputs.release_depth == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download all fuzz log artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all_fuzz_logs
+          pattern: fuzz-log-*
+          merge-multiple: false
+
+      - name: Self-test release-depth fuzz log verifier
+        run: python3 tools/verify_release_notes.py --mode self-test
+
+      - name: Verify all 6 targets pass release-gate log tests
+        run: |
+          python3 tools/verify_release_notes.py --mode fuzz-logs \
+            --log-dir all_fuzz_logs \
+            --targets all

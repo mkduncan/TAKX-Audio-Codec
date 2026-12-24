@@ -510,6 +510,110 @@ def _find_crash_artifacts(directory: pathlib.Path) -> list[str]:
     )
 
 
+def verify_fuzz_target_logs(
+    target: str,
+    target_dirs: list[tuple[str, pathlib.Path]],
+    label: str,
+) -> tuple[bool, str]:
+    """Verify downloaded fuzz log directory/directories for a single target."""
+    if target == "fuzz_takx_encode":
+        if not target_dirs:
+            return False, f"{label} has no non-expired 'fuzz-log-fuzz_takx_encode' / 'fuzz-log-fuzz_takx_encode-*' artifact"
+        all_logs: list[pathlib.Path] = []
+        crash_dirs: list[pathlib.Path] = []
+        for sname, sdir in target_dirs:
+            bad = _find_crash_artifacts(sdir)
+            if bad:
+                return False, f"{label} shard '{sname}' contains crash artifact(s): {bad}"
+            shard_logs = sorted(sdir.rglob("fuzz-*.log"))
+            if not shard_logs:
+                return False, f"{label} shard '{sname}' contains no fuzz-*.log files"
+            max_shard_sec = -1
+            for lp in shard_logs:
+                txt = lp.read_text(encoding="utf-8", errors="replace")
+                sec_matches = FUZZ_DONE_SEC_RE.findall(txt)
+                if not sec_matches:
+                    return False, f"{label} shard '{sname}' log {lp.name} missing 'Done <N> runs in <S> second(s)'"
+                runs_n, secs_n = int(sec_matches[-1][0]), int(sec_matches[-1][1])
+                if runs_n <= 0:
+                    return False, f"{label} shard '{sname}' log {lp.name} recorded {runs_n} runs (must be > 0)"
+                max_shard_sec = max(max_shard_sec, secs_n)
+            if max_shard_sec < MIN_ENCODE_FUZZ_SECONDS:
+                return (
+                    False,
+                    f"{label} shard '{sname}' max worker duration {max_shard_sec}s < {MIN_ENCODE_FUZZ_SECONDS}s",
+                )
+            all_logs.extend(shard_logs)
+            crash_dirs.append(sdir)
+        enc_errs, _ = check_encode_fuzz_logs(
+            all_logs,
+            crash_dirs,
+            MIN_ENCODE_MULTIFRAME_PER_PRESET,
+            MIN_ENCODE_STEREO_MULTIFRAME_PER_PRESET,
+            min_expected_logs=1,
+        )
+        if enc_errs:
+            return False, f"{label} failed encode fuzz stats: {'; '.join(enc_errs)}"
+        return True, f"{label} ({len(target_dirs)} shard(s), {len(all_logs)} workers)"
+
+    art_name = f"fuzz-log-{target}"
+    if not target_dirs:
+        return False, f"{label} has no non-expired artifact '{art_name}'"
+    sname, sub = target_dirs[0]
+    bad = _find_crash_artifacts(sub)
+    if bad:
+        return False, f"{label} artifact '{sname}' contains crash artifact(s): {bad}"
+    lp = next(sub.rglob("fuzz_run.log"), None)
+    if lp is None or not lp.is_file():
+        return False, f"{label} artifact '{sname}' missing fuzz_run.log"
+    txt = lp.read_text(encoding="utf-8", errors="replace")
+    if not FUZZ_DONE_LINE_RE.search(txt):
+        return False, f"{label} artifact '{sname}' fuzz_run.log missing libFuzzer DONE line"
+    sec_matches = FUZZ_DONE_SEC_RE.findall(txt)
+    if not sec_matches:
+        return False, f"{label} artifact '{sname}' fuzz_run.log missing 'Done <N> runs in <S> second(s)'"
+    runs_n, secs_n = int(sec_matches[-1][0]), int(sec_matches[-1][1])
+    if runs_n <= 0:
+        return False, f"{label} artifact '{sname}' recorded {runs_n} runs (must be > 0)"
+    if secs_n < MIN_FUZZ_SECONDS:
+        return False, f"{label} artifact '{sname}' ran {secs_n}s < {MIN_FUZZ_SECONDS}s"
+    return True, f"{label} ({runs_n} runs in {secs_n}s)"
+
+
+def verify_fuzz_logs_dir(
+    log_dir: pathlib.Path,
+    targets: list[str],
+) -> tuple[list[str], list[str]]:
+    """Verify release-depth fuzz log artifacts already downloaded under `log_dir`."""
+    errors: list[str] = []
+    summaries: list[str] = []
+    if not log_dir.is_dir():
+        return [f"fuzz log directory does not exist: {log_dir}"], summaries
+
+    subdirs = sorted(p for p in log_dir.iterdir() if p.is_dir())
+    for target in targets:
+        if target not in ALL_FUZZ_TARGETS:
+            errors.append(f"unknown fuzz target {target!r}; expected one of {list(ALL_FUZZ_TARGETS)}")
+            continue
+        if target == "fuzz_takx_encode":
+            exact = "fuzz-log-fuzz_takx_encode"
+            prefix = "fuzz-log-fuzz_takx_encode-"
+            matched = [(p.name, p) for p in subdirs if p.name == exact or p.name.startswith(prefix)]
+            if not matched and any(log_dir.glob("fuzz-*.log")):
+                matched = [(log_dir.name, log_dir)]
+        else:
+            art_name = f"fuzz-log-{target}"
+            matched = [(p.name, p) for p in subdirs if p.name == art_name]
+            if not matched and len(targets) == 1 and (log_dir / "fuzz_run.log").is_file():
+                matched = [(log_dir.name, log_dir)]
+        ok, msg = verify_fuzz_target_logs(target, matched, target)
+        if ok:
+            summaries.append(msg)
+        else:
+            errors.append(msg)
+    return errors, summaries
+
+
 def verify_fuzz_target_on_run(
     target: str,
     repo: str,
@@ -532,43 +636,13 @@ def verify_fuzz_target_on_run(
         shard_names = sorted(n for n in non_expired_art_names if n == exact or n.startswith(prefix))
         if not shard_names:
             return False, f"run {run.run_id} has no non-expired '{exact}' / '{prefix}*' artifact"
-        all_logs: list[pathlib.Path] = []
+        target_dirs: list[tuple[str, pathlib.Path]] = []
         for sname in shard_names:
             sdir = run_dir / sname
             if not provider.download_artifact(repo, run.run_id, sname, sdir):
                 return False, f"run {run.run_id} failed to download shard artifact '{sname}'"
-            bad = _find_crash_artifacts(sdir)
-            if bad:
-                return False, f"run {run.run_id} shard '{sname}' contains crash artifact(s): {bad}"
-            shard_logs = sorted(sdir.rglob("fuzz-*.log"))
-            if not shard_logs:
-                return False, f"run {run.run_id} shard '{sname}' contains no fuzz-*.log files"
-            max_shard_sec = -1
-            for lp in shard_logs:
-                txt = lp.read_text(encoding="utf-8", errors="replace")
-                sec_matches = FUZZ_DONE_SEC_RE.findall(txt)
-                if not sec_matches:
-                    return False, f"run {run.run_id} shard '{sname}' log {lp.name} missing 'Done <N> runs in <S> second(s)'"
-                runs_n, secs_n = int(sec_matches[-1][0]), int(sec_matches[-1][1])
-                if runs_n <= 0:
-                    return False, f"run {run.run_id} shard '{sname}' log {lp.name} recorded {runs_n} runs (must be > 0)"
-                max_shard_sec = max(max_shard_sec, secs_n)
-            if max_shard_sec < MIN_ENCODE_FUZZ_SECONDS:
-                return (
-                    False,
-                    f"run {run.run_id} shard '{sname}' max worker duration {max_shard_sec}s < {MIN_ENCODE_FUZZ_SECONDS}s",
-                )
-            all_logs.extend(shard_logs)
-        enc_errs, _ = check_encode_fuzz_logs(
-            all_logs,
-            [run_dir],
-            MIN_ENCODE_MULTIFRAME_PER_PRESET,
-            MIN_ENCODE_STEREO_MULTIFRAME_PER_PRESET,
-            min_expected_logs=1,
-        )
-        if enc_errs:
-            return False, f"run {run.run_id} failed encode fuzz stats: {'; '.join(enc_errs)}"
-        return True, f"run {run.run_id} ({len(shard_names)} shard(s), {len(all_logs)} workers)"
+            target_dirs.append((sname, sdir))
+        return verify_fuzz_target_logs(target, target_dirs, f"run {run.run_id}")
 
     art_name = f"fuzz-log-{target}"
     if art_name not in non_expired_art_names:
@@ -576,24 +650,7 @@ def verify_fuzz_target_on_run(
     sub = run_dir / target
     if not provider.download_artifact(repo, run.run_id, art_name, sub):
         return False, f"run {run.run_id} failed to download artifact '{art_name}'"
-    bad = _find_crash_artifacts(sub)
-    if bad:
-        return False, f"run {run.run_id} artifact '{art_name}' contains crash artifact(s): {bad}"
-    lp = next(sub.rglob("fuzz_run.log"), None)
-    if lp is None or not lp.is_file():
-        return False, f"run {run.run_id} artifact '{art_name}' missing fuzz_run.log"
-    txt = lp.read_text(encoding="utf-8", errors="replace")
-    if not FUZZ_DONE_LINE_RE.search(txt):
-        return False, f"run {run.run_id} artifact '{art_name}' fuzz_run.log missing libFuzzer DONE line"
-    sec_matches = FUZZ_DONE_SEC_RE.findall(txt)
-    if not sec_matches:
-        return False, f"run {run.run_id} artifact '{art_name}' fuzz_run.log missing 'Done <N> runs in <S> second(s)'"
-    runs_n, secs_n = int(sec_matches[-1][0]), int(sec_matches[-1][1])
-    if runs_n <= 0:
-        return False, f"run {run.run_id} artifact '{art_name}' recorded {runs_n} runs (must be > 0)"
-    if secs_n < MIN_FUZZ_SECONDS:
-        return False, f"run {run.run_id} artifact '{art_name}' ran {secs_n}s < {MIN_FUZZ_SECONDS}s"
-    return True, f"run {run.run_id} ({runs_n} runs in {secs_n}s)"
+    return verify_fuzz_target_logs(target, [(art_name, sub)], f"run {run.run_id}")
 
 
 def latest_matching_run(runs: list[RunInfo], wf: str, *, require_success: bool) -> RunInfo | None:
@@ -2415,19 +2472,68 @@ def run_self_test() -> int:
     )
     _run_same_tree_case("different_tree_pr_run_rejected", "dddd4444dddd4444dddd4444dddd4444dddd4444", tree_b, None, False)
 
+    # Local release-depth fuzz-logs verification cases (weekly fuzz.yml self-check).
+    def _write_good_fuzz_logs_tree(
+        base: pathlib.Path,
+        *,
+        non_enc_secs: int = 605,
+        enc_secs: int = 1805,
+        stereo_mf: int = 120,
+        omit_target: str | None = None,
+        plant_crash_in: str | None = None,
+    ) -> None:
+        base.mkdir(parents=True, exist_ok=True)
+        for t in ALL_FUZZ_TARGETS:
+            if t == omit_target:
+                continue
+            if t == "fuzz_takx_encode":
+                sdir = base / "fuzz-log-fuzz_takx_encode-p0p1p2"
+                sdir.mkdir(parents=True, exist_ok=True)
+                (sdir / "fuzz-all.log").write_text(_make_enc_log(secs=enc_secs, st_p4m=stereo_mf, mf_p4m=max(stereo_mf + 10, 120)), encoding="utf-8")
+                if plant_crash_in == t:
+                    (sdir / "crash-deadbeef").write_bytes(b"boom")
+            else:
+                tdir = base / f"fuzz-log-{t}"
+                tdir.mkdir(parents=True, exist_ok=True)
+                (tdir / "fuzz_run.log").write_text(_make_dec_log(secs=non_enc_secs), encoding="utf-8")
+                if plant_crash_in == t:
+                    (tdir / "timeout-0123").write_bytes(b"hang")
+
+    for fl_label, kw, expect_ok in (
+        ("fuzz_logs_all6_release_depth_ok", {}, True),
+        ("fuzz_logs_short_non_encode_rejected", {"non_enc_secs": 120}, False),
+        ("fuzz_logs_short_encode_shard_rejected", {"enc_secs": 900}, False),
+        ("fuzz_logs_low_stereo_mf_rejected", {"stereo_mf": 40}, False),
+        ("fuzz_logs_missing_target_rejected", {"omit_target": "fuzz_io_containers"}, False),
+        ("fuzz_logs_planted_crash_rejected", {"plant_crash_in": "fuzz_takx_decode"}, False),
+    ):
+        total += 1
+        with tempfile.TemporaryDirectory() as td:
+            ldir = pathlib.Path(td) / "all_fuzz_logs"
+            _write_good_fuzz_logs_tree(ldir, **kw)
+            errs, sums = verify_fuzz_logs_dir(ldir, list(ALL_FUZZ_TARGETS))
+            ok = (not errs and len(sums) == len(ALL_FUZZ_TARGETS)) if expect_ok else bool(errs)
+            if ok:
+                print(f"  [PASS] {fl_label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+            else:
+                print(f"  [FAIL] {fl_label} -> expect_ok={expect_ok}, errs={errs}, sums={sums}", file=sys.stderr)
+                raise AssertionError(fl_label)
+
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=("gate", "cited", "fuzz", "published-notes", "generate", "self-test"), required=True)
+    ap.add_argument("--mode", choices=("gate", "cited", "fuzz", "fuzz-logs", "published-notes", "generate", "self-test"), required=True)
     ap.add_argument("--repo", default=os.environ.get("GH_REPO", ""))
     ap.add_argument("--sha", default=os.environ.get("TARGET_SHA", ""))
     ap.add_argument("--tag", default=os.environ.get("RELEASE_TAG", ""))
     ap.add_argument("--published-tag", action="append", default=[], help="Published release tag(s) for --mode published-notes")
     ap.add_argument("--min-published-tag", default="", help="Discover all published GitHub Releases >= this semver tag (e.g. v2.11.0)")
     ap.add_argument("--notes-file", default="", help="Optional local notes file for --mode published-notes (single tag)")
+    ap.add_argument("--log-dir", default="", help="Directory of downloaded fuzz-log-* artifacts for --mode fuzz-logs")
+    ap.add_argument("--targets", default="all", help="Comma-separated targets or 'all' for --mode fuzz-logs")
     ap.add_argument("--release-run-url", default=os.environ.get("RELEASE_RUN_URL", ""))
     ap.add_argument("--release-run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     ap.add_argument("--out", default="dist/RELEASE_NOTES.md")
@@ -2437,6 +2543,28 @@ def main() -> int:
 
     if args.mode == "self-test":
         return run_self_test()
+
+    if args.mode == "fuzz-logs":
+        if not args.log_dir:
+            print("ERROR: --log-dir is required for --mode fuzz-logs", file=sys.stderr)
+            return 2
+        if args.targets.strip().lower() == "all":
+            targets = list(ALL_FUZZ_TARGETS)
+        else:
+            targets = [t.strip() for t in args.targets.split(",") if t.strip()]
+        if not targets:
+            print("ERROR: --targets resolved to empty list", file=sys.stderr)
+            return 2
+        errors, summaries = verify_fuzz_logs_dir(pathlib.Path(args.log_dir), targets)
+        for s in summaries:
+            print(f"  [PASS] {s}")
+        if errors:
+            for e in errors:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+            print(f"FAIL [fuzz-logs]: {len(errors)} error(s) across {len(targets)} target(s).", file=sys.stderr)
+            return 1
+        print(f"PASS [fuzz-logs]: verified {len(summaries)}/{len(targets)} fuzz target(s) at release depth.")
+        return 0
 
     if args.mode == "published-notes":
         root = pathlib.Path(args.repo_root).resolve()
