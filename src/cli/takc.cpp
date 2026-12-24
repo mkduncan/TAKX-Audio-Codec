@@ -525,6 +525,11 @@ static int run_takc_main(int argc, char **argv) {
                 std::cerr << "Error: --seek cannot be used with a folder.\n";
                 return 1;
             }
+            if (!topts.in_format_hint.empty()) {
+                std::cerr << "Error: --in-format cannot be used with a folder; the format of each file is taken from "
+                             "its name.\n";
+                return 1;
+            }
             if (verify_flag || test_only) {
                 if (want_file_info || force_encode || explicit_decode || recover_damaged || !output_file.empty()) {
                     std::cerr << "Error: folder verify (--verify / -t) takes a single folder with no output path.\n";

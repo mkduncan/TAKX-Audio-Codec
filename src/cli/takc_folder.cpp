@@ -405,7 +405,6 @@ namespace takc_cli {
             const auto &t = opts.topts;
             add_i32(t.target_pcm_bits);
             add_bool(t.copy_tags);
-            add_str(t.in_format_hint);
             add_u8(static_cast<uint8_t>(t.backend));
             add_bool(t.raw_spec.valid);
             add_i32(static_cast<int>(t.raw_spec.sample_rate));
@@ -766,37 +765,35 @@ namespace takc_cli {
 
         std::vector<FolderEntry> entries;
         std::vector<FolderFailure> scan_failures;
-        scan_directory_tree(
-            in_root, out_nested_in_in ? &out_base : nullptr, scan_failures, [&](const std::filesystem::path &cur) {
-                std::string const cur_name = utf8_from_path(cur.filename());
-                if (is_temp_artifact_name(cur_name)) return;
+        scan_directory_tree(in_root, out_nested_in_in ? &out_base : nullptr, scan_failures,
+                            [&](const std::filesystem::path &cur) {
+                                std::string const cur_name = utf8_from_path(cur.filename());
+                                if (is_temp_artifact_name(cur_name)) return;
 
-                std::string const cur_utf8 = utf8_from_path(cur);
-                takio::AudioFormat const fmt = opts.topts.in_format_hint.empty()
-                                                   ? takio::detect_format_from_path(cur_utf8)
-                                                   : takio::parse_format_name(opts.topts.in_format_hint);
-                if (!is_supported_folder_input(fmt, opts.use_takx, opts.topts.raw_spec)) return;
+                                std::string const cur_utf8 = utf8_from_path(cur);
+                                takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
+                                if (!is_supported_folder_input(fmt, opts.use_takx, opts.topts.raw_spec)) return;
 
-                std::filesystem::path const rel = cur.lexically_relative(in_root);
-                std::filesystem::path dest_rel = rel;
-                dest_rel.replace_extension(path_from_utf8(out_ext));
-                std::filesystem::path const dest_fs = out_root / dest_rel;
+                                std::filesystem::path const rel = cur.lexically_relative(in_root);
+                                std::filesystem::path dest_rel = rel;
+                                dest_rel.replace_extension(path_from_utf8(out_ext));
+                                std::filesystem::path const dest_fs = out_root / dest_rel;
 
-                FolderEntry entry;
-                entry.src_fs = cur;
-                entry.src_utf8 = cur_utf8;
-                entry.rel_utf8 = utf8_from_path(rel);
-                entry.dest_fs = dest_fs;
-                entry.dest_utf8 = utf8_from_path(dest_fs);
-                entry.dest_key = normalize_collision_key(dest_fs);
-                entry.rel_dest_key = normalize_collision_key(dest_rel);
-                entry.rel_src_key = normalize_collision_key(rel);
-                entry.in_fmt = fmt;
-                std::error_code sz_ec;
-                uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
-                entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
-                entries.push_back(std::move(entry));
-            });
+                                FolderEntry entry;
+                                entry.src_fs = cur;
+                                entry.src_utf8 = cur_utf8;
+                                entry.rel_utf8 = utf8_from_path(rel);
+                                entry.dest_fs = dest_fs;
+                                entry.dest_utf8 = utf8_from_path(dest_fs);
+                                entry.dest_key = normalize_collision_key(dest_fs);
+                                entry.rel_dest_key = normalize_collision_key(dest_rel);
+                                entry.rel_src_key = normalize_collision_key(rel);
+                                entry.in_fmt = fmt;
+                                std::error_code sz_ec;
+                                uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
+                                entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
+                                entries.push_back(std::move(entry));
+                            });
 
         std::sort(entries.begin(), entries.end(),
                   [](const FolderEntry &a, const FolderEntry &b) { return a.rel_utf8 < b.rel_utf8; });
@@ -995,8 +992,7 @@ namespace takc_cli {
                         eff_in_wav = temp_in.path;
                     }
                 } else {
-                    bool const direct_wav = opts.topts.in_format_hint.empty() && !opts.topts.raw_spec.valid &&
-                                            opts.topts.target_pcm_bits == 0 &&
+                    bool const direct_wav = !opts.topts.raw_spec.valid && opts.topts.target_pcm_bits == 0 &&
                                             takio::is_standard_uncompressed_wav_file(e.src_utf8);
                     if (!direct_wav) {
                         if (eff_cfg.require_exact_file) {

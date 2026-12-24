@@ -1571,6 +1571,15 @@ def main() -> int:
                 f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
             )
 
+        # One format cannot describe a whole folder: on a second run it would take the results for sources.
+        for mode in (["--verify"], ["-e", "-x"]):
+            r = run_takc(takc, [*mode, "--in-format=wav", str(out_ab)])
+            check(
+                r.returncode == 1 and "--in-format" in r.stderr,
+                f"11b: {' '.join(mode)} --in-format <folder> is refused",
+                f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
+            )
+
         # 11c: nothing to do is not success.
         no_audio = tmp / "no_audio"
         no_audio.mkdir()
