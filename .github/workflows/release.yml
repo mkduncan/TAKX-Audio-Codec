@@ -16,11 +16,11 @@
 #   `CHANGELOG.md` section dates match GitHub Release UTC publication dates (or
 #   UTC today for an unpublished release) and rejects hosted-runner absolute
 #   wall-clock times in generated release notes, then builds and
-#   smoke-tests all 6 release archives, generates SLSA build-provenance attestations,
+#   smoke-tests all 7 release archives, generates SLSA build-provenance attestations,
 #   and publishes the GitHub Release (failing rather than omitting any missing figure).
 # - `workflow_dispatch` runs a non-publishing dry-run (version check + gate self-test
 #   proving missing figures and failed/mismatched cited runs fail + live gate check
-#   + full 6-target build & smoke tests unless `skip_builds` is set).
+#   + full 7-target build & smoke tests unless `skip_builds` is set).
 name: Release
 
 on:
@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_builds:
-        description: "Dry-run only: skip the 6-target archive build matrix"
+        description: "Dry-run only: skip the 7-target archive build matrix"
         required: false
         default: false
         type: boolean
@@ -256,7 +256,7 @@ jobs:
     needs: verify-release-version
     if: github.event_name != 'workflow_dispatch' || (!inputs.skip_builds && !inputs.bytes_only)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -307,6 +307,12 @@ jobs:
             wheel_lib: build/lib/libtakx.1.dylib
             wheel_tag: macosx_14_0_arm64
 
+          - os: macos-15-intel
+            cmake_args: -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+            takc_bin: build/bin/takc
+            asset: takx-macos-intel
+            archive: tar.gz
+
           - os: windows-2022
             cmake_args: -A x64
             takc_bin: build/bin/Release/takc.exe
@@ -351,7 +357,15 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Smoke Test
+        if: matrix.asset != 'takx-macos-intel'
         run: ctest --test-dir build -C Release --output-on-failure -R "^(cpp_unit_tests|c_api_self_test|takx_tag_suite|conformance_vectors|cli_version|cli_formats|library_example|decorrelation_fixtures)$"
+
+      - name: Full Test Suite (macOS Intel)
+        if: matrix.asset == 'takx-macos-intel'
+        run: |
+          set -euo pipefail
+          ctest --test-dir build -C Release --output-on-failure
+          TAKX_DISABLE_SIMD=1 TAKC_BIN="$PWD/build/bin/takc" python3 tests/test_conformance.py
 
       - name: Package & Verify Extracted Archive SDK (POSIX)
         if: matrix.archive == 'tar.gz'
@@ -445,21 +459,34 @@ jobs:
               --require-independent-reader \
               --require-both-readers \
               --require-old-takc)
-          elif [ "${{ matrix.asset }}" = "takx-macos-arm64" ]; then
+          elif [ "${{ matrix.asset }}" = "takx-macos-arm64" ] || [ "${{ matrix.asset }}" = "takx-macos-intel" ]; then
             rm -rf /tmp/takx_cover_venv /tmp/prev_rel_pkg
             python3 -m venv /tmp/takx_cover_venv
             /tmp/takx_cover_venv/bin/python -m pip install --timeout 60 --retries 3 mutagen
             PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
             mkdir -p /tmp/prev_rel_pkg/extracted
+            ASSET_TAR="${{ matrix.asset }}.tar.gz"
             GH_TOKEN="${{ github.token }}" gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
-              -p "SHA256SUMS.txt" -p "takx-macos-arm64.tar.gz" -D /tmp/prev_rel_pkg --clobber
-            (cd /tmp/prev_rel_pkg && grep '  takx-macos-arm64\.tar\.gz$' SHA256SUMS.txt | shasum -a 256 -c -)
-            tar -C /tmp/prev_rel_pkg/extracted -xzf /tmp/prev_rel_pkg/takx-macos-arm64.tar.gz
-            (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_cover_art_and_tags.py" \
-              --takc "$sdk/takc" \
-              --old-takc "/tmp/prev_rel_pkg/extracted/takx-macos-arm64/takc" \
-              --require-independent-reader \
-              --require-old-takc)
+              -p "SHA256SUMS.txt" -D /tmp/prev_rel_pkg --clobber
+            if grep -q "  ${ASSET_TAR}$" /tmp/prev_rel_pkg/SHA256SUMS.txt; then
+              GH_TOKEN="${{ github.token }}" gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
+                -p "${ASSET_TAR}" -D /tmp/prev_rel_pkg --clobber
+              (cd /tmp/prev_rel_pkg && grep "  ${ASSET_TAR}$" SHA256SUMS.txt | shasum -a 256 -c -)
+              tar -C /tmp/prev_rel_pkg/extracted -xzf "/tmp/prev_rel_pkg/${ASSET_TAR}"
+              (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_cover_art_and_tags.py" \
+                --takc "$sdk/takc" \
+                --old-takc "/tmp/prev_rel_pkg/extracted/${{ matrix.asset }}/takc" \
+                --require-independent-reader \
+                --require-old-takc)
+            elif [ "${{ matrix.asset }}" = "takx-macos-intel" ]; then
+              echo "NOTE: ${PREV_TAG} did not publish ${ASSET_TAR}; running cover art & tags check without --old-takc"
+              (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_cover_art_and_tags.py" \
+                --takc "$sdk/takc" \
+                --require-independent-reader)
+            else
+              echo "ERROR: ${PREV_TAG} SHA256SUMS.txt missing ${ASSET_TAR}" >&2
+              exit 1
+            fi
           else
             (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" --takc "$sdk/takc")
           fi
@@ -800,7 +827,7 @@ jobs:
         run: |
           cd dist
           test "$(ls -1 *.whl | wc -l)" -eq 4
-          test "$(ls -1 *.tar.gz *.zip | wc -l)" -eq 6
+          test "$(ls -1 *.tar.gz *.zip | wc -l)" -eq 7
           sha256sum *.tar.gz *.zip *.whl > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
