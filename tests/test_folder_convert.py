@@ -1526,6 +1526,114 @@ def main() -> int:
             f"rc={rb2.returncode}, got {b2t}/{b2c}/{b2s}/{b2f}",
         )
 
+        print("\n=== 11. Refused options, empty folders, moved libraries & pictures over the shared limit ===")
+        good = out_ab / "track.takx"
+        damaged = tmp / "damaged.takx"
+        damaged_bytes = bytearray(good.read_bytes())
+        damaged_bytes[len(damaged_bytes) // 2] ^= 0x55
+        damaged.write_bytes(bytes(damaged_bytes))
+
+        # 11a: a verify that would check only part of a file must not report it as good.
+        r = run_takc(takc, ["--verify", "--seek=0:64", str(damaged)])
+        check(
+            r.returncode == 1 and "--seek" in r.stderr and "OK" not in r.stdout,
+            "11a: --verify refuses --seek",
+            f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
+        )
+        r = run_takc(takc, ["-t", "--seek=0:64", str(out_ab)])
+        check(r.returncode == 1 and "--seek" in r.stderr, "11a: -t --seek on a folder is refused", f"rc={r.returncode}")
+
+        # 11b: one correction file cannot belong to a whole folder.
+        for mode in (["--verify"], ["-t"], ["-e", "-x"]):
+            r = run_takc(takc, [*mode, f"-c={tmp / 'missing.takxc'}", str(out_ab)])
+            check(
+                r.returncode == 1 and "-c=<path>" in r.stderr,
+                f"11b: {' '.join(mode)} <folder> refuses -c=<path>",
+                f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
+            )
+
+        # 11c: nothing to do is not success.
+        no_audio = tmp / "no_audio"
+        no_audio.mkdir()
+        (no_audio / "notes.txt").write_text("no audio here", encoding="utf-8")
+        r = run_takc(takc, ["--verify", str(no_audio)])
+        check(
+            r.returncode == 1 and "no .takx or .tak file" in r.stderr,
+            "11c: --verify on a folder without .takx/.tak files says so and exits 1",
+            f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
+        )
+        r = run_takc(takc, ["-e", "-x", str(no_audio), str(tmp / "no_audio_out")])
+        check(
+            r.returncode == 1 and "no supported audio file" in r.stderr and not (tmp / "no_audio_out").exists(),
+            "11c: converting a folder without audio files says so and exits 1",
+            f"rc={r.returncode}, stderr={r.stderr.strip()[:120]!r}",
+        )
+
+        # 11d: moving both folders converts nothing again; a changed file is still noticed there.
+        lib_old = tmp / "lib_old"
+        lib_new = tmp / "lib_new"
+        (lib_old / "src" / "disc 1").mkdir(parents=True)
+        for i in range(3):
+            write_wav_16s(lib_old / "src" / "disc 1" / f"{i}.wav", make_pcm16_stereo(4096, 1100 + i))
+        conv = ["-e", "-x", "-p0", "-q"]
+        r = run_takc(takc, [*conv, str(lib_old / "src"), str(lib_old / "out")])
+        check(r.returncode == 0 and parse_summary(r.stdout)[:4] == (3, 3, 0, 0), "11d: library converted once")
+        lib_old.rename(lib_new)
+        for attempt in ("first", "second"):
+            r = run_takc(takc, [*conv, str(lib_new / "src"), str(lib_new / "out")])
+            check(
+                r.returncode == 0 and parse_summary(r.stdout)[:4] == (3, 0, 3, 0),
+                f"11d: {attempt} run after moving the library converts nothing",
+                f"rc={r.returncode}, got {parse_summary(r.stdout)[:4]}",
+            )
+        write_wav_16s(lib_new / "src" / "disc 1" / "1.wav", make_pcm16_stereo(5000, 1200))
+        r = run_takc(takc, [*conv, str(lib_new / "src"), str(lib_new / "out")])
+        check(
+            r.returncode == 0 and parse_summary(r.stdout)[:4] == (3, 1, 2, 0),
+            "11d: a file changed after the move is converted again",
+            f"rc={r.returncode}, got {parse_summary(r.stdout)[:4]}",
+        )
+
+        # 11e: two pictures that fit alone but not together: the second is dropped with one warning.
+        two_src = tmp / "two_pic_src"
+        two_src.mkdir()
+        two_flac = two_src / "two_covers.flac"
+        first_png = b"\x01" * (7 * 1024 * 1024)
+        second_png = b"\x02" * (7 * 1024 * 1024 + 512)
+        first_block = build_picture_block(3, "image/png", "Front", 4, 4, 24, 0, first_png)
+        second_block = build_picture_block(4, "image/png", "Back", 4, 4, 24, 0, second_png)
+        write_flac_16s_verbatim(
+            two_flac,
+            make_pcm16_stereo(2048, 1300),
+            tags=[("TITLE", "TwoCovers")],
+            picture_blocks=[first_block, second_block],
+        )
+        for label, args in (
+            ("single file", ["-e", "-x", "-p0", "-q", str(two_flac), str(tmp / "two_covers.takx")]),
+            ("folder", ["-e", "-x", "-p0", "-q", str(two_src), str(tmp / "two_pic_out")]),
+        ):
+            r = run_takc(takc, args)
+            warns = [ln for ln in r.stderr.splitlines() if "Warning:" in ln]
+            check(
+                r.returncode == 0
+                and len(warns) == 1
+                and "two_covers.flac" in warns[0]
+                and f"{len(second_block)} bytes" in warns[0]
+                and str(len(first_block)) not in warns[0],
+                f"11e: {label}: one warning names the file and the picture that did not fit",
+                f"rc={r.returncode}, warns={warns!r}",
+            )
+        two_rt = tmp / "two_covers_rt.flac"
+        r = run_takc(takc, ["-d", "-overwrite", "-q", str(tmp / "two_pic_out" / "two_covers.takx"), str(two_rt)])
+        check(r.returncode == 0, "11e: the converted file decodes back to .flac")
+        if has_mutagen:
+            got_t, got_p = read_with_mutagen(two_rt)
+            check(
+                got_t == {"TITLE": ["TwoCovers"]} and len(got_p) == 1 and got_p[0][2] == "Front" and got_p[0][-1] == first_png,
+                "11e: the first picture and the tags are kept",
+                f"tags={got_t}, pics={len(got_p)}",
+            )
+
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
