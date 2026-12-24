@@ -455,7 +455,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/item6-competitor-presets` | `f6a2beb` | [#91](https://github.com/mkduncan/TAKX-Audio-Codec/pull/91) (merged -> `5877a3b`) | Merged (`24/24` CI: `51075743732` att 4, `51075743576`, `51075743731`, `51075743641`; `0` review threads) and deleted. |
 | `proof/item5-compare-2111-2120` | `ece590a` | [#94](https://github.com/mkduncan/TAKX-Audio-Codec/pull/94) (closed) | Closed unmerged after recording `51192551024` (`10,000/10,000` equal, `cli_spot_check` `25/25`) & archiving `docs/assets/experiments/generated_byte_compare_v2111_vs_v2120_51192551024.json`; redundant `51192550548`/`51192550441`/`51192550443` cancelled; branch deleted, commits retained at `refs/pull/94/head`. |
 | `feat/item5-cover-art-and-tags` | `ef322a9` | [#90](https://github.com/mkduncan/TAKX-Audio-Codec/pull/90) (merged -> `87eb0c8`) | Merged (`25/25` PR CI `51196875158` att 2 / `51196875093` / `51196875091` / `51196875146` + `12/12` `release.yml` dry-run `51196865920`) and deleted. |
-| `proof/item2-ffmpeg-repeated-tags-fail` | `f75f87b` | [#99](https://github.com/mkduncan/TAKX-Audio-Codec/pull/99) (closed) | Never-merged defect-proof PR (`51553206219` `0/1` FAIL pre-revert clang-tidy; `51553714008` `1/3` FAIL Linux `28/35` & Windows `15/21` repeated-tag export); closed unmerged and deleted (commits at `refs/pull/99/head`). |
+| `proof/item2-ffmpeg-repeated-tags-fail` | `f75f87b` | [#99](https://github.com/mkduncan/TAKX-Audio-Codec/pull/99) (closed) | Never-merged defect-proof PR (`35187f4` `51553206219` `0/1` FAIL pre-revert clang-tidy; `f75f87b` `51553714008` `1/3` FAIL Linux `28/35` & Windows `15/21` repeated-tag export); closed unmerged and deleted (commits at `refs/pull/99/head`). |
 
 ---
 
