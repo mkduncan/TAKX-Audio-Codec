@@ -7,7 +7,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-## [2.13.0]
+## [2.13.0] - 2026-12-25
 
 > **Convert and check a whole music library.** `takc -e -x <music> <library>` converts a folder and everything below it, checks every file it writes by decoding it, and converts only what changed when you run it again. `takc --verify <library>` checks a folder of `.takx`/`.tak` files and names the damaged ones. Cover pictures and repeated tags (three `ARTIST` values, for example) now survive `FLAC -> TAK-X -> FLAC` and the export to MP3 and M4A. The format (`TKX2`/`TKXC` v2.1), the C API (`1.1.0`), the decoder, and every encoded byte are unchanged from `2.12.0`.
 
