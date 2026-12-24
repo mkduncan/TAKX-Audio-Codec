@@ -393,10 +393,20 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           if [ "${{ matrix.asset }}" = "takx-linux-x64" ]; then
-            bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv flac python3-mutagen ${{ matrix.install_extra }}
+            bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv flac python3-mutagen ffmpeg ${{ matrix.install_extra }}
           else
             bash tools/ci_apt_install.sh cmake g++ pkg-config python3-venv ${{ matrix.install_extra }}
           fi
+
+      - name: Install FFmpeg for the packaged export check (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: brew install ffmpeg
+
+      - name: Install FFmpeg for the packaged export check (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: choco install ffmpeg --version=9.0.2 --no-progress -y
 
       - name: Configure (POSIX)
         if: runner.os != 'Windows'
@@ -506,7 +516,8 @@ jobs:
               --old-takc "/tmp/prev_rel_pkg/extracted/takx-linux-x64/takc" \
               --require-independent-reader \
               --require-both-readers \
-              --require-old-takc)
+              --require-old-takc \
+              --require-ffmpeg-export)
             (cd /tmp && python3 "$repo_dir/tests/test_folder_convert.py" \
               --takc "$sdk/takc" \
               --require-independent-reader)
@@ -524,7 +535,8 @@ jobs:
               --takc "$sdk/takc" \
               --old-takc "/tmp/prev_rel_pkg/extracted/takx-macos-arm64/takc" \
               --require-independent-reader \
-              --require-old-takc)
+              --require-old-takc \
+              --require-ffmpeg-export)
             (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_folder_convert.py" \
               --takc "$sdk/takc" \
               --require-independent-reader)
@@ -628,7 +640,7 @@ jobs:
           if (-not (Test-Path $oldTakc)) { throw "missing previous release takc: $oldTakc" }
           Push-Location $env:RUNNER_TEMP
           try {
-            & "$coverVenv\Scripts\python.exe" (Join-Path $repoDir "tests\test_cover_art_and_tags.py") --takc "$sdk\takc.exe" --old-takc $oldTakc --require-independent-reader --require-old-takc
+            & "$coverVenv\Scripts\python.exe" (Join-Path $repoDir "tests\test_cover_art_and_tags.py") --takc "$sdk\takc.exe" --old-takc $oldTakc --require-independent-reader --require-old-takc --require-ffmpeg-export
             if ($LASTEXITCODE -ne 0) { throw "packaged takc cover art & tags check failed" }
             & "$coverVenv\Scripts\python.exe" (Join-Path $repoDir "tests\test_folder_convert.py") --takc "$sdk\takc.exe" --require-independent-reader
             if ($LASTEXITCODE -ne 0) { throw "packaged takc folder convert & verify check failed" }
