@@ -23,6 +23,7 @@ on:
       - "v*"
   pull_request:
     branches: [ main, master ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
     paths:
       - "CMakeLists.txt"
       - "include/takx/**"
@@ -51,8 +52,40 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  preflight:
+    name: Plan benchmark run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_mode: ${{ steps.plan.outputs.run_mode }}
+      same_tree_run_id: ${{ steps.plan.outputs.same_tree_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Decide CI run mode
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci_plan.py \
+            --workflow bench.yml \
+            --event "${{ github.event_name }}" \
+            --draft "${{ github.event.pull_request.draft || false }}" \
+            --ref "${{ github.ref }}" \
+            --sha "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --base-sha "${{ github.event.pull_request.base.sha || '' }}" \
+            --repo "${{ github.repository }}" \
+            --run-id "${{ github.run_id }}"
+
   public-benchmark:
     name: Public Corpus Benchmark (${{ matrix.label }}, ubuntu-24.04)
+    needs: preflight
+    if: needs.preflight.outputs.run_mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     strategy:
@@ -101,9 +134,16 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
           cmake --build build --parallel --target takc
 
-      - name: Cache comparison tool archives and binaries (keyed on pinned SHA-256s)
-        if: steps.scope.outputs.need_tools == 'true'
+      - name: Cache comparison tool archives and binaries (keyed on pinned SHA-256s, write on main/tags only)
+        if: steps.scope.outputs.need_tools == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools
+          key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
+
+      - name: Restore comparison tool archives cache (PR read-only)
+        if: steps.scope.outputs.need_tools == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_tools
           key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
@@ -214,8 +254,16 @@ jobs:
           PY
           rm -rf "$TMPD"
 
-      - name: Cache public corpus source FLACs
+      - name: Cache public corpus source FLACs (write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
+
+      - name: Restore public corpus source FLACs cache (PR read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_corpus_cache
           key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
@@ -365,7 +413,8 @@ jobs:
 
   compare-corpus-bytes:
     name: Compare Corpus Bytes (${{ matrix.corpus }}, ubuntu-24.04)
-    if: (inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx'
+    needs: preflight
+    if: needs.preflight.outputs.run_mode == 'full' && ((inputs.codecs || 'all') == 'all' || (inputs.codecs || 'all') == 'takx')
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     strategy:
@@ -396,8 +445,16 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
           cmake --build build --parallel --target takc
 
-      - name: Cache public corpus source FLACs
+      - name: Cache public corpus source FLACs (write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
+
+      - name: Restore public corpus source FLACs cache (PR read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_corpus_cache
           key: public-corpus-${{ matrix.corpus }}-${{ hashFiles(matrix.manifest) }}
@@ -409,8 +466,16 @@ jobs:
           echo "Previous release tag: ${PREV_TAG}"
           echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache previous release takc archive
+      - name: Cache previous release takc archive (write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: prev_release_cache
+          key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}
+
+      - name: Restore previous release takc archive cache (PR read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: prev_release_cache
           key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}

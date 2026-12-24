@@ -7,6 +7,7 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
   workflow_dispatch:
 
 permissions:
@@ -17,8 +18,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  preflight:
+    name: Plan compatibility matrix run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_mode: ${{ steps.plan.outputs.run_mode }}
+      same_tree_run_id: ${{ steps.plan.outputs.same_tree_run_id }}
+      run_encoder_matrix: ${{ steps.plan.outputs.run_encoder_matrix }}
+      run_encoder_steps: ${{ steps.plan.outputs.run_encoder_steps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Decide CI run mode
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci_plan.py \
+            --workflow matrix_compat.yml \
+            --event "${{ github.event_name }}" \
+            --draft "${{ github.event.pull_request.draft || false }}" \
+            --ref "${{ github.ref }}" \
+            --sha "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --base-sha "${{ github.event.pull_request.base.sha || '' }}" \
+            --repo "${{ github.repository }}" \
+            --run-id "${{ github.run_id }}"
+
   tak233-encoder-matrix:
     name: Encoder Matrix Shard ${{ matrix.shard }} (Linux + Wine)
+    needs: preflight
+    if: needs.preflight.outputs.run_encoder_matrix == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -26,18 +61,33 @@ jobs:
       matrix:
         shard: ["0/3", "1/3", "2/3"]
     steps:
+      - name: Skipped (docs-only PR)
+        if: needs.preflight.outputs.run_encoder_steps != 'true'
+        run: echo "Skipped Encoder Matrix Shard ${{ matrix.shard }} for docs-only PR (branch protection placeholder)."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
 
       - name: Install dependencies
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
         run: bash tools/ci_apt_install.sh --i386 cmake g++ python3 ffmpeg wine wine32
 
-      - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
+      - name: Cache official TAK 2.3.3 archive (keyed on SHA-256, write on main/tags only)
+        if: needs.preflight.outputs.run_encoder_steps == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tak_cache/TAK_2.3.3.zip
           key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
 
+      - name: Restore official TAK 2.3.3 archive cache (PR read-only)
+        if: needs.preflight.outputs.run_encoder_steps == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tak_cache/TAK_2.3.3.zip
+          key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
+
       - name: Fetch (on cache miss) and verify official TAK 2.3.3 reference CLI (SHA-256 pinned)
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
         run: |
           ZIP_SHA256="40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a"
           TAKC_SHA256="a78a96a6fb7c0a83dfa6d2ed9156f11a51a5f1deed97187c18b24def82dbc195"
@@ -53,18 +103,22 @@ jobs:
           echo "TAKC_EXE=$TAKC_EXE" >> "$GITHUB_ENV"
 
       - name: Initialize Wine prefix
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
         run: WINEDEBUG=-all WINEPREFIX="$HOME/.wine" wineboot --init
         timeout-minutes: 2
 
       - name: Build takc
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_WERROR=ON -DTAKX_REQUIRE_PYTHON=ON
           cmake --build build --parallel
 
       - name: Generate test WAVs
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
         run: python3 tests/generate_test_wavs.py
 
       - name: Encoder Matrix Shard ${{ matrix.shard }} (takc -> Reference Takc.exe)
+        if: needs.preflight.outputs.run_encoder_steps == 'true'
         run: python3 tests/test_encoder_matrix.py --shard "${{ matrix.shard }}"
         env:
           TAKC_BIN: ./build/bin/takc
@@ -73,6 +127,8 @@ jobs:
 
   tak233-decoder-and-integrity:
     name: Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)
+    needs: preflight
+    if: needs.preflight.outputs.run_mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -81,8 +137,16 @@ jobs:
       - name: Install dependencies
         run: bash tools/ci_apt_install.sh --i386 cmake g++ python3 ffmpeg wine wine32
 
-      - name: Cache official TAK 2.3.3 archive (keyed on SHA-256)
+      - name: Cache official TAK 2.3.3 archive (keyed on SHA-256, write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tak_cache/TAK_2.3.3.zip
+          key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
+
+      - name: Restore official TAK 2.3.3 archive cache (PR read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tak_cache/TAK_2.3.3.zip
           key: tak-ref-2.3.3-40d26992266f1377d576b88b84b88d2ab256dc321e47f90314402a80692aba6a
