@@ -293,6 +293,12 @@ takc -p2 upgraded.takx compat.tak
 takc -e -x -p2 album_track.flac album_track.takx
 takc -d album_track.takx restored.flac
 
+# Recursively convert a music library folder (decode-verifies each file, skips unchanged via .takc_state.tsv)
+takc -e -x -p2 /path/to/music /path/to/takx_library
+
+# Recursively verify all .takx / .tak files in a folder (CRC + stored MD5)
+takc --verify /path/to/takx_library
+
 # Psychoacoustic hybrid mode: playable lossy core + bit-exact lossless restoration sidecar
 takc -x -p2 -lossy3 -c input.wav hybrid.takx      # writes hybrid.takx + hybrid.takxc
 takc -d -noc hybrid.takx lossy_only.wav           # standalone lossy decode
@@ -314,7 +320,8 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 
 | Flag | Description |
 | :--- | :--- |
-| `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
+| `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). In folder mode, `-e <in_dir> [out_dir]` recursively converts supported inputs via atomic temp rename, decode-verifies each output, warns once per file when a FLAC picture exceeds 12 MiB, and skips unchanged files tracked by source size and mtime in `<out_dir>/.takc_state.tsv`. For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
+| `--verify` | Verify a file or recursively verify a folder of `.tak`/`.takx` files (CRC-32/CRC-24 + stored MD5; names damaged files on `stderr`, prints a summary, exits `0` or `1`). |
 | `-x`, `-takx`, `--takx`, `--format=takx` | Use **TAK-X v2.1** format (`.takx` / `.takxc`) |
 | `-tak`, `--tak`, `--compat`, `--format=tak` | Force **TAK 2.3.3** compatible format (`.tak` / `.takc`) |
 | `--formats`, `-formats` | List all supported lossless and lossy audio formats and backends |

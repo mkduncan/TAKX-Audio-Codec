@@ -669,6 +669,22 @@ namespace takio {
             }
 
             if (!fallback_ffmpeg) {
+                if (opts.copy_tags && !dec.skipped_oversized_pictures.empty()) {
+                    constexpr size_t kFlacPicLimitBytes = 12u << 20;
+                    std::ostringstream wmsg;
+                    wmsg << "Warning: skipped " << dec.skipped_oversized_pictures.size()
+                         << " oversized embedded FLAC picture(s) in '" << input_path << "' (size: ";
+                    for (size_t wi = 0; wi < dec.skipped_oversized_pictures.size(); ++wi) {
+                        if (wi > 0u) wmsg << ", ";
+                        wmsg << dec.skipped_oversized_pictures[wi] << " bytes";
+                    }
+                    wmsg << "; limit: " << kFlacPicLimitBytes << " bytes).";
+                    if (opts.warnings != nullptr) {
+                        opts.warnings->push_back(wmsg.str());
+                    } else {
+                        std::cerr << wmsg.str() << "\n";
+                    }
+                }
                 if (opts.copy_tags) extracted_tags_out = dec.tags;
                 if (opts.target_pcm_bits != 0) {
                     convert_pcm_bits_in_place(dec, opts.target_pcm_bits);

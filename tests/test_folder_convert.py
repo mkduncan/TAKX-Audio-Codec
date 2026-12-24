@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -376,6 +377,228 @@ def run_with_pty(cmd: list[str], tag_token: str, timeout_s: float = 60.0) -> tup
     return rc, buf.decode("utf-8", errors="replace"), all_times
 
 
+def strip_ansi_conpty(text: str) -> str:
+    """Convert ConPTY cursor-position sequences to newlines and strip OSC/CSI ANSI escapes."""
+    text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
+    text = re.sub(r"\x1b\[\d+;\d+H", "\n", text)
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    return text
+
+
+def run_with_conpty(cmd: list[str], tag_token: str, timeout_s: float = 60.0) -> tuple[int, str, list[float]]:
+    """Run cmd inside a Windows ConPTY pseudo console and record progress timestamps."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    HANDLE = ctypes.c_void_p
+    SIZE_T = ctypes.c_size_t
+    DWORD = wintypes.DWORD
+    BOOL = wintypes.BOOL
+    LPVOID = ctypes.c_void_p
+    LPCWSTR = wintypes.LPCWSTR
+    LPWSTR = wintypes.LPWSTR
+
+    class COORD(ctypes.Structure):
+        _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", DWORD),
+            ("lpReserved", LPWSTR),
+            ("lpDesktop", LPWSTR),
+            ("lpTitle", LPWSTR),
+            ("dwX", DWORD),
+            ("dwY", DWORD),
+            ("dwXSize", DWORD),
+            ("dwYSize", DWORD),
+            ("dwXCountChars", DWORD),
+            ("dwYCountChars", DWORD),
+            ("dwFillAttribute", DWORD),
+            ("dwFlags", DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", ctypes.POINTER(ctypes.c_byte)),
+            ("hStdInput", HANDLE),
+            ("hStdOutput", HANDLE),
+            ("hStdError", HANDLE),
+        ]
+
+    class STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [("StartupInfo", STARTUPINFOW), ("lpAttributeList", LPVOID)]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", HANDLE),
+            ("hThread", HANDLE),
+            ("dwProcessId", DWORD),
+            ("dwThreadId", DWORD),
+        ]
+
+    kernel32.CreatePipe.argtypes = [ctypes.POINTER(HANDLE), ctypes.POINTER(HANDLE), LPVOID, DWORD]
+    kernel32.CreatePipe.restype = BOOL
+    kernel32.CloseHandle.argtypes = [HANDLE]
+    kernel32.CloseHandle.restype = BOOL
+    kernel32.CreatePseudoConsole.argtypes = [COORD, HANDLE, HANDLE, DWORD, ctypes.POINTER(HANDLE)]
+    kernel32.CreatePseudoConsole.restype = ctypes.c_long
+    kernel32.ClosePseudoConsole.argtypes = [HANDLE]
+    kernel32.ClosePseudoConsole.restype = None
+    kernel32.InitializeProcThreadAttributeList.argtypes = [LPVOID, DWORD, DWORD, ctypes.POINTER(SIZE_T)]
+    kernel32.InitializeProcThreadAttributeList.restype = BOOL
+    kernel32.UpdateProcThreadAttribute.argtypes = [
+        LPVOID, DWORD, SIZE_T, LPVOID, SIZE_T, LPVOID, ctypes.POINTER(SIZE_T)
+    ]
+    kernel32.UpdateProcThreadAttribute.restype = BOOL
+    kernel32.DeleteProcThreadAttributeList.argtypes = [LPVOID]
+    kernel32.DeleteProcThreadAttributeList.restype = None
+    kernel32.CreateProcessW.argtypes = [
+        LPCWSTR, LPWSTR, LPVOID, LPVOID, BOOL, DWORD, LPVOID, LPCWSTR, LPVOID, ctypes.POINTER(PROCESS_INFORMATION)
+    ]
+    kernel32.CreateProcessW.restype = BOOL
+    kernel32.ReadFile.argtypes = [HANDLE, LPVOID, DWORD, ctypes.POINTER(DWORD), LPVOID]
+    kernel32.ReadFile.restype = BOOL
+    kernel32.WaitForSingleObject.argtypes = [HANDLE, DWORD]
+    kernel32.WaitForSingleObject.restype = DWORD
+    kernel32.GetExitCodeProcess.argtypes = [HANDLE, ctypes.POINTER(DWORD)]
+    kernel32.GetExitCodeProcess.restype = BOOL
+    kernel32.TerminateProcess.argtypes = [HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = BOOL
+
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
+    EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    STARTF_USESTDHANDLES = 0x00000100
+    WAIT_OBJECT_0 = 0x00000000
+
+    h_in_r, h_in_w = HANDLE(), HANDLE()
+    h_out_r, h_out_w = HANDLE(), HANDLE()
+    if not kernel32.CreatePipe(ctypes.byref(h_in_r), ctypes.byref(h_in_w), None, 0):
+        raise OSError(ctypes.get_last_error(), "CreatePipe(in) failed")
+    if not kernel32.CreatePipe(ctypes.byref(h_out_r), ctypes.byref(h_out_w), None, 0):
+        kernel32.CloseHandle(h_in_r)
+        kernel32.CloseHandle(h_in_w)
+        raise OSError(ctypes.get_last_error(), "CreatePipe(out) failed")
+
+    hpc = HANDLE()
+    hr = kernel32.CreatePseudoConsole(COORD(120, 30), h_in_r, h_out_w, 0, ctypes.byref(hpc))
+    kernel32.CloseHandle(h_in_r)
+    kernel32.CloseHandle(h_out_w)
+    if hr != 0:
+        kernel32.CloseHandle(h_in_w)
+        kernel32.CloseHandle(h_out_r)
+        raise OSError(hr, f"CreatePseudoConsole failed: 0x{hr & 0xFFFFFFFF:08X}")
+
+    attr_size = SIZE_T(0)
+    kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(attr_size))
+    attr_buf = ctypes.create_string_buffer(attr_size.value)
+    attr_list = ctypes.cast(attr_buf, LPVOID)
+    if not kernel32.InitializeProcThreadAttributeList(attr_list, 1, 0, ctypes.byref(attr_size)):
+        kernel32.ClosePseudoConsole(hpc)
+        kernel32.CloseHandle(h_in_w)
+        kernel32.CloseHandle(h_out_r)
+        raise OSError(ctypes.get_last_error(), "InitializeProcThreadAttributeList failed")
+
+    attr_initialized = True
+    hpc_closed = False
+    pi = PROCESS_INFORMATION()
+    buf = bytearray()
+    progress_times: list[float] = []
+    reader_err: list[BaseException] = []
+    t_start = time.monotonic()
+
+    def reader() -> None:
+        raw = ctypes.create_string_buffer(4096)
+        n_read = DWORD(0)
+        try:
+            while True:
+                ok = kernel32.ReadFile(h_out_r, raw, 4096, ctypes.byref(n_read), None)
+                if not ok or n_read.value == 0:
+                    break
+                chunk = raw.raw[: n_read.value]
+                now = time.monotonic()
+                buf.extend(chunk)
+                text_chunk = chunk.decode("utf-8", errors="replace")
+                if "\r" in text_chunk or tag_token in text_chunk or "%" in text_chunk:
+                    progress_times.append(now)
+        except BaseException as exc:
+            reader_err.append(exc)
+
+    reader_thread = threading.Thread(target=reader, daemon=True)
+    try:
+        # Pass the pseudo console handle value directly as LPVOID (not byref).
+        if not kernel32.UpdateProcThreadAttribute(
+            attr_list,
+            0,
+            SIZE_T(PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE),
+            LPVOID(hpc.value),
+            SIZE_T(ctypes.sizeof(HANDLE)),
+            None,
+            None,
+        ):
+            raise OSError(ctypes.get_last_error(), "UpdateProcThreadAttribute failed")
+
+        si = STARTUPINFOEXW()
+        si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+        # Force std handles to bind to ConPTY even when parent stdout/stderr are redirected pipes.
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES
+        si.StartupInfo.hStdInput = None
+        si.StartupInfo.hStdOutput = None
+        si.StartupInfo.hStdError = None
+        si.lpAttributeList = attr_list
+        cmdline = ctypes.create_unicode_buffer(subprocess.list2cmdline(cmd))
+
+        t_start = time.monotonic()
+        if not kernel32.CreateProcessW(
+            None,
+            cmdline,
+            None,
+            None,
+            False,
+            EXTENDED_STARTUPINFO_PRESENT,
+            None,
+            None,
+            ctypes.byref(si),
+            ctypes.byref(pi),
+        ):
+            raise OSError(ctypes.get_last_error(), f"CreateProcessW failed: {cmd}")
+
+        reader_thread.start()
+        wait_ms = int(max(1, timeout_s * 1000.0))
+        wres = kernel32.WaitForSingleObject(pi.hProcess, wait_ms)
+        if wres != WAIT_OBJECT_0:
+            kernel32.TerminateProcess(pi.hProcess, 1)
+            raise TimeoutError(f"ConPTY command timed out after {timeout_s}s: {cmd}")
+
+        exit_code = DWORD(0)
+        kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(exit_code))
+        rc = int(exit_code.value)
+
+        # Close pseudo console so the reader thread sees EOF on h_out_r cleanly.
+        kernel32.ClosePseudoConsole(hpc)
+        hpc_closed = True
+        reader_thread.join(timeout=5.0)
+        if reader_err:
+            raise reader_err[0]
+    finally:
+        if pi.hThread:
+            kernel32.CloseHandle(pi.hThread)
+        if pi.hProcess:
+            kernel32.CloseHandle(pi.hProcess)
+        if attr_initialized:
+            kernel32.DeleteProcThreadAttributeList(attr_list)
+        if not hpc_closed:
+            kernel32.ClosePseudoConsole(hpc)
+        kernel32.CloseHandle(h_in_w)
+        kernel32.CloseHandle(h_out_r)
+
+    t_end = time.monotonic()
+    if progress_times:
+        all_times = [t_start, *progress_times, t_end]
+    else:
+        all_times = [t_start, t_end]
+    return rc, strip_ansi_conpty(buf.decode("utf-8", errors="replace")), all_times
+
+
 def max_gap(timestamps: list[float]) -> float:
     if len(timestamps) < 2:
         return 0.0
@@ -645,6 +868,53 @@ def main() -> int:
             "modified file re-encoded with updated PCM",
         )
 
+        # 4b: Restoring an older file (earlier mtime than existing .takx) must trigger re-conversion.
+        old_pcm = make_pcm16_stereo(2560, 7777)
+        write_wav_16s(mod_src, old_pcm)
+        older_t = time.time() - 86400.0
+        os.utime(mod_src, (older_t, older_t))
+        r3b = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_root)])
+        check(r3b.returncode == 0, "restored older-mtime update exits 0")
+        tot3b, conv3b, skip3b, fail3b, _, _ = parse_summary(r3b.stdout)
+        check(
+            (tot3b, conv3b, skip3b, fail3b) == (201, 1, 200, 0),
+            "restored older-mtime file triggers re-conversion (1/200)",
+            f"got {tot3b}/{conv3b}/{skip3b}/{fail3b}",
+        )
+        rd_old = run_takc(takc, ["-d", "-overwrite", "-q", str(out_root / subdirs[0] / "曲_000.takx"), str(decode_tmp)])
+        check(
+            rd_old.returncode == 0
+            and hashlib.sha256(read_wav_pcm(decode_tmp)).hexdigest() == hashlib.sha256(old_pcm).hexdigest(),
+            "restored older-mtime file re-encoded with restored PCM",
+        )
+
+        # 4c: Changing file size while keeping identical mtime must trigger re-conversion.
+        st_before = os.stat(mod_src)
+        sz_pcm = make_pcm16_stereo(3072, 6666)
+        write_wav_16s(mod_src, sz_pcm)
+        os.utime(mod_src, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+        r3c = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_root)])
+        check(r3c.returncode == 0, "size-changed same-mtime update exits 0")
+        tot3c, conv3c, skip3c, fail3c, _, _ = parse_summary(r3c.stdout)
+        check(
+            (tot3c, conv3c, skip3c, fail3c) == (201, 1, 200, 0),
+            "size-changed same-mtime file triggers re-conversion (1/200)",
+            f"got {tot3c}/{conv3c}/{skip3c}/{fail3c}",
+        )
+        rd_sz = run_takc(takc, ["-d", "-overwrite", "-q", str(out_root / subdirs[0] / "曲_000.takx"), str(decode_tmp)])
+        check(
+            rd_sz.returncode == 0
+            and hashlib.sha256(read_wav_pcm(decode_tmp)).hexdigest() == hashlib.sha256(sz_pcm).hexdigest(),
+            "size-changed same-mtime file re-encoded with updated PCM",
+        )
+        r3d = run_takc(takc, ["-e", "-x", "-p2", "-q", str(src_root), str(out_root)])
+        tot3d, conv3d, skip3d, fail3d, _, _ = parse_summary(r3d.stdout)
+        check(
+            r3d.returncode == 0 and (tot3d, conv3d, skip3d, fail3d) == (201, 0, 201, 0),
+            "unchanged rerun after 4c converts 0 and skips 201",
+            f"got {tot3d}/{conv3d}/{skip3d}/{fail3d}",
+        )
+
         print("\n=== 5. Planted corrupt input is reported while rest finish ===")
         corrupt_rel = subdirs[2] / "Песня_corrupt.flac"
         corrupt_src = src_root / corrupt_rel
@@ -731,51 +1001,49 @@ def main() -> int:
         )
 
         print("\n=== 7. Real TTY progress check (>= 1/s on terminal) ===")
-        if os.name == "posix":
-            tty_src = tmp / "tty_src"
-            tty_out = tmp / "tty_out"
-            tty_src.mkdir()
-            for i in range(8):
-                write_wav_16s(tty_src / f"tty_{i:02d}.wav", make_pcm16_stereo(88200, 900 + i))
-            p_rc, p_out, p_times = run_with_pty(
-                [takc, "-e", "-x", "-p4m", "-tn1", str(tty_src), str(tty_out)],
-                tag_token="[encode",
-                timeout_s=90.0,
-            )
-            enc_gap = max_gap(p_times)
-            enc_updates = max(0, len(p_times) - 2)
-            check(
-                p_rc == 0 and "[encode" in p_out and enc_updates >= 2 and enc_gap <= 1.0,
-                "TTY folder encode emits progress >= 1/s",
-                f"rc={p_rc}, updates={enc_updates}, max_gap={enc_gap:.3f}s",
-            )
-            ptot, pconv, pskip, pfail, _, _ = parse_summary(p_out)
-            check(
-                (ptot, pconv, pskip, pfail) == (8, 8, 0, 0),
-                "TTY folder encode prints final summary 8/8/0/0",
-                f"got {ptot}/{pconv}/{pskip}/{pfail}",
-            )
+        pty_runner = run_with_pty if os.name == "posix" else run_with_conpty
+        tty_src = tmp / "tty_src"
+        tty_out = tmp / "tty_out"
+        tty_src.mkdir()
+        for i in range(8):
+            write_wav_16s(tty_src / f"tty_{i:02d}.wav", make_pcm16_stereo(88200, 900 + i))
+        p_rc, p_out, p_times = pty_runner(
+            [takc, "-e", "-x", "-p4m", "-tn1", str(tty_src), str(tty_out)],
+            tag_token="[encode",
+            timeout_s=90.0,
+        )
+        enc_gap = max_gap(p_times)
+        enc_updates = max(0, len(p_times) - 2)
+        check(
+            p_rc == 0 and "[encode" in p_out and enc_updates >= 2 and enc_gap <= 1.0,
+            "TTY folder encode emits progress >= 1/s",
+            f"rc={p_rc}, updates={enc_updates}, max_gap={enc_gap:.3f}s",
+        )
+        ptot, pconv, pskip, pfail, _, _ = parse_summary(p_out)
+        check(
+            (ptot, pconv, pskip, pfail) == (8, 8, 0, 0),
+            "TTY folder encode prints final summary 8/8/0/0",
+            f"got {ptot}/{pconv}/{pskip}/{pfail}",
+        )
 
-            v_rc, v_out, v_times = run_with_pty(
-                [takc, "--verify", str(out_root)],
-                tag_token="[verify",
-                timeout_s=60.0,
-            )
-            ver_gap = max_gap(v_times)
-            ver_updates = max(0, len(v_times) - 2)
-            check(
-                v_rc == 0 and ("[verify" in v_out or "%" in v_out) and ver_updates >= 1 and ver_gap <= 1.0,
-                "TTY --verify emits progress >= 1/s",
-                f"rc={v_rc}, updates={ver_updates}, max_gap={ver_gap:.3f}s",
-            )
-            vt, vo, vf, _, vf2 = parse_verify_summary(v_out)
-            check(
-                (vt, vo, vf, vf2) == (201, 201, 0, 0),
-                "TTY --verify prints final summary 201/201/0",
-                f"got {vt}/{vo}/{vf}",
-            )
-        else:
-            print("  [SKIP] POSIX pty progress test skipped on Windows")
+        v_rc, v_out, v_times = pty_runner(
+            [takc, "--verify", str(out_root)],
+            tag_token="[verify",
+            timeout_s=60.0,
+        )
+        ver_gap = max_gap(v_times)
+        ver_updates = max(0, len(v_times) - 2)
+        check(
+            v_rc == 0 and ("[verify" in v_out or "%" in v_out) and ver_updates >= 1 and ver_gap <= 1.0,
+            "TTY --verify emits progress >= 1/s",
+            f"rc={v_rc}, updates={ver_updates}, max_gap={ver_gap:.3f}s",
+        )
+        vt, vo, vf, _, vf2 = parse_verify_summary(v_out)
+        check(
+            (vt, vo, vf, vf2) == (201, 201, 0, 0),
+            "TTY --verify prints final summary 201/201/0",
+            f"got {vt}/{vo}/{vf}",
+        )
 
         print("\n=== 8. Nested output directory skip & collision detection ===")
         nested_src = tmp / "nested_src"
@@ -804,6 +1072,67 @@ def main() -> int:
             "destination collision fails both entries without silent clobber",
             f"got {tot7}/{conv7}/{skip7}/{fail7}",
         )
+
+        print("\n=== 9. Oversized (> 12 MiB) FLAC picture emits one warning ===")
+        big_src = tmp / "big_pic_src"
+        big_out = tmp / "big_pic_out"
+        big_src.mkdir()
+        big_flac = big_src / "oversized_cover.flac"
+        big_pcm = make_pcm16_stereo(2048, 31415)
+        small_png = make_minimal_png(2, 2, seed=5)
+        small_pic_block = build_picture_block(3, "image/png", "Small Front", 2, 2, 24, 0, small_png)
+        big_payload = b"\x00" * (12 * 1024 * 1024 + 1024)
+        big_pic_block = build_picture_block(6, "image/png", "Huge Back", 4, 4, 24, 0, big_payload)
+        big_tags = [("ARTIST", "BigPicArtist"), ("TITLE", "BigPicTrack")]
+        write_flac_16s_verbatim(big_flac, big_pcm, tags=big_tags, picture_blocks=[big_pic_block, small_pic_block])
+
+        single_out = tmp / "oversized_single.takx"
+        rs = run_takc(takc, ["-e", "-x", "-p0", "-q", "-overwrite", str(big_flac), str(single_out)])
+        rs_warns = [ln for ln in rs.stderr.splitlines() if "Warning:" in ln and "picture" in ln]
+        check(
+            rs.returncode == 0
+            and len(rs_warns) == 1
+            and "oversized_cover.flac" in rs_warns[0]
+            and str(len(big_pic_block)) in rs_warns[0],
+            "single-file encode emits 1 warning naming file and oversized picture size",
+            f"rc={rs.returncode}, warns={rs_warns!r}",
+        )
+        rd_big = run_takc(takc, ["-d", "-overwrite", "-q", str(single_out), str(decode_tmp)])
+        check(
+            rd_big.returncode == 0
+            and hashlib.sha256(read_wav_pcm(decode_tmp)).hexdigest() == hashlib.sha256(big_pcm).hexdigest(),
+            "single-file oversized picture encode decodes bit-exact PCM",
+        )
+
+        rf = run_takc(takc, ["-e", "-x", "-p0", "-q", str(big_src), str(big_out)])
+        rf_warns = [ln for ln in rf.stderr.splitlines() if "Warning:" in ln and "picture" in ln]
+        rf_tot, rf_conv, rf_skip, rf_fail, _, _ = parse_summary(rf.stdout)
+        check(
+            rf.returncode == 0
+            and (rf_tot, rf_conv, rf_skip, rf_fail) == (1, 1, 0, 0)
+            and len(rf_warns) == 1
+            and "oversized_cover.flac" in rf_warns[0]
+            and str(len(big_pic_block)) in rf_warns[0],
+            "folder encode emits 1 warning naming file and oversized picture size",
+            f"rc={rf.returncode}, summary={rf_tot}/{rf_conv}/{rf_skip}/{rf_fail}, warns={rf_warns!r}",
+        )
+        big_rt_flac = tmp / "oversized_rt.flac"
+        rd_rt = run_takc(takc, ["-d", "-overwrite", "-q", str(big_out / "oversized_cover.takx"), str(big_rt_flac)])
+        check(rd_rt.returncode == 0, "oversized picture .takx decodes back to .flac")
+        if has_mutagen:
+            got_t, got_p = read_with_mutagen(big_rt_flac)
+            check(
+                got_t == {"ARTIST": ["BigPicArtist"], "TITLE": ["BigPicTrack"]}
+                and got_p == [(3, "image/png", "Small Front", 2, 2, 24, 0, small_png)],
+                "small picture and tags survive when oversized picture is dropped",
+                f"tags={got_t}, pics={len(got_p)}",
+            )
+        elif has_metaflac:
+            mf_t, mf_p = read_with_metaflac(big_rt_flac)
+            check(
+                mf_t == {"ARTIST": ["BigPicArtist"], "TITLE": ["BigPicTrack"]} and len(mf_p) == 1 and mf_p[0] == small_png,
+                "small picture and tags survive (metaflac) when oversized picture is dropped",
+            )
 
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

@@ -115,6 +115,15 @@ static void print_help(const char *prog_name) {
         << "  -fi               Show file information for a .tak/.takx (and adjacent .takc/.takxc) without decoding\n"
         << "  -version          Print the program version\n"
         << "\n"
+        << "Folder Mode:\n"
+        << "  " << prog_name << " -e [-x|-tak] [-p#] <in_dir> [out_dir]\n"
+        << "                    Recursively encodes supported audio files via atomic temp rename,\n"
+        << "                    decode-verifies each output, and skips unchanged files tracked in\n"
+        << "                    <out_dir>/.takc_state.tsv (re-encodes if source size or mtime differs).\n"
+        << "                    Emits one stderr warning when a FLAC picture exceeds 12 MiB.\n"
+        << "  " << prog_name << " --verify <dir>\n"
+        << "                    Recursively verifies CRC-32/CRC-24 and stored MD5 for .takx/.tak files.\n"
+        << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
         << "Exit codes: 0 on success, 1 on any error or declined overwrite, 2 on partial recovery (--recover).\n\n";
 }

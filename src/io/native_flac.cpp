@@ -551,8 +551,13 @@ namespace takio::detail {
                     }
                 }
             } else if (btype == 6u) {
-                if (bspan.size() <= kMaxFlacPictureRawBytes && is_valid_flac_picture_block(bspan)) {
-                    append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE", base64_encode(bspan));
+                if (is_valid_flac_picture_block(bspan)) {
+                    if (bspan.size() <= kMaxFlacPictureRawBytes) {
+                        append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE",
+                                              base64_encode(bspan));
+                    } else {
+                        out.skipped_oversized_pictures.push_back(bspan.size());
+                    }
                 }
             }
         }

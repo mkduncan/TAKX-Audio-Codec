@@ -280,7 +280,127 @@ namespace takc_cli {
         };
 
         bool is_temp_artifact_name(const std::string &filename) {
-            return filename.find(".takc_tmp_") != std::string::npos || filename.find(".takx_tmp_") != std::string::npos;
+            return filename == ".takc_state.tsv" || filename.find(".takc_tmp_") != std::string::npos ||
+                   filename.find(".takx_tmp_") != std::string::npos;
+        }
+
+        struct SourceState {
+            uint64_t src_size = 0;
+            long long src_mtime_ticks = 0;
+            uint64_t dst_size = 0;
+        };
+
+        std::string hex_encode_utf8(const std::string &s) {
+            static constexpr char kHex[] = "0123456789abcdef";
+            std::string out;
+            out.reserve(s.size() * 2u);
+            for (unsigned char const c : s) {
+                out.push_back(kHex[c >> 4]);
+                out.push_back(kHex[c & 0x0Fu]);
+            }
+            return out;
+        }
+
+        bool hex_decode_utf8(const std::string &h, std::string &out) {
+            if ((h.size() & 1u) != 0u) return false;
+            auto nib = [](char c) noexcept -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            out.clear();
+            out.reserve(h.size() / 2u);
+            for (size_t i = 0; i < h.size(); i += 2u) {
+                int const hi = nib(h[i]);
+                int const lo = nib(h[i + 1u]);
+                if (hi < 0 || lo < 0) return false;
+                out.push_back(static_cast<char>((hi << 4) | lo));
+            }
+            return true;
+        }
+
+        std::string state_header_line() {
+            using Period = std::filesystem::file_time_type::period;
+            return "TAKC_FOLDER_STATE 1 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
+        }
+
+        std::unordered_map<std::string, SourceState> load_folder_state(const std::filesystem::path &state_path,
+                                                                       bool &header_ok_out) {
+            header_ok_out = false;
+            std::unordered_map<std::string, SourceState> map;
+            std::ifstream ifs(state_path, std::ios::binary);
+            if (!ifs) return map;
+            std::string line;
+            if (!std::getline(ifs, line)) return map;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line != state_header_line()) return map;
+            header_ok_out = true;
+            while (std::getline(ifs, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+                size_t const t1 = line.find('\t');
+                if (t1 == std::string::npos) continue;
+                size_t const t2 = line.find('\t', t1 + 1u);
+                if (t2 == std::string::npos) continue;
+                size_t const t3 = line.find('\t', t2 + 1u);
+                if (t3 == std::string::npos) continue;
+                std::string key;
+                if (!hex_decode_utf8(line.substr(0u, t1), key)) continue;
+                try {
+                    SourceState st;
+                    st.src_size = std::stoull(line.substr(t1 + 1u, t2 - t1 - 1u));
+                    st.src_mtime_ticks = std::stoll(line.substr(t2 + 1u, t3 - t2 - 1u));
+                    st.dst_size = std::stoull(line.substr(t3 + 1u));
+                    map[std::move(key)] = st;
+                } catch (const std::exception &) {
+                    continue;
+                }
+            }
+            return map;
+        }
+
+        void append_folder_state_entry(const std::filesystem::path &state_path, bool &header_written,
+                                       const std::string &key, const SourceState &st) {
+            std::ios_base::openmode mode = std::ios::binary | (header_written ? std::ios::app : std::ios::trunc);
+            std::ofstream ofs(state_path, mode);
+            if (!ofs) return;
+            if (!header_written) {
+                ofs << state_header_line() << '\n';
+                header_written = true;
+            }
+            ofs << hex_encode_utf8(key) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t' << st.dst_size
+                << '\n';
+            ofs.flush();
+        }
+
+        void write_folder_state_atomic(const std::filesystem::path &state_path,
+                                       const std::unordered_map<std::string, SourceState> &state_map) {
+            std::vector<std::string> keys;
+            keys.reserve(state_map.size());
+            for (const auto &[k, v] : state_map) {
+                (void)v;
+                keys.push_back(k);
+            }
+            std::sort(keys.begin(), keys.end());
+            std::string const state_utf8 = utf8_from_path(state_path);
+            std::string const tmp_state = make_sibling_temp_path(state_utf8);
+            PartialOutputFile tmp_guard;
+            tmp_guard.track(tmp_state);
+            {
+                std::ofstream ofs(path_from_utf8(tmp_state), std::ios::binary | std::ios::trunc);
+                if (!ofs) return;
+                ofs << state_header_line() << '\n';
+                for (const auto &k : keys) {
+                    const SourceState &st = state_map.at(k);
+                    ofs << hex_encode_utf8(k) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t'
+                        << st.dst_size << '\n';
+                }
+                ofs.flush();
+                if (!ofs) return;
+            }
+            atomic_replace_file(tmp_state, state_utf8);
+            tmp_guard.keep();
         }
 
         bool is_supported_folder_input(takio::AudioFormat fmt, bool use_takx, const takio::RawAudioSpec &raw_spec) {
@@ -334,6 +454,7 @@ namespace takc_cli {
             std::filesystem::path dest_fs;
             std::string dest_utf8;
             std::string dest_key;
+            std::string rel_dest_key;
             takio::AudioFormat in_fmt = takio::AudioFormat::Unknown;
             uint64_t src_size = 0;
         };
@@ -442,6 +563,7 @@ namespace takc_cli {
             entry.dest_fs = dest_fs;
             entry.dest_utf8 = utf8_from_path(dest_fs);
             entry.dest_key = normalize_collision_key(dest_fs);
+            entry.rel_dest_key = normalize_collision_key(dest_rel);
             entry.in_fmt = fmt;
             std::error_code sz_ec;
             uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
@@ -458,6 +580,10 @@ namespace takc_cli {
         for (const auto &e : entries) {
             ++dest_counts[e.dest_key];
         }
+
+        std::filesystem::path const state_path = out_root / ".takc_state.tsv";
+        bool state_header_ok = false;
+        std::unordered_map<std::string, SourceState> state_map = load_folder_state(state_path, state_header_ok);
 
         InterruptGuard const sig_guard;
         size_t converted = 0;
@@ -485,23 +611,31 @@ namespace takc_cli {
                 continue;
             }
 
-            // Incremental skip: destination exists, non-empty, valid header/footer, and mtime >= source mtime.
+            std::error_code mt_ec1;
+            auto const cur_src_mtime = std::filesystem::last_write_time(e.src_fs, mt_ec1);
+            bool const have_src_mtime = !mt_ec1;
+            long long const cur_src_ticks =
+                have_src_mtime ? static_cast<long long>(cur_src_mtime.time_since_epoch().count()) : 0LL;
+
+            // Incremental skip: destination exists, is valid, and recorded source size + mtime + dest size all match.
             std::error_code st_ec;
             bool const dest_exists =
                 std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
-            if (!st_ec && dest_exists) {
-                std::error_code mt_ec1;
-                std::error_code mt_ec2;
-                auto const src_mtime = std::filesystem::last_write_time(e.src_fs, mt_ec1);
-                auto const dst_mtime = std::filesystem::last_write_time(e.dest_fs, mt_ec2);
-                if (!mt_ec1 && !mt_ec2 && dst_mtime >= src_mtime && is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
+            if (!st_ec && dest_exists && have_src_mtime) {
+                auto const state_it = state_map.find(e.rel_dest_key);
+                if (state_it != state_map.end()) {
                     std::error_code dsz_ec;
                     uintmax_t const dsz = std::filesystem::file_size(e.dest_fs, dsz_ec);
-                    bytes_before += e.src_size;
-                    bytes_after += dsz_ec ? 0u : static_cast<uint64_t>(dsz);
-                    ++skipped;
-                    progress.advance(converted + skipped + failures.size(), failures.size());
-                    continue;
+                    if (!dsz_ec && state_it->second.src_size == e.src_size &&
+                        state_it->second.src_mtime_ticks == cur_src_ticks &&
+                        state_it->second.dst_size == static_cast<uint64_t>(dsz) &&
+                        is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
+                        bytes_before += e.src_size;
+                        bytes_after += static_cast<uint64_t>(dsz);
+                        ++skipped;
+                        progress.advance(converted + skipped + failures.size(), failures.size());
+                        continue;
+                    }
                 }
             }
 
@@ -566,8 +700,13 @@ namespace takc_cli {
                                 "--strict-archival requires an uncompressed RIFF/RF64 WAV source file");
                         }
                         std::map<std::string, std::string> ext_tags;
-                        takio::decode_foreign_to_wav(e.src_utf8, opts.topts, temp_in, eff_in_wav, is_orig_wav,
-                                                     ext_tags);
+                        std::vector<std::string> file_warnings;
+                        takio::TranscodeOptions eff_topts = opts.topts;
+                        eff_topts.warnings = &file_warnings;
+                        takio::decode_foreign_to_wav(e.src_utf8, eff_topts, temp_in, eff_in_wav, is_orig_wav, ext_tags);
+                        for (const auto &w : file_warnings) {
+                            progress.report_error(w);
+                        }
                         if (!is_orig_wav) eff_cfg.wave_metadata_mode = 0;
                         if (opts.topts.copy_tags) merge_extracted_tags(eff_cfg.ape_tags, ext_tags);
                     }
@@ -617,6 +756,12 @@ namespace takc_cli {
                 atomic_replace_file(tmp_dest, e.dest_utf8);
                 tmp_guard.keep();
 
+                if (have_src_mtime) {
+                    SourceState st{e.src_size, cur_src_ticks, static_cast<uint64_t>(out_sz)};
+                    state_map[e.rel_dest_key] = st;
+                    append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
+                }
+
                 bytes_before += e.src_size;
                 bytes_after += static_cast<uint64_t>(out_sz);
                 ++converted;
@@ -628,6 +773,10 @@ namespace takc_cli {
         }
 
         progress.finish(converted + skipped + failures.size(), failures.size());
+
+        if (converted > 0u && !interrupted) {
+            write_folder_state_atomic(state_path, state_map);
+        }
 
         if (interrupted) {
             std::cerr << "Interrupted: stopped before completing remaining files.\n";
