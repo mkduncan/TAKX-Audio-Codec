@@ -1027,22 +1027,31 @@ def main() -> int:
             f"got {ptot}/{pconv}/{pskip}/{pfail}",
         )
 
+        # 24 minutes of audio, so that verifying it outlasts the terminal's redraw interval on a fast machine too.
+        ver_src = tmp / "tty_verify.wav"
+        ver_dir = tmp / "tty_verify"
+        ver_dir.mkdir()
+        write_wav_16s(ver_src, make_pcm16_stereo(88200, 950) * 60)
+        r_ver = run_takc(takc, ["-e", "-x", "-p0", "-q", str(ver_src), str(ver_dir / "v_00.takx")])
+        check(r_ver.returncode == 0, "long file for the TTY --verify check encodes")
+        for i in range(1, 12):
+            shutil.copyfile(ver_dir / "v_00.takx", ver_dir / f"v_{i:02d}.takx")
         v_rc, v_out, v_times = pty_runner(
-            [takc, "--verify", str(out_root)],
+            [takc, "--verify", str(ver_dir)],
             tag_token="[verify",
             timeout_s=60.0,
         )
         ver_gap = max_gap(v_times)
         ver_updates = max(0, len(v_times) - 2)
         check(
-            v_rc == 0 and ("[verify" in v_out or "%" in v_out) and ver_updates >= 1 and ver_gap <= 1.0,
+            v_rc == 0 and "[verify" in v_out and ver_updates >= 1 and ver_gap <= 1.0,
             "TTY --verify emits progress >= 1/s",
             f"rc={v_rc}, updates={ver_updates}, max_gap={ver_gap:.3f}s",
         )
         vt, vo, vf, _, vf2 = parse_verify_summary(v_out)
         check(
-            (vt, vo, vf, vf2) == (201, 201, 0, 0),
-            "TTY --verify prints final summary 201/201/0",
+            (vt, vo, vf, vf2) == (12, 12, 0, 0),
+            "TTY --verify prints final summary 12/12/0",
             f"got {vt}/{vo}/{vf}",
         )
 
