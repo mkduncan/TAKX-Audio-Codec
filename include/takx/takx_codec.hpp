@@ -6,6 +6,7 @@
 #include "takx/version.hpp"
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <map>
 #include <span>
@@ -61,6 +62,9 @@ namespace takx {
         }
     }
 
+    // Called on the calling thread after each frame. `total_samples` is 0 while the length is unknown.
+    using TakxProgress = std::function<void(uint64_t done_samples, uint64_t total_samples)>;
+
     struct TakxConfig {
         int preset = 2;                        // 0 (fast) .. 4 (max compression)
         bool extra_search = false;             // -p#e / -p#m extra evaluation depth
@@ -81,6 +85,7 @@ namespace takx {
         bool write_correction = false;         // with lossy_quality >= 0, emit .takxc lossless restoration sidecar
         std::string correction_file;           // optional explicit .takxc output path
         std::map<std::string, std::string> tags; // UTF-8 metadata tags (-tt key=value)
+        TakxProgress progress;
     };
 
     struct SeekEntry {
@@ -182,6 +187,7 @@ namespace takx {
         bool require_correction = false; // -c: require .takxc correction sidecar
         bool recover_damaged = false;    // --recover: replace damaged/CRC-failed frames with silence
         std::string correction_file;     // explicit .takxc path from -c=<path>
+        TakxProgress progress;
     };
 
     struct LostRange {

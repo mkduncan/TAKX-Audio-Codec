@@ -19,11 +19,13 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <system_error>
@@ -70,6 +72,48 @@ inline bool is_stdin_tty() noexcept {
 #endif
 
 namespace takc_cli {
+
+    // Keeps "42.3 %, 0:12 left" on one line of a terminal, and removes it when it goes out of scope, also
+    // before an error message. Prints nothing when the output goes to a file or a pipe.
+    class ProgressLine {
+      public:
+        explicit ProgressLine(bool enabled) : enabled_(enabled && is_stdout_tty()) {}
+        ~ProgressLine() {
+            if (width_ > 0u) std::cout << '\r' << std::string(width_, ' ') << '\r' << std::flush;
+        }
+        ProgressLine(const ProgressLine &) = delete;
+        ProgressLine &operator=(const ProgressLine &) = delete;
+
+        // Empty when nothing is to be shown. T is the type in which the encoder or decoder counts samples.
+        template <typename T> std::function<void(T, T)> callback() {
+            if (!enabled_) return nullptr;
+            return [this](T done, T total) { update(static_cast<double>(done), static_cast<double>(total)); };
+        }
+
+      private:
+        void update(double done, double total) {
+            auto const now = std::chrono::steady_clock::now();
+            if (total <= 0.0 || now - last_ < std::chrono::milliseconds(200)) return;
+            last_ = now;
+            double const share = done / total;
+            double const elapsed = std::chrono::duration<double>(now - start_).count();
+            char text[64]{};
+            int len = std::snprintf(text, sizeof(text), "%5.1f %%", share * 100.0);
+            if (elapsed >= 1.0 && done > 0.0) {
+                auto const left = static_cast<long long>(std::llround(elapsed / share - elapsed));
+                len += std::snprintf(text + len, sizeof(text) - static_cast<size_t>(len), ", %lld:%02lld left",
+                                     left / 60, left % 60);
+            }
+            auto const width = static_cast<size_t>(len);
+            std::cout << '\r' << text << std::string(width_ > width ? width_ - width : 0u, ' ') << std::flush;
+            width_ = width;
+        }
+
+        bool enabled_;
+        std::chrono::steady_clock::time_point const start_ = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point last_ = start_;
+        size_t width_ = 0u;
+    };
 
     inline bool parse_flag_int(const std::string &text, int lo, int hi, int &out) {
         if (text.empty() || text[0] < '0' || text[0] > '9') return false;

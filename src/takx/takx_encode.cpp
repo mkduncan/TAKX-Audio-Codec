@@ -284,6 +284,7 @@ namespace takx {
         uint64_t delay_fir_total = 0;
         EncoderWorkCounter enc_work_total{};
 
+        uint64_t samples_written = 0;
         auto drain_one = [&]() {
             EncodedFrameJobResult res = in_flight.front().get();
             in_flight.pop_front();
@@ -308,6 +309,8 @@ namespace takx {
             nlms_ch_total += res.stats.nlms_channels;
             if (res.stats.used_delay_fir) delay_fir_total++;
             enc_work_total += res.stats.enc_work;
+            samples_written += res.n_samples;
+            if (cfg.progress) cfg.progress(samples_written, wav.unknown_length ? 0u : wav.total_samples);
         };
 
         std::vector<uint8_t> pending_pcm;
