@@ -382,6 +382,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-24 | `71aec04` (Item 3) | `Release` ([51553451366](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553451366)) | `2/2` (x64+arm64) | `v2.11.1` vs `v2.12.0`: `10,000/10,000` eq (`0` diff), `505` mc+mf/preset (`p0..p4m`), `25/25` CLI eq both arches |
 | 2026-12-24 | `PR #101` (never merged, fixes reverted) | `Build & Test` ([51645430757](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51645430757)) | intended FAIL | Proof for `PR #89`: folder tests `11a`-`11e` fail without the program changes |
 | 2026-12-24 | `PR #101` (never merged, old export) | `Build & Test` ([51647954801](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51647954801)) | intended FAIL | Proof for `PR #98`: on Linux only the two memory checks fail (`775`/`774` MiB) |
+| 2026-12-24 | `e692a8e` (`PR #89` draft) | `Build & Test` ([51652092150](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51652092150)) | `3/3` PASS | Quick checks on the head that was reviewed without a finding (with `PR #98` and Item 3) |
+| 2026-12-24 | `e692a8e` (`PR #89` packages) | `Release` ([51653214778](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51653214778)) | `12/12` PASS | Not published. Packaged program: folder suite on all six builds, FFmpeg export on Linux x64, macOS and Windows |
 
 ---
 
