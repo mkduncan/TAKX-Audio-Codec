@@ -1274,6 +1274,113 @@ def main() -> int:
             f"got {c5t}/{c5c}/{c5s}/{c5f}",
         )
 
+        # 10d: untracked existing output files are protected unless -overwrite is passed.
+        untr_dir = tmp / "p2_untracked"
+        untr_dir.mkdir()
+        keep_pcm = write_wav_pcm_custom(untr_dir / "keep.wav", 44100, 2, 16, 11025)
+        other_wav = tmp / "other_audio.wav"
+        write_wav_16s(other_wav, make_pcm16_stereo(11025, 777))
+        keep_takx = untr_dir / "keep.takx"
+        r_pre = run_takc(takc, ["-e", "-x", "-p0", "-overwrite", "-q", str(other_wav), str(keep_takx)])
+        check(r_pre.returncode == 0 and keep_takx.is_file(), "10d: created unrelated pre-existing keep.takx")
+        pre_sha = hashlib.sha256(keep_takx.read_bytes()).hexdigest()
+
+        r_prot = run_takc(takc, ["-e", "-x", "-p0", "-q", str(untr_dir)])
+        pt, pc, ps, pf, _, _ = parse_summary(r_prot.stdout)
+        check(
+            r_prot.returncode != 0
+            and (pt, pc, ps, pf) == (1, 0, 0, 1)
+            and hashlib.sha256(keep_takx.read_bytes()).hexdigest() == pre_sha,
+            "10d: in-place run refuses to overwrite untracked keep.takx without -overwrite",
+            f"rc={r_prot.returncode}, got {pt}/{pc}/{ps}/{pf}",
+        )
+        r_ow = run_takc(takc, ["-e", "-x", "-p0", "-overwrite", "-q", str(untr_dir)])
+        owt, owc, ows, owf, _, _ = parse_summary(r_ow.stdout)
+        dec_keep = tmp / "keep_dec.wav"
+        rd_keep = run_takc(takc, ["-d", "-overwrite", "-q", str(keep_takx), str(dec_keep)])
+        check(
+            r_ow.returncode == 0
+            and (owt, owc, ows, owf) == (1, 1, 0, 0)
+            and rd_keep.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_keep)).hexdigest() == hashlib.sha256(keep_pcm).hexdigest(),
+            "10d: in-place run replaces untracked keep.takx with -overwrite",
+            f"rc={r_ow.returncode}, got {owt}/{owc}/{ows}/{owf}",
+        )
+
+        # 10e: cross-codec -noc forwarding + damaged sidecar + config-hash invalidation.
+        orig24 = tmp / "orig24_hyb.wav"
+        orig24_pcm = write_wav_pcm_custom(orig24, 44100, 2, 24, 22050)
+        hyb_src = tmp / "p2_hyb_src"
+        hyb_src.mkdir()
+        hyb_takx = hyb_src / "song.takx"
+        hyb_takxc = hyb_src / "song.takxc"
+        rh_mk = run_takc(takc, ["-e", "-x", "-p0", "-lossy0", "-c", "-overwrite", "-q", str(orig24), str(hyb_takx)])
+        check(rh_mk.returncode == 0 and hyb_takx.is_file() and hyb_takxc.is_file(), "10e: created hybrid song.takx + .takxc")
+        ref_lossy = tmp / "ref_lossy.wav"
+        rl_ref = run_takc(takc, ["-d", "-noc", "-overwrite", "-q", str(hyb_takx), str(ref_lossy)])
+        ref_lossy_sha = hashlib.sha256(read_wav_pcm(ref_lossy)).hexdigest() if rl_ref.returncode == 0 else ""
+        orig24_sha = hashlib.sha256(orig24_pcm).hexdigest()
+        check(rl_ref.returncode == 0 and ref_lossy_sha != orig24_sha, "10e: standalone -noc lossy PCM differs from lossless")
+
+        out_rest = tmp / "p2_hyb_restored"
+        r_rest = run_takc(takc, ["-e", "-tak", "-p0", "-q", str(hyb_src), str(out_rest)])
+        rt, rc_, rs, rf, _, _ = parse_summary(r_rest.stdout)
+        dec_rest = tmp / "dec_rest.wav"
+        rd_rest = run_takc(takc, ["-d", "-overwrite", "-q", str(out_rest / "song.tak"), str(dec_rest)])
+        check(
+            r_rest.returncode == 0
+            and (rt, rc_, rs, rf) == (1, 1, 0, 0)
+            and rd_rest.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_rest)).hexdigest() == orig24_sha,
+            "10e: cross-codec without -noc restores original lossless PCM via .takxc",
+            f"rc={r_rest.returncode}, got {rt}/{rc_}/{rs}/{rf}",
+        )
+
+        out_noc = tmp / "p2_hyb_noc"
+        r_noc = run_takc(takc, ["-e", "-tak", "-p0", "-noc", "-q", str(hyb_src), str(out_noc)])
+        nt, nc, ns, nf, _, _ = parse_summary(r_noc.stdout)
+        dec_noc = tmp / "dec_noc.wav"
+        rd_noc = run_takc(takc, ["-d", "-overwrite", "-q", str(out_noc / "song.tak"), str(dec_noc)])
+        check(
+            r_noc.returncode == 0
+            and (nt, nc, ns, nf) == (1, 1, 0, 0)
+            and rd_noc.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_noc)).hexdigest() == ref_lossy_sha,
+            "10e: cross-codec with -noc produces standalone lossy PCM",
+            f"rc={r_noc.returncode}, got {nt}/{nc}/{ns}/{nf}",
+        )
+
+        r_re = run_takc(takc, ["-e", "-tak", "-p0", "-noc", "-q", str(hyb_src), str(out_rest)])
+        ret, rec, res, ref, _, _ = parse_summary(r_re.stdout)
+        dec_re = tmp / "dec_re.wav"
+        rd_re = run_takc(takc, ["-d", "-overwrite", "-q", str(out_rest / "song.tak"), str(dec_re)])
+        check(
+            r_re.returncode == 0
+            and (ret, rec, res, ref) == (1, 1, 0, 0)
+            and rd_re.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_re)).hexdigest() == ref_lossy_sha,
+            "10e: switching cross-codec run to -noc invalidates config hash and outputs lossy PCM",
+            f"rc={r_re.returncode}, got {ret}/{rec}/{res}/{ref}",
+        )
+
+        # Corrupt adjacent .takxc sidecar and confirm -noc still succeeds cleanly.
+        raw_c = bytearray(hyb_takxc.read_bytes())
+        raw_c[len(raw_c) // 2] ^= 0xFF
+        hyb_takxc.write_bytes(bytes(raw_c))
+        out_dmg = tmp / "p2_hyb_dmg_noc"
+        r_dmg = run_takc(takc, ["-e", "-tak", "-p0", "-noc", "-q", str(hyb_src), str(out_dmg)])
+        dt, dc, ds, df, _, _ = parse_summary(r_dmg.stdout)
+        dec_dmg = tmp / "dec_dmg.wav"
+        rd_dmg = run_takc(takc, ["-d", "-overwrite", "-q", str(out_dmg / "song.tak"), str(dec_dmg)])
+        check(
+            r_dmg.returncode == 0
+            and (dt, dc, ds, df) == (1, 1, 0, 0)
+            and rd_dmg.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_dmg)).hexdigest() == ref_lossy_sha,
+            "10e: cross-codec -noc succeeds despite corrupted adjacent .takxc sidecar",
+            f"rc={r_dmg.returncode}, got {dt}/{dc}/{ds}/{df}",
+        )
+
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

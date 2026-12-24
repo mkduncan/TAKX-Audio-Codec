@@ -531,10 +531,19 @@ static int run_takc_main(int argc, char **argv) {
                 std::cerr << "Error: hybrid correction sidecar (-c) is not supported in folder conversion mode.\n";
                 return 1;
             }
+            if (!explicit_corr_file.empty()) {
+                std::cerr << "Error: explicit correction file path (-c=<path>) is not supported in folder "
+                             "conversion mode.\n";
+                return 1;
+            }
             FolderConvertOptions fopts;
             fopts.input_dir = input_file;
             fopts.output_dir = output_file;
             fopts.cfg = cfg;
+            if (cfg.lossy_quality < 0) {
+                fopts.cfg.write_correction = false;
+                fopts.cfg.correction_file.clear();
+            }
             fopts.topts = topts;
             fopts.topts.preset = cfg.preset;
             fopts.use_takx = !force_tak && (force_takx || topts.out_format_hint != "tak");
@@ -544,6 +553,8 @@ static int run_takc_main(int argc, char **argv) {
             fopts.takx_no_sparse = takx_no_sparse;
             fopts.takx_no_nlms = takx_no_nlms;
             fopts.takx_no_adaptive = takx_no_adaptive;
+            fopts.no_correction = no_correction;
+            fopts.require_correction = (cfg.lossy_quality < 0) ? require_correction : false;
             fopts.quiet = quiet;
             return do_folder_convert(fopts);
         }

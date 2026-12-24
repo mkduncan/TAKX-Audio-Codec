@@ -177,6 +177,21 @@ namespace takc_cli {
                 }
             }
 
+            bool prompt_overwrite(const std::string &dest_utf8) {
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (enabled_) {
+                    clear_locked();
+                }
+                std::cout << "File '" << dest_utf8 << "' already exists. Overwrite? (y/n): ";
+                std::cout.flush();
+                std::string ans;
+                bool const accepted = static_cast<bool>(std::getline(std::cin, ans)) && (ans == "y" || ans == "Y");
+                if (accepted && enabled_ && !finished_) {
+                    emit_locked();
+                }
+                return accepted;
+            }
+
             void finish(size_t done, size_t failed) {
                 if (!enabled_) return;
                 bool need_join = false;
@@ -319,6 +334,8 @@ namespace takc_cli {
             add_bool(opts.takx_no_sparse);
             add_bool(opts.takx_no_nlms);
             add_bool(opts.takx_no_adaptive);
+            add_bool(opts.no_correction);
+            add_bool(opts.require_correction);
 
             const auto &c = opts.cfg;
             add_i32(c.max_lpc_mode);
@@ -708,24 +725,42 @@ namespace takc_cli {
             long long const cur_src_ticks =
                 have_src_mtime ? static_cast<long long>(cur_src_mtime.time_since_epoch().count()) : 0LL;
 
-            // Incremental skip: destination exists, is valid, -overwrite was not requested, and recorded
-            // source size + mtime + dest size + conversion config hash all match.
+            // Incremental skip: tracked destinations skip when source size + mtime + dest size + config hash
+            // all match, and update automatically when stale; untracked destinations require -overwrite (or prompt).
             std::error_code st_ec;
             bool const dest_exists =
                 std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
-            if (!opts.cfg.overwrite && !st_ec && dest_exists && have_src_mtime) {
+            if (!opts.cfg.overwrite && !st_ec && dest_exists) {
                 auto const state_it = state_map.find(e.rel_dest_key);
                 if (state_it != state_map.end()) {
-                    std::error_code dsz_ec;
-                    uintmax_t const dsz = std::filesystem::file_size(e.dest_fs, dsz_ec);
-                    if (!dsz_ec && state_it->second.src_size == e.src_size &&
-                        state_it->second.src_mtime_ticks == cur_src_ticks &&
-                        state_it->second.dst_size == static_cast<uint64_t>(dsz) &&
-                        state_it->second.cfg_hash == cur_cfg_hash &&
-                        is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
-                        bytes_before += e.src_size;
-                        bytes_after += static_cast<uint64_t>(dsz);
-                        ++skipped;
+                    if (have_src_mtime) {
+                        std::error_code dsz_ec;
+                        uintmax_t const dsz = std::filesystem::file_size(e.dest_fs, dsz_ec);
+                        if (!dsz_ec && state_it->second.src_size == e.src_size &&
+                            state_it->second.src_mtime_ticks == cur_src_ticks &&
+                            state_it->second.dst_size == static_cast<uint64_t>(dsz) &&
+                            state_it->second.cfg_hash == cur_cfg_hash &&
+                            is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
+                            bytes_before += e.src_size;
+                            bytes_after += static_cast<uint64_t>(dsz);
+                            ++skipped;
+                            progress.advance(converted + skipped + failures.size(), failures.size());
+                            continue;
+                        }
+                    }
+                } else {
+                    if (!is_stdin_tty()) {
+                        std::string const msg = "destination file '" + e.dest_utf8 +
+                                                "' already exists and is not tracked; pass -overwrite to replace it";
+                        progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                        failures.push_back({e.rel_utf8, msg});
+                        progress.advance(converted + skipped + failures.size(), failures.size());
+                        continue;
+                    }
+                    if (!progress.prompt_overwrite(e.dest_utf8)) {
+                        std::string const msg = "destination file '" + e.dest_utf8 + "' not overwritten";
+                        progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                        failures.push_back({e.rel_utf8, msg});
                         progress.advance(converted + skipped + failures.size(), failures.size());
                         continue;
                     }
@@ -768,8 +803,8 @@ namespace takc_cli {
                     if (opts.topts.copy_tags) {
                         merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(e.src_utf8));
                     }
-                    if (do_decode(e.src_utf8, temp_in.path, false, true, true, false, {}, false, {}, eff_cfg.threads) !=
-                        0) {
+                    if (do_decode(e.src_utf8, temp_in.path, false, true, true, opts.no_correction, {},
+                                  opts.require_correction, {}, eff_cfg.threads) != 0) {
                         throw std::runtime_error("failed to decode source .tak stream");
                     }
                     if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
@@ -801,10 +836,11 @@ namespace takc_cli {
                                                  "supports 8/16/24-bit integer PCM; "
                                                  "specify --pcm-bits=24 or -lossy");
                     }
-                    if (do_takx_decode(e.src_utf8, temp_in.path, false, true, false, {}, false, eff_cfg.threads, {}) !=
-                        0) {
+                    if (do_takx_decode(e.src_utf8, temp_in.path, false, true, opts.no_correction, {},
+                                       opts.require_correction, eff_cfg.threads, {}) != 0) {
                         throw std::runtime_error("failed to decode source .takx stream");
                     }
+                    if (opts.no_correction && xinfo.is_lossy) is_orig_wav = false;
                     if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
                     if (opts.topts.target_pcm_bits != 0 ||
                         (xinfo.format == takx::SampleFormat::Float64 && eff_cfg.lossy_quality >= 0)) {
