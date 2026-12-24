@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -818,8 +819,6 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
 }
 
 TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
-    using takio::detail::patch_mp3_id3v24_multivalue_bytes;
-    using takio::detail::patch_mp4_ilst_multivalue_bytes;
     using takio::detail::sanitize_ffmpeg_metadata_value;
     using takio::detail::split_multivalue_tag_parts;
 
@@ -844,6 +843,22 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         put_str(b, fcc, 4u);
         b.insert(b.end(), payload.begin(), payload.end());
         return b;
+    };
+
+    // Runs the patcher on a file with the given content and returns whether it changed anything.
+    auto const patch_path =
+        std::filesystem::temp_directory_path() /
+        ("takx_multivalue_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+    auto patch = [&](std::vector<uint8_t> &bytes, takio::AudioFormat fmt,
+                     const std::map<std::string, std::string> &file_tags) {
+        {
+            std::ofstream f(patch_path, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        bool const changed = takio::detail::patch_multivalue_tags_in_file(patch_path.string(), fmt, file_tags);
+        bytes = takio::detail::slurp_file_or_stdin(patch_path.string());
+        std::filesystem::remove(patch_path);
+        return changed;
     };
 
     // 1. split & sanitize helpers
@@ -889,7 +904,7 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         std::vector<uint8_t> const audio_tail{0xFFu, 0xFBu, 0x90u, 0x64u, 0x12u, 0x34u};
         mp3.insert(mp3.end(), audio_tail.begin(), audio_tail.end());
 
-        CHECK(patch_mp3_id3v24_multivalue_bytes(mp3, tags));
+        CHECK(patch(mp3, takio::AudioFormat::Mp3, tags));
         CHECK_EQ(mp3.size() >= 10u + audio_tail.size(), true);
         CHECK(std::equal(audio_tail.begin(), audio_tail.end(),
                          mp3.end() - static_cast<std::ptrdiff_t>(audio_tail.size())));
@@ -908,12 +923,12 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         // Reject ID3v2.3, unsync flag, and truncated header/frame safely.
         auto v23 = mp3;
         v23[3] = 3u;
-        CHECK(!patch_mp3_id3v24_multivalue_bytes(v23, tags));
+        CHECK(!patch(v23, takio::AudioFormat::Mp3, tags));
         auto unsync = mp3;
         unsync[5] = 0x80u;
-        CHECK(!patch_mp3_id3v24_multivalue_bytes(unsync, tags));
+        CHECK(!patch(unsync, takio::AudioFormat::Mp3, tags));
         std::vector<uint8_t> trunc(mp3.begin(), mp3.begin() + 14);
-        CHECK(!patch_mp3_id3v24_multivalue_bytes(trunc, tags));
+        CHECK(!patch(trunc, takio::AudioFormat::Mp3, tags));
     }
 
     // 3. MP4 ilst patcher (moov after mdat) + negative safety checks
@@ -946,7 +961,8 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         mp4.insert(mp4.end(), mdat.begin(), mdat.end());
         mp4.insert(mp4.end(), moov_box.begin(), moov_box.end());
 
-        CHECK(patch_mp4_ilst_multivalue_bytes(mp4, tags));
+        auto const unpatched = mp4;
+        CHECK(patch(mp4, takio::AudioFormat::M4a, tags));
         // ftyp and mdat prefix remain byte-identical.
         CHECK(std::equal(ftyp.begin(), ftyp.end(), mp4.begin()));
         CHECK(std::equal(mdat.begin(), mdat.end(), mp4.begin() + static_cast<std::ptrdiff_t>(ftyp.size())));
@@ -965,7 +981,36 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         faststart.insert(faststart.end(), moov_box.begin(), moov_box.end());
         faststart.insert(faststart.end(), mdat.begin(), mdat.end());
         auto const orig = faststart;
-        CHECK(!patch_mp4_ilst_multivalue_bytes(faststart, tags));
+        CHECK(!patch(faststart, takio::AudioFormat::M4a, tags));
         CHECK(faststart == orig);
+
+        // Shorter tags than FFmpeg wrote: the file shrinks and nothing of the old metadata stays behind it.
+        auto shrunk = mp4;
+        std::map<std::string, std::string> const short_tags{{"ARTIST", std::string("A\0B", 3u)},
+                                                            {"GENRE", std::string("C\0D", 3u)}};
+        CHECK(patch(shrunk, takio::AudioFormat::M4a, short_tags));
+        CHECK(shrunk.size() < mp4.size());
+        CHECK_EQ(static_cast<size_t>(takio::detail::rd_be32(shrunk.data() + new_moov_off)),
+                 shrunk.size() - new_moov_off);
+
+        // An mdat box with a 64-bit size, as FFmpeg writes for more than 4 GiB of audio.
+        std::vector<uint8_t> large = ftyp;
+        put_be32(large, 1u);
+        put_str(large, "mdat", 4u);
+        put_be32(large, 0u);
+        put_be32(large, 20u);
+        put_be32(large, 0xDEADBEEFu);
+        size_t const large_moov_off = large.size();
+        large.insert(large.end(), moov_box.begin(), moov_box.end());
+        CHECK(patch(large, takio::AudioFormat::M4a, tags));
+        CHECK(std::equal(mp4.begin() + static_cast<std::ptrdiff_t>(new_moov_off), mp4.end(),
+                         large.begin() + static_cast<std::ptrdiff_t>(large_moov_off), large.end()));
+
+        // Data after moov: changing moov's size would move it, so the file stays as it is.
+        auto trailing = unpatched;
+        trailing.insert(trailing.end(), mdat.begin(), mdat.end());
+        auto const trailing_orig = trailing;
+        CHECK(!patch(trailing, takio::AudioFormat::M4a, tags));
+        CHECK(trailing == trailing_orig);
     }
 }
