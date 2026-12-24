@@ -107,7 +107,37 @@ jobs:
             --old-takc "${OLD_TAKC}" \
             --require-independent-reader \
             --require-both-readers \
-            --require-old-takc
+            --require-old-takc \
+            --require-ffmpeg-export
+
+      - name: Verify cover art & repeated-tag FFmpeg export with mutagen (macOS ARM64)
+        if: ${{ matrix.run_job && matrix.name == 'macOS ARM64' }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/takx_cover_venv
+          python3 -m venv /tmp/takx_cover_venv
+          /tmp/takx_cover_venv/bin/python -m pip install --timeout 60 --retries 3 mutagen
+          /tmp/takx_cover_venv/bin/python tests/test_cover_art_and_tags.py \
+            --takc ./${{ matrix.takc_bin }} \
+            --require-independent-reader \
+            --require-ffmpeg-export
+
+      - name: Verify cover art & repeated-tag FFmpeg export with mutagen (Windows x64)
+        if: ${{ matrix.run_job && matrix.name == 'Windows x64 (MSVC)' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $coverVenv = Join-Path $env:RUNNER_TEMP "takx_cover_venv"
+          if (Test-Path $coverVenv) { Remove-Item -Recurse -Force $coverVenv }
+          python -m venv $coverVenv
+          if ($LASTEXITCODE -ne 0) { throw "cover-art venv creation failed" }
+          & "$coverVenv\Scripts\python.exe" -m pip install --timeout 60 --retries 3 mutagen
+          if ($LASTEXITCODE -ne 0) { throw "mutagen install failed" }
+          & "$coverVenv\Scripts\python.exe" tests\test_cover_art_and_tags.py `
+            --takc ".\${{ matrix.takc_bin }}" `
+            --require-independent-reader `
+            --require-ffmpeg-export
+          if ($LASTEXITCODE -ne 0) { throw "cover art & repeated-tag FFmpeg export check failed" }
 
       - name: Build & Verify Python Wheel in Clean Venv (POSIX)
         if: ${{ matrix.run_job && matrix.build_wheel && runner.os != 'Windows' }}

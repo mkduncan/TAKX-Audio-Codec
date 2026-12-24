@@ -192,6 +192,7 @@ namespace takio::detail {
         // Int8 is unsigned uint8_t [0..255] (WAV convention); Int16/24/32 signed LE; Float32/64 IEEE LE.
         std::vector<uint8_t> wav_pcm;
         std::map<std::string, std::string> tags;
+        std::vector<size_t> dropped_picture_sizes; // embedded pictures that exceed the tag limits
     };
 
     struct ProbedAudioInfo {
@@ -235,6 +236,12 @@ namespace takio::detail {
     // --- ffmpeg_bridge.cpp ---
     std::vector<uint8_t> slurp_file_or_stdin(const std::string &path);
     void stream_file_to_stdout(const std::string &path);
+    std::vector<std::string> split_multivalue_tag_parts(const std::string &value);
+    std::string sanitize_ffmpeg_metadata_value(const std::string &value);
+    // Replaces the joined text FFmpeg wrote for repeated tags in an MP3 or MP4 file. Returns false, with the file
+    // unchanged, when there is nothing to replace or the file is not laid out as FFmpeg writes it.
+    bool patch_multivalue_tags_in_file(const std::string &path, AudioFormat fmt,
+                                       const std::map<std::string, std::string> &tags);
     ProbedAudioInfo probe_with_ffprobe(const std::string &path);
     bool is_lossy_codec_name(const std::string &cn);
     void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,

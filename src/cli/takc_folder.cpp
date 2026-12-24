@@ -1,0 +1,1255 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (c) 2026 mkduncan
+#include "tak_encoder/md5.hpp"
+#include "takc_cli.hpp"
+
+#include <csignal>
+#include <unordered_map>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
+
+namespace takc_cli {
+    namespace {
+
+        std::atomic<bool> g_folder_interrupted{false};
+
+        extern "C" void handle_folder_signal(int) noexcept {
+            g_folder_interrupted.store(true, std::memory_order_relaxed);
+        }
+
+#ifdef _WIN32
+        BOOL WINAPI handle_folder_console_ctrl(DWORD ctrl_type) noexcept {
+            switch (ctrl_type) {
+            case CTRL_C_EVENT:
+            case CTRL_BREAK_EVENT:
+            case CTRL_CLOSE_EVENT:
+                g_folder_interrupted.store(true, std::memory_order_relaxed);
+                return TRUE;
+            default:
+                return FALSE;
+            }
+        }
+#endif
+
+        class InterruptGuard {
+          public:
+            InterruptGuard() noexcept {
+                g_folder_interrupted.store(false, std::memory_order_relaxed);
+                prev_int_ = std::signal(SIGINT, handle_folder_signal);
+                prev_term_ = std::signal(SIGTERM, handle_folder_signal);
+#ifdef _WIN32
+                ctrl_installed_ = (SetConsoleCtrlHandler(handle_folder_console_ctrl, TRUE) != 0);
+#endif
+            }
+
+            ~InterruptGuard() noexcept {
+#ifdef _WIN32
+                if (ctrl_installed_) {
+                    (void)SetConsoleCtrlHandler(handle_folder_console_ctrl, FALSE);
+                }
+#endif
+                if (prev_int_ != SIG_ERR) std::signal(SIGINT, prev_int_);
+                if (prev_term_ != SIG_ERR) std::signal(SIGTERM, prev_term_);
+            }
+
+            InterruptGuard(const InterruptGuard &) = delete;
+            InterruptGuard &operator=(const InterruptGuard &) = delete;
+
+          private:
+            using SigHandler = void (*)(int);
+            SigHandler prev_int_ = SIG_ERR;
+            SigHandler prev_term_ = SIG_ERR;
+#ifdef _WIN32
+            bool ctrl_installed_ = false;
+#endif
+        };
+
+        std::string truncate_utf8_tail(const std::string &utf8, size_t max_codepoints, size_t &est_cols_out) {
+            std::vector<size_t> starts;
+            starts.reserve(utf8.size() + 1u);
+            for (size_t i = 0; i < utf8.size();) {
+                starts.push_back(i);
+                unsigned char const c = static_cast<unsigned char>(utf8[i]);
+                size_t len = 1u;
+                if ((c & 0xE0u) == 0xC0u) {
+                    len = 2u;
+                } else if ((c & 0xF0u) == 0xE0u) {
+                    len = 3u;
+                } else if ((c & 0xF8u) == 0xF0u) {
+                    len = 4u;
+                }
+                i = (i + len <= utf8.size()) ? (i + len) : utf8.size();
+            }
+            size_t const n_cp = starts.size();
+            std::string out;
+            if (n_cp <= max_codepoints) {
+                out = utf8;
+            } else {
+                size_t const keep = (max_codepoints > 3u) ? (max_codepoints - 3u) : max_codepoints;
+                size_t const start_byte = starts[n_cp - keep];
+                out = (max_codepoints > 3u) ? ("..." + utf8.substr(start_byte)) : utf8.substr(start_byte);
+            }
+            size_t cols = 0u;
+            for (size_t i = 0; i < out.size();) {
+                unsigned char const c = static_cast<unsigned char>(out[i]);
+                if (c < 0x80u) {
+                    ++cols;
+                    ++i;
+                } else {
+                    size_t len = 1u;
+                    if ((c & 0xE0u) == 0xC0u) {
+                        len = 2u;
+                    } else if ((c & 0xF0u) == 0xE0u) {
+                        len = 3u;
+                    } else if ((c & 0xF8u) == 0xF0u) {
+                        len = 4u;
+                    }
+                    cols += 2u;
+                    i = (i + len <= out.size()) ? (i + len) : out.size();
+                }
+            }
+            est_cols_out = cols;
+            return out;
+        }
+
+        class FolderProgressReporter {
+          public:
+            FolderProgressReporter(const char *mode, size_t total, bool enabled)
+                : mode_(mode), total_(total), enabled_(enabled), start_(std::chrono::steady_clock::now()) {
+                if (!enabled_) return;
+                {
+                    std::lock_guard<std::mutex> const lk(mu_);
+                    emit_locked();
+                }
+                ticker_ = std::thread([this]() { ticker_loop(); });
+            }
+
+            ~FolderProgressReporter() { finish(done_, failed_); }
+
+            FolderProgressReporter(const FolderProgressReporter &) = delete;
+            FolderProgressReporter &operator=(const FolderProgressReporter &) = delete;
+            FolderProgressReporter(FolderProgressReporter &&) = delete;
+            FolderProgressReporter &operator=(FolderProgressReporter &&) = delete;
+
+            void set_current(const std::string &rel_utf8) {
+                if (!enabled_) return;
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (finished_) return;
+                current_ = rel_utf8;
+                auto const now = std::chrono::steady_clock::now();
+                if (!emitted_ || now - last_emit_ >= std::chrono::milliseconds(200)) {
+                    emit_locked();
+                }
+            }
+
+            void advance(size_t done, size_t failed) {
+                if (!enabled_) return;
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (finished_) return;
+                done_ = done;
+                failed_ = failed;
+                auto const now = std::chrono::steady_clock::now();
+                if (!emitted_ || now - last_emit_ >= std::chrono::milliseconds(200)) {
+                    emit_locked();
+                }
+            }
+
+            void report_error(const std::string &line) {
+                if (!enabled_) {
+                    std::cerr << line << "\n";
+                    std::cerr.flush();
+                    return;
+                }
+                std::lock_guard<std::mutex> const lk(mu_);
+                clear_locked();
+                std::cerr << line << "\n";
+                std::cerr.flush();
+                if (!finished_) {
+                    emit_locked();
+                }
+            }
+
+            bool prompt_overwrite(const std::string &dest_utf8) {
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (enabled_) {
+                    clear_locked();
+                }
+                std::cout << "File '" << dest_utf8 << "' already exists. Overwrite? (y/n): ";
+                std::cout.flush();
+                std::string ans;
+                bool const accepted = static_cast<bool>(std::getline(std::cin, ans)) && (ans == "y" || ans == "Y");
+                if (accepted && enabled_ && !finished_) {
+                    emit_locked();
+                }
+                return accepted;
+            }
+
+            void finish(size_t done, size_t failed) {
+                if (!enabled_) return;
+                bool need_join = false;
+                {
+                    std::lock_guard<std::mutex> const lk(mu_);
+                    if (!finished_) {
+                        done_ = done;
+                        failed_ = failed;
+                        if (!emitted_ || done_ != last_done_) {
+                            emit_locked();
+                        }
+                        clear_locked();
+                        finished_ = true;
+                        stop_ = true;
+                        need_join = true;
+                    }
+                }
+                if (need_join) {
+                    cv_.notify_all();
+                    if (ticker_.joinable()) {
+                        ticker_.join();
+                    }
+                }
+            }
+
+          private:
+            void ticker_loop() {
+                std::unique_lock<std::mutex> lk(mu_);
+                while (!stop_) {
+                    cv_.wait_for(lk, std::chrono::milliseconds(250), [this]() { return stop_; });
+                    if (stop_ || finished_) break;
+                    emit_locked();
+                }
+            }
+
+            void emit_locked() {
+                auto const now = std::chrono::steady_clock::now();
+                long long const elapsed_s = std::chrono::duration_cast<std::chrono::seconds>(now - start_).count();
+                int const pct = (total_ > 0u) ? static_cast<int>((static_cast<uint64_t>(done_) * 100u) / total_) : 100;
+                char prefix[128]{};
+                int prefix_len = 0;
+                if (failed_ > 0u) {
+                    prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds %zu fail] ", mode_,
+                                               done_, total_, pct, elapsed_s, failed_);
+                } else {
+                    prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds] ", mode_, done_,
+                                               total_, pct, elapsed_s);
+                }
+                if (prefix_len < 0) prefix_len = 0;
+                size_t const max_cols = 78u;
+                size_t const pcols = static_cast<size_t>(prefix_len);
+                size_t max_tail_cp = 24u;
+                if (pcols >= max_cols) {
+                    max_tail_cp = 0u;
+                } else {
+                    size_t const avail_cols = max_cols - pcols;
+                    if (avail_cols < max_tail_cp * 2u) {
+                        max_tail_cp = std::min<size_t>(max_tail_cp, avail_cols / 2u);
+                    }
+                }
+                size_t tail_cols = 0u;
+                std::string tail;
+                if (max_tail_cp > 0u && !current_.empty()) {
+                    tail = truncate_utf8_tail(current_, max_tail_cp, tail_cols);
+                }
+                size_t const total_cols = pcols + tail_cols;
+                std::cout << '\r' << prefix << tail;
+                if (last_width_ > total_cols) {
+                    std::cout << std::string(last_width_ - total_cols, ' ');
+                }
+                std::cout.flush();
+                last_width_ = total_cols;
+                last_done_ = done_;
+                last_emit_ = now;
+                emitted_ = true;
+            }
+
+            void clear_locked() {
+                if (last_width_ == 0u) return;
+                std::cout << '\r' << std::string(last_width_, ' ') << '\r';
+                std::cout.flush();
+                last_width_ = 0u;
+            }
+
+            const char *mode_ = "";
+            size_t total_ = 0u;
+            bool enabled_ = false;
+            std::chrono::steady_clock::time_point start_;
+
+            std::mutex mu_;
+            std::condition_variable cv_;
+            std::thread ticker_;
+            bool stop_ = false;
+            bool finished_ = false;
+            bool emitted_ = false;
+            size_t done_ = 0u;
+            size_t last_done_ = 0u;
+            size_t failed_ = 0u;
+            size_t last_width_ = 0u;
+            std::string current_;
+            std::chrono::steady_clock::time_point last_emit_;
+        };
+
+        bool is_temp_artifact_name(const std::string &filename) {
+            return filename == ".takc_state.tsv" || filename.find(".takc_tmp_") != std::string::npos ||
+                   filename.find(".takx_tmp_") != std::string::npos;
+        }
+
+        struct SourceState {
+            uint64_t src_size = 0;
+            long long src_mtime_ticks = 0;
+            uint64_t dst_size = 0;
+            std::string cfg_hash;
+            std::string sidecar_sig;
+            std::string src_rel_key; // source path below the input folder
+            std::string root_id;     // hash of the input folder's absolute path
+            std::string sample_hash; // see sample_source_hash()
+        };
+
+        // MD5 over up to sixteen 64 KiB pieces spread evenly over the file (all of a file of at
+        // most 1 MiB). It tells a moved input folder from another folder whose files have the same
+        // names, sizes, and times, and is read only then. Empty when the file cannot be read.
+        std::string sample_source_hash(const std::filesystem::path &path, uint64_t size) {
+            constexpr uint64_t kPiece = 64u << 10;
+            constexpr uint64_t kPieces = 16u;
+            std::ifstream ifs(path, std::ios::binary);
+            if (!ifs) return {};
+            takenc::MD5 md5;
+            std::vector<char> buf(static_cast<size_t>(kPiece));
+            uint64_t const last = (size > kPiece) ? size - kPiece : 0u;
+            for (uint64_t i = 0; i < kPieces; ++i) {
+                uint64_t const off = (size <= kPiece * kPieces) ? i * kPiece : (last / (kPieces - 1u)) * i;
+                if (off >= size) break;
+                size_t const want = static_cast<size_t>(std::min(kPiece, size - off));
+                ifs.seekg(static_cast<std::streamoff>(off));
+                ifs.read(buf.data(), static_cast<std::streamsize>(want));
+                if (ifs.gcount() != static_cast<std::streamsize>(want)) return {};
+                md5.update(reinterpret_cast<const uint8_t *>(buf.data()), want);
+            }
+            md5.finalize();
+            return md5.to_string();
+        }
+
+        std::string compute_folder_config_fingerprint(const FolderConvertOptions &opts) {
+            takenc::MD5 md5;
+            auto add_bytes = [&md5](const void *data, size_t n) {
+                if (n > 0u) md5.update(static_cast<const uint8_t *>(data), n);
+            };
+            auto add_u8 = [&add_bytes](uint8_t v) { add_bytes(&v, 1u); };
+            auto add_bool = [&add_u8](bool v) { add_u8(v ? 1u : 0u); };
+            auto add_i32 = [&add_bytes](int v) {
+                int32_t const w = static_cast<int32_t>(v);
+                add_bytes(&w, sizeof(w));
+            };
+            auto add_u64 = [&add_bytes](uint64_t v) { add_bytes(&v, sizeof(v)); };
+            auto add_f64 = [&add_u64](double v) {
+                uint64_t bits = 0u;
+                std::memcpy(&bits, &v, sizeof(bits));
+                add_u64(bits);
+            };
+            auto add_str = [&add_u64, &add_bytes](const std::string &s) {
+                add_u64(static_cast<uint64_t>(s.size()));
+                add_bytes(s.data(), s.size());
+            };
+
+            add_bool(opts.use_takx);
+            add_bool(opts.takx_no_pitch);
+            add_bool(opts.takx_no_sparse);
+            add_bool(opts.takx_no_nlms);
+            add_bool(opts.takx_no_adaptive);
+            add_bool(opts.no_correction);
+            add_bool(opts.require_correction);
+
+            const auto &c = opts.cfg;
+            add_i32(c.max_lpc_mode);
+            add_i32(c.max_filter_order_idx);
+            add_bool(c.test_filters);
+            add_bool(c.max_compression);
+            add_bool(c.test_subframe_splits);
+            add_i32(c.max_frame_lpc_mode);
+            add_i32(c.preset);
+            add_i32(c.eval_level);
+            add_i32(c.refinement_passes);
+            add_i32(c.refinement_taps);
+            add_bool(c.try_burg);
+            add_bool(c.try_tukey);
+            add_bool(c.try_size7);
+            add_bool(c.try_mc_decorr);
+            add_bool(c.fast_split_screen);
+            add_bool(c.deep_polish);
+            add_i32(c.exact_frame_candidates);
+            add_bool(c.write_ape_tag);
+            add_u64(static_cast<uint64_t>(c.ape_tags.size()));
+            for (const auto &[k, v] : c.ape_tags) {
+                add_str(k);
+                add_str(v);
+            }
+            add_i32(c.lossy_quality);
+            add_bool(c.write_correction);
+            add_bool(c.exact_entropy_search);
+            add_f64(c.decode_complexity_lambda);
+            add_i32(c.max_decode_taps);
+            add_bool(c.write_seek_table);
+            add_i32(c.seek_interval_frames);
+            add_bool(c.require_exact_file);
+            add_i32(c.frame_size_limit);
+            add_i32(c.wave_metadata_mode);
+            add_bool(c.write_md5);
+            add_bool(c.ignore_header_size);
+
+            const auto &t = opts.topts;
+            add_i32(t.target_pcm_bits);
+            add_bool(t.copy_tags);
+            add_u8(static_cast<uint8_t>(t.backend));
+            add_bool(t.raw_spec.valid);
+            add_i32(static_cast<int>(t.raw_spec.sample_rate));
+            add_i32(static_cast<int>(t.raw_spec.channels));
+            add_i32(static_cast<int>(t.raw_spec.bits_per_sample));
+            add_bool(t.raw_spec.is_float);
+            add_bool(t.raw_spec.is_unsigned);
+            add_bool(t.raw_spec.big_endian);
+            add_bool(t.raw_spec.is_ulaw);
+            add_bool(t.raw_spec.is_alaw);
+
+            md5.finalize();
+            return md5.to_string();
+        }
+
+        std::string hex_encode_utf8(const std::string &s) {
+            static constexpr char kHex[] = "0123456789abcdef";
+            std::string out;
+            out.reserve(s.size() * 2u);
+            for (unsigned char const c : s) {
+                out.push_back(kHex[c >> 4]);
+                out.push_back(kHex[c & 0x0Fu]);
+            }
+            return out;
+        }
+
+        bool hex_decode_utf8(const std::string &h, std::string &out) {
+            if ((h.size() & 1u) != 0u) return false;
+            auto nib = [](char c) noexcept -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            out.clear();
+            out.reserve(h.size() / 2u);
+            for (size_t i = 0; i < h.size(); i += 2u) {
+                int const hi = nib(h[i]);
+                int const lo = nib(h[i + 1u]);
+                if (hi < 0 || lo < 0) return false;
+                out.push_back(static_cast<char>((hi << 4) | lo));
+            }
+            return true;
+        }
+
+        std::string state_header_line() {
+            using Period = std::filesystem::file_time_type::period;
+            return "TAKC_FOLDER_STATE 5 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
+        }
+
+        std::string state_entry_line(const std::string &key, const SourceState &st) {
+            return hex_encode_utf8(key) + '\t' + std::to_string(st.src_size) + '\t' +
+                   std::to_string(st.src_mtime_ticks) + '\t' + std::to_string(st.dst_size) + '\t' + st.cfg_hash + '\t' +
+                   st.sidecar_sig + '\t' + hex_encode_utf8(st.src_rel_key) + '\t' + st.root_id + '\t' + st.sample_hash;
+        }
+
+        bool parse_state_entry(const std::string &line, std::string &key, SourceState &st) {
+            std::vector<std::string> f;
+            for (size_t start = 0u;;) {
+                size_t const tab = line.find('\t', start);
+                f.push_back(line.substr(start, tab - start));
+                if (tab == std::string::npos) break;
+                start = tab + 1u;
+            }
+            if (f.size() != 9u || !hex_decode_utf8(f[0], key) || !hex_decode_utf8(f[6], st.src_rel_key)) return false;
+            try {
+                st.src_size = std::stoull(f[1]);
+                st.src_mtime_ticks = std::stoll(f[2]);
+                st.dst_size = std::stoull(f[3]);
+            } catch (const std::exception &) {
+                return false;
+            }
+            st.cfg_hash = f[4];
+            st.sidecar_sig = f[5];
+            st.root_id = f[7];
+            st.sample_hash = f[8];
+            return !st.cfg_hash.empty() && !st.sidecar_sig.empty() && !st.src_rel_key.empty() && !st.root_id.empty() &&
+                   !st.sample_hash.empty();
+        }
+
+        std::unordered_map<std::string, SourceState> load_folder_state(const std::filesystem::path &state_path,
+                                                                       bool &header_ok_out) {
+            header_ok_out = false;
+            std::unordered_map<std::string, SourceState> map;
+            std::ifstream ifs(state_path, std::ios::binary);
+            if (!ifs) return map;
+            std::string line;
+            if (!std::getline(ifs, line)) return map;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line != state_header_line()) return map;
+            header_ok_out = true;
+            while (std::getline(ifs, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+                std::string key;
+                SourceState st;
+                if (parse_state_entry(line, key, st)) map[std::move(key)] = std::move(st);
+            }
+            return map;
+        }
+
+        void append_folder_state_entry(const std::filesystem::path &state_path, bool &header_written,
+                                       const std::string &key, const SourceState &st) {
+            std::ios_base::openmode mode = std::ios::binary | (header_written ? std::ios::app : std::ios::trunc);
+            std::ofstream ofs(state_path, mode);
+            if (!ofs) return;
+            if (!header_written) {
+                ofs << state_header_line() << '\n';
+                header_written = true;
+            }
+            ofs << state_entry_line(key, st) << '\n';
+            ofs.flush();
+        }
+
+        void write_folder_state_atomic(const std::filesystem::path &state_path,
+                                       const std::unordered_map<std::string, SourceState> &state_map) {
+            std::vector<std::string> keys;
+            keys.reserve(state_map.size());
+            for (const auto &[k, v] : state_map) {
+                (void)v;
+                keys.push_back(k);
+            }
+            std::sort(keys.begin(), keys.end());
+            std::string const state_utf8 = utf8_from_path(state_path);
+            std::string const tmp_state = make_sibling_temp_path(state_utf8);
+            PartialOutputFile tmp_guard;
+            tmp_guard.track(tmp_state);
+            {
+                std::ofstream ofs(path_from_utf8(tmp_state), std::ios::binary | std::ios::trunc);
+                if (!ofs) return;
+                ofs << state_header_line() << '\n';
+                for (const auto &k : keys) {
+                    ofs << state_entry_line(k, state_map.at(k)) << '\n';
+                }
+                ofs.flush();
+                if (!ofs) return;
+            }
+            atomic_replace_file(tmp_state, state_utf8);
+            tmp_guard.keep();
+        }
+
+        bool is_supported_folder_input(takio::AudioFormat fmt, bool use_takx, const takio::RawAudioSpec &raw_spec) {
+            switch (fmt) {
+            case takio::AudioFormat::Unknown:
+                return false;
+            case takio::AudioFormat::Raw:
+                return raw_spec.valid;
+            case takio::AudioFormat::Tak:
+                return use_takx;
+            case takio::AudioFormat::Takx:
+                return !use_takx;
+            default:
+                return true;
+            }
+        }
+
+        bool is_path_within(const std::filesystem::path &candidate, const std::filesystem::path &ancestor) {
+            std::filesystem::path::const_iterator ci = candidate.begin();
+            std::filesystem::path::const_iterator ai = ancestor.begin();
+            for (; ai != ancestor.end(); ++ai, ++ci) {
+                if (ci == candidate.end() || *ci != *ai) return false;
+            }
+            return true;
+        }
+
+        bool is_valid_existing_tak(const std::string &dest_utf8, bool use_takx) {
+            std::filesystem::path const dest_fs = path_from_utf8(dest_utf8);
+            std::error_code ec;
+            uintmax_t const sz = std::filesystem::file_size(dest_fs, ec);
+            if (ec || sz == 0u) return false;
+            if (use_takx) {
+                try {
+                    takx::TakxStreamInfo const info = takx::TakxCodec::inspect_file(dest_utf8);
+                    return info.total_samples > 0u || info.total_frames == 0u;
+                } catch (const std::exception &) {
+                    return false;
+                }
+            }
+            std::ifstream ifs(dest_fs, std::ios::binary);
+            if (!ifs) return false;
+            char magic[4]{};
+            ifs.read(magic, 4);
+            return ifs.gcount() == 4 && std::memcmp(magic, "tBaK", 4) == 0;
+        }
+
+        struct FolderEntry {
+            std::filesystem::path src_fs;
+            std::string src_utf8;
+            std::string rel_utf8;
+            std::filesystem::path dest_fs;
+            std::string dest_utf8;
+            std::string dest_key;
+            std::string rel_dest_key;
+            std::string rel_src_key;
+            takio::AudioFormat in_fmt = takio::AudioFormat::Unknown;
+            uint64_t src_size = 0;
+        };
+
+        struct FolderFailure {
+            std::string rel_path;
+            std::string reason;
+        };
+
+        std::string normalize_collision_key(const std::filesystem::path &p) {
+            std::string s = utf8_from_path(p.lexically_normal());
+#ifdef _WIN32
+            for (char &c : s) {
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (c == '\\') c = '/';
+            }
+#endif
+            return s;
+        }
+
+        // Names one file whatever its path is called. Whether two names mean the same file depends on the file
+        // system (case, Unicode form), so equal names alone do not find every collision. Empty when unknown.
+        std::string file_identity(const std::filesystem::path &p) {
+#ifdef _WIN32
+            HANDLE const h =
+                CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE) return {};
+            BY_HANDLE_FILE_INFORMATION info{};
+            bool const ok = GetFileInformationByHandle(h, &info) != 0;
+            CloseHandle(h);
+            if (!ok) return {};
+            return std::to_string(info.dwVolumeSerialNumber) + ":" + std::to_string(info.nFileIndexHigh) + ":" +
+                   std::to_string(info.nFileIndexLow);
+#else
+            struct stat info{};
+            if (::stat(p.c_str(), &info) != 0) return {};
+            return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
+#endif
+        }
+
+        std::string input_root_id(const std::filesystem::path &canonical_root) {
+            std::string const key = normalize_collision_key(canonical_root);
+            takenc::MD5 md5;
+            md5.update(reinterpret_cast<const uint8_t *>(key.data()), key.size());
+            md5.finalize();
+            return md5.to_string();
+        }
+
+        std::string format_percent_ratio(uint64_t after, uint64_t before) {
+            if (before == 0u) return "0.00%";
+            double const pct = 100.0 * static_cast<double>(after) / static_cast<double>(before);
+            char buf[32]{};
+            std::snprintf(buf, sizeof(buf), "%.2f%%", pct);
+            return std::string(buf);
+        }
+
+        std::string compute_sidecar_sig(const FolderEntry &e, const FolderConvertOptions &opts) {
+            bool const applies = !opts.no_correction && ((e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx) ||
+                                                         (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx));
+            if (!applies) return "0";
+
+            std::filesystem::path const sidecar_fs = path_from_utf8(e.src_utf8 + "c");
+            std::error_code ec;
+            bool const ex = std::filesystem::exists(sidecar_fs, ec);
+            if (ec) return "err";
+            if (!ex) return "none";
+
+            bool const is_file = std::filesystem::is_regular_file(sidecar_fs, ec);
+            if (ec) return "err";
+            if (!is_file) return "none";
+
+            std::error_code sz_ec;
+            uintmax_t const sz = std::filesystem::file_size(sidecar_fs, sz_ec);
+            if (sz_ec) return "err";
+
+            std::error_code mt_ec;
+            auto const mt = std::filesystem::last_write_time(sidecar_fs, mt_ec);
+            if (mt_ec) return "err";
+
+            long long const ticks = static_cast<long long>(mt.time_since_epoch().count());
+            return "1:" + std::to_string(static_cast<uint64_t>(sz)) + ":" + std::to_string(ticks);
+        }
+
+        template <typename VisitFile>
+        void scan_directory_tree(const std::filesystem::path &root, const std::filesystem::path *skip_dir_canon,
+                                 std::vector<FolderFailure> &scan_failures, VisitFile &&visit_file) {
+            auto rel_label = [&root](const std::filesystem::path &p) -> std::string {
+                std::filesystem::path const rel = p.lexically_relative(root);
+                if (rel.empty() || rel == ".") return ".";
+                return utf8_from_path(rel);
+            };
+            auto record_err = [&scan_failures](const std::string &label, const std::string &msg) {
+                std::cerr << "Error [" << label << "]: " << msg << "\n";
+                std::cerr.flush();
+                scan_failures.push_back({label, msg});
+            };
+
+            std::vector<std::filesystem::path> stack;
+            stack.push_back(root);
+            std::filesystem::directory_iterator const end;
+
+            while (!stack.empty()) {
+                std::filesystem::path const dir = std::move(stack.back());
+                stack.pop_back();
+
+                std::error_code dec;
+                std::filesystem::directory_iterator dit(dir, dec);
+                if (dec) {
+                    record_err(rel_label(dir), "cannot open directory: " + dec.message());
+                    continue;
+                }
+
+                while (dit != end) {
+                    std::filesystem::path const cur = dit->path();
+                    std::error_code sym_ec;
+                    bool const is_sym = dit->is_symlink(sym_ec);
+                    if (sym_ec) {
+                        record_err(rel_label(cur), "cannot inspect entry: " + sym_ec.message());
+                    } else {
+                        std::error_code d_ec;
+                        bool const is_dir = dit->is_directory(d_ec);
+                        if (d_ec) {
+                            record_err(rel_label(cur), "cannot inspect directory: " + d_ec.message());
+                        } else if (is_dir) {
+                            if (!is_sym) {
+                                bool skip = false;
+                                if (skip_dir_canon != nullptr) {
+                                    std::error_code cec;
+                                    std::filesystem::path const cur_canon = std::filesystem::weakly_canonical(cur, cec);
+                                    if (!cec && cur_canon == *skip_dir_canon) {
+                                        skip = true;
+                                    }
+                                }
+                                if (!skip) {
+                                    stack.push_back(cur);
+                                }
+                            }
+                        } else {
+                            std::error_code f_ec;
+                            bool const is_file = dit->is_regular_file(f_ec);
+                            if (f_ec) {
+                                record_err(rel_label(cur), "cannot inspect file: " + f_ec.message());
+                            } else if (is_file) {
+                                visit_file(cur);
+                            }
+                        }
+                    }
+
+                    dit.increment(dec);
+                    if (dec) {
+                        record_err(rel_label(dir), "directory enumeration error: " + dec.message());
+                        break;
+                    }
+                }
+            }
+        }
+
+    } // namespace
+
+    int do_folder_convert(const FolderConvertOptions &opts) {
+        std::filesystem::path const in_root = path_from_utf8(opts.input_dir);
+        std::error_code ec;
+        if (!std::filesystem::exists(in_root, ec) || !std::filesystem::is_directory(in_root, ec)) {
+            std::cerr << "Error: input folder '" << opts.input_dir << "' does not exist or is not a directory.\n";
+            return 1;
+        }
+
+        std::string const out_dir_utf8 = opts.output_dir.empty() ? opts.input_dir : opts.output_dir;
+        std::filesystem::path const out_root = path_from_utf8(out_dir_utf8);
+        if (std::filesystem::exists(out_root, ec) && !std::filesystem::is_directory(out_root, ec)) {
+            std::cerr << "Error: output path '" << out_dir_utf8 << "' exists and is not a directory.\n";
+            return 1;
+        }
+
+        std::filesystem::path const in_canon = std::filesystem::weakly_canonical(in_root, ec);
+        std::filesystem::path const in_base = ec ? in_root.lexically_normal() : in_canon;
+        ec.clear();
+        std::filesystem::path const out_canon = std::filesystem::weakly_canonical(out_root, ec);
+        std::filesystem::path const out_base = ec ? out_root.lexically_normal() : out_canon;
+        ec.clear();
+
+        bool const out_nested_in_in = (out_base != in_base) && is_path_within(out_base, in_base);
+        std::string const out_ext = opts.use_takx ? ".takx" : ".tak";
+
+        std::vector<FolderEntry> entries;
+        std::vector<FolderFailure> scan_failures;
+        scan_directory_tree(in_root, out_nested_in_in ? &out_base : nullptr, scan_failures,
+                            [&](const std::filesystem::path &cur) {
+                                std::string const cur_name = utf8_from_path(cur.filename());
+                                if (is_temp_artifact_name(cur_name)) return;
+
+                                std::string const cur_utf8 = utf8_from_path(cur);
+                                takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
+                                if (!is_supported_folder_input(fmt, opts.use_takx, opts.topts.raw_spec)) return;
+
+                                std::filesystem::path const rel = cur.lexically_relative(in_root);
+                                std::filesystem::path dest_rel = rel;
+                                dest_rel.replace_extension(path_from_utf8(out_ext));
+                                std::filesystem::path const dest_fs = out_root / dest_rel;
+
+                                FolderEntry entry;
+                                entry.src_fs = cur;
+                                entry.src_utf8 = cur_utf8;
+                                entry.rel_utf8 = utf8_from_path(rel);
+                                entry.dest_fs = dest_fs;
+                                entry.dest_utf8 = utf8_from_path(dest_fs);
+                                entry.dest_key = normalize_collision_key(dest_fs);
+                                entry.rel_dest_key = normalize_collision_key(dest_rel);
+                                entry.rel_src_key = normalize_collision_key(rel);
+                                entry.in_fmt = fmt;
+                                std::error_code sz_ec;
+                                uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
+                                entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
+                                entries.push_back(std::move(entry));
+                            });
+
+        std::sort(entries.begin(), entries.end(),
+                  [](const FolderEntry &a, const FolderEntry &b) { return a.rel_utf8 < b.rel_utf8; });
+
+        // Detect destination path collisions (e.g. track.wav + track.flac -> track.takx).
+        std::unordered_map<std::string, size_t> dest_counts;
+        dest_counts.reserve(entries.size());
+        for (const auto &e : entries) {
+            ++dest_counts[e.dest_key];
+        }
+
+        std::filesystem::path const state_path = out_root / ".takc_state.tsv";
+        std::string const cur_cfg_hash = compute_folder_config_fingerprint(opts);
+        std::string const cur_root_id = input_root_id(in_base);
+        bool state_header_ok = false;
+        std::unordered_map<std::string, SourceState> state_map = load_folder_state(state_path, state_header_ok);
+
+        // Outputs of this run by file identity, with the source that each belongs to.
+        std::unordered_map<std::string, std::string> finished_outputs;
+        auto const remember_output = [&finished_outputs](const FolderEntry &e) {
+            std::string const id = file_identity(e.dest_fs);
+            if (!id.empty()) finished_outputs.emplace(id, e.rel_utf8);
+        };
+
+        InterruptGuard const sig_guard;
+        size_t converted = 0;
+        size_t skipped = 0;
+        uint64_t bytes_before = 0;
+        uint64_t bytes_after = 0;
+        std::vector<FolderFailure> failures = std::move(scan_failures);
+        bool interrupted = false;
+        bool state_moved = false;
+
+        if (entries.empty() && failures.empty()) {
+            std::cerr << "Error: no supported audio file found in '" << opts.input_dir << "'.\n";
+            return 1;
+        }
+
+        FolderProgressReporter progress("encode", entries.size(), !opts.quiet && is_stdout_tty());
+
+        for (const auto &e : entries) {
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
+
+            progress.set_current(e.rel_utf8);
+
+            if (dest_counts[e.dest_key] > 1u) {
+                std::string const msg = "destination path collision for '" + e.dest_utf8 + "'";
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                failures.push_back({e.rel_utf8, msg});
+                progress.advance(converted + skipped + failures.size(), failures.size());
+                continue;
+            }
+
+            std::error_code mt_ec1;
+            auto const cur_src_mtime = std::filesystem::last_write_time(e.src_fs, mt_ec1);
+            bool const have_src_mtime = !mt_ec1;
+            long long const cur_src_ticks =
+                have_src_mtime ? static_cast<long long>(cur_src_mtime.time_since_epoch().count()) : 0LL;
+            std::string const cur_sidecar_sig = compute_sidecar_sig(e, opts);
+
+            // Incremental skip: tracked destinations skip when source path (below the input folder) + size
+            // + mtime + dest size + config hash + sidecar signature all match, and update automatically when
+            // stale; untracked destinations require -overwrite (or prompt). When the input folder has
+            // another path than the recorded one, it was moved or is a different folder: the content
+            // sample tells which.
+            std::error_code st_ec;
+            bool const dest_exists =
+                std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
+            if (dest_exists) {
+                auto const other = finished_outputs.find(file_identity(e.dest_fs));
+                if (other != finished_outputs.end()) {
+                    std::string const msg = "destination path collision for '" + e.dest_utf8 +
+                                            "': on this file system it is the output of '" + other->second + "'";
+                    progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                    failures.push_back({e.rel_utf8, msg});
+                    progress.advance(converted + skipped + failures.size(), failures.size());
+                    continue;
+                }
+            }
+            if (!opts.cfg.overwrite && !st_ec && dest_exists) {
+                auto const state_it = state_map.find(e.rel_dest_key);
+                if (state_it != state_map.end()) {
+                    SourceState &known = state_it->second;
+                    if (have_src_mtime && cur_sidecar_sig != "err") {
+                        std::error_code dsz_ec;
+                        uintmax_t const dsz = std::filesystem::file_size(e.dest_fs, dsz_ec);
+                        if (!dsz_ec && known.src_size == e.src_size && known.src_mtime_ticks == cur_src_ticks &&
+                            known.dst_size == static_cast<uint64_t>(dsz) && known.cfg_hash == cur_cfg_hash &&
+                            known.sidecar_sig == cur_sidecar_sig && known.src_rel_key == e.rel_src_key &&
+                            is_valid_existing_tak(e.dest_utf8, opts.use_takx) &&
+                            (known.root_id == cur_root_id ||
+                             known.sample_hash == sample_source_hash(e.src_fs, e.src_size))) {
+                            if (known.root_id != cur_root_id) {
+                                known.root_id = cur_root_id;
+                                state_moved = true;
+                            }
+                            bytes_before += e.src_size;
+                            bytes_after += static_cast<uint64_t>(dsz);
+                            ++skipped;
+                            remember_output(e);
+                            progress.advance(converted + skipped + failures.size(), failures.size());
+                            continue;
+                        }
+                    }
+                } else {
+                    if (!is_stdin_tty()) {
+                        std::string const msg = "destination file '" + e.dest_utf8 +
+                                                "' already exists and is not tracked; pass -overwrite to replace it";
+                        progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                        failures.push_back({e.rel_utf8, msg});
+                        progress.advance(converted + skipped + failures.size(), failures.size());
+                        continue;
+                    }
+                    if (!progress.prompt_overwrite(e.dest_utf8)) {
+                        std::string const msg = "destination file '" + e.dest_utf8 + "' not overwritten";
+                        progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                        failures.push_back({e.rel_utf8, msg});
+                        progress.advance(converted + skipped + failures.size(), failures.size());
+                        continue;
+                    }
+                }
+            }
+
+            // A correction file beside the destination belongs to the file that would be replaced. Decoding
+            // the new file would pick it up and fail.
+            std::error_code corr_ec;
+            std::string const dest_correction = e.dest_utf8 + "c";
+            if (std::filesystem::exists(path_from_utf8(dest_correction), corr_ec) || corr_ec) {
+                std::string const msg = "'" + dest_correction +
+                                        "' is the correction file of another recording or version; move or delete it "
+                                        "before converting";
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                failures.push_back({e.rel_utf8, msg});
+                progress.advance(converted + skipped + failures.size(), failures.size());
+                continue;
+            }
+
+            std::error_code mk_ec;
+            std::filesystem::path const dest_parent = e.dest_fs.parent_path();
+            if (!dest_parent.empty()) {
+                std::filesystem::create_directories(dest_parent, mk_ec);
+                if (mk_ec) {
+                    std::string const msg = "cannot create output directory: " + mk_ec.message();
+                    progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
+                    failures.push_back({e.rel_utf8, msg});
+                    progress.advance(converted + skipped + failures.size(), failures.size());
+                    continue;
+                }
+            }
+
+            std::string const tmp_dest = make_sibling_temp_path(e.dest_utf8);
+            PartialOutputFile tmp_guard;
+            tmp_guard.track(tmp_dest);
+
+            std::string const cur_sample = sample_source_hash(e.src_fs, e.src_size);
+
+            try {
+                takenc::EncoderConfig eff_cfg = opts.cfg;
+                eff_cfg.overwrite = true;
+                // Lossy TAK 2.3.3 must verify against the quantized PCM MD5 inside do_encode;
+                // lossless modes decode-verify tmp_dest explicitly below before atomic rename.
+                bool const verify_lossy_tak_in_encode = !opts.use_takx && eff_cfg.lossy_quality >= 0;
+                eff_cfg.verify = verify_lossy_tak_in_encode;
+
+                std::string eff_in_wav = e.src_utf8;
+                takio::TempWavGuard temp_in;
+                takio::TempWavGuard temp_conv;
+                bool is_orig_wav = false;
+
+                if (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx) {
+                    temp_in.path = takio::make_unique_temp_path("_fxtak.wav");
+                    is_orig_wav = tak_file_has_wave_meta(e.src_utf8);
+                    if (opts.topts.copy_tags) {
+                        merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(e.src_utf8));
+                    }
+                    if (do_decode(e.src_utf8, temp_in.path, false, true, true, opts.no_correction, {},
+                                  opts.require_correction, {}, eff_cfg.threads) != 0) {
+                        throw std::runtime_error("failed to decode source .tak stream");
+                    }
+                    if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
+                    if (opts.topts.target_pcm_bits != 0) {
+                        bool conv_orig = false;
+                        std::map<std::string, std::string> dummy_tags;
+                        takio::decode_foreign_to_wav(temp_in.path, opts.topts, temp_conv, eff_in_wav, conv_orig,
+                                                     dummy_tags);
+                        eff_cfg.wave_metadata_mode = 0;
+                    } else {
+                        eff_in_wav = temp_in.path;
+                    }
+                } else if (e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx) {
+                    temp_in.path = takio::make_unique_temp_path("_fxtak.wav");
+                    takx::TakxStreamInfo const xinfo = takx::TakxCodec::inspect_file(e.src_utf8);
+                    is_orig_wav = xinfo.exact_file_reconstructible;
+                    if (opts.topts.copy_tags) {
+                        merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
+                    }
+                    if (xinfo.channels < 1u || xinfo.channels > 6u || xinfo.sample_rate < 6000u ||
+                        xinfo.sample_rate > 192000u) {
+                        throw std::runtime_error("TAK 2.3.3 encoder supports 1..6 channels and 6000..192000 Hz; source "
+                                                 "TAK-X stream exceeds TAK 2.3.3 encoder limits");
+                    }
+                    if (opts.topts.target_pcm_bits == 0 && eff_cfg.lossy_quality < 0 &&
+                        (xinfo.format == takx::SampleFormat::Int32 || xinfo.format == takx::SampleFormat::Float32 ||
+                         xinfo.format == takx::SampleFormat::Float64)) {
+                        throw std::runtime_error("TAK-X source uses 32/64-bit precision, while TAK 2.3.3 lossless "
+                                                 "supports 8/16/24-bit integer PCM; "
+                                                 "specify --pcm-bits=24 or -lossy");
+                    }
+                    if (do_takx_decode(e.src_utf8, temp_in.path, false, true, opts.no_correction, {},
+                                       opts.require_correction, eff_cfg.threads, {}) != 0) {
+                        throw std::runtime_error("failed to decode source .takx stream");
+                    }
+                    if (opts.no_correction && xinfo.is_lossy) is_orig_wav = false;
+                    if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
+                    if (opts.topts.target_pcm_bits != 0 ||
+                        (xinfo.format == takx::SampleFormat::Float64 && eff_cfg.lossy_quality >= 0)) {
+                        bool conv_orig = false;
+                        std::map<std::string, std::string> dummy_tags;
+                        takio::TranscodeOptions conv_topts = opts.topts;
+                        conv_topts.target_is_tak233 = true;
+                        conv_topts.target_is_lossy_tak = (eff_cfg.lossy_quality >= 0);
+                        takio::decode_foreign_to_wav(temp_in.path, conv_topts, temp_conv, eff_in_wav, conv_orig,
+                                                     dummy_tags);
+                        eff_cfg.wave_metadata_mode = 0;
+                    } else {
+                        eff_in_wav = temp_in.path;
+                    }
+                } else {
+                    bool const direct_wav = !opts.topts.raw_spec.valid && opts.topts.target_pcm_bits == 0 &&
+                                            takio::is_standard_uncompressed_wav_file(e.src_utf8);
+                    if (!direct_wav) {
+                        if (eff_cfg.require_exact_file) {
+                            throw std::runtime_error(
+                                "--strict-archival requires an uncompressed RIFF/RF64 WAV source file");
+                        }
+                        std::map<std::string, std::string> ext_tags;
+                        std::vector<std::string> file_warnings;
+                        takio::TranscodeOptions eff_topts = opts.topts;
+                        eff_topts.warnings = &file_warnings;
+                        takio::decode_foreign_to_wav(e.src_utf8, eff_topts, temp_in, eff_in_wav, is_orig_wav, ext_tags);
+                        for (const auto &w : file_warnings) {
+                            progress.report_error(w);
+                        }
+                        if (!is_orig_wav) eff_cfg.wave_metadata_mode = 0;
+                        if (opts.topts.copy_tags) merge_extracted_tags(eff_cfg.ape_tags, ext_tags);
+                    }
+                }
+
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                    break;
+                }
+
+                int enc_rc = 0;
+                if (opts.use_takx) {
+                    enc_rc = do_takx_encode(eff_in_wav, tmp_dest, eff_cfg, opts.takx_no_pitch, opts.takx_no_sparse,
+                                            opts.takx_no_nlms, opts.takx_no_adaptive, true);
+                } else {
+                    enc_rc = do_encode(eff_in_wav, tmp_dest, eff_cfg, true);
+                }
+                if (enc_rc != 0) {
+                    throw std::runtime_error("encode failed");
+                }
+
+                // Verify the temporary output by decoding it before placing it under its final name.
+                if (opts.use_takx) {
+                    takx::TakxDecodeOptions vopts;
+                    vopts.verify_only = true;
+                    vopts.verify_md5 = true;
+                    vopts.threads = eff_cfg.threads;
+                    vopts.ignore_correction = true;
+                    takx::TakxCodec::decode_file(tmp_dest, {}, vopts);
+                } else if (eff_cfg.lossy_quality < 0) {
+                    if (verify_encoded(eff_in_wav, tmp_dest, eff_cfg.ignore_header_size, true, true, true, {}) != 0) {
+                        throw std::runtime_error("post-encode decode verification failed");
+                    }
+                }
+
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                    break;
+                }
+
+                std::error_code dsz_ec;
+                uintmax_t const out_sz = std::filesystem::file_size(path_from_utf8(tmp_dest), dsz_ec);
+                if (dsz_ec || out_sz == 0u) {
+                    throw std::runtime_error("encoded output file is empty");
+                }
+
+                atomic_replace_file(tmp_dest, e.dest_utf8);
+                tmp_guard.keep();
+                remember_output(e);
+
+                if (have_src_mtime && cur_sidecar_sig != "err" && !cur_sample.empty()) {
+                    SourceState st{e.src_size,   cur_src_ticks,   static_cast<uint64_t>(out_sz),
+                                   cur_cfg_hash, cur_sidecar_sig, e.rel_src_key,
+                                   cur_root_id,  cur_sample};
+                    state_map[e.rel_dest_key] = st;
+                    append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
+                }
+
+                bytes_before += e.src_size;
+                bytes_after += static_cast<uint64_t>(out_sz);
+                ++converted;
+            } catch (const std::exception &ex) {
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + ex.what());
+                failures.push_back({e.rel_utf8, ex.what()});
+            }
+            progress.advance(converted + skipped + failures.size(), failures.size());
+        }
+
+        progress.finish(converted + skipped + failures.size(), failures.size());
+
+        if ((converted > 0u || state_moved) && !interrupted) {
+            write_folder_state_atomic(state_path, state_map);
+        }
+
+        if (interrupted) {
+            std::cerr << "Interrupted: stopped before completing remaining files.\n";
+        }
+
+        size_t const total = entries.size();
+        std::cout << "Files: " << total << " total (" << converted << " converted, " << skipped << " skipped, "
+                  << failures.size() << " failed)\n"
+                  << "Bytes: " << bytes_before << " before -> " << bytes_after << " after ("
+                  << format_percent_ratio(bytes_after, bytes_before) << ")\n"
+                  << "Failures: " << failures.size() << "\n";
+
+        return (failures.empty() && !interrupted) ? 0 : 1;
+    }
+
+    int do_folder_verify(const FolderVerifyOptions &opts) {
+        std::filesystem::path const in_root = path_from_utf8(opts.input_dir);
+        std::error_code ec;
+        if (!std::filesystem::exists(in_root, ec) || !std::filesystem::is_directory(in_root, ec)) {
+            std::cerr << "Error: input folder '" << opts.input_dir << "' does not exist or is not a directory.\n";
+            return 1;
+        }
+
+        struct VerifyEntry {
+            std::string src_utf8;
+            std::string rel_utf8;
+            takio::AudioFormat fmt = takio::AudioFormat::Unknown;
+            uint64_t src_size = 0;
+        };
+
+        std::vector<VerifyEntry> entries;
+        std::vector<FolderFailure> scan_failures;
+        scan_directory_tree(in_root, nullptr, scan_failures, [&](const std::filesystem::path &cur) {
+            std::string const cur_name = utf8_from_path(cur.filename());
+            if (is_temp_artifact_name(cur_name)) return;
+
+            std::string const cur_utf8 = utf8_from_path(cur);
+            takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
+            // Select strictly by extension so zeroed or header-corrupted .takx/.tak files are never skipped.
+            if (fmt != takio::AudioFormat::Takx && fmt != takio::AudioFormat::Tak) return;
+
+            std::filesystem::path const rel = cur.lexically_relative(in_root);
+            std::error_code sz_ec;
+            uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
+
+            VerifyEntry entry;
+            entry.src_utf8 = cur_utf8;
+            entry.rel_utf8 = utf8_from_path(rel);
+            entry.fmt = fmt;
+            entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
+            entries.push_back(std::move(entry));
+        });
+
+        if (entries.empty() && scan_failures.empty()) {
+            std::cerr << "Error: no .takx or .tak file found in '" << opts.input_dir << "'.\n";
+            return 1;
+        }
+
+        std::sort(entries.begin(), entries.end(),
+                  [](const VerifyEntry &a, const VerifyEntry &b) { return a.rel_utf8 < b.rel_utf8; });
+
+        InterruptGuard const sig_guard;
+        size_t verified = 0;
+        uint64_t bytes_verified = 0;
+        std::vector<FolderFailure> failures = std::move(scan_failures);
+        bool interrupted = false;
+
+        FolderProgressReporter progress("verify", entries.size(), !opts.quiet && is_stdout_tty());
+
+        for (const auto &e : entries) {
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
+
+            progress.set_current(e.rel_utf8);
+
+            try {
+                bool const is_takx = (e.fmt == takio::AudioFormat::Takx) || takx::TakxCodec::is_takx_file(e.src_utf8);
+                if (is_takx) {
+                    takx::TakxDecodeOptions vopts;
+                    vopts.verify_only = true;
+                    vopts.verify_md5 = true;
+                    vopts.threads = opts.threads;
+                    vopts.ignore_correction = opts.no_correction;
+                    vopts.require_correction = opts.require_correction;
+                    takx::TakxCodec::decode_file(e.src_utf8, {}, vopts);
+                } else {
+                    if (do_decode(e.src_utf8, {}, /*test_only=*/true, /*check_md5=*/true, /*quiet=*/true,
+                                  opts.no_correction, {}, opts.require_correction, {}, opts.threads) != 0) {
+                        throw std::runtime_error("TAK verification failed");
+                    }
+                }
+                ++verified;
+                bytes_verified += e.src_size;
+            } catch (const std::exception &ex) {
+                progress.report_error("Error [" + e.rel_utf8 + "]: " + ex.what());
+                failures.push_back({e.rel_utf8, ex.what()});
+            }
+            progress.advance(verified + failures.size(), failures.size());
+        }
+
+        progress.finish(verified + failures.size(), failures.size());
+
+        if (interrupted) {
+            std::cerr << "Interrupted: stopped before completing remaining files.\n";
+        }
+
+        size_t const total = entries.size();
+        std::cout << "Files: " << total << " total (" << verified << " verified, " << failures.size() << " failed)\n"
+                  << "Bytes: " << bytes_verified << " verified\n"
+                  << "Failures: " << failures.size() << "\n";
+
+        return (failures.empty() && !interrupted) ? 0 : 1;
+    }
+
+} // namespace takc_cli

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -814,5 +815,202 @@ TEST_CASE("file_cleanup_guards_no_use_after_scope_on_failure") {
             "incomplete audio sample");
         CHECK_EQ(read_bytes(out_tak), sentinel);
         CHECK_EQ(count_entries(), before);
+    }
+}
+
+TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
+    using takio::detail::sanitize_ffmpeg_metadata_value;
+    using takio::detail::split_multivalue_tag_parts;
+
+    auto put_synchsafe = [](std::vector<uint8_t> &b, uint32_t v) {
+        b.push_back(static_cast<uint8_t>((v >> 21) & 0x7Fu));
+        b.push_back(static_cast<uint8_t>((v >> 14) & 0x7Fu));
+        b.push_back(static_cast<uint8_t>((v >> 7) & 0x7Fu));
+        b.push_back(static_cast<uint8_t>(v & 0x7Fu));
+    };
+    auto make_id3_frame = [&](const char *fid, const std::vector<uint8_t> &payload) {
+        std::vector<uint8_t> f;
+        put_str(f, fid, 4u);
+        put_synchsafe(f, static_cast<uint32_t>(payload.size()));
+        f.push_back(0u);
+        f.push_back(0u);
+        f.insert(f.end(), payload.begin(), payload.end());
+        return f;
+    };
+    auto make_mp4_box = [](const char *fcc, const std::vector<uint8_t> &payload) {
+        std::vector<uint8_t> b;
+        put_be32(b, static_cast<uint32_t>(8u + payload.size()));
+        put_str(b, fcc, 4u);
+        b.insert(b.end(), payload.begin(), payload.end());
+        return b;
+    };
+
+    // Runs the patcher on a file with the given content and returns whether it changed anything.
+    auto const patch_path =
+        std::filesystem::temp_directory_path() /
+        ("takx_multivalue_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+    auto patch = [&](std::vector<uint8_t> &bytes, takio::AudioFormat fmt,
+                     const std::map<std::string, std::string> &file_tags) {
+        {
+            std::ofstream f(patch_path, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        bool const changed = takio::detail::patch_multivalue_tags_in_file(patch_path.string(), fmt, file_tags);
+        bytes = takio::detail::slurp_file_or_stdin(patch_path.string());
+        std::filesystem::remove(patch_path);
+        return changed;
+    };
+
+    // 1. split & sanitize helpers
+    CHECK(split_multivalue_tag_parts("").empty());
+    CHECK(split_multivalue_tag_parts(std::string("\0\0", 2u)).empty());
+    CHECK_EQ(split_multivalue_tag_parts("Solo").size(), size_t{1});
+    std::string const three_artists = std::string("Alice\0Bob\0Charl\xC3\xA8ne", 19u);
+    auto const parts = split_multivalue_tag_parts(three_artists);
+    CHECK_EQ(parts.size(), size_t{3});
+    CHECK_EQ(parts[0], "Alice");
+    CHECK_EQ(parts[1], "Bob");
+    CHECK_EQ(parts[2], "Charl\xC3\xA8ne");
+    CHECK_EQ(sanitize_ffmpeg_metadata_value(three_artists), "Alice; Bob; Charl\xC3\xA8ne");
+    CHECK_EQ(sanitize_ffmpeg_metadata_value(std::string("\0Alice\0\0Bob\0", 12u)), "Alice; Bob");
+
+    std::map<std::string, std::string> tags;
+    tags["ARTIST"] = three_artists;
+    tags["GENRE"] = std::string("Jazz\0Fusion\0Live", 16u);
+    tags["MOOD"] = std::string("Calm\0Warm", 9u);
+
+    // 2. ID3v2.4 patcher (TPE1, TCON, TXXX) + untouched MP3 tail
+    {
+        std::vector<uint8_t> body;
+        std::vector<uint8_t> const p_tpe1{0x03u, 'X'};
+        std::vector<uint8_t> const p_tcon{0x03u, 'Y'};
+        std::vector<uint8_t> p_txxx{0x03u};
+        put_str(p_txxx, "MOOD", 4u);
+        p_txxx.push_back(0u);
+        put_str(p_txxx, "Z", 1u);
+        auto f1 = make_id3_frame("TPE1", p_tpe1);
+        auto f2 = make_id3_frame("TCON", p_tcon);
+        auto f3 = make_id3_frame("TXXX", p_txxx);
+        body.insert(body.end(), f1.begin(), f1.end());
+        body.insert(body.end(), f2.begin(), f2.end());
+        body.insert(body.end(), f3.begin(), f3.end());
+        std::vector<uint8_t> mp3;
+        put_str(mp3, "ID3", 3u);
+        mp3.push_back(4u);
+        mp3.push_back(0u);
+        mp3.push_back(0u);
+        put_synchsafe(mp3, static_cast<uint32_t>(body.size()));
+        mp3.insert(mp3.end(), body.begin(), body.end());
+        std::vector<uint8_t> const audio_tail{0xFFu, 0xFBu, 0x90u, 0x64u, 0x12u, 0x34u};
+        mp3.insert(mp3.end(), audio_tail.begin(), audio_tail.end());
+
+        CHECK(patch(mp3, takio::AudioFormat::Mp3, tags));
+        CHECK_EQ(mp3.size() >= 10u + audio_tail.size(), true);
+        CHECK(std::equal(audio_tail.begin(), audio_tail.end(),
+                         mp3.end() - static_cast<std::ptrdiff_t>(audio_tail.size())));
+        std::string const raw(reinterpret_cast<const char *>(mp3.data()), mp3.size());
+        CHECK(raw.find(std::string("TPE1", 4u)) != std::string::npos);
+        CHECK(raw.find(std::string("\x03"
+                                   "Alice\0Bob\0Charl\xC3\xA8ne",
+                                   20u)) != std::string::npos);
+        CHECK(raw.find(std::string("\x03"
+                                   "Jazz\0Fusion\0Live",
+                                   17u)) != std::string::npos);
+        CHECK(raw.find(std::string("\x03"
+                                   "MOOD\0Calm\0Warm",
+                                   15u)) != std::string::npos);
+
+        // Reject ID3v2.3, unsync flag, and truncated header/frame safely.
+        auto v23 = mp3;
+        v23[3] = 3u;
+        CHECK(!patch(v23, takio::AudioFormat::Mp3, tags));
+        auto unsync = mp3;
+        unsync[5] = 0x80u;
+        CHECK(!patch(unsync, takio::AudioFormat::Mp3, tags));
+        std::vector<uint8_t> trunc(mp3.begin(), mp3.begin() + 14);
+        CHECK(!patch(trunc, takio::AudioFormat::Mp3, tags));
+    }
+
+    // 3. MP4 ilst patcher (moov after mdat) + negative safety checks
+    {
+        std::vector<uint8_t> const ftyp = make_mp4_box("ftyp", {0x4Du, 0x34u, 0x41u, 0x20u});
+        std::vector<uint8_t> const mdat = make_mp4_box("mdat", {0xDEu, 0xADu, 0xBEu, 0xEFu});
+        std::vector<uint8_t> data_old;
+        put_be32(data_old, 1u);
+        put_be32(data_old, 0u);
+        put_str(data_old, "Old", 3u);
+        auto data_box = make_mp4_box("data", data_old);
+        auto art_box = make_mp4_box("\xA9"
+                                    "ART",
+                                    data_box);
+        auto gen_box = make_mp4_box("\xA9"
+                                    "gen",
+                                    data_box);
+        std::vector<uint8_t> ilst_in;
+        ilst_in.insert(ilst_in.end(), art_box.begin(), art_box.end());
+        ilst_in.insert(ilst_in.end(), gen_box.begin(), gen_box.end());
+        auto ilst_box = make_mp4_box("ilst", ilst_in);
+        std::vector<uint8_t> meta_in(4u, 0u);
+        meta_in.insert(meta_in.end(), ilst_box.begin(), ilst_box.end());
+        auto meta_box = make_mp4_box("meta", meta_in);
+        auto udta_box = make_mp4_box("udta", meta_box);
+        auto moov_box = make_mp4_box("moov", udta_box);
+
+        std::vector<uint8_t> mp4;
+        mp4.insert(mp4.end(), ftyp.begin(), ftyp.end());
+        mp4.insert(mp4.end(), mdat.begin(), mdat.end());
+        mp4.insert(mp4.end(), moov_box.begin(), moov_box.end());
+
+        auto const unpatched = mp4;
+        CHECK(patch(mp4, takio::AudioFormat::M4a, tags));
+        // ftyp and mdat prefix remain byte-identical.
+        CHECK(std::equal(ftyp.begin(), ftyp.end(), mp4.begin()));
+        CHECK(std::equal(mdat.begin(), mdat.end(), mp4.begin() + static_cast<std::ptrdiff_t>(ftyp.size())));
+        // Top-level moov size matches remaining buffer size.
+        size_t const new_moov_off = ftyp.size() + mdat.size();
+        CHECK_EQ(static_cast<size_t>(takio::detail::rd_be32(mp4.data() + new_moov_off)), mp4.size() - new_moov_off);
+        std::string const raw(reinterpret_cast<const char *>(mp4.data()), mp4.size());
+        CHECK(raw.find("Alice") != std::string::npos);
+        CHECK(raw.find("Bob") != std::string::npos);
+        CHECK(raw.find("Charl\xC3\xA8ne") != std::string::npos);
+        CHECK(raw.find("Fusion") != std::string::npos);
+
+        // moov before mdat must be refused untouched.
+        std::vector<uint8_t> faststart;
+        faststart.insert(faststart.end(), ftyp.begin(), ftyp.end());
+        faststart.insert(faststart.end(), moov_box.begin(), moov_box.end());
+        faststart.insert(faststart.end(), mdat.begin(), mdat.end());
+        auto const orig = faststart;
+        CHECK(!patch(faststart, takio::AudioFormat::M4a, tags));
+        CHECK(faststart == orig);
+
+        // Shorter tags than FFmpeg wrote: the file shrinks and nothing of the old metadata stays behind it.
+        auto shrunk = mp4;
+        std::map<std::string, std::string> const short_tags{{"ARTIST", std::string("A\0B", 3u)},
+                                                            {"GENRE", std::string("C\0D", 3u)}};
+        CHECK(patch(shrunk, takio::AudioFormat::M4a, short_tags));
+        CHECK(shrunk.size() < mp4.size());
+        CHECK_EQ(static_cast<size_t>(takio::detail::rd_be32(shrunk.data() + new_moov_off)),
+                 shrunk.size() - new_moov_off);
+
+        // An mdat box with a 64-bit size, as FFmpeg writes for more than 4 GiB of audio.
+        std::vector<uint8_t> large = ftyp;
+        put_be32(large, 1u);
+        put_str(large, "mdat", 4u);
+        put_be32(large, 0u);
+        put_be32(large, 20u);
+        put_be32(large, 0xDEADBEEFu);
+        size_t const large_moov_off = large.size();
+        large.insert(large.end(), moov_box.begin(), moov_box.end());
+        CHECK(patch(large, takio::AudioFormat::M4a, tags));
+        CHECK(std::equal(mp4.begin() + static_cast<std::ptrdiff_t>(new_moov_off), mp4.end(),
+                         large.begin() + static_cast<std::ptrdiff_t>(large_moov_off), large.end()));
+
+        // Data after moov: changing moov's size would move it, so the file stays as it is.
+        auto trailing = unpatched;
+        trailing.insert(trailing.end(), mdat.begin(), mdat.end());
+        auto const trailing_orig = trailing;
+        CHECK(!patch(trailing, takio::AudioFormat::M4a, tags));
+        CHECK(trailing == trailing_orig);
     }
 }

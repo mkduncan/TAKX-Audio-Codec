@@ -5,15 +5,21 @@
 
 Uses two isolated `multiprocessing` (`spawn`) worker pools so the previous release's
 `libtakx` and the candidate's `libtakx` never occupy the same process address space.
-Verifies candidate outputs decode back to exact generated PCM, compares full 64-hex
-SHA-256 digests and lengths for every input (plus an optional `takc` CLI spot-check),
-checks any differing preset against explicit structured declarations in `CHANGELOG.md`,
-and fails on any unlisted difference or when `count < min_count`.
+Indices `0 .. 3534` guarantee 505 multi-channel (`>= 2` ch) multi-frame (`>= 2` real
+encoded frames verified from the `.takx` stream footer) inputs for each of the seven
+presets (`-p0`, `-p1`, `-p2`, `-p2e`, `-p3`, `-p4`, `-p4m`), including 44.1/48 kHz
+full-length frames on `-p3`/`-p4`/`-p4m`; indices `3535+` cover edge lengths (`1..512`),
+mono, multi-channel, and `96000` Hz across all 6 sample formats. Compares full 64-hex
+SHA-256 digests and lengths (plus an optional `takc` CLI spot-check), checks any
+differing preset against explicit structured declarations in `CHANGELOG.md`, and fails
+on any unlisted difference, when `count < min_count`, or when any preset has fewer than
+`min_mc_mf_per_preset` (default 500) multi-channel multi-frame encoded outputs.
 """
 
 from __future__ import annotations
 
 import argparse
+import array
 import hashlib
 import io
 import json
@@ -24,6 +30,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,7 +43,22 @@ for _p in (str(TOOLS_DIR), str(PY_BINDINGS)):
 from bench_public import canonical_wav_bytes, sha256_file
 from compare_corpus_bytes import parse_changelog_byte_changes, read_version_string
 
-# Weighted preset table (sums to 100): (label, preset_int, extra_search, max_compression)
+ALL_PRESETS: tuple[tuple[str, int, bool, bool], ...] = (
+    ("p0", 0, False, False),
+    ("p1", 1, False, False),
+    ("p2", 2, False, False),
+    ("p2e", 2, True, False),
+    ("p3", 3, False, False),
+    ("p4", 4, False, False),
+    ("p4m", 4, True, True),
+)
+ALL_PRESET_LABELS: tuple[str, ...] = tuple(p[0] for p in ALL_PRESETS)
+
+# Dedicated multi-channel (>=2 ch) + multi-frame (>=2 encoded frames) block.
+MC_MF_SLOTS_PER_PRESET = 505
+MC_MF_COUNT = len(ALL_PRESETS) * MC_MF_SLOTS_PER_PRESET  # 3,535
+
+# Weighted preset table for edge-length/mono/96 kHz tail indices >= MC_MF_COUNT.
 PRESET_SCHEDULE: tuple[tuple[str, int, bool, bool], ...] = (
     *[("p0", 0, False, False)] * 25,
     *[("p1", 1, False, False)] * 20,
@@ -57,12 +79,64 @@ FORMAT_NAMES: dict[int, str] = {
     5: "FLOAT64",
 }
 CHANNELS_TABLE: tuple[int, ...] = (1, 2, 2, 1, 2, 3, 2, 4, 6, 2)
+MC_CHANNELS_TABLE: tuple[int, ...] = (2, 2, 2, 2, 3, 4, 6)
 SAMPLE_RATES: tuple[int, ...] = (8000, 16000, 22050, 44100, 48000, 96000)
+LOW_HIGH_SRS: tuple[int, ...] = (8000, 16000)
+STD_SRS: tuple[int, ...] = (8000, 16000, 22050, 44100, 48000)
+AUDIO_SRS: tuple[int, ...] = (44100, 48000)
+MF_DELTAS_STD: tuple[int, ...] = (1, 32, 64, 129, 257, 513)
+MF_DELTAS_LONG: tuple[int, ...] = (1, 32, 64, 257)
 EDGE_LENGTHS: tuple[int, ...] = (
     1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 96,
     127, 128, 129, 192, 255, 256, 257, 320, 384, 448, 511, 512,
 )
-MULTIFRAME_INDICES: set[int] = {idx * 80 + 7 for idx in range(120)}
+
+# TAK-X footer layout (see src/takx/takx_c.cpp):
+# [0]=0xFF, [1..8]=total_samples, [9..16]=total_frames, [17..24]=seek_offset,
+# [25..40]=md5, [41..44]=crc32, [45..48]="2XKT"
+TAKX_FOOTER_SIZE = 49
+TAKX_FOOTER_TYPE = 0xFF
+TAKX_FOOTER_MAGIC = b"2XKT"
+
+_SINE_LUT_SIZE = 2048
+_SINE_LUT_MASK = _SINE_LUT_SIZE - 1
+_SINE_LUT: tuple[float, ...] = tuple(
+    math.sin(2.0 * math.pi * i / _SINE_LUT_SIZE) for i in range(_SINE_LUT_SIZE)
+)
+
+
+def base_frame_samples_for(preset_int: int, max_comp: bool, sample_rate: int, fmt_id: int) -> int:
+    """Exact Python mirror of codec_detail::compute_base_frame_samples (src/takx/takx_encode.cpp)."""
+    p = max(0, min(4, preset_int))
+    if p == 0:
+        base = 8192
+    elif p == 1:
+        base = 12288
+    elif p == 2:
+        base = 16384
+    else:
+        base = 49152 if max_comp else 32768
+    if sample_rate > 96000:
+        base = 24576 if p >= 3 else min(65536, (base * 3) // 2)
+    elif sample_rate > 48000:
+        base = min(49152, (base * 5) // 4)
+    elif p >= 3 and sample_rate <= 16000:
+        base = 8192
+    if p >= 3 and fmt_id in (4, 5):  # FLOAT32, FLOAT64
+        base = min(base, 8192 if p >= 4 else 24576)
+    return base
+
+
+def read_takx_footer_total_frames(encoded: bytes) -> int:
+    """Extract total_frames from a TAK-X stream footer (raises ValueError if malformed)."""
+    if len(encoded) < TAKX_FOOTER_SIZE:
+        raise ValueError(f"TAK-X stream too short for footer ({len(encoded)} < {TAKX_FOOTER_SIZE})")
+    base = len(encoded) - TAKX_FOOTER_SIZE
+    if encoded[base] != TAKX_FOOTER_TYPE:
+        raise ValueError(f"Invalid TAK-X footer type byte: 0x{encoded[base]:02X}")
+    if encoded[-4:] != TAKX_FOOTER_MAGIC:
+        raise ValueError(f"Invalid TAK-X footer magic: {encoded[-4:]!r}")
+    return int(struct.unpack_from("<Q", encoded, base + 9)[0])
 
 
 def _mix64(x: int) -> int:
@@ -71,6 +145,13 @@ def _mix64(x: int) -> int:
     x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
     x = (x ^ (x >> 31)) & 0xFFFFFFFFFFFFFFFF
     return x
+
+
+def _pack_array_le(typecode: str, vals: list[int] | list[float]) -> bytes:
+    arr = array.array(typecode, vals)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
 
 
 def _make_pcm(
@@ -82,223 +163,303 @@ def _make_pcm(
 ) -> bytes:
     total = n_frames * channels
     st = _mix64(seed)
+    lut = _SINE_LUT
+    mask = _SINE_LUT_MASK
 
     def next_u32() -> int:
         nonlocal st
         st = (st + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
         return _mix64(st) & 0xFFFFFFFF
 
-    # Generate normalized floats in [-1.0, 1.0] (or raw bit patterns for float edge case)
     if fmt_id == 0:  # uint8 [0..255]
+        if waveform == 0:
+            return b"\x80" * total
+        if waveform == 1:
+            return bytes([128 + ((seed % 61) - 30)]) * total
+        if waveform == 8:
+            row = bytes(255 if (ch & 1) == 0 else 0 for ch in range(channels))
+            inv = bytes(0 if (ch & 1) == 0 else 255 for ch in range(channels))
+            pair = row + inv
+            out = bytearray(pair * (n_frames // 2))
+            if n_frames & 1:
+                out.extend(row)
+            return bytes(out)
+        if waveform == 10:
+            half = n_frames // 2
+            return (b"\x24" * (half * channels)) + (b"\xdc" * ((n_frames - half) * channels))
+        if waveform == 11:
+            return (b"\x00\xff" * ((total + 1) // 2))[:total]
         buf = bytearray(total)
-        for i in range(total):
-            ch = i % channels
-            fr = i // channels
-            if waveform == 0:
-                v = 128
-            elif waveform == 1:
-                v = 128 + ((seed % 61) - 30)
-            elif waveform == 2:
-                v = (fr * 3 + ch * 17 + seed) & 0xFF
-            elif waveform == 3:
-                v = 255 if fr == (seed % max(1, n_frames)) else 128
-            elif waveform == 4:
-                ang = 2.0 * math.pi * ((200.0 + (seed % 700) + ch * 55.0) * fr / 44100.0)
-                v = int(round(128.0 + 110.0 * math.sin(ang)))
-            elif waveform == 5:
-                ang = 2.0 * math.pi * (0.005 * fr + 0.0001 * fr * fr + ch * 0.13)
-                v = int(round(128.0 + 100.0 * math.sin(ang)))
-            elif waveform == 6:
-                v = next_u32() & 0xFF
-            elif waveform == 7:
-                v = 128 + ((int(next_u32() % 17) - 8) + ((fr * 2 + ch) % 9 - 4))
-            elif waveform == 8:
-                v = 255 if ((fr + ch) & 1) == 0 else 0
-            elif waveform == 9:
-                v = (seed & 0xFF) if (next_u32() & 15) == 0 else 128
-            elif waveform == 10:
-                v = 220 if fr >= (n_frames // 2) else 36
-            else:
-                v = 0 if (i & 1) == 0 else 255
-            buf[i] = max(0, min(255, v))
+        if waveform == 2:
+            for fr in range(n_frames):
+                base = fr * 3 + seed
+                off = fr * channels
+                for ch in range(channels):
+                    buf[off + ch] = (base + ch * 17) & 0xFF
+        elif waveform == 3:
+            for i in range(total):
+                buf[i] = 128
+            imp = seed % max(1, n_frames)
+            for ch in range(channels):
+                buf[imp * channels + ch] = 255
+        elif waveform == 4:
+            step0 = max(1, int(round((200.0 + (seed % 700)) * _SINE_LUT_SIZE / 44100.0)))
+            ch_off = [int(round(ch * 55.0 * _SINE_LUT_SIZE / 44100.0)) for ch in range(channels)]
+            for fr in range(n_frames):
+                ph = fr * step0
+                off = fr * channels
+                for ch in range(channels):
+                    v = int(128.0 + 110.0 * lut[(ph + ch_off[ch]) & mask])
+                    buf[off + ch] = 0 if v < 0 else (255 if v > 255 else v)
+        elif waveform == 5:
+            for fr in range(n_frames):
+                p = int((0.005 * fr + 0.0001 * fr * fr) * _SINE_LUT_SIZE)
+                off = fr * channels
+                for ch in range(channels):
+                    v = int(128.0 + 100.0 * lut[(p + ch * 266) & mask])
+                    buf[off + ch] = 0 if v < 0 else (255 if v > 255 else v)
+        elif waveform == 6:
+            # Deterministic fast block hash noise (4 bytes per call)
+            i = 0
+            while i < total:
+                w = next_u32()
+                buf[i] = w & 0xFF
+                if i + 1 < total:
+                    buf[i + 1] = (w >> 8) & 0xFF
+                if i + 2 < total:
+                    buf[i + 2] = (w >> 16) & 0xFF
+                if i + 3 < total:
+                    buf[i + 3] = (w >> 24) & 0xFF
+                i += 4
+        elif waveform == 7:
+            for fr in range(n_frames):
+                off = fr * channels
+                for ch in range(channels):
+                    v = 128 + ((int(next_u32() % 17) - 8) + ((fr * 2 + ch) % 9 - 4))
+                    buf[off + ch] = 0 if v < 0 else (255 if v > 255 else v)
+        else:  # waveform == 9
+            sbyte = seed & 0xFF
+            for i in range(total):
+                buf[i] = sbyte if (next_u32() & 15) == 0 else 128
         return bytes(buf)
 
     if fmt_id in (1, 2, 3):  # signed int16, int24, int32
-        max_pos = (1 << (8 * fmt_id + 7)) - 1
-        min_neg = -(1 << (8 * fmt_id + 7))
-        # Fast bulk generation for longer multi-frame inputs
-        vals: list[int] = [0] * total
+        bits = 8 * fmt_id + 8
+        max_pos = (1 << (bits - 1)) - 1
+        min_neg = -(1 << (bits - 1))
+
+        def _pack_signed(vals: list[int]) -> bytes:
+            if fmt_id == 1:
+                return _pack_array_le("h", vals)
+            if fmt_id == 3:
+                return _pack_array_le("i", vals)
+            out = bytearray(total * 3)
+            off = 0
+            for v in vals:
+                u = v & 0xFFFFFF
+                out[off] = u & 0xFF
+                out[off + 1] = (u >> 8) & 0xFF
+                out[off + 2] = (u >> 16) & 0xFF
+                off += 3
+            return bytes(out)
+
         if waveform == 0:
-            pass
-        elif waveform == 1:
+            return b"\x00" * (total * (fmt_id + 1))
+        if waveform == 1:
             c = ((int(next_u32() % 1000) - 500) * (max_pos // 2048))
-            vals = [c] * total
-        elif waveform == 2:
-            step = max(1, max_pos // max(1, n_frames))
-            for fr in range(n_frames):
-                base = min_neg + ((fr * step) % max_pos)
-                for ch in range(channels):
-                    vals[fr * channels + ch] = max(min_neg, min(max_pos, base + ch * 13))
-        elif waveform == 3:
-            imp_fr = seed % max(1, n_frames)
-            for ch in range(channels):
-                vals[imp_fr * channels + ch] = max_pos if (ch & 1) == 0 else min_neg
-        elif waveform == 4:
-            f0 = 180.0 + (seed % 900)
-            f1 = 440.0 + ((seed * 37) % 1800)
-            for fr in range(n_frames):
-                t = fr / 44100.0
-                s0 = math.sin(2.0 * math.pi * f0 * t)
-                s1 = math.sin(2.0 * math.pi * f1 * t)
-                for ch in range(channels):
-                    v = int(round(max_pos * (0.55 * s0 + 0.30 * s1 * (1.0 if (ch & 1) == 0 else -1.0))))
-                    vals[fr * channels + ch] = max(min_neg, min(max_pos, v))
-        elif waveform == 5:
-            for fr in range(n_frames):
-                ph = 0.03 * fr + 0.0002 * fr * fr
-                s = math.sin(ph)
-                for ch in range(channels):
-                    v = int(round(max_pos * 0.75 * s if (ch & 1) == 0 else max_pos * 0.75 * math.cos(ph)))
-                    vals[fr * channels + ch] = max(min_neg, min(max_pos, v))
-        elif waveform == 6:
-            shift = 32 - (8 * fmt_id + 8)
-            for i in range(total):
-                raw = next_u32()
-                if shift > 0:
-                    raw >>= shift
-                if raw > max_pos:
-                    raw -= (1 << (8 * fmt_id + 8))
-                vals[i] = max(min_neg, min(max_pos, raw))
-        elif waveform == 7:
-            prev = [0] * channels
-            for fr in range(n_frames):
-                for ch in range(channels):
-                    n = (int(next_u32() % 65536) - 32768) * max(1, max_pos // 65536)
-                    v = max(min_neg, min(max_pos, (prev[ch] * 3) // 4 + n // 2))
-                    prev[ch] = v
-                    vals[fr * channels + ch] = v
-        elif waveform == 8:
-            amp = max_pos
-            for fr in range(n_frames):
-                s = math.sin(2.0 * math.pi * 0.04 * fr) * 2.5
-                v = max_pos if s >= 1.0 else (min_neg if s <= -1.0 else int(round(s * amp)))
-                for ch in range(channels):
-                    vals[fr * channels + ch] = v if (ch & 1) == 0 else max(min_neg, min(max_pos, -v))
-        elif waveform == 9:
-            for i in range(total):
-                if (next_u32() & 31) == 0:
-                    vals[i] = max_pos // 2 if (next_u32() & 1) else -(max_pos // 2)
-        elif waveform == 10:
+            return _pack_signed([c] * total)
+        if waveform == 10:
             half = n_frames // 2
             hi = max_pos // 3
             lo = -(max_pos // 3)
-            for fr in range(n_frames):
-                v = hi if fr >= half else lo
-                for ch in range(channels):
-                    vals[fr * channels + ch] = v
-        else:
-            for i in range(total):
-                vals[i] = max_pos if ((i + seed) & 1) == 0 else min_neg
+            return _pack_signed(([lo] * (half * channels)) + ([hi] * ((n_frames - half) * channels)))
+        if waveform == 11:
+            pair = [max_pos if ((i + seed) & 1) == 0 else min_neg for i in range(2)]
+            vals = pair * (total // 2)
+            if total & 1:
+                vals.append(pair[0])
+            return _pack_signed(vals)
 
-        if fmt_id == 1:
-            return struct.pack(f"<{total}h", *vals)
-        if fmt_id == 3:
-            return struct.pack(f"<{total}i", *vals)
-        out = bytearray(total * 3)
-        for i, v in enumerate(vals):
-            u = v & 0xFFFFFF
-            off = i * 3
-            out[off] = u & 0xFF
-            out[off + 1] = (u >> 8) & 0xFF
-            out[off + 2] = (u >> 16) & 0xFF
-        return bytes(out)
+        vals = [0] * total
+        if waveform == 2:
+            step = max(1, max_pos // max(1, n_frames))
+            ch_offsets = [ch * 13 for ch in range(channels)]
+            for fr in range(n_frames):
+                base = min_neg + ((fr * step) % max_pos)
+                off = fr * channels
+                for ch in range(channels):
+                    v = base + ch_offsets[ch]
+                    vals[off + ch] = min_neg if v < min_neg else (max_pos if v > max_pos else v)
+        elif waveform == 3:
+            imp_fr = seed % max(1, n_frames)
+            off = imp_fr * channels
+            for ch in range(channels):
+                vals[off + ch] = max_pos if (ch & 1) == 0 else min_neg
+        elif waveform == 4:
+            step0 = max(1, int(round((180.0 + (seed % 900)) * _SINE_LUT_SIZE / 44100.0)))
+            step1 = max(1, int(round((440.0 + ((seed * 37) % 1800)) * _SINE_LUT_SIZE / 44100.0)))
+            s0_amp = max_pos * 0.55
+            s1_amp = max_pos * 0.30
+            for fr in range(n_frames):
+                a = s0_amp * lut[(fr * step0) & mask]
+                b = s1_amp * lut[(fr * step1) & mask]
+                vp = int(a + b)
+                vn = int(a - b)
+                vp = min_neg if vp < min_neg else (max_pos if vp > max_pos else vp)
+                vn = min_neg if vn < min_neg else (max_pos if vn > max_pos else vn)
+                off = fr * channels
+                for ch in range(channels):
+                    vals[off + ch] = vp if (ch & 1) == 0 else vn
+        elif waveform == 5:
+            amp = max_pos * 0.75
+            for fr in range(n_frames):
+                idx_s = int((0.03 * fr + 0.0002 * fr * fr) * (_SINE_LUT_SIZE / (2.0 * math.pi)))
+                vp = int(amp * lut[idx_s & mask])
+                vc = int(amp * lut[(idx_s + (_SINE_LUT_SIZE // 4)) & mask])
+                off = fr * channels
+                for ch in range(channels):
+                    vals[off + ch] = vp if (ch & 1) == 0 else vc
+        elif waveform == 6:
+            shift = 32 - bits
+            full_range = 1 << bits
+            for i in range(total):
+                raw = next_u32() >> shift if shift > 0 else next_u32()
+                if raw > max_pos:
+                    raw -= full_range
+                vals[i] = raw
+        elif waveform == 7:
+            prev = [0] * channels
+            scale = max(1, max_pos // 65536)
+            for fr in range(n_frames):
+                off = fr * channels
+                for ch in range(channels):
+                    n = (int(next_u32() % 65536) - 32768) * scale
+                    v = (prev[ch] * 3) // 4 + n // 2
+                    v = min_neg if v < min_neg else (max_pos if v > max_pos else v)
+                    prev[ch] = v
+                    vals[off + ch] = v
+        elif waveform == 8:
+            step = max(1, int(round(0.04 * _SINE_LUT_SIZE)))
+            for fr in range(n_frames):
+                s = lut[(fr * step) & mask] * 2.5
+                v = max_pos if s >= 1.0 else (min_neg if s <= -1.0 else int(s * max_pos))
+                vn = max(min_neg, min(max_pos, -v))
+                off = fr * channels
+                for ch in range(channels):
+                    vals[off + ch] = v if (ch & 1) == 0 else vn
+        else:  # waveform == 9
+            hp = max_pos // 2
+            hn = -hp
+            for i in range(total):
+                if (next_u32() & 31) == 0:
+                    vals[i] = hp if (next_u32() & 1) else hn
+        return _pack_signed(vals)
 
     # FLOAT32 (fmt_id == 4) or FLOAT64 (fmt_id == 5)
     is_f32 = fmt_id == 4
-    fvals: list[float] = [0.0] * total
+    tc = "f" if is_f32 else "d"
+    sub = 1e-40 if is_f32 else 1e-310
     if waveform == 0:
-        pass
-    elif waveform == 1:
-        fvals = [-0.0 if (seed & 1) else 0.125] * total
-    elif waveform == 2:
+        return b"\x00" * (total * (4 if is_f32 else 8))
+    if waveform == 1:
+        val = -0.0 if (seed & 1) else 0.125
+        return _pack_array_le(tc, [val] * total)
+    if waveform == 10:
+        half = n_frames // 2
+        return _pack_array_le(tc, ([-0.5] * (half * channels)) + ([0.5] * ((n_frames - half) * channels)))
+    if waveform == 11:
+        specials = (0.0, -0.0, 1.0, -1.0, 2.5, sub, 1e-20, -1e-20)
+        return _pack_array_le(tc, [specials[(i + seed) & 7] for i in range(total)])
+
+    fvals = [0.0] * total
+    if waveform == 2:
+        inv_n = 2.0 / max(1, n_frames)
         for fr in range(n_frames):
-            v = -1.0 + 2.0 * fr / max(1, n_frames)
+            v = -1.0 + fr * inv_n
+            off = fr * channels
             for ch in range(channels):
-                fvals[fr * channels + ch] = v
+                fvals[off + ch] = v
     elif waveform == 3:
         imp_fr = seed % max(1, n_frames)
+        off = imp_fr * channels
         for ch in range(channels):
-            fvals[imp_fr * channels + ch] = 1.5 if (ch & 1) == 0 else -1.5
+            fvals[off + ch] = 1.5 if (ch & 1) == 0 else -1.5
     elif waveform == 4:
+        st0 = max(1, int(round(0.013 * _SINE_LUT_SIZE)))
+        st1 = max(1, int(round(0.047 * _SINE_LUT_SIZE)))
         for fr in range(n_frames):
-            s = 0.7 * math.sin(2.0 * math.pi * 0.013 * fr) + 0.25 * math.sin(2.0 * math.pi * 0.047 * fr)
+            s = 0.7 * lut[(fr * st0) & mask] + 0.25 * lut[(fr * st1) & mask]
+            off = fr * channels
             for ch in range(channels):
-                fvals[fr * channels + ch] = s if (ch & 1) == 0 else -s
+                fvals[off + ch] = s if (ch & 1) == 0 else -s
     elif waveform == 5:
+        k = _SINE_LUT_SIZE / (2.0 * math.pi)
         for fr in range(n_frames):
-            s = math.sin(0.02 * fr + 0.0003 * fr * fr)
+            s = lut[int((0.02 * fr + 0.0003 * fr * fr) * k) & mask]
+            off = fr * channels
             for ch in range(channels):
-                fvals[fr * channels + ch] = s
+                fvals[off + ch] = s
     elif waveform == 6:
+        inv = 1.0 / 2147483648.0
         for i in range(total):
-            fvals[i] = (next_u32() / 2147483648.0) - 1.0
+            fvals[i] = next_u32() * inv - 1.0
     elif waveform == 7:
         prev_f = [0.0] * channels
+        inv = 1.0 / 2147483648.0
         for fr in range(n_frames):
+            off = fr * channels
             for ch in range(channels):
-                n = (next_u32() / 2147483648.0) - 1.0
+                n = next_u32() * inv - 1.0
                 v = 0.8 * prev_f[ch] + 0.2 * n
                 prev_f[ch] = v
-                fvals[fr * channels + ch] = v
+                fvals[off + ch] = v
     elif waveform == 8:
         for fr in range(n_frames):
             v = 1.8 if ((fr & 3) < 2) else -1.8
+            off = fr * channels
             for ch in range(channels):
-                fvals[fr * channels + ch] = v
-    elif waveform == 9:
+                fvals[off + ch] = v
+    else:  # waveform == 9
         for i in range(total):
-            if (next_u32() & 15) == 0:
-                fvals[i] = 1e-40 if is_f32 else 1e-310  # subnormal
-            elif (next_u32() & 7) == 0:
+            r = next_u32()
+            if (r & 15) == 0:
+                fvals[i] = sub
+            elif (r & 7) == 0:
                 fvals[i] = -0.0
-    elif waveform == 10:
-        half = n_frames // 2
-        for fr in range(n_frames):
-            v = 0.5 if fr >= half else -0.5
-            for ch in range(channels):
-                fvals[fr * channels + ch] = v
-    else:
-        specials = (0.0, -0.0, 1.0, -1.0, 2.5, 1e-40 if is_f32 else 1e-310, 1e-20, -1e-20)
-        for i in range(total):
-            fvals[i] = specials[(i + seed) % len(specials)]
-    return struct.pack(f"<{total}{'f' if is_f32 else 'd'}", *fvals)
+    return _pack_array_le(tc, fvals)
 
 
 def generate_case(idx: int, seed: int) -> dict:
     h = _mix64(idx * 0xD1B54A32D192ED03 + seed * 0x94D049BB133111EB)
-    preset_label, preset_int, extra_search, max_comp = PRESET_SCHEDULE[idx % len(PRESET_SCHEDULE)]
-    fmt_id = FORMAT_IDS[idx % len(FORMAT_IDS)]
-    channels = CHANNELS_TABLE[(h >> 8) % len(CHANNELS_TABLE)]
-    sample_rate = SAMPLE_RATES[(h >> 16) % len(SAMPLE_RATES)]
     waveform = int((h >> 24) % 12)
     write_seek = bool((h >> 32) & 1)
     write_md5 = bool((h >> 33) & 1)
     adaptive = bool((h >> 34) & 1)
     with_tags = ((idx % 17) == 0)
 
-    if idx in MULTIFRAME_INDICES:
-        # Exercise real multi-frame boundaries without making runtime slow.
-        if fmt_id == 4 and preset_int == 4:
-            preset_label, preset_int, extra_search, max_comp = ("p4", 4, False, False)
-            n_frames = 8300
-        elif preset_int <= 2:
-            n_frames = 8300 if preset_int == 0 else (12400 if preset_int == 1 else 16500)
+    if idx < MC_MF_COUNT:
+        preset_idx = idx % len(ALL_PRESETS)
+        slot = idx // len(ALL_PRESETS)
+        preset_label, preset_int, extra_search, max_comp = ALL_PRESETS[preset_idx]
+        fmt_id = FORMAT_IDS[(slot + preset_idx) % len(FORMAT_IDS)]
+        channels = MC_CHANNELS_TABLE[(h >> 8) % len(MC_CHANNELS_TABLE)]
+        if preset_int <= 2:
+            sample_rate = STD_SRS[(h >> 16) % len(STD_SRS)]
+            delta = MF_DELTAS_STD[(h >> 40) % len(MF_DELTAS_STD)]
+        elif (slot % 40) == 0:
+            # ~2.5% (13/preset) exercise full 44.1/48 kHz 32k/49k-sample frames on high presets.
+            sample_rate = AUDIO_SRS[(h >> 16) % len(AUDIO_SRS)]
+            delta = MF_DELTAS_LONG[(h >> 40) % len(MF_DELTAS_LONG)]
         else:
-            preset_label, preset_int, extra_search, max_comp = ("p0", 0, False, False)
-            n_frames = 8300
-        channels = 1 if (idx & 1) else 2
-        sample_rate = 44100
+            sample_rate = LOW_HIGH_SRS[(h >> 16) % len(LOW_HIGH_SRS)]
+            delta = MF_DELTAS_STD[(h >> 40) % len(MF_DELTAS_STD)]
+        base = base_frame_samples_for(preset_int, max_comp, sample_rate, fmt_id)
+        n_frames = base + delta
     else:
+        preset_label, preset_int, extra_search, max_comp = PRESET_SCHEDULE[idx % len(PRESET_SCHEDULE)]
+        fmt_id = FORMAT_IDS[idx % len(FORMAT_IDS)]
+        channels = CHANNELS_TABLE[(h >> 8) % len(CHANNELS_TABLE)]
+        sample_rate = SAMPLE_RATES[(h >> 16) % len(SAMPLE_RATES)]
         n_frames = EDGE_LENGTHS[(h >> 40) % len(EDGE_LENGTHS)]
 
     pcm = _make_pcm(fmt_id, channels, n_frames, waveform, int(h & 0xFFFFFFFF))
@@ -323,13 +484,13 @@ def generate_case(idx: int, seed: int) -> dict:
 
 def _worker_encode_range(
     args: tuple[int, int, int, str, bool]
-) -> list[tuple[int, str, int, int, int, int, int, str]]:
+) -> list[tuple[int, str, int, int, int, int, int, int, str]]:
     start_idx, end_idx, seed, lib_path, verify_decode = args
     if str(PY_BINDINGS) not in sys.path:
         sys.path.insert(0, str(PY_BINDINGS))
     import takx
 
-    out: list[tuple[int, str, int, int, int, int, int, str]] = []
+    out: list[tuple[int, str, int, int, int, int, int, int, str]] = []
     for idx in range(start_idx, end_idx):
         c = generate_case(idx, seed)
         buf = io.BytesIO()
@@ -353,13 +514,18 @@ def _worker_encode_range(
                 enc.add_tag(k, v)
             enc.write_frames(c["pcm"])
         encoded = buf.getvalue()
+        encoded_frames = read_takx_footer_total_frames(encoded)
         sha = hashlib.sha256(encoded).hexdigest()
         if verify_decode:
-            _dec_info, dec_pcm = _decode_bytes(takx, encoded, c["write_md5"], lib_path)
+            dec_info, dec_pcm = _decode_bytes(takx, encoded, c["write_md5"], lib_path)
             if dec_pcm != c["pcm"]:
                 raise RuntimeError(
                     f"Candidate bit-exact decode FAILED at idx={idx} "
                     f"({c['preset_label']}, {FORMAT_NAMES[c['fmt_id']]}, ch={c['channels']}, n={c['n_frames']})"
+                )
+            if int(dec_info.total_frames) != encoded_frames:
+                raise RuntimeError(
+                    f"Footer total_frames mismatch at idx={idx}: footer={encoded_frames} vs decoder={dec_info.total_frames}"
                 )
         out.append((
             idx,
@@ -368,6 +534,7 @@ def _worker_encode_range(
             c["channels"],
             c["sample_rate"],
             c["n_frames"],
+            encoded_frames,
             len(encoded),
             sha,
         ))
@@ -385,27 +552,37 @@ def _run_isolated_pool(
     lib_path: str,
     workers: int,
     verify_decode: bool,
-) -> list[tuple[int, str, int, int, int, int, int, str]]:
+) -> list[tuple[int, str, int, int, int, int, int, int, str]]:
     ctx = multiprocessing.get_context("spawn")
-    chunk = max(1, (count + workers * 4 - 1) // (workers * 4))
+    chunk = max(1, min(128, (count + workers * 8 - 1) // (workers * 8)))
     tasks = [
         (s, min(count, s + chunk), seed, lib_path, verify_decode)
         for s in range(0, count, chunk)
     ]
-    results: list[tuple[int, str, int, int, int, int, int, str]] = []
+    results: list[tuple[int, str, int, int, int, int, int, int, str]] = []
+    done = 0
+    step = max(1, count // 5)
+    next_mark = step
+    t0 = time.monotonic()
     with ctx.Pool(processes=workers) as pool:
-        for part in pool.map(_worker_encode_range, tasks):
+        for part in pool.imap_unordered(_worker_encode_range, tasks):
             results.extend(part)
+            done += len(part)
+            if done >= next_mark or done == count:
+                print(f"[gen_cmp]   {done}/{count} ({time.monotonic() - t0:.1f}s)", flush=True)
+                while next_mark <= done:
+                    next_mark += step
     results.sort(key=lambda r: r[0])
     return results
 
 
 def compare_results(
-    base_res: list[tuple[int, str, int, int, int, int, int, str]],
-    cand_res: list[tuple[int, str, int, int, int, int, int, str]],
+    base_res: list[tuple[int, str, int, int, int, int, int, int, str]],
+    cand_res: list[tuple[int, str, int, int, int, int, int, int, str]],
     allowed: dict[tuple[str, str], set[str]],
     *,
     min_count: int = 0,
+    min_mc_mf_per_preset: int = 500,
 ) -> dict:
     if len(base_res) != len(cand_res):
         raise RuntimeError(f"Result count mismatch: baseline={len(base_res)} vs candidate={len(cand_res)}")
@@ -415,13 +592,16 @@ def compare_results(
     unlisted_diffs: list[dict] = []
     presets_seen: set[str] = set()
     formats_seen: set[str] = set()
+    mc_mf_by_preset: dict[str, int] = {p: 0 for p in ALL_PRESET_LABELS}
 
     for b, c in zip(base_res, cand_res):
-        idx, preset_label, fmt_id, ch, sr, n_fr, b_len, b_sha = b
-        c_idx, _, _, _, _, _, c_len, c_sha = c
+        idx, preset_label, fmt_id, ch, sr, n_fr, b_enc_fr, b_len, b_sha = b
+        c_idx, _, _, _, _, _, c_enc_fr, c_len, c_sha = c
         assert idx == c_idx
         presets_seen.add(preset_label)
         formats_seen.add(FORMAT_NAMES[fmt_id])
+        if ch >= 2 and min(b_enc_fr, c_enc_fr) >= 2 and preset_label in mc_mf_by_preset:
+            mc_mf_by_preset[preset_label] += 1
         if b_len == c_len and b_sha == c_sha:
             continue
         allowed_tracks = allowed.get(("takx", preset_label))
@@ -434,6 +614,8 @@ def compare_results(
             "channels": ch,
             "sample_rate": sr,
             "n_frames": n_fr,
+            "baseline_encoded_frames": b_enc_fr,
+            "candidate_encoded_frames": c_enc_fr,
             "baseline_bytes": b_len,
             "candidate_bytes": c_len,
             "baseline_sha256": b_sha,
@@ -447,11 +629,16 @@ def compare_results(
             unlisted_diffs.append(rec)
 
     count_ok = count >= min_count
-    passed = count_ok and (len(unlisted_diffs) == 0)
+    mc_mf_ok = all(mc_mf_by_preset[p] >= min_mc_mf_per_preset for p in ALL_PRESET_LABELS)
+    passed = count_ok and mc_mf_ok and (len(unlisted_diffs) == 0)
     return {
         "count": count,
         "min_count": min_count,
         "count_ok": count_ok,
+        "min_mc_mf_per_preset": min_mc_mf_per_preset,
+        "mc_mf_ok": mc_mf_ok,
+        "multichannel_multiframe_by_preset": mc_mf_by_preset,
+        "multichannel_multiframe_total": sum(mc_mf_by_preset.values()),
         "equal_count": count - len(diffs),
         "diff_count": len(diffs),
         "listed_diff_count": len(listed_diffs),
@@ -484,7 +671,7 @@ def run_cli_spot_check(
             wav_p = td / f"spot_{fi}.wav"
             wav_p.write_bytes(canonical_wav_bytes(pcm, 44100, ch, bps, sample_format=sfmt))
             presets_to_run: list[tuple[str, str]] = [
-                ("takx", p) for p in ("p0", "p1", "p2", "p2e", "p3", "p4", "p4m")
+                ("takx", p) for p in ALL_PRESET_LABELS
             ]
             if sfmt == "pcm":
                 presets_to_run.extend([("compat", "p2"), ("compat", "p4m")])
@@ -540,12 +727,15 @@ def render_summary_markdown(doc: dict) -> str:
         if cli
         else "skipped"
     )
+    mc_mf = doc.get("multichannel_multiframe_by_preset") or {}
+    mc_mf_s = ", ".join(f"{k}={mc_mf.get(k, 0)}" for k in ALL_PRESET_LABELS)
     lines = [
         "## Generated-Input Byte-Exact Comparison",
         "",
         f"- **Baseline:** `{doc['baseline_label']}` (`{doc['baseline_lib_sha256'][:12]}...`)",
         f"- **Candidate:** `{doc['candidate_lib_sha256'][:12]}...`",
         f"- **Library Pairs:** `{doc['equal_count']}/{doc['count']}` equal (min `{doc['min_count']}`, `diffs={doc['diff_count']}`, `listed={doc['listed_diff_count']}`, `unlisted={doc['unlisted_diff_count']}`)",
+        f"- **Multi-Ch (>=2) Multi-Frame (>=2) / Preset (floor `{doc.get('min_mc_mf_per_preset', 0)}`):** `{mc_mf_s}` (total `{doc.get('multichannel_multiframe_total', 0)}`, ok=`{doc.get('mc_mf_ok', False)}`)",
         f"- **CLI Spot-Check:** {cli_line}",
         f"- **Presets:** `{', '.join(doc['presets_tested'])}`",
         f"- **Formats:** `{', '.join(doc['formats_tested'])}`",
@@ -569,11 +759,19 @@ def render_summary_markdown(doc: dict) -> str:
     return "\n".join(lines)
 
 
+def _make_synthetic_footer(total_samples: int, total_frames: int) -> bytes:
+    buf = bytearray(TAKX_FOOTER_SIZE)
+    buf[0] = TAKX_FOOTER_TYPE
+    struct.pack_into("<QQQ", buf, 1, total_samples, total_frames, 0)
+    buf[-4:] = TAKX_FOOTER_MAGIC
+    return bytes(buf)
+
+
 def run_self_test() -> int:
     passed = 0
     failed = 0
 
-    def check(name: str, cond: bool, detail: str) -> None:
+    def check(name: str, cond: bool, detail: str = "") -> None:
         nonlocal passed, failed
         if cond:
             passed += 1
@@ -595,17 +793,63 @@ def run_self_test() -> int:
         presets.add(ci["preset_label"])
     check(
         "generator_covers_all_formats_and_presets",
-        len(fmts) == 6 and presets == {"p0", "p1", "p2", "p2e", "p3", "p4", "p4m"},
+        len(fmts) == 6 and presets == set(ALL_PRESET_LABELS),
         f"fmts={sorted(fmts)} presets={sorted(presets)}",
     )
 
-    # Verify extra_search=True case is labeled p2e and not authorized by takx/-p2
+    # 2. Schedule guarantees >= 500 multi-channel multi-frame inputs per preset
+    # (check geometry without allocating PCM buffers by mirroring generate_case logic)
+    mc_mf_sched: dict[str, int] = {p: 0 for p in ALL_PRESET_LABELS}
+    high_sr_sched: dict[str, int] = {p: 0 for p in ("p3", "p4", "p4m")}
+    for idx in range(MC_MF_COUNT):
+        h = _mix64(idx * 0xD1B54A32D192ED03 + 20261222 * 0x94D049BB133111EB)
+        preset_idx = idx % len(ALL_PRESETS)
+        slot = idx // len(ALL_PRESETS)
+        pl, pi, _es, mc = ALL_PRESETS[preset_idx]
+        fid = FORMAT_IDS[(slot + preset_idx) % len(FORMAT_IDS)]
+        ch = MC_CHANNELS_TABLE[(h >> 8) % len(MC_CHANNELS_TABLE)]
+        if pi <= 2:
+            sr = STD_SRS[(h >> 16) % len(STD_SRS)]
+            delta = MF_DELTAS_STD[(h >> 40) % len(MF_DELTAS_STD)]
+        elif (slot % 40) == 0:
+            sr = AUDIO_SRS[(h >> 16) % len(AUDIO_SRS)]
+            delta = MF_DELTAS_LONG[(h >> 40) % len(MF_DELTAS_LONG)]
+        else:
+            sr = LOW_HIGH_SRS[(h >> 16) % len(LOW_HIGH_SRS)]
+            delta = MF_DELTAS_STD[(h >> 40) % len(MF_DELTAS_STD)]
+        base = base_frame_samples_for(pi, mc, sr, fid)
+        if ch >= 2 and base + delta > base:
+            mc_mf_sched[pl] += 1
+            if pl in high_sr_sched and sr >= 44100:
+                high_sr_sched[pl] += 1
+    check(
+        "schedule_500_mc_mf_per_preset",
+        all(mc_mf_sched[p] >= 500 for p in ALL_PRESET_LABELS) and all(v >= 12 for v in high_sr_sched.values()),
+        f"mc_mf={mc_mf_sched} high_sr={high_sr_sched}",
+    )
+
+    # 3. Footer parser extracts exact total_frames and rejects malformed footers
+    good_stream = b"TKX2" + b"\x00" * 10 + _make_synthetic_footer(16385, 3)
+    bad_magic = bytearray(good_stream)
+    bad_magic[-1] = ord("Z")
+    bad_type = bytearray(good_stream)
+    bad_type[-TAKX_FOOTER_SIZE] = 0x01
+    bad_ok = True
+    for bad in (b"short", bytes(bad_magic), bytes(bad_type)):
+        try:
+            read_takx_footer_total_frames(bad)
+            bad_ok = False
+        except ValueError:
+            pass
+    check("footer_total_frames_parser", read_takx_footer_total_frames(good_stream) == 3 and bad_ok, "valid=3 bad_rejected=True")
+
+    # 4. Verify extra_search=True case is labeled p2e and not authorized by takx/-p2
     allowed_only_p2 = parse_changelog_byte_changes("## [2.13.0]\n- Byte change: `takx/-p2` (`all`)\n", "2.13.0")
-    p2e_base = [(0, "p2e", 1, 2, 44100, 64, 240, "a" * 64)]
-    p2e_cand = [(0, "p2e", 1, 2, 44100, 64, 240, "b" * 64)]
-    r_p2e_blocked = compare_results(p2e_base, p2e_cand, allowed_only_p2, min_count=1)
+    p2e_base = [(0, "p2e", 1, 2, 44100, 64, 1, 240, "a" * 64)]
+    p2e_cand = [(0, "p2e", 1, 2, 44100, 64, 1, 240, "b" * 64)]
+    r_p2e_blocked = compare_results(p2e_base, p2e_cand, allowed_only_p2, min_count=1, min_mc_mf_per_preset=0)
     allowed_p2e = parse_changelog_byte_changes("## [2.13.0]\n- Byte change: `takx/-p2e` (`all`)\n", "2.13.0")
-    r_p2e_ok = compare_results(p2e_base, p2e_cand, allowed_p2e, min_count=1)
+    r_p2e_ok = compare_results(p2e_base, p2e_cand, allowed_p2e, min_count=1, min_mc_mf_per_preset=0)
     check(
         "p2e_distinct_from_p2_allowlist",
         (r_p2e_blocked["passed"] is False) and (r_p2e_blocked["unlisted_diff_count"] == 1) and (r_p2e_ok["passed"] is True),
@@ -615,45 +859,65 @@ def run_self_test() -> int:
     sha_a = "a" * 64
     sha_b = "b" * 64
     base_rows = [
-        (0, "p0", 0, 1, 44100, 64, 120, sha_a),
-        (1, "p2", 1, 2, 44100, 64, 240, sha_a),
+        (0, "p0", 0, 1, 44100, 64, 1, 120, sha_a),
+        (1, "p2", 1, 2, 44100, 64, 1, 240, sha_a),
     ]
-    # 2. Equal pass
-    r_eq = compare_results(base_rows, list(base_rows), {}, min_count=2)
+    # 5. Equal pass (when floor=0)
+    r_eq = compare_results(base_rows, list(base_rows), {}, min_count=2, min_mc_mf_per_preset=0)
     check("equal_pairs_pass", r_eq["passed"] is True and r_eq["diff_count"] == 0, f"passed={r_eq['passed']}")
 
-    # 3. 1-byte equal-length diff with empty changelog fails
+    # 6. 1-byte equal-length diff with empty changelog fails
     cand_diff = [
-        (0, "p0", 0, 1, 44100, 64, 120, sha_b),
-        (1, "p2", 1, 2, 44100, 64, 240, sha_a),
+        (0, "p0", 0, 1, 44100, 64, 1, 120, sha_b),
+        (1, "p2", 1, 2, 44100, 64, 1, 240, sha_a),
     ]
-    r_fail = compare_results(base_rows, cand_diff, {}, min_count=2)
+    r_fail = compare_results(base_rows, cand_diff, {}, min_count=2, min_mc_mf_per_preset=0)
     check(
         "equal_len_1byte_diff_rejected",
         r_fail["passed"] is False and r_fail["unlisted_diff_count"] == 1,
         f"unlisted={r_fail['unlisted_diff_count']}",
     )
 
-    # 4. Unlisted preset still fails when another preset is listed
+    # 7. Unlisted preset still fails when another preset is listed
     allowed_p2 = parse_changelog_byte_changes("## [2.13.0]\n- Byte change: `takx/-p2` (`all`)\n", "2.13.0")
-    r_wrong = compare_results(base_rows, cand_diff, allowed_p2, min_count=2)
+    r_wrong = compare_results(base_rows, cand_diff, allowed_p2, min_count=2, min_mc_mf_per_preset=0)
     check("unlisted_preset_rejected_with_other_listed", r_wrong["passed"] is False, f"unlisted={r_wrong['unlisted_diff_count']}")
 
-    # 5. Listed preset passes while unlisted still fails
+    # 8. Listed preset passes while unlisted still fails
     cand_both = [
-        (0, "p0", 0, 1, 44100, 64, 120, sha_b),
-        (1, "p2", 1, 2, 44100, 64, 240, sha_b),
+        (0, "p0", 0, 1, 44100, 64, 1, 120, sha_b),
+        (1, "p2", 1, 2, 44100, 64, 1, 240, sha_b),
     ]
-    r_mixed = compare_results(base_rows, cand_both, allowed_p2, min_count=2)
+    r_mixed = compare_results(base_rows, cand_both, allowed_p2, min_count=2, min_mc_mf_per_preset=0)
     check(
         "listed_allowed_unlisted_rejected",
         r_mixed["passed"] is False and r_mixed["listed_diff_count"] == 1 and r_mixed["unlisted_diff_count"] == 1,
         f"listed={r_mixed['listed_diff_count']} unlisted={r_mixed['unlisted_diff_count']}",
     )
 
-    # 6. count < min_count fails
-    r_low = compare_results(base_rows, list(base_rows), {}, min_count=3)
+    # 9. count < min_count fails
+    r_low = compare_results(base_rows, list(base_rows), {}, min_count=3, min_mc_mf_per_preset=0)
     check("below_min_count_rejected", r_low["passed"] is False and r_low["count_ok"] is False, f"count={r_low['count']} < 3")
+
+    # 10. Multi-channel multi-frame floor rejects 499/500, mono, and single-frame; accepts 500/500
+    full_rows: list[tuple[int, str, int, int, int, int, int, int, str]] = []
+    ri = 0
+    for pl in ALL_PRESET_LABELS:
+        for _ in range(500):
+            full_rows.append((ri, pl, 1, 2, 16000, 8193, 2, 1000, sha_a))
+            ri += 1
+    r_mc_ok = compare_results(full_rows, list(full_rows), {}, min_count=3500, min_mc_mf_per_preset=500)
+    rows_499 = list(full_rows[:-1]) + [(ri - 1, "p4m", 1, 1, 16000, 8193, 2, 1000, sha_a)]
+    r_mc_mono = compare_results(rows_499, list(rows_499), {}, min_count=3500, min_mc_mf_per_preset=500)
+    rows_1fr = list(full_rows[:-1]) + [(ri - 1, "p4m", 1, 2, 16000, 8193, 1, 1000, sha_a)]
+    r_mc_1fr = compare_results(rows_1fr, list(rows_1fr), {}, min_count=3500, min_mc_mf_per_preset=500)
+    check(
+        "mc_mf_floor_500_enforced",
+        (r_mc_ok["passed"] is True and r_mc_ok["mc_mf_ok"] is True)
+        and (r_mc_mono["passed"] is False and r_mc_mono["mc_mf_ok"] is False)
+        and (r_mc_1fr["passed"] is False and r_mc_1fr["mc_mf_ok"] is False),
+        f"ok={r_mc_ok['mc_mf_ok']} mono_rejected={not r_mc_mono['mc_mf_ok']} 1fr_rejected={not r_mc_1fr['mc_mf_ok']}",
+    )
 
     print(f"SUMMARY [compare_generated_bytes_self_test]: PASS={passed}, FAIL={failed}, TOTAL={passed + failed}")
     return 0 if failed == 0 else 1
@@ -668,6 +932,12 @@ def main() -> int:
     ap.add_argument("--baseline-label", default="prev-release", help="Display label for baseline release")
     ap.add_argument("--count", type=int, default=10000, help="Number of generated inputs to compare")
     ap.add_argument("--min-count", type=int, default=10000, help="Minimum required input count")
+    ap.add_argument(
+        "--min-mc-mf-per-preset",
+        type=int,
+        default=500,
+        help="Minimum multi-channel (>=2 ch) multi-frame (>=2 encoded frames) outputs required per preset",
+    )
     ap.add_argument("--seed", type=int, default=20261222, help="Deterministic generator seed")
     ap.add_argument("--workers", type=int, default=0, help="Worker processes per pool (0 = auto <= 4)")
     ap.add_argument("--changelog", default="", help="Path to CHANGELOG.md for structured byte-change declarations")
@@ -704,20 +974,28 @@ def main() -> int:
 
     workers = args.workers if args.workers > 0 else max(1, min(4, os.cpu_count() or 1))
     print(
-        f"[gen_cmp] count={args.count} min_count={args.min_count} seed={args.seed} workers={workers} "
-        f"baseline={args.baseline_label} version={current_version}",
+        f"[gen_cmp] count={args.count} min_count={args.min_count} min_mc_mf={args.min_mc_mf_per_preset} "
+        f"seed={args.seed} workers={workers} baseline={args.baseline_label} version={current_version}",
         flush=True,
     )
 
+    t0 = time.monotonic()
     print("[gen_cmp] running isolated baseline pool...", flush=True)
     base_res = _run_isolated_pool(args.count, args.seed, str(base_lib), workers, verify_decode=False)
-    print(f"[gen_cmp] baseline pool complete ({len(base_res)} outputs)", flush=True)
+    print(f"[gen_cmp] baseline pool complete ({len(base_res)} outputs in {time.monotonic() - t0:.1f}s)", flush=True)
 
+    t1 = time.monotonic()
     print("[gen_cmp] running isolated candidate pool (with bit-exact decode verify)...", flush=True)
     cand_res = _run_isolated_pool(args.count, args.seed, str(cand_lib), workers, verify_decode=True)
-    print(f"[gen_cmp] candidate pool complete ({len(cand_res)} outputs)", flush=True)
+    print(f"[gen_cmp] candidate pool complete ({len(cand_res)} outputs in {time.monotonic() - t1:.1f}s)", flush=True)
 
-    report = compare_results(base_res, cand_res, allowed, min_count=args.min_count)
+    report = compare_results(
+        base_res,
+        cand_res,
+        allowed,
+        min_count=args.min_count,
+        min_mc_mf_per_preset=args.min_mc_mf_per_preset,
+    )
     report["baseline_label"] = args.baseline_label
     report["baseline_lib_sha256"] = sha256_file(base_lib)
     report["candidate_lib_sha256"] = sha256_file(cand_lib)
@@ -741,6 +1019,7 @@ def main() -> int:
 
     print(
         f"SUMMARY [compare_generated_bytes]: equal={report['equal_count']}/{report['count']} "
+        f"mc_mf={report['multichannel_multiframe_by_preset']} mc_mf_ok={report['mc_mf_ok']} "
         f"diffs={report['diff_count']} listed={report['listed_diff_count']} "
         f"unlisted={report['unlisted_diff_count']} passed={report['passed']}",
         flush=True,
@@ -748,6 +1027,16 @@ def main() -> int:
     if not report["passed"]:
         if not report["count_ok"]:
             print(f"FAIL [compare_generated_bytes]: count {report['count']} < min_count {report['min_count']}", file=sys.stderr)
+        if not report["mc_mf_ok"]:
+            low = {
+                p: report["multichannel_multiframe_by_preset"][p]
+                for p in ALL_PRESET_LABELS
+                if report["multichannel_multiframe_by_preset"][p] < args.min_mc_mf_per_preset
+            }
+            print(
+                f"FAIL [compare_generated_bytes]: presets below min_mc_mf_per_preset={args.min_mc_mf_per_preset}: {low}",
+                file=sys.stderr,
+            )
         for d in report["unlisted_diffs_sample"]:
             print(
                 f"  - idx={d['idx']} {d['mode']} -{d['preset']} {d['format']} ch={d['channels']} n={d['n_frames']}: "
