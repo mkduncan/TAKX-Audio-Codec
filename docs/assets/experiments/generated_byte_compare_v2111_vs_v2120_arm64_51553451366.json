@@ -1,0 +1,54 @@
+{
+  "count": 10000,
+  "min_count": 10000,
+  "count_ok": true,
+  "min_mc_mf_per_preset": 500,
+  "mc_mf_ok": true,
+  "multichannel_multiframe_by_preset": {
+    "p0": 505,
+    "p1": 505,
+    "p2": 505,
+    "p2e": 505,
+    "p3": 505,
+    "p4": 505,
+    "p4m": 505
+  },
+  "multichannel_multiframe_total": 3535,
+  "equal_count": 10000,
+  "diff_count": 0,
+  "listed_diff_count": 0,
+  "unlisted_diff_count": 0,
+  "presets_tested": [
+    "p0",
+    "p1",
+    "p2",
+    "p2e",
+    "p3",
+    "p4",
+    "p4m"
+  ],
+  "formats_tested": [
+    "FLOAT32",
+    "FLOAT64",
+    "INT16",
+    "INT24",
+    "INT32",
+    "INT8"
+  ],
+  "diffs_sample": [],
+  "unlisted_diffs_sample": [],
+  "passed": true,
+  "baseline_label": "v2.11.1",
+  "baseline_lib_sha256": "73b4037d05e37c48f2e3ec670a055a6f031a83dddd2301ebe35378a7eff585a5",
+  "candidate_lib_sha256": "71583ab3d8fcb32e2010ac32ce148bb827b6c4068dff90ba37bb99e712231c75",
+  "current_version": "2.12.0",
+  "seed": 20261222,
+  "cli_spot_check": {
+    "total": 25,
+    "equal": 25,
+    "diff_count": 0,
+    "unlisted_diff_count": 0,
+    "diffs": [],
+    "passed": true
+  }
+}

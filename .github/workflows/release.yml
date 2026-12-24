@@ -54,6 +54,16 @@ on:
         required: false
         default: false
         type: boolean
+      baseline_tag:
+        description: "Dry-run only (bytes_only): override baseline release tag (e.g. v2.11.1)"
+        required: false
+        default: ""
+        type: string
+      candidate_tag:
+        description: "Dry-run only (bytes_only): compare published release tag (e.g. v2.12.0) instead of building HEAD"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -155,12 +165,22 @@ jobs:
             --min-published-tag v2.11.0
 
   verify-encoded-bytes:
-    name: Verify Encoded Bytes (10,000 Generated Inputs vs Last Release)
+    name: Verify Encoded Bytes (10,000 Generated Inputs vs Last Release - ${{ matrix.arch }})
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.cited_only && !inputs.fuzz_only && !inputs.expect_gate_fail)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+            asset: takx-linux-x64
+          - arch: arm64
+            os: ubuntu-24.04-arm
+            asset: takx-linux-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,15 +195,39 @@ jobs:
           python3 tools/compare_generated_bytes.py --self-test
 
       - name: Build candidate takx_shared and takc
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.candidate_tag != '') }}
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DTAKX_BUILD_SHARED=ON -DTAKX_WERROR=ON -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
           cmake --build build --parallel --target takx_shared takc
 
+      - name: Download and SHA-256 verify candidate release binaries
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAND_TAG: ${{ inputs.candidate_tag }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          dest="cand_release/${CAND_TAG}"
+          mkdir -p "${dest}/extracted"
+          gh release download "${CAND_TAG}" --repo "${{ github.repository }}" \
+            -p "SHA256SUMS.txt" -p "${ASSET}.tar.gz" -D "${dest}" --clobber
+          (cd "${dest}" && grep "  ${ASSET}\\.tar\\.gz$" SHA256SUMS.txt | sha256sum -c -)
+          tar -C "${dest}/extracted" -xzf "${dest}/${ASSET}.tar.gz"
+          test -f "${dest}/extracted/${ASSET}/lib/libtakx.so.1"
+          test -x "${dest}/extracted/${ASSET}/takc"
+
       - name: Resolve previous release tag
         id: prev_rel
+        env:
+          BASE_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_tag || '' }}
         run: |
-          PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+          if [ -n "${BASE_OVERRIDE}" ]; then
+            PREV_TAG="${BASE_OVERRIDE}"
+          else
+            PREV_TAG=$(python3 tools/compare_corpus_bytes.py --resolve-prev-tag)
+          fi
           echo "Previous release tag: ${PREV_TAG}"
           echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
 
@@ -192,63 +236,81 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: prev_release_cache
-          key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}
+          key: prev-release-linux-${{ matrix.arch }}-${{ steps.prev_rel.outputs.tag }}
 
       - name: Restore previous release archive cache (PR/branch read-only)
         if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: prev_release_cache
-          key: prev-release-linux-x64-${{ steps.prev_rel.outputs.tag }}
+          key: prev-release-linux-${{ matrix.arch }}-${{ steps.prev_rel.outputs.tag }}
 
       - name: Download and SHA-256 verify previous release binaries
         env:
           GH_TOKEN: ${{ github.token }}
           PREV_TAG: ${{ steps.prev_rel.outputs.tag }}
+          ASSET: ${{ matrix.asset }}
         run: |
           set -euo pipefail
           dest="prev_release_cache/${PREV_TAG}"
           mkdir -p "${dest}/extracted"
-          if [ ! -f "${dest}/SHA256SUMS.txt" ] || [ ! -f "${dest}/takx-linux-x64.tar.gz" ]; then
+          if [ ! -f "${dest}/SHA256SUMS.txt" ] || [ ! -f "${dest}/${ASSET}.tar.gz" ]; then
             gh release download "${PREV_TAG}" --repo "${{ github.repository }}" \
-              -p "SHA256SUMS.txt" -p "takx-linux-x64.tar.gz" -D "${dest}" --clobber
+              -p "SHA256SUMS.txt" -p "${ASSET}.tar.gz" -D "${dest}" --clobber
           fi
-          (cd "${dest}" && grep '  takx-linux-x64\.tar\.gz$' SHA256SUMS.txt | sha256sum -c -)
-          if [ ! -f "${dest}/extracted/takx-linux-x64/lib/libtakx.so.1" ] || [ ! -x "${dest}/extracted/takx-linux-x64/takc" ]; then
-            tar -C "${dest}/extracted" -xzf "${dest}/takx-linux-x64.tar.gz"
+          (cd "${dest}" && grep "  ${ASSET}\\.tar\\.gz$" SHA256SUMS.txt | sha256sum -c -)
+          if [ ! -f "${dest}/extracted/${ASSET}/lib/libtakx.so.1" ] || [ ! -x "${dest}/extracted/${ASSET}/takc" ]; then
+            tar -C "${dest}/extracted" -xzf "${dest}/${ASSET}.tar.gz"
           fi
-          test -f "${dest}/extracted/takx-linux-x64/lib/libtakx.so.1"
-          test -x "${dest}/extracted/takx-linux-x64/takc"
+          test -f "${dest}/extracted/${ASSET}/lib/libtakx.so.1"
+          test -x "${dest}/extracted/${ASSET}/takc"
 
       - name: Compare 10,000 generated inputs (SHA-256) against last release
         env:
           PREV_TAG: ${{ steps.prev_rel.outputs.tag }}
+          CAND_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_tag || '' }}
+          ASSET: ${{ matrix.asset }}
+          ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
+          if [ -n "${CAND_TAG}" ]; then
+            CAND_LIB="cand_release/${CAND_TAG}/extracted/${ASSET}/lib/libtakx.so.1"
+            CAND_TAKC="cand_release/${CAND_TAG}/extracted/${ASSET}/takc"
+            EXTRA_ARGS=(--current-version "${CAND_TAG#v}")
+          else
+            CAND_LIB="./build/lib/libtakx.so.1"
+            CAND_TAKC="./build/bin/takc"
+            EXTRA_ARGS=()
+          fi
           python3 tools/compare_generated_bytes.py \
             --count 10000 \
             --min-count 10000 \
-            --baseline-lib "prev_release_cache/${PREV_TAG}/extracted/takx-linux-x64/lib/libtakx.so.1" \
-            --candidate-lib ./build/lib/libtakx.so.1 \
-            --baseline-takc "prev_release_cache/${PREV_TAG}/extracted/takx-linux-x64/takc" \
-            --candidate-takc ./build/bin/takc \
+            --min-mc-mf-per-preset 500 \
+            --baseline-lib "prev_release_cache/${PREV_TAG}/extracted/${ASSET}/lib/libtakx.so.1" \
+            --candidate-lib "${CAND_LIB}" \
+            --baseline-takc "prev_release_cache/${PREV_TAG}/extracted/${ASSET}/takc" \
+            --candidate-takc "${CAND_TAKC}" \
             --baseline-label "${PREV_TAG}" \
             --changelog CHANGELOG.md \
-            --json generated_byte_compare.json
+            "${EXTRA_ARGS[@]}" \
+            --json "generated_byte_compare_${ARCH}.json"
 
       - name: Append generated byte-comparison summary
         if: always()
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          if [ -f generated_byte_compare.json ]; then
-            python3 tools/compare_generated_bytes.py --render-summary generated_byte_compare.json >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "generated_byte_compare_${ARCH}.json" ]; then
+            python3 tools/compare_generated_bytes.py --render-summary "generated_byte_compare_${ARCH}.json" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload generated byte-compare artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: generated-byte-compare
+          name: generated-byte-compare-${{ matrix.arch }}
           retention-days: 14
-          path: generated_byte_compare.json
+          path: generated_byte_compare_${{ matrix.arch }}.json
           if-no-files-found: ignore
 
   build-release:

@@ -379,6 +379,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-24 | `a9d0448` (`PR #98` draft) | `Build & Test` ([51553192436](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553192436)) | `3/3` PASS | Draft green: Linux `37/37` + Windows `33/33` `--require-ffmpeg-export` (`ARTIST`/`GENRE` x3) |
 | 2026-12-24 | `b5e0d34` (`PR #100` fuzz) | `fuzz.yml` ([51553818134](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553818134)) | `2/2` PASS | `fuzz_takx_c_decode`: `104/106` branches (`2` audited), `252,548` units, `572` MB RSS, `0` crashes |
 | 2026-12-24 | `b5e0d34` (`PR #100` draft) | `Build & Test` ([51553821585](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553821585)) | `3/3` PASS | Draft quick checks green (`Code Quality` + `Linux x64` + `Windows x64`) |
+| 2026-12-24 | `71aec04` (Item 3) | `Release` ([51553451366](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553451366)) | `2/2` (x64+arm64) | `v2.11.1` vs `v2.12.0`: `10,000/10,000` eq (`0` diff), `505` mc+mf/preset (`p0..p4m`), `25/25` CLI eq both arches |
 
 ---
 
