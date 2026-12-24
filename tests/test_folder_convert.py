@@ -1135,6 +1135,145 @@ def main() -> int:
                 "small picture and tags survive (metaflac) when oversized picture is dropped",
             )
 
+        print("\n=== 10. Codex P2 regressions (-tak -lossy, cross-codec --pcm-bits, config hash & -overwrite) ===")
+        import math
+
+        def write_wav_pcm_custom(path: Path, sr: int, ch: int, bps: int, n_frames: int) -> bytes:
+            pcm = bytearray()
+            max_mag = (1 << (bps - 1)) - 1
+            for i in range(n_frames):
+                t = i / float(sr)
+                for c in range(ch):
+                    v = (
+                        0.45 * math.sin(2.0 * math.pi * (440.0 + 110.0 * c) * t)
+                        + 0.25 * math.sin(2.0 * math.pi * (1760.0 + 230.0 * c) * t)
+                        + 0.15 * math.sin(2.0 * math.pi * 6200.0 * t)
+                    )
+                    s = max(-max_mag - 1, min(max_mag, int(round(v * max_mag))))
+                    if bps == 24:
+                        u = s & 0xFFFFFF
+                        pcm += bytes((u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF))
+                    elif bps == 32:
+                        pcm += struct.pack("<i", s)
+                    else:
+                        raise ValueError(f"Unsupported bps={bps}")
+            ba = ch * (bps // 8)
+            br = sr * ba
+            hdr = struct.pack(
+                "<4sI4s4sIHHIIHH4sI",
+                b"RIFF",
+                36 + len(pcm),
+                b"WAVE",
+                b"fmt ",
+                16,
+                1,
+                ch,
+                sr,
+                br,
+                ba,
+                bps,
+                b"data",
+                len(pcm),
+            )
+            path.write_bytes(hdr + pcm)
+            return bytes(pcm)
+
+        # 10a: -tak -lossy0 verifies against quantized PCM MD5 (not unquantized source).
+        lossy_src = tmp / "p2_lossy_src"
+        lossy_out = tmp / "p2_lossy_out"
+        lossy_src.mkdir()
+        write_wav_pcm_custom(lossy_src / "tone24.wav", 44100, 2, 24, 44100)
+        rl = run_takc(takc, ["-e", "-tak", "-p0", "-lossy0", "-q", str(lossy_src), str(lossy_out)])
+        lt, lc, ls, lf, _, _ = parse_summary(rl.stdout)
+        check(
+            rl.returncode == 0 and (lt, lc, ls, lf) == (1, 1, 0, 0) and (lossy_out / "tone24.tak").is_file(),
+            "folder -tak -lossy0 encodes and passes lossy-aware verification",
+            f"rc={rl.returncode}, got {lt}/{lc}/{ls}/{lf}, stderr={rl.stderr.strip()[:200]}",
+        )
+        rv_l = run_takc(takc, ["--verify", "-q", str(lossy_out)])
+        check(rv_l.returncode == 0, "--verify passes on folder -tak -lossy0 output", f"rc={rv_l.returncode}")
+
+        # 10b: cross-codec .takx -> .tak applies --pcm-bits=24 and rejects 32-bit lossless without it.
+        x32_wav = tmp / "src32_mono.wav"
+        write_wav_pcm_custom(x32_wav, 44100, 1, 32, 22050)
+        x32_src = tmp / "p2_x32_src"
+        x32_out_ok = tmp / "p2_x32_out_ok"
+        x32_out_fail = tmp / "p2_x32_out_fail"
+        x32_src.mkdir()
+        rx_mk = run_takc(takc, ["-e", "-x", "-p0", "-overwrite", "-q", str(x32_wav), str(x32_src / "mono32.takx")])
+        check(rx_mk.returncode == 0, "encoded 32-bit mono source .takx for cross-codec test")
+        rx_bad = run_takc(takc, ["-e", "-tak", "-p0", "-q", str(x32_src), str(x32_out_fail)])
+        bt, bc, bs, bf, _, _ = parse_summary(rx_bad.stdout)
+        check(
+            rx_bad.returncode != 0 and (bt, bc, bs, bf) == (1, 0, 0, 1),
+            "cross-codec 32-bit .takx -> .tak lossless without --pcm-bits fails cleanly",
+            f"rc={rx_bad.returncode}, got {bt}/{bc}/{bs}/{bf}",
+        )
+        rx_ok = run_takc(takc, ["-e", "-tak", "-p0", "--pcm-bits=24", "-q", str(x32_src), str(x32_out_ok)])
+        ot, oc, os_, of, _, _ = parse_summary(rx_ok.stdout)
+        check(
+            rx_ok.returncode == 0 and (ot, oc, os_, of) == (1, 1, 0, 0) and (x32_out_ok / "mono32.tak").is_file(),
+            "cross-codec 32-bit .takx -> .tak with --pcm-bits=24 succeeds",
+            f"rc={rx_ok.returncode}, got {ot}/{oc}/{os_}/{of}, stderr={rx_ok.stderr.strip()[:200]}",
+        )
+        rv_x = run_takc(takc, ["--verify", "-q", str(x32_out_ok)])
+        check(rv_x.returncode == 0, "--verify passes on cross-codec 24-bit .tak output")
+        dec_x24 = tmp / "mono24_dec.wav"
+        rd_x = run_takc(takc, ["-d", "-overwrite", "-q", str(x32_out_ok / "mono32.tak"), str(dec_x24)])
+        x_bps = struct.unpack_from("<H", dec_x24.read_bytes(), 34)[0] if rd_x.returncode == 0 and dec_x24.is_file() else 0
+        check(rd_x.returncode == 0 and x_bps == 24, "decoded cross-codec .tak is 24-bit WAV", f"bps={x_bps}")
+
+        # 10c: incremental state includes config fingerprint and respects -overwrite.
+        cfg_src = tmp / "p2_cfg_src"
+        cfg_out = tmp / "p2_cfg_out"
+        cfg_src.mkdir()
+        cfg_pcm = write_wav_pcm_custom(cfg_src / "track.wav", 44100, 2, 24, 22050)
+        cfg_takx = cfg_out / "track.takx"
+
+        rc1 = run_takc(takc, ["-e", "-x", "-p0", "-lossy0", "-q", str(cfg_src), str(cfg_out)])
+        c1t, c1c, c1s, c1f, _, _ = parse_summary(rc1.stdout)
+        fi1 = run_takc(takc, ["-fi", str(cfg_takx)])
+        check(
+            rc1.returncode == 0 and (c1t, c1c, c1s, c1f) == (1, 1, 0, 0) and "Psychoacoustic Lossy" in fi1.stdout,
+            "config-hash step 1: -x -lossy0 converts and reports Psychoacoustic Lossy",
+            f"got {c1t}/{c1c}/{c1s}/{c1f}",
+        )
+        rc2 = run_takc(takc, ["-e", "-x", "-p0", "-lossy0", "-q", str(cfg_src), str(cfg_out)])
+        c2t, c2c, c2s, c2f, _, _ = parse_summary(rc2.stdout)
+        check(
+            rc2.returncode == 0 and (c2t, c2c, c2s, c2f) == (1, 0, 1, 0),
+            "config-hash step 2: identical -x -lossy0 run skips unchanged file",
+            f"got {c2t}/{c2c}/{c2s}/{c2f}",
+        )
+        rc3 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(cfg_src), str(cfg_out)])
+        c3t, c3c, c3s, c3f, _, _ = parse_summary(rc3.stdout)
+        fi3 = run_takc(takc, ["-fi", str(cfg_takx)])
+        dec_cfg = tmp / "cfg_lossless_dec.wav"
+        rd_cfg = run_takc(takc, ["-d", "-overwrite", "-q", str(cfg_takx), str(dec_cfg)])
+        check(
+            rc3.returncode == 0
+            and (c3t, c3c, c3s, c3f) == (1, 1, 0, 0)
+            and "Psychoacoustic Lossy" not in fi3.stdout
+            and rd_cfg.returncode == 0
+            and hashlib.sha256(read_wav_pcm(dec_cfg)).hexdigest() == hashlib.sha256(cfg_pcm).hexdigest(),
+            "config-hash step 3: switching to lossless re-converts bit-exact without -overwrite",
+            f"got {c3t}/{c3c}/{c3s}/{c3f}",
+        )
+        rc4 = run_takc(takc, ["-e", "-x", "-p0", "-q", str(cfg_src), str(cfg_out)])
+        c4t, c4c, c4s, c4f, _, _ = parse_summary(rc4.stdout)
+        check(
+            rc4.returncode == 0 and (c4t, c4c, c4s, c4f) == (1, 0, 1, 0),
+            "config-hash step 4: identical lossless run skips unchanged file",
+            f"got {c4t}/{c4c}/{c4s}/{c4f}",
+        )
+        rc5 = run_takc(takc, ["-e", "-x", "-p0", "-overwrite", "-q", str(cfg_src), str(cfg_out)])
+        c5t, c5c, c5s, c5f, _, _ = parse_summary(rc5.stdout)
+        check(
+            rc5.returncode == 0 and (c5t, c5c, c5s, c5f) == (1, 1, 0, 0),
+            "config-hash step 5: -overwrite forces re-conversion even when state matches",
+            f"got {c5t}/{c5c}/{c5s}/{c5f}",
+        )
+
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

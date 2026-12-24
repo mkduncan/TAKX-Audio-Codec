@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (c) 2026 mkduncan
+#include "tak_encoder/md5.hpp"
 #include "takc_cli.hpp"
 
 #include <csignal>
@@ -288,7 +289,92 @@ namespace takc_cli {
             uint64_t src_size = 0;
             long long src_mtime_ticks = 0;
             uint64_t dst_size = 0;
+            std::string cfg_hash;
         };
+
+        std::string compute_folder_config_fingerprint(const FolderConvertOptions &opts) {
+            takenc::MD5 md5;
+            auto add_bytes = [&md5](const void *data, size_t n) {
+                if (n > 0u) md5.update(static_cast<const uint8_t *>(data), n);
+            };
+            auto add_u8 = [&add_bytes](uint8_t v) { add_bytes(&v, 1u); };
+            auto add_bool = [&add_u8](bool v) { add_u8(v ? 1u : 0u); };
+            auto add_i32 = [&add_bytes](int v) {
+                int32_t const w = static_cast<int32_t>(v);
+                add_bytes(&w, sizeof(w));
+            };
+            auto add_u64 = [&add_bytes](uint64_t v) { add_bytes(&v, sizeof(v)); };
+            auto add_f64 = [&add_u64](double v) {
+                uint64_t bits = 0u;
+                std::memcpy(&bits, &v, sizeof(bits));
+                add_u64(bits);
+            };
+            auto add_str = [&add_u64, &add_bytes](const std::string &s) {
+                add_u64(static_cast<uint64_t>(s.size()));
+                add_bytes(s.data(), s.size());
+            };
+
+            add_bool(opts.use_takx);
+            add_bool(opts.takx_no_pitch);
+            add_bool(opts.takx_no_sparse);
+            add_bool(opts.takx_no_nlms);
+            add_bool(opts.takx_no_adaptive);
+
+            const auto &c = opts.cfg;
+            add_i32(c.max_lpc_mode);
+            add_i32(c.max_filter_order_idx);
+            add_bool(c.test_filters);
+            add_bool(c.max_compression);
+            add_bool(c.test_subframe_splits);
+            add_i32(c.max_frame_lpc_mode);
+            add_i32(c.preset);
+            add_i32(c.eval_level);
+            add_i32(c.refinement_passes);
+            add_i32(c.refinement_taps);
+            add_bool(c.try_burg);
+            add_bool(c.try_tukey);
+            add_bool(c.try_size7);
+            add_bool(c.try_mc_decorr);
+            add_bool(c.fast_split_screen);
+            add_bool(c.deep_polish);
+            add_i32(c.exact_frame_candidates);
+            add_bool(c.write_ape_tag);
+            add_u64(static_cast<uint64_t>(c.ape_tags.size()));
+            for (const auto &[k, v] : c.ape_tags) {
+                add_str(k);
+                add_str(v);
+            }
+            add_i32(c.lossy_quality);
+            add_bool(c.write_correction);
+            add_bool(c.exact_entropy_search);
+            add_f64(c.decode_complexity_lambda);
+            add_i32(c.max_decode_taps);
+            add_bool(c.write_seek_table);
+            add_i32(c.seek_interval_frames);
+            add_bool(c.require_exact_file);
+            add_i32(c.frame_size_limit);
+            add_i32(c.wave_metadata_mode);
+            add_bool(c.write_md5);
+            add_bool(c.ignore_header_size);
+
+            const auto &t = opts.topts;
+            add_i32(t.target_pcm_bits);
+            add_bool(t.copy_tags);
+            add_str(t.in_format_hint);
+            add_u8(static_cast<uint8_t>(t.backend));
+            add_bool(t.raw_spec.valid);
+            add_i32(static_cast<int>(t.raw_spec.sample_rate));
+            add_i32(static_cast<int>(t.raw_spec.channels));
+            add_i32(static_cast<int>(t.raw_spec.bits_per_sample));
+            add_bool(t.raw_spec.is_float);
+            add_bool(t.raw_spec.is_unsigned);
+            add_bool(t.raw_spec.big_endian);
+            add_bool(t.raw_spec.is_ulaw);
+            add_bool(t.raw_spec.is_alaw);
+
+            md5.finalize();
+            return md5.to_string();
+        }
 
         std::string hex_encode_utf8(const std::string &s) {
             static constexpr char kHex[] = "0123456789abcdef";
@@ -322,7 +408,7 @@ namespace takc_cli {
 
         std::string state_header_line() {
             using Period = std::filesystem::file_time_type::period;
-            return "TAKC_FOLDER_STATE 1 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
+            return "TAKC_FOLDER_STATE 2 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
         }
 
         std::unordered_map<std::string, SourceState> load_folder_state(const std::filesystem::path &state_path,
@@ -345,14 +431,18 @@ namespace takc_cli {
                 if (t2 == std::string::npos) continue;
                 size_t const t3 = line.find('\t', t2 + 1u);
                 if (t3 == std::string::npos) continue;
+                size_t const t4 = line.find('\t', t3 + 1u);
+                if (t4 == std::string::npos) continue;
                 std::string key;
                 if (!hex_decode_utf8(line.substr(0u, t1), key)) continue;
                 try {
                     SourceState st;
                     st.src_size = std::stoull(line.substr(t1 + 1u, t2 - t1 - 1u));
                     st.src_mtime_ticks = std::stoll(line.substr(t2 + 1u, t3 - t2 - 1u));
-                    st.dst_size = std::stoull(line.substr(t3 + 1u));
-                    map[std::move(key)] = st;
+                    st.dst_size = std::stoull(line.substr(t3 + 1u, t4 - t3 - 1u));
+                    st.cfg_hash = line.substr(t4 + 1u);
+                    if (st.cfg_hash.empty()) continue;
+                    map[std::move(key)] = std::move(st);
                 } catch (const std::exception &) {
                     continue;
                 }
@@ -370,7 +460,7 @@ namespace takc_cli {
                 header_written = true;
             }
             ofs << hex_encode_utf8(key) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t' << st.dst_size
-                << '\n';
+                << '\t' << st.cfg_hash << '\n';
             ofs.flush();
         }
 
@@ -394,7 +484,7 @@ namespace takc_cli {
                 for (const auto &k : keys) {
                     const SourceState &st = state_map.at(k);
                     ofs << hex_encode_utf8(k) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t'
-                        << st.dst_size << '\n';
+                        << st.dst_size << '\t' << st.cfg_hash << '\n';
                 }
                 ofs.flush();
                 if (!ofs) return;
@@ -582,6 +672,7 @@ namespace takc_cli {
         }
 
         std::filesystem::path const state_path = out_root / ".takc_state.tsv";
+        std::string const cur_cfg_hash = compute_folder_config_fingerprint(opts);
         bool state_header_ok = false;
         std::unordered_map<std::string, SourceState> state_map = load_folder_state(state_path, state_header_ok);
 
@@ -617,11 +708,12 @@ namespace takc_cli {
             long long const cur_src_ticks =
                 have_src_mtime ? static_cast<long long>(cur_src_mtime.time_since_epoch().count()) : 0LL;
 
-            // Incremental skip: destination exists, is valid, and recorded source size + mtime + dest size all match.
+            // Incremental skip: destination exists, is valid, -overwrite was not requested, and recorded
+            // source size + mtime + dest size + conversion config hash all match.
             std::error_code st_ec;
             bool const dest_exists =
                 std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
-            if (!st_ec && dest_exists && have_src_mtime) {
+            if (!opts.cfg.overwrite && !st_ec && dest_exists && have_src_mtime) {
                 auto const state_it = state_map.find(e.rel_dest_key);
                 if (state_it != state_map.end()) {
                     std::error_code dsz_ec;
@@ -629,6 +721,7 @@ namespace takc_cli {
                     if (!dsz_ec && state_it->second.src_size == e.src_size &&
                         state_it->second.src_mtime_ticks == cur_src_ticks &&
                         state_it->second.dst_size == static_cast<uint64_t>(dsz) &&
+                        state_it->second.cfg_hash == cur_cfg_hash &&
                         is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
                         bytes_before += e.src_size;
                         bytes_after += static_cast<uint64_t>(dsz);
@@ -659,10 +752,14 @@ namespace takc_cli {
             try {
                 takenc::EncoderConfig eff_cfg = opts.cfg;
                 eff_cfg.overwrite = true;
-                eff_cfg.verify = false; // We decode-verify tmp_dest explicitly before atomic rename.
+                // Lossy TAK 2.3.3 must verify against the quantized PCM MD5 inside do_encode;
+                // lossless modes decode-verify tmp_dest explicitly below before atomic rename.
+                bool const verify_lossy_tak_in_encode = !opts.use_takx && eff_cfg.lossy_quality >= 0;
+                eff_cfg.verify = verify_lossy_tak_in_encode;
 
                 std::string eff_in_wav = e.src_utf8;
                 takio::TempWavGuard temp_in;
+                takio::TempWavGuard temp_conv;
                 bool is_orig_wav = false;
 
                 if (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx) {
@@ -676,7 +773,15 @@ namespace takc_cli {
                         throw std::runtime_error("failed to decode source .tak stream");
                     }
                     if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
-                    eff_in_wav = temp_in.path;
+                    if (opts.topts.target_pcm_bits != 0) {
+                        bool conv_orig = false;
+                        std::map<std::string, std::string> dummy_tags;
+                        takio::decode_foreign_to_wav(temp_in.path, opts.topts, temp_conv, eff_in_wav, conv_orig,
+                                                     dummy_tags);
+                        eff_cfg.wave_metadata_mode = 0;
+                    } else {
+                        eff_in_wav = temp_in.path;
+                    }
                 } else if (e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx) {
                     temp_in.path = takio::make_unique_temp_path("_fxtak.wav");
                     takx::TakxStreamInfo const xinfo = takx::TakxCodec::inspect_file(e.src_utf8);
@@ -684,12 +789,36 @@ namespace takc_cli {
                     if (opts.topts.copy_tags) {
                         merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
                     }
+                    if (xinfo.channels < 1u || xinfo.channels > 6u || xinfo.sample_rate < 6000u ||
+                        xinfo.sample_rate > 192000u) {
+                        throw std::runtime_error("TAK 2.3.3 encoder supports 1..6 channels and 6000..192000 Hz; source "
+                                                 "TAK-X stream exceeds TAK 2.3.3 encoder limits");
+                    }
+                    if (opts.topts.target_pcm_bits == 0 && eff_cfg.lossy_quality < 0 &&
+                        (xinfo.format == takx::SampleFormat::Int32 || xinfo.format == takx::SampleFormat::Float32 ||
+                         xinfo.format == takx::SampleFormat::Float64)) {
+                        throw std::runtime_error("TAK-X source uses 32/64-bit precision, while TAK 2.3.3 lossless "
+                                                 "supports 8/16/24-bit integer PCM; "
+                                                 "specify --pcm-bits=24 or -lossy");
+                    }
                     if (do_takx_decode(e.src_utf8, temp_in.path, false, true, false, {}, false, eff_cfg.threads, {}) !=
                         0) {
                         throw std::runtime_error("failed to decode source .takx stream");
                     }
                     if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
-                    eff_in_wav = temp_in.path;
+                    if (opts.topts.target_pcm_bits != 0 ||
+                        (xinfo.format == takx::SampleFormat::Float64 && eff_cfg.lossy_quality >= 0)) {
+                        bool conv_orig = false;
+                        std::map<std::string, std::string> dummy_tags;
+                        takio::TranscodeOptions conv_topts = opts.topts;
+                        conv_topts.target_is_tak233 = true;
+                        conv_topts.target_is_lossy_tak = (eff_cfg.lossy_quality >= 0);
+                        takio::decode_foreign_to_wav(temp_in.path, conv_topts, temp_conv, eff_in_wav, conv_orig,
+                                                     dummy_tags);
+                        eff_cfg.wave_metadata_mode = 0;
+                    } else {
+                        eff_in_wav = temp_in.path;
+                    }
                 } else {
                     bool const direct_wav = opts.topts.in_format_hint.empty() && !opts.topts.raw_spec.valid &&
                                             opts.topts.target_pcm_bits == 0 &&
@@ -736,7 +865,7 @@ namespace takc_cli {
                     vopts.threads = eff_cfg.threads;
                     vopts.ignore_correction = true;
                     takx::TakxCodec::decode_file(tmp_dest, {}, vopts);
-                } else {
+                } else if (eff_cfg.lossy_quality < 0) {
                     if (verify_encoded(eff_in_wav, tmp_dest, eff_cfg.ignore_header_size, true, true, true, {}) != 0) {
                         throw std::runtime_error("post-encode decode verification failed");
                     }
@@ -757,7 +886,7 @@ namespace takc_cli {
                 tmp_guard.keep();
 
                 if (have_src_mtime) {
-                    SourceState st{e.src_size, cur_src_ticks, static_cast<uint64_t>(out_sz)};
+                    SourceState st{e.src_size, cur_src_ticks, static_cast<uint64_t>(out_sz), cur_cfg_hash};
                     state_map[e.rel_dest_key] = st;
                     append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
                 }
