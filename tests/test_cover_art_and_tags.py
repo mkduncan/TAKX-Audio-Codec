@@ -237,6 +237,7 @@ def main() -> int:
     parser.add_argument("--require-independent-reader", action="store_true")
     parser.add_argument("--require-both-readers", action="store_true")
     parser.add_argument("--require-old-takc", action="store_true")
+    parser.add_argument("--require-ffmpeg-export", action="store_true")
     ns = parser.parse_args()
 
     takc = resolve_takc(ns.takc_opt or ns.takc_pos)
@@ -465,6 +466,84 @@ def main() -> int:
             and "K19999 = merged_last" in rm_fi.stdout,
             "-fi confirms case-insensitive merge across 20,000 distinct VorbisComment keys",
         )
+
+        print("\n=== 9. Repeated tags exported to MP3 and M4A via FFmpeg ===")
+        have_ffmpeg = shutil.which("ffmpeg") is not None
+        have_lame = False
+        if have_ffmpeg:
+            enc_probe9 = run_cmd(["ffmpeg", "-hide_banner", "-encoders"])
+            have_lame = "libmp3lame" in enc_probe9.stdout
+        if ns.require_ffmpeg_export and not (have_ffmpeg and have_lame and has_mutagen):
+            check(
+                False,
+                "FFmpeg export prerequisites available",
+                f"ffmpeg={have_ffmpeg} libmp3lame={have_lame} mutagen={has_mutagen}",
+            )
+        elif have_ffmpeg and have_lame:
+            exp_mp3 = tmp / "multi_tags.mp3"
+            exp_alac = tmp / "multi_tags_alac.m4a"
+            exp_aac = tmp / "multi_tags_aac.m4a"
+            r_mp3 = run_cmd([takc, "-d", "-overwrite", "-q", str(mid_takx), str(exp_mp3)])
+            r_alac = run_cmd([takc, "-d", "-overwrite", "-q", str(mid_takx), str(exp_alac)])
+            r_aac = run_cmd([takc, "-d", "--bitrate=128k", "-overwrite", "-q", str(mid_takx), str(exp_aac)])
+            check(
+                r_mp3.returncode == 0 and exp_mp3.is_file() and exp_mp3.stat().st_size > 0,
+                "repeated-tag TAK-X exports to MP3 with exit 0",
+                r_mp3.stderr.strip()[:200],
+            )
+            check(
+                r_alac.returncode == 0 and exp_alac.is_file() and exp_alac.stat().st_size > 0,
+                "repeated-tag TAK-X exports to M4A (ALAC) with exit 0",
+                r_alac.stderr.strip()[:200],
+            )
+            check(
+                r_aac.returncode == 0 and exp_aac.is_file() and exp_aac.stat().st_size > 0,
+                "repeated-tag TAK-X exports to M4A (AAC) with exit 0",
+                r_aac.stderr.strip()[:200],
+            )
+            for label, fpath in (("MP3", exp_mp3), ("M4A ALAC", exp_alac), ("M4A AAC", exp_aac)):
+                rv = run_cmd(["ffmpeg", "-nostdin", "-v", "error", "-i", str(fpath), "-f", "null", "-"])
+                check(rv.returncode == 0 and not rv.stderr.strip(), f"FFmpeg decodes exported {label} cleanly", rv.stderr.strip()[:200])
+            if has_mutagen:
+                from mutagen.easyid3 import EasyID3
+                from mutagen.mp3 import MP3
+                from mutagen.mp4 import MP4
+
+                mp3_t = MP3(str(exp_mp3))
+                easy_t = EasyID3(str(exp_mp3))
+                check(
+                    list(mp3_t["TPE1"].text) == ["Alice", "Bob", "Charlène"],
+                    "mutagen MP3 TPE1 preserves all three ARTIST values",
+                    f"got={list(mp3_t['TPE1'].text) if 'TPE1' in mp3_t else None}",
+                )
+                check(
+                    list(easy_t["artist"]) == ["Alice", "Bob", "Charlène"],
+                    "mutagen EasyID3 artist preserves all three ARTIST values",
+                    f"got={list(easy_t['artist']) if 'artist' in easy_t else None}",
+                )
+                check(
+                    list(mp3_t["TCON"].text) == ["Jazz", "Fusion", "Live"],
+                    "mutagen MP3 TCON preserves all three GENRE values",
+                    f"got={list(mp3_t['TCON'].text) if 'TCON' in mp3_t else None}",
+                )
+                for label, fpath in (("M4A ALAC", exp_alac), ("M4A AAC", exp_aac)):
+                    m4a_t = MP4(str(fpath))
+                    got_art = list(m4a_t.get("\xa9ART", []))
+                    got_gen = list(m4a_t.get("\xa9gen", []))
+                    check(
+                        got_art == ["Alice", "Bob", "Charlène"],
+                        f"mutagen {label} ©ART preserves all three ARTIST values",
+                        f"got={got_art}",
+                    )
+                    check(
+                        got_gen == ["Jazz", "Fusion", "Live"],
+                        f"mutagen {label} ©gen preserves all three GENRE values",
+                        f"got={got_gen}",
+                    )
+            else:
+                print("  [SKIP] mutagen not installed for FFmpeg MP3/M4A tag assertions")
+        else:
+            print("  [SKIP] ffmpeg or libmp3lame not available")
 
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
