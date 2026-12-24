@@ -495,31 +495,31 @@ jobs:
         run: |
           llvm-profdata merge -sparse build_cov/prof/*.profraw -o build_cov/takx.profdata
           llvm-cov report \
-            build_cov/bin/takc \
-            -object=build_cov/bin/takx_unit_tests \
+            build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takc \
             -object=build_cov/bin/takx_c_api_tests \
             -object=build_cov/bin/takx_library_example \
             -instr-profile=build_cov/takx.profdata \
             -ignore-filename-regex='tests/|examples/' \
             | tee build_cov/coverage_report.txt
           llvm-cov export --summary-only \
-            build_cov/bin/takc \
-            -object=build_cov/bin/takx_unit_tests \
+            build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takc \
             -object=build_cov/bin/takx_c_api_tests \
             -object=build_cov/bin/takx_library_example \
             -instr-profile=build_cov/takx.profdata \
             -ignore-filename-regex='tests/|examples/' \
             > build_cov/coverage_summary.json
           llvm-cov show --use-color=false \
-            build_cov/bin/takc \
-            -object=build_cov/bin/takx_unit_tests \
+            build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takc \
             -object=build_cov/bin/takx_c_api_tests \
             -object=build_cov/bin/takx_library_example \
             -instr-profile=build_cov/takx.profdata \
             include/takx/simd_primitives.hpp > build_cov/simd_primitives_cov.txt
           llvm-cov show --use-color=false \
-            build_cov/bin/takc \
-            -object=build_cov/bin/takx_unit_tests \
+            build_cov/bin/takx_unit_tests \
+            -object=build_cov/bin/takc \
             -object=build_cov/bin/takx_c_api_tests \
             -object=build_cov/bin/takx_library_example \
             -instr-profile=build_cov/takx.profdata \
