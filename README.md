@@ -297,7 +297,7 @@ takc -d -V=2 output.tak portable.mp3
 takc -p4m legacy.tak upgraded.takx
 takc -p2 upgraded.takx compat.tak
 
-# FLAC <-> TAK-X preserves embedded cover art (METADATA_BLOCK_PICTURE) & multi-valued UTF-8 tags
+# FLAC <-> TAK-X preserves embedded cover art, cue sheets & multi-valued UTF-8 tags
 takc -e -x -p2 album_track.flac album_track.takx
 takc -d album_track.takx restored.flac
 

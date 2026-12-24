@@ -94,12 +94,15 @@ namespace takc_cli {
                     std::string lk = k;
                     for (char &c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     bool const is_pic = (lk == "metadata_block_picture");
+                    bool const is_cue = (lk == "metadata_block_cuesheet");
                     size_t pos = 0u;
                     while (true) {
                         size_t const nul = v.find('\0', pos);
                         std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
                         if (is_pic) {
                             std::cout << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                        } else if (is_cue) {
+                            std::cout << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
                         } else {
                             std::cout << "  " << k << " = " << part << "\n";
                         }

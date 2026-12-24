@@ -836,6 +836,7 @@ static int run_takc_main(int argc, char **argv) {
                     had_wave_meta = tak_file_has_wave_meta(input_file);
                     if (topts.copy_tags) {
                         merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(input_file));
+                        if (!seek_spec.empty()) drop_cue_sheets(eff_cfg.ape_tags);
                     }
                 }
                 int const drc = do_decode(input_file, mid_wav.path, false, seek_spec.empty(), true, no_correction,
@@ -863,6 +864,7 @@ static int run_takc_main(int argc, char **argv) {
                     src_f64 = (xinfo.format == takx::SampleFormat::Float64);
                     if (topts.copy_tags) {
                         merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
+                        if (!seek_spec.empty()) drop_cue_sheets(eff_cfg.ape_tags);
                     }
                     if (xinfo.channels < 1u || xinfo.channels > 6u || xinfo.sample_rate < 6000u ||
                         xinfo.sample_rate > 192000u) {
@@ -966,6 +968,7 @@ static int run_takc_main(int argc, char **argv) {
                     } else {
                         out_tags = extract_tak_ape_tags(input_file);
                     }
+                    if (!seek_spec.empty()) drop_cue_sheets(out_tags);
                 }
                 for (const auto &[k, v] : cfg.ape_tags) out_tags[k] = v;
 

@@ -193,7 +193,7 @@ namespace takio::detail {
             std::map<std::string, std::vector<std::string>> custom_frames;
             for (const auto &[k, v] : tags) {
                 std::string const lk = to_lower_ascii(strip_nul_bytes(k));
-                if (lk.empty() || lk == "metadata_block_picture") continue;
+                if (lk.empty() || is_binary_block_tag(lk)) continue;
                 auto parts = split_multivalue_tag_parts(v);
                 if (parts.size() < 2u) continue;
                 std::string const fid = id3v24_frame_id_for_key(lk);
@@ -284,7 +284,7 @@ namespace takio::detail {
             std::map<std::string, std::vector<std::string>> ilst_map;
             for (const auto &[k, v] : tags) {
                 std::string const lk = to_lower_ascii(strip_nul_bytes(k));
-                if (lk.empty() || lk == "metadata_block_picture") continue;
+                if (lk.empty() || is_binary_block_tag(lk)) continue;
                 auto parts = split_multivalue_tag_parts(v);
                 if (parts.size() < 2u) continue;
                 std::string const fourcc = mp4_ilst_fourcc_for_key(lk);
@@ -1073,9 +1073,9 @@ namespace takio::detail {
             for (const auto &[k, v] : tags) {
                 std::string const clean_k = strip_nul_bytes(k);
                 if (clean_k.empty()) continue;
-                // Picture payloads (base64 METADATA_BLOCK_PICTURE) can exceed OS per-argument
-                // limits (e.g., Linux MAX_ARG_STRLEN / Windows command line) and are not text tags.
-                if (to_lower_ascii(clean_k) == "metadata_block_picture") continue;
+                // Base64 pictures and cue sheets can exceed OS per-argument limits (e.g., Linux
+                // MAX_ARG_STRLEN / Windows command line) and are not text tags.
+                if (is_binary_block_tag(to_lower_ascii(clean_k))) continue;
                 if (split_multivalue_tag_parts(v).size() >= 2u) has_multivalue_tag = true;
                 std::string const clean_v = sanitize_ffmpeg_metadata_value(v);
                 std::string kv;

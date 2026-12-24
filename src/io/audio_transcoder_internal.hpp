@@ -25,6 +25,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -36,6 +37,11 @@ namespace takio::detail {
     // =====================================================================
     // Endian & String Helpers
     // =====================================================================
+    // Tags that carry a whole FLAC metadata block as base64, not text.
+    inline bool is_binary_block_tag(const std::string &lower_key) noexcept {
+        return lower_key == "metadata_block_picture" || lower_key == "metadata_block_cuesheet";
+    }
+
     inline std::string to_lower_ascii(std::string s) {
         for (char &c : s) {
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -229,6 +235,7 @@ namespace takio::detail {
     void write_qoa_stream(std::ostream &os, const DecodedAudio &a);
 
     // --- native_flac.cpp ---
+    bool is_valid_flac_cuesheet_block(std::span<const uint8_t> data) noexcept;
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags);

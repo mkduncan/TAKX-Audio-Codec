@@ -109,6 +109,15 @@ namespace takc_cli {
 #endif
     }
 
+    // A cue sheet lists positions in the whole recording; they are wrong for a part cut out with --seek.
+    inline void drop_cue_sheets(std::map<std::string, std::string> &tags) {
+        std::erase_if(tags, [](const auto &tag) {
+            std::string key = tag.first;
+            for (char &c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return key == "metadata_block_cuesheet" || key == "cuesheet";
+        });
+    }
+
     inline void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tags,
                                      const std::map<std::string, std::string> &src_tags) {
         auto to_lower_ascii = [](const std::string &s) {
