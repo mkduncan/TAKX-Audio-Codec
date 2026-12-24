@@ -1150,7 +1150,9 @@ def main() -> int:
                         + 0.15 * math.sin(2.0 * math.pi * 6200.0 * t)
                     )
                     s = max(-max_mag - 1, min(max_mag, int(round(v * max_mag))))
-                    if bps == 24:
+                    if bps == 16:
+                        pcm += struct.pack("<h", s)
+                    elif bps == 24:
                         u = s & 0xFFFFFF
                         pcm += bytes((u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF))
                     elif bps == 32:
@@ -1363,8 +1365,11 @@ def main() -> int:
             f"rc={r_re.returncode}, got {ret}/{rec}/{res}/{ref}",
         )
 
+        # Save clean sidecar before corrupting it for 10e so 10f can reuse it.
+        clean_takxc_bytes = hyb_takxc.read_bytes()
+
         # Corrupt adjacent .takxc sidecar and confirm -noc still succeeds cleanly.
-        raw_c = bytearray(hyb_takxc.read_bytes())
+        raw_c = bytearray(clean_takxc_bytes)
         raw_c[len(raw_c) // 2] ^= 0xFF
         hyb_takxc.write_bytes(bytes(raw_c))
         out_dmg = tmp / "p2_hyb_dmg_noc"
@@ -1380,6 +1385,89 @@ def main() -> int:
             "10e: cross-codec -noc succeeds despite corrupted adjacent .takxc sidecar",
             f"rc={r_dmg.returncode}, got {dt}/{dc}/{ds}/{df}",
         )
+
+        # 10f: adding/removing an adjacent correction sidecar invalidates incremental state.
+        sc_src = tmp / "p2_sc_src"
+        sc_out = tmp / "p2_sc_out"
+        sc_src.mkdir()
+        shutil.copy2(hyb_takx, sc_src / "song.takx")
+        sc_sc = sc_src / "song.takxc"
+        sc_dec = tmp / "sc_dec.wav"
+
+        r_sc1 = run_takc(takc, ["-e", "-tak", "-p0", "-q", str(sc_src), str(sc_out)])
+        s1t, s1c, s1s, s1f, _, _ = parse_summary(r_sc1.stdout)
+        rd_sc1 = run_takc(takc, ["-d", "-overwrite", "-q", str(sc_out / "song.tak"), str(sc_dec)])
+        check(
+            r_sc1.returncode == 0
+            and (s1t, s1c, s1s, s1f) == (1, 1, 0, 0)
+            and rd_sc1.returncode == 0
+            and hashlib.sha256(read_wav_pcm(sc_dec)).hexdigest() == ref_lossy_sha,
+            "10f: initial convert without sidecar writes lossy PCM",
+            f"rc={r_sc1.returncode}, got {s1t}/{s1c}/{s1s}/{s1f}",
+        )
+        r_sc2 = run_takc(takc, ["-e", "-tak", "-p0", "-q", str(sc_src), str(sc_out)])
+        s2t, s2c, s2s, s2f, _, _ = parse_summary(r_sc2.stdout)
+        check(
+            r_sc2.returncode == 0 and (s2t, s2c, s2s, s2f) == (1, 0, 1, 0),
+            "10f: rerun without sidecar change skips unchanged file",
+            f"rc={r_sc2.returncode}, got {s2t}/{s2c}/{s2s}/{s2f}",
+        )
+        sc_sc.write_bytes(clean_takxc_bytes)
+        r_sc3 = run_takc(takc, ["-e", "-tak", "-p0", "-q", str(sc_src), str(sc_out)])
+        s3t, s3c, s3s, s3f, _, _ = parse_summary(r_sc3.stdout)
+        rd_sc3 = run_takc(takc, ["-d", "-overwrite", "-q", str(sc_out / "song.tak"), str(sc_dec)])
+        check(
+            r_sc3.returncode == 0
+            and (s3t, s3c, s3s, s3f) == (1, 1, 0, 0)
+            and rd_sc3.returncode == 0
+            and hashlib.sha256(read_wav_pcm(sc_dec)).hexdigest() == orig24_sha,
+            "10f: adding .takxc sidecar invalidates state and restores lossless PCM",
+            f"rc={r_sc3.returncode}, got {s3t}/{s3c}/{s3s}/{s3f}",
+        )
+        sc_sc.unlink()
+        r_sc4 = run_takc(takc, ["-e", "-tak", "-p0", "-q", str(sc_src), str(sc_out)])
+        s4t, s4c, s4s, s4f, _, _ = parse_summary(r_sc4.stdout)
+        rd_sc4 = run_takc(takc, ["-d", "-overwrite", "-q", str(sc_out / "song.tak"), str(sc_dec)])
+        check(
+            r_sc4.returncode == 0
+            and (s4t, s4c, s4s, s4f) == (1, 1, 0, 0)
+            and rd_sc4.returncode == 0
+            and hashlib.sha256(read_wav_pcm(sc_dec)).hexdigest() == ref_lossy_sha,
+            "10f: removing .takxc sidecar invalidates state and writes lossy PCM",
+            f"rc={r_sc4.returncode}, got {s4t}/{s4c}/{s4s}/{s4f}",
+        )
+
+        # 10g: inaccessible directories fail --verify and -e on non-root POSIX.
+        if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+            perm_root = tmp / "p2_perm_root"
+            perm_sub = perm_root / "locked_sub"
+            perm_sub.mkdir(parents=True)
+            shutil.copy2(hyb_takx, perm_sub / "song.takx")
+            shutil.copy2(hyb_takx, perm_root / "ok.takx")
+            try:
+                os.chmod(perm_sub, 0o000)
+                rv_sub = run_takc(takc, ["--verify", "-q", str(perm_root)])
+                vst, vso, vsf, _, vsf2 = parse_verify_summary(rv_sub.stdout)
+                check(
+                    rv_sub.returncode != 0 and vst == 1 and vso == 1 and vsf == 1 and vsf2 == 1,
+                    "10g: --verify reports inaccessible nested dir as failure while verifying readable sibling",
+                    f"rc={rv_sub.returncode}, got {vst}/{vso}/{vsf}/{vsf2}, stderr={rv_sub.stderr.strip()[:200]}",
+                )
+            finally:
+                os.chmod(perm_sub, 0o700)
+            try:
+                os.chmod(perm_root, 0o000)
+                rv_root = run_takc(takc, ["--verify", "-q", str(perm_root)])
+                vrt, vro, vrf, _, vrf2 = parse_verify_summary(rv_root.stdout)
+                check(
+                    rv_root.returncode != 0 and vrt == 0 and vro == 0 and vrf == 1 and vrf2 == 1,
+                    "10g: --verify reports inaccessible root dir as failure",
+                    f"rc={rv_root.returncode}, got {vrt}/{vro}/{vrf}/{vrf2}, stderr={rv_root.stderr.strip()[:200]}",
+                )
+            finally:
+                os.chmod(perm_root, 0o700)
+        else:
+            print("  [SKIP] 10g: inaccessible directory chmod 000 check skipped on Windows/root")
 
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

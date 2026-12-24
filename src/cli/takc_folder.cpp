@@ -305,6 +305,7 @@ namespace takc_cli {
             long long src_mtime_ticks = 0;
             uint64_t dst_size = 0;
             std::string cfg_hash;
+            std::string sidecar_sig;
         };
 
         std::string compute_folder_config_fingerprint(const FolderConvertOptions &opts) {
@@ -425,7 +426,7 @@ namespace takc_cli {
 
         std::string state_header_line() {
             using Period = std::filesystem::file_time_type::period;
-            return "TAKC_FOLDER_STATE 2 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
+            return "TAKC_FOLDER_STATE 3 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
         }
 
         std::unordered_map<std::string, SourceState> load_folder_state(const std::filesystem::path &state_path,
@@ -450,6 +451,8 @@ namespace takc_cli {
                 if (t3 == std::string::npos) continue;
                 size_t const t4 = line.find('\t', t3 + 1u);
                 if (t4 == std::string::npos) continue;
+                size_t const t5 = line.find('\t', t4 + 1u);
+                if (t5 == std::string::npos) continue;
                 std::string key;
                 if (!hex_decode_utf8(line.substr(0u, t1), key)) continue;
                 try {
@@ -457,8 +460,9 @@ namespace takc_cli {
                     st.src_size = std::stoull(line.substr(t1 + 1u, t2 - t1 - 1u));
                     st.src_mtime_ticks = std::stoll(line.substr(t2 + 1u, t3 - t2 - 1u));
                     st.dst_size = std::stoull(line.substr(t3 + 1u, t4 - t3 - 1u));
-                    st.cfg_hash = line.substr(t4 + 1u);
-                    if (st.cfg_hash.empty()) continue;
+                    st.cfg_hash = line.substr(t4 + 1u, t5 - t4 - 1u);
+                    st.sidecar_sig = line.substr(t5 + 1u);
+                    if (st.cfg_hash.empty() || st.sidecar_sig.empty()) continue;
                     map[std::move(key)] = std::move(st);
                 } catch (const std::exception &) {
                     continue;
@@ -477,7 +481,7 @@ namespace takc_cli {
                 header_written = true;
             }
             ofs << hex_encode_utf8(key) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t' << st.dst_size
-                << '\t' << st.cfg_hash << '\n';
+                << '\t' << st.cfg_hash << '\t' << st.sidecar_sig << '\n';
             ofs.flush();
         }
 
@@ -501,7 +505,7 @@ namespace takc_cli {
                 for (const auto &k : keys) {
                     const SourceState &st = state_map.at(k);
                     ofs << hex_encode_utf8(k) << '\t' << st.src_size << '\t' << st.src_mtime_ticks << '\t'
-                        << st.dst_size << '\t' << st.cfg_hash << '\n';
+                        << st.dst_size << '\t' << st.cfg_hash << '\t' << st.sidecar_sig << '\n';
                 }
                 ofs.flush();
                 if (!ofs) return;
@@ -590,6 +594,107 @@ namespace takc_cli {
             return std::string(buf);
         }
 
+        std::string compute_sidecar_sig(const FolderEntry &e, const FolderConvertOptions &opts) {
+            bool const applies = !opts.no_correction && ((e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx) ||
+                                                         (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx));
+            if (!applies) return "0";
+
+            std::filesystem::path const sidecar_fs = path_from_utf8(e.src_utf8 + "c");
+            std::error_code ec;
+            bool const ex = std::filesystem::exists(sidecar_fs, ec);
+            if (ec) return "err";
+            if (!ex) return "none";
+
+            bool const is_file = std::filesystem::is_regular_file(sidecar_fs, ec);
+            if (ec) return "err";
+            if (!is_file) return "none";
+
+            std::error_code sz_ec;
+            uintmax_t const sz = std::filesystem::file_size(sidecar_fs, sz_ec);
+            if (sz_ec) return "err";
+
+            std::error_code mt_ec;
+            auto const mt = std::filesystem::last_write_time(sidecar_fs, mt_ec);
+            if (mt_ec) return "err";
+
+            long long const ticks = static_cast<long long>(mt.time_since_epoch().count());
+            return "1:" + std::to_string(static_cast<uint64_t>(sz)) + ":" + std::to_string(ticks);
+        }
+
+        template <typename VisitFile>
+        void scan_directory_tree(const std::filesystem::path &root, const std::filesystem::path *skip_dir_canon,
+                                 std::vector<FolderFailure> &scan_failures, VisitFile &&visit_file) {
+            auto rel_label = [&root](const std::filesystem::path &p) -> std::string {
+                std::filesystem::path const rel = p.lexically_relative(root);
+                if (rel.empty() || rel == ".") return ".";
+                return utf8_from_path(rel);
+            };
+            auto record_err = [&scan_failures](const std::string &label, const std::string &msg) {
+                std::cerr << "Error [" << label << "]: " << msg << "\n";
+                std::cerr.flush();
+                scan_failures.push_back({label, msg});
+            };
+
+            std::vector<std::filesystem::path> stack;
+            stack.push_back(root);
+            std::filesystem::directory_iterator const end;
+
+            while (!stack.empty()) {
+                std::filesystem::path const dir = std::move(stack.back());
+                stack.pop_back();
+
+                std::error_code dec;
+                std::filesystem::directory_iterator dit(dir, dec);
+                if (dec) {
+                    record_err(rel_label(dir), "cannot open directory: " + dec.message());
+                    continue;
+                }
+
+                while (dit != end) {
+                    std::filesystem::path const cur = dit->path();
+                    std::error_code sym_ec;
+                    bool const is_sym = dit->is_symlink(sym_ec);
+                    if (sym_ec) {
+                        record_err(rel_label(cur), "cannot inspect entry: " + sym_ec.message());
+                    } else {
+                        std::error_code d_ec;
+                        bool const is_dir = dit->is_directory(d_ec);
+                        if (d_ec) {
+                            record_err(rel_label(cur), "cannot inspect directory: " + d_ec.message());
+                        } else if (is_dir) {
+                            if (!is_sym) {
+                                bool skip = false;
+                                if (skip_dir_canon != nullptr) {
+                                    std::error_code cec;
+                                    std::filesystem::path const cur_canon = std::filesystem::weakly_canonical(cur, cec);
+                                    if (!cec && cur_canon == *skip_dir_canon) {
+                                        skip = true;
+                                    }
+                                }
+                                if (!skip) {
+                                    stack.push_back(cur);
+                                }
+                            }
+                        } else {
+                            std::error_code f_ec;
+                            bool const is_file = dit->is_regular_file(f_ec);
+                            if (f_ec) {
+                                record_err(rel_label(cur), "cannot inspect file: " + f_ec.message());
+                            } else if (is_file) {
+                                visit_file(cur);
+                            }
+                        }
+                    }
+
+                    dit.increment(dec);
+                    if (dec) {
+                        record_err(rel_label(dir), "directory enumeration error: " + dec.message());
+                        break;
+                    }
+                }
+            }
+        }
+
     } // namespace
 
     int do_folder_convert(const FolderConvertOptions &opts) {
@@ -618,65 +723,37 @@ namespace takc_cli {
         std::string const out_ext = opts.use_takx ? ".takx" : ".tak";
 
         std::vector<FolderEntry> entries;
-        auto const iter_opts = std::filesystem::directory_options::skip_permission_denied;
-        std::filesystem::recursive_directory_iterator it(in_root, iter_opts, ec);
-        if (ec) {
-            std::cerr << "Error: failed to scan input folder '" << opts.input_dir << "': " << ec.message() << "\n";
-            return 1;
-        }
+        std::vector<FolderFailure> scan_failures;
+        scan_directory_tree(
+            in_root, out_nested_in_in ? &out_base : nullptr, scan_failures, [&](const std::filesystem::path &cur) {
+                std::string const cur_name = utf8_from_path(cur.filename());
+                if (is_temp_artifact_name(cur_name)) return;
 
-        for (std::filesystem::recursive_directory_iterator const end; it != end; it.increment(ec)) {
-            if (ec) {
-                ec.clear();
-                continue;
-            }
-            std::filesystem::path const cur = it->path();
-            std::string const cur_name = utf8_from_path(cur.filename());
-            if (it->is_directory(ec)) {
-                if (ec) {
-                    ec.clear();
-                    continue;
-                }
-                if (out_nested_in_in) {
-                    std::error_code cec;
-                    std::filesystem::path const cur_canon = std::filesystem::weakly_canonical(cur, cec);
-                    if (!cec && cur_canon == out_base) {
-                        it.disable_recursion_pending();
-                    }
-                }
-                continue;
-            }
-            if (!it->is_regular_file(ec) || ec) {
-                ec.clear();
-                continue;
-            }
-            if (is_temp_artifact_name(cur_name)) continue;
+                std::string const cur_utf8 = utf8_from_path(cur);
+                takio::AudioFormat const fmt = opts.topts.in_format_hint.empty()
+                                                   ? takio::detect_format_from_path(cur_utf8)
+                                                   : takio::parse_format_name(opts.topts.in_format_hint);
+                if (!is_supported_folder_input(fmt, opts.use_takx, opts.topts.raw_spec)) return;
 
-            std::string const cur_utf8 = utf8_from_path(cur);
-            takio::AudioFormat const fmt = opts.topts.in_format_hint.empty()
-                                               ? takio::detect_format_from_path(cur_utf8)
-                                               : takio::parse_format_name(opts.topts.in_format_hint);
-            if (!is_supported_folder_input(fmt, opts.use_takx, opts.topts.raw_spec)) continue;
+                std::filesystem::path const rel = cur.lexically_relative(in_root);
+                std::filesystem::path dest_rel = rel;
+                dest_rel.replace_extension(path_from_utf8(out_ext));
+                std::filesystem::path const dest_fs = out_root / dest_rel;
 
-            std::filesystem::path const rel = cur.lexically_relative(in_root);
-            std::filesystem::path dest_rel = rel;
-            dest_rel.replace_extension(path_from_utf8(out_ext));
-            std::filesystem::path const dest_fs = out_root / dest_rel;
-
-            FolderEntry entry;
-            entry.src_fs = cur;
-            entry.src_utf8 = cur_utf8;
-            entry.rel_utf8 = utf8_from_path(rel);
-            entry.dest_fs = dest_fs;
-            entry.dest_utf8 = utf8_from_path(dest_fs);
-            entry.dest_key = normalize_collision_key(dest_fs);
-            entry.rel_dest_key = normalize_collision_key(dest_rel);
-            entry.in_fmt = fmt;
-            std::error_code sz_ec;
-            uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
-            entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
-            entries.push_back(std::move(entry));
-        }
+                FolderEntry entry;
+                entry.src_fs = cur;
+                entry.src_utf8 = cur_utf8;
+                entry.rel_utf8 = utf8_from_path(rel);
+                entry.dest_fs = dest_fs;
+                entry.dest_utf8 = utf8_from_path(dest_fs);
+                entry.dest_key = normalize_collision_key(dest_fs);
+                entry.rel_dest_key = normalize_collision_key(dest_rel);
+                entry.in_fmt = fmt;
+                std::error_code sz_ec;
+                uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
+                entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
+                entries.push_back(std::move(entry));
+            });
 
         std::sort(entries.begin(), entries.end(),
                   [](const FolderEntry &a, const FolderEntry &b) { return a.rel_utf8 < b.rel_utf8; });
@@ -698,7 +775,7 @@ namespace takc_cli {
         size_t skipped = 0;
         uint64_t bytes_before = 0;
         uint64_t bytes_after = 0;
-        std::vector<FolderFailure> failures;
+        std::vector<FolderFailure> failures = std::move(scan_failures);
         bool interrupted = false;
 
         FolderProgressReporter progress("encode", entries.size(), !opts.quiet && is_stdout_tty());
@@ -724,22 +801,25 @@ namespace takc_cli {
             bool const have_src_mtime = !mt_ec1;
             long long const cur_src_ticks =
                 have_src_mtime ? static_cast<long long>(cur_src_mtime.time_since_epoch().count()) : 0LL;
+            std::string const cur_sidecar_sig = compute_sidecar_sig(e, opts);
 
             // Incremental skip: tracked destinations skip when source size + mtime + dest size + config hash
-            // all match, and update automatically when stale; untracked destinations require -overwrite (or prompt).
+            // + sidecar signature all match, and update automatically when stale; untracked destinations
+            // require -overwrite (or prompt).
             std::error_code st_ec;
             bool const dest_exists =
                 std::filesystem::exists(e.dest_fs, st_ec) && std::filesystem::is_regular_file(e.dest_fs, st_ec);
             if (!opts.cfg.overwrite && !st_ec && dest_exists) {
                 auto const state_it = state_map.find(e.rel_dest_key);
                 if (state_it != state_map.end()) {
-                    if (have_src_mtime) {
+                    if (have_src_mtime && cur_sidecar_sig != "err") {
                         std::error_code dsz_ec;
                         uintmax_t const dsz = std::filesystem::file_size(e.dest_fs, dsz_ec);
                         if (!dsz_ec && state_it->second.src_size == e.src_size &&
                             state_it->second.src_mtime_ticks == cur_src_ticks &&
                             state_it->second.dst_size == static_cast<uint64_t>(dsz) &&
                             state_it->second.cfg_hash == cur_cfg_hash &&
+                            state_it->second.sidecar_sig == cur_sidecar_sig &&
                             is_valid_existing_tak(e.dest_utf8, opts.use_takx)) {
                             bytes_before += e.src_size;
                             bytes_after += static_cast<uint64_t>(dsz);
@@ -921,8 +1001,9 @@ namespace takc_cli {
                 atomic_replace_file(tmp_dest, e.dest_utf8);
                 tmp_guard.keep();
 
-                if (have_src_mtime) {
-                    SourceState st{e.src_size, cur_src_ticks, static_cast<uint64_t>(out_sz), cur_cfg_hash};
+                if (have_src_mtime && cur_sidecar_sig != "err") {
+                    SourceState st{e.src_size, cur_src_ticks, static_cast<uint64_t>(out_sz), cur_cfg_hash,
+                                   cur_sidecar_sig};
                     state_map[e.rel_dest_key] = st;
                     append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
                 }
@@ -973,30 +1054,15 @@ namespace takc_cli {
         };
 
         std::vector<VerifyEntry> entries;
-        auto const iter_opts = std::filesystem::directory_options::skip_permission_denied;
-        std::filesystem::recursive_directory_iterator it(in_root, iter_opts, ec);
-        if (ec) {
-            std::cerr << "Error: failed to scan input folder '" << opts.input_dir << "': " << ec.message() << "\n";
-            return 1;
-        }
-
-        for (std::filesystem::recursive_directory_iterator const end; it != end; it.increment(ec)) {
-            if (ec) {
-                ec.clear();
-                continue;
-            }
-            std::filesystem::path const cur = it->path();
+        std::vector<FolderFailure> scan_failures;
+        scan_directory_tree(in_root, nullptr, scan_failures, [&](const std::filesystem::path &cur) {
             std::string const cur_name = utf8_from_path(cur.filename());
-            if (!it->is_regular_file(ec) || ec) {
-                ec.clear();
-                continue;
-            }
-            if (is_temp_artifact_name(cur_name)) continue;
+            if (is_temp_artifact_name(cur_name)) return;
 
             std::string const cur_utf8 = utf8_from_path(cur);
             takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
             // Select strictly by extension so zeroed or header-corrupted .takx/.tak files are never skipped.
-            if (fmt != takio::AudioFormat::Takx && fmt != takio::AudioFormat::Tak) continue;
+            if (fmt != takio::AudioFormat::Takx && fmt != takio::AudioFormat::Tak) return;
 
             std::filesystem::path const rel = cur.lexically_relative(in_root);
             std::error_code sz_ec;
@@ -1008,7 +1074,7 @@ namespace takc_cli {
             entry.fmt = fmt;
             entry.src_size = sz_ec ? 0u : static_cast<uint64_t>(sz);
             entries.push_back(std::move(entry));
-        }
+        });
 
         std::sort(entries.begin(), entries.end(),
                   [](const VerifyEntry &a, const VerifyEntry &b) { return a.rel_utf8 < b.rel_utf8; });
@@ -1016,7 +1082,7 @@ namespace takc_cli {
         InterruptGuard const sig_guard;
         size_t verified = 0;
         uint64_t bytes_verified = 0;
-        std::vector<FolderFailure> failures;
+        std::vector<FolderFailure> failures = std::move(scan_failures);
         bool interrupted = false;
 
         FolderProgressReporter progress("verify", entries.size(), !opts.quiet && is_stdout_tty());
