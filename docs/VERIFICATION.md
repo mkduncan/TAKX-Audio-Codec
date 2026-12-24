@@ -371,6 +371,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-24 | `09ef6b5` (`PR #95` att 1–5) | `Build & Test` ([51385669050](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51385669050)) | `14–15/17` | `macos-15` capacity cancels (`runner=''`, `0` steps); att 5 passed `find_package - macOS ARM64` (`159232764156`); rerun alone |
 | 2026-12-24 | `09ef6b5` -> `68f17c1` (`PR #95` merged, equal tree) | `51385669050` att 6, `51385669004`, `51385668987`, `51385669144` | `29/29` | `17/17 + 6/6 + 4/4 + 1/1 + CodeQL 1/1`; `0` unresolved threads; merged into `main` |
 | 2026-12-24 | `repo-maint` | Actions cache API pruning | `7/7` kept | Deleted `57/64` stale caches (incl. `46` `codeql-trap-1-*`); `7` `refs/heads/main` caches retained (`931.6 MB < 10 GB`) |
+| 2026-12-24 | `b5e0d34` (`PR #100` fuzz) | `fuzz.yml` ([51553818134](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553818134)) | `2/2` PASS | `fuzz_takx_c_decode`: `104/106` branches (`2` audited), `252,548` units, `572` MB RSS, `0` crashes |
+| 2026-12-24 | `b5e0d34` (`PR #100` draft) | `Build & Test` ([51553821585](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553821585)) | `3/3` PASS | Draft quick checks green (`Code Quality` + `Linux x64` + `Windows x64`) |
 
 ---
 
