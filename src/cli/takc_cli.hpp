@@ -28,6 +28,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -51,8 +52,21 @@
 inline void set_binary_mode(FILE *stream) {
     _setmode(_fileno(stream), _O_BINARY);
 }
+inline bool is_stdout_tty() noexcept {
+    return _isatty(_fileno(stdout)) != 0;
+}
+inline bool is_stdin_tty() noexcept {
+    return _isatty(_fileno(stdin)) != 0;
+}
 #else
+#include <unistd.h>
 inline void set_binary_mode(FILE *) {}
+inline bool is_stdout_tty() noexcept {
+    return isatty(STDOUT_FILENO) != 0;
+}
+inline bool is_stdin_tty() noexcept {
+    return isatty(STDIN_FILENO) != 0;
+}
 #endif
 
 namespace takc_cli {
@@ -78,6 +92,46 @@ namespace takc_cli {
         return out;
     }
 
+    inline std::filesystem::path path_from_utf8(const std::string &utf8) {
+#if defined(__cpp_char8_t)
+        return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(utf8.data()), utf8.size()));
+#else
+        return std::filesystem::u8path(utf8);
+#endif
+    }
+
+    inline std::string utf8_from_path(const std::filesystem::path &path) {
+#if defined(__cpp_char8_t)
+        std::u8string const u8 = path.u8string();
+        return std::string(reinterpret_cast<const char *>(u8.data()), u8.size());
+#else
+        return path.u8string();
+#endif
+    }
+
+    inline void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tags,
+                                     const std::map<std::string, std::string> &src_tags) {
+        auto to_lower_ascii = [](const std::string &s) {
+            std::string out;
+            out.reserve(s.size());
+            for (char const c : s) {
+                out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            }
+            return out;
+        };
+        std::unordered_set<std::string> seen;
+        seen.reserve(dst_cli_tags.size() + src_tags.size());
+        for (const auto &[dk, dv] : dst_cli_tags) {
+            (void)dv;
+            seen.insert(to_lower_ascii(dk));
+        }
+        for (const auto &[k, v] : src_tags) {
+            if (seen.insert(to_lower_ascii(k)).second) {
+                dst_cli_tags[k] = v;
+            }
+        }
+    }
+
     // a damaged or truncated input cannot leave a plausible-looking partial WAV.
     // This is the backstop for failures before the rename; it must be declared
     // before the output stream so the stream is closed before the file is removed.
@@ -89,7 +143,8 @@ namespace takc_cli {
 
         ~PartialOutputFile() {
             if (!path_.empty()) {
-                std::remove(path_.c_str());
+                std::error_code ec;
+                std::filesystem::remove(path_from_utf8(path_), ec);
             }
         }
 
@@ -106,7 +161,7 @@ namespace takc_cli {
 
     inline void atomic_replace_file(const std::string &tmp_path, const std::string &dest_path) {
         std::error_code ec;
-        std::filesystem::rename(tmp_path, dest_path, ec);
+        std::filesystem::rename(path_from_utf8(tmp_path), path_from_utf8(dest_path), ec);
         if (ec) {
             throw std::runtime_error("failed to finalize output file '" + dest_path + "': " + ec.message());
         }
@@ -228,6 +283,33 @@ namespace takc_cli {
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
                        const std::string &seek_spec, bool recover_damaged = false);
+
+    // --- takc_folder.cpp ---
+    struct FolderConvertOptions {
+        std::string input_dir;
+        std::string output_dir;
+        takenc::EncoderConfig cfg;
+        takio::TranscodeOptions topts;
+        bool use_takx = true;
+        bool takx_no_pitch = false;
+        bool takx_no_sparse = false;
+        bool takx_no_nlms = false;
+        bool takx_no_adaptive = false;
+        bool no_correction = false;
+        bool require_correction = false;
+        bool quiet = false;
+    };
+
+    struct FolderVerifyOptions {
+        std::string input_dir;
+        int threads = 0;
+        bool no_correction = false;
+        bool require_correction = false;
+        bool quiet = false;
+    };
+
+    int do_folder_convert(const FolderConvertOptions &opts);
+    int do_folder_verify(const FolderVerifyOptions &opts);
 
 } // namespace takc_cli
 

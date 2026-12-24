@@ -7,6 +7,7 @@
 #include <iosfwd>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace takio {
 
@@ -68,6 +69,7 @@ namespace takio {
         bool copy_tags = true;
         bool target_is_tak233 = false;
         bool target_is_lossy_tak = false;
+        std::vector<std::string> *warnings = nullptr;
     };
 
     struct TempWavGuard {

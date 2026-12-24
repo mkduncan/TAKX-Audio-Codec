@@ -1,0 +1,5 @@
+takx_rewrite_tags corpus-replay llvm-cov branches: 104/106 (98.11%, audited=2, unexpected=0)
+takx_rewrite_tags audited infeasible branch outcomes (2):
+  [AUDITED] L1145:17 FALSE-only (T=0, F=113): if (static_cast<uint64_t>(tags_payload.size()) > kMaxFrameChunkBytes) { -- 64 MiB serialized tag-chunk cap (kMaxFrameChunkBytes = 64 MiB); fuzz_takx_c_decode caps input at 1 MiB and emits <= ~3 KiB of tags.
+  [AUDITED] L1263:25 FALSE-only (T=0, F=299): if (seek_entries.size() >= static_cast<size_t>(kMaxSeekTableEntries)) { -- 11,184,808-frame seek-table cap (kMaxSeekTableEntries); requires >= 279.6 MiB of valid audio frames, infeasible in a <= 1 MiB fuzz input.
+PASS: all reachable branches covered (104/106); 2 audited infeasible size-cap outcome(s) documented above.

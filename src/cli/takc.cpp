@@ -46,41 +46,22 @@ static void print_version() {
               << "TAKX Audio Codec " << takx::kVersionString << ", " << (sizeof(void *) * 8) << " bit\n";
 }
 
-static void merge_extracted_tags(std::map<std::string, std::string> &dst_cli_tags,
-                                 const std::map<std::string, std::string> &src_tags) {
-    auto ieq = [](const std::string &a, const std::string &b) {
-        if (a.size() != b.size()) return false;
-        for (size_t i = 0; i < a.size(); ++i) {
-            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-                return false;
-        }
-        return true;
-    };
-    for (const auto &[k, v] : src_tags) {
-        bool exists = false;
-        for (const auto &[dk, dv] : dst_cli_tags) {
-            (void)dv;
-            if (ieq(dk, k)) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) dst_cli_tags[k] = v;
-    }
-}
-
 static void print_help(const char *prog_name) {
     std::cout
         << "TAKX Audio Codec " << takx::kVersionString << " (TAKC 2.3.3 Compat + TAK-X " << takx::kFormatVersionString
         << " & Multi-Format Transcoder)\n"
         << "\n"
-        << "Usage: " << prog_name << " [options] <input|-> [output|-]\n"
+        << "Usage: " << prog_name << " [options] <input|folder|-> [output|out_folder|-]\n"
         << "\n"
         << "Core Mode & Codec Options:\n"
-        << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.)\n"
+        << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.;\n"
+        << "                    when <input> is a folder, recursively encodes, verifies, and skips up-to-date "
+           "outputs)\n"
         << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc)\n"
         << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
-        << "  -t                Test mode: decode and verify, write no audio\n"
+        << "  -t                Test mode: decode and verify, write no audio (supports folder input)\n"
+        << "  --verify          Verify a file or recursively verify a folder of .tak/.takx files\n"
+        << "                    (CRC-32 + MD5; names damaged files on stderr, prints summary, exits 0 or 1)\n"
         << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
         << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
         << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
@@ -134,6 +115,19 @@ static void print_help(const char *prog_name) {
         << "  -fi               Show file information for a .tak/.takx (and adjacent .takc/.takxc) without decoding\n"
         << "  -version          Print the program version\n"
         << "\n"
+        << "Folder Mode:\n"
+        << "  " << prog_name << " -e [-x|-tak] [-p#] <in_dir> [out_dir]\n"
+        << "                    Recursively encodes supported audio files via atomic temp rename and\n"
+        << "                    decode-verifies each output. <out_dir>/.takc_state.tsv records what was\n"
+        << "                    converted: a file is converted again when its size, modification time,\n"
+        << "                    or correction file changes, or when other options are given. Both folders\n"
+        << "                    may be moved. A file in <out_dir> that takc did not record is only\n"
+        << "                    replaced with -overwrite. Embedded FLAC pictures over 12 MiB are not\n"
+        << "                    stored; a warning names the file.\n"
+        << "  " << prog_name << " --verify <dir>\n"
+        << "                    Recursively verifies CRC-32/CRC-24 and stored MD5 for .takx/.tak files;\n"
+        << "                    exits 1 when a file is damaged or the folder has none.\n"
+        << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
         << "Exit codes: 0 on success, 1 on any error or declined overwrite, 2 on partial recovery (--recover).\n\n";
 }
@@ -159,6 +153,8 @@ static int run_takc_main(int argc, char **argv) {
     std::string seek_spec;
     bool force_encode = false;
     bool force_decode = false;
+    bool explicit_decode = false;
+    bool verify_flag = false;
     bool test_only = false;
     bool check_md5 = false;
     bool quiet = false;
@@ -179,9 +175,12 @@ static int run_takc_main(int argc, char **argv) {
             force_encode = true;
         } else if (arg == "-d") {
             force_decode = true;
+            explicit_decode = true;
         } else if (arg == "-t") {
             test_only = true;
             force_decode = true;
+        } else if (arg == "--verify") {
+            verify_flag = true;
         } else if (arg == "--formats" || arg == "-formats") {
             takio::print_supported_formats(std::cout);
             return EXIT_SUCCESS;
@@ -482,15 +481,117 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
+    if (verify_flag && (force_encode || explicit_decode || want_file_info || recover_damaged)) {
+        std::cerr << "Error: --verify cannot be combined with -e, -d, -fi, or --recover.\n";
+        return 1;
+    }
+
+    if (verify_flag && !seek_spec.empty()) {
+        std::cerr << "Error: --verify checks the whole file and cannot be combined with --seek "
+                     "(use -t --seek to test a range).\n";
+        return 1;
+    }
+
+    if (verify_flag && !output_file.empty()) {
+        std::cerr << "Error: --verify takes a single input file or folder, not an output path.\n";
+        return 1;
+    }
+
     if (input_file.empty()) {
         std::cerr << "Error: No input file specified.\n";
         return 1;
     }
 
     bool const from_stdin = (input_file == "-");
+    if (verify_flag && from_stdin) {
+        test_only = true;
+        force_decode = true;
+        check_md5 = true;
+    }
     if (from_stdin && !want_file_info && !force_encode && !force_decode) {
         std::cerr << "Error: specify -e, -d, -t, or -fi when reading from stdin ('-').\n";
         return 1;
+    }
+
+    if (!from_stdin) {
+        std::error_code dir_ec;
+        if (std::filesystem::is_directory(path_from_utf8(input_file), dir_ec) && !dir_ec) {
+            if (!explicit_corr_file.empty()) {
+                std::cerr << "Error: a correction file path (-c=<path>) cannot be given for a folder; correction "
+                             "files are found beside each file.\n";
+                return 1;
+            }
+            if (!seek_spec.empty()) {
+                std::cerr << "Error: --seek cannot be used with a folder.\n";
+                return 1;
+            }
+            if (!topts.in_format_hint.empty()) {
+                std::cerr << "Error: --in-format cannot be used with a folder; the format of each file is taken from "
+                             "its name.\n";
+                return 1;
+            }
+            if (verify_flag || test_only) {
+                if (want_file_info || force_encode || explicit_decode || recover_damaged || !output_file.empty()) {
+                    std::cerr << "Error: folder verify (--verify / -t) takes a single folder with no output path.\n";
+                    return 1;
+                }
+                FolderVerifyOptions vopts;
+                vopts.input_dir = input_file;
+                vopts.threads = cfg.threads;
+                vopts.no_correction = no_correction;
+                vopts.require_correction = require_correction;
+                vopts.quiet = quiet;
+                return do_folder_verify(vopts);
+            }
+            if (want_file_info || force_decode || recover_damaged) {
+                std::cerr << "Error: folder input is supported in encode (-e) and verify (--verify / -t) modes only.\n";
+                return 1;
+            }
+            if (output_file == "-") {
+                std::cerr << "Error: cannot write folder conversion output to stdout ('-').\n";
+                return 1;
+            }
+            if (!force_tak && !force_takx && !topts.out_format_hint.empty()) {
+                std::cerr << "Error: folder conversion writes .tak or .takx files only, not '" << topts.out_format_hint
+                          << "'; specify -tak or -x.\n";
+                return 1;
+            }
+            if (cfg.write_correction && cfg.lossy_quality >= 0) {
+                std::cerr << "Error: hybrid correction sidecar (-c) is not supported in folder conversion mode.\n";
+                return 1;
+            }
+            FolderConvertOptions fopts;
+            fopts.input_dir = input_file;
+            fopts.output_dir = output_file;
+            fopts.cfg = cfg;
+            if (cfg.lossy_quality < 0) {
+                fopts.cfg.write_correction = false;
+                fopts.cfg.correction_file.clear();
+            }
+            fopts.topts = topts;
+            fopts.topts.preset = cfg.preset;
+            fopts.use_takx = !force_tak;
+            fopts.topts.target_is_tak233 = !fopts.use_takx;
+            fopts.topts.target_is_lossy_tak = (cfg.lossy_quality >= 0);
+            fopts.takx_no_pitch = takx_no_pitch;
+            fopts.takx_no_sparse = takx_no_sparse;
+            fopts.takx_no_nlms = takx_no_nlms;
+            fopts.takx_no_adaptive = takx_no_adaptive;
+            fopts.no_correction = no_correction;
+            fopts.require_correction = (cfg.lossy_quality < 0) ? require_correction : false;
+            fopts.quiet = quiet;
+            return do_folder_convert(fopts);
+        }
+        if (verify_flag) {
+            std::error_code ex_ec;
+            if (!std::filesystem::exists(path_from_utf8(input_file), ex_ec) || ex_ec) {
+                std::cerr << "Error: path '" << input_file << "' does not exist.\n";
+                return 1;
+            }
+            test_only = true;
+            force_decode = true;
+            check_md5 = true;
+        }
     }
 
     auto pause_if_requested = [&cfg, from_stdin](bool stdout_piped) {

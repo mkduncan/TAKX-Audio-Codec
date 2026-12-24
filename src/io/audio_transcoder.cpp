@@ -669,6 +669,21 @@ namespace takio {
             }
 
             if (!fallback_ffmpeg) {
+                if (opts.copy_tags && !dec.dropped_picture_sizes.empty()) {
+                    std::ostringstream wmsg;
+                    wmsg << "Warning: " << dec.dropped_picture_sizes.size() << " embedded picture(s) in '" << input_path
+                         << "' not stored (size: ";
+                    for (size_t wi = 0; wi < dec.dropped_picture_sizes.size(); ++wi) {
+                        if (wi > 0u) wmsg << ", ";
+                        wmsg << dec.dropped_picture_sizes[wi] << " bytes";
+                    }
+                    wmsg << "); the pictures of one file may take up 12 MiB together.";
+                    if (opts.warnings != nullptr) {
+                        opts.warnings->push_back(wmsg.str());
+                    } else {
+                        std::cerr << wmsg.str() << "\n";
+                    }
+                }
                 if (opts.copy_tags) extracted_tags_out = dec.tags;
                 if (opts.target_pcm_bits != 0) {
                     convert_pcm_bits_in_place(dec, opts.target_pcm_bits);
