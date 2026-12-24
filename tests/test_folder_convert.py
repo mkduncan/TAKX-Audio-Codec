@@ -567,6 +567,7 @@ def run_with_conpty(cmd: list[str], tag_token: str, timeout_s: float = 60.0) -> 
         wres = kernel32.WaitForSingleObject(pi.hProcess, wait_ms)
         if wres != WAIT_OBJECT_0:
             kernel32.TerminateProcess(pi.hProcess, 1)
+            kernel32.WaitForSingleObject(pi.hProcess, 5000)
             raise TimeoutError(f"ConPTY command timed out after {timeout_s}s: {cmd}")
 
         exit_code = DWORD(0)
