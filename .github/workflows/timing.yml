@@ -40,6 +40,7 @@ on:
       - "v*"
   pull_request:
     branches: [ main, master ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
     paths:
       - "tools/bench_timing.py"
       - ".github/workflows/timing.yml"
@@ -54,6 +55,7 @@ concurrency:
 jobs:
   public-timing-ratio:
     name: Public Corpus Timing Ratio (v1, ubuntu-24.04)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -121,8 +123,16 @@ jobs:
           cmake --build /tmp/takx_baseline_build --parallel --target takc
           /tmp/takx_baseline_build/bin/takc --version
 
-      - name: Cache public corpus source FLACs
+      - name: Cache public corpus source FLACs (write on main/tags only)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v1-${{ hashFiles('tools/public_corpus.json') }}
+
+      - name: Restore public corpus source FLACs cache (PR/branch read-only)
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_corpus_cache
           key: public-corpus-v1-${{ hashFiles('tools/public_corpus.json') }}

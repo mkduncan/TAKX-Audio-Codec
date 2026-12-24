@@ -3428,73 +3428,43 @@ namespace takx::detail {
                 state.E = E;
                 state.err_ema = err_ema;
                 state.pos = end_i;
-                return;
-            }
-
-            HuberWBoundTracker w_tracker;
-            if (!always_safe_sum) {
-                w_tracker.init(w, T);
             } else {
-                w_tracker.max_lane_w = 0;
-                w_tracker.total_sum_w = 0LL;
-            }
-            bool const always_fast_i32 = always_safe_sum;
-
-            int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
-            int64_t p4 = 0, p5 = 0, p6 = 0, p7 = 0;
-            __m256i pref_p03v = _mm256_setzero_si256();
-            __m256i pref_p47v = _mm256_setzero_si256();
-            bool have_prefetched_dot = false;
-            bool have_prefetched_vec = false;
-
-            int i = start_i;
-            for (; i + B <= end_i; i += B) {
-                const int16_t *__restrict r0 = reg + i;
-
-                if constexpr (B == 8) {
-                    if (!have_prefetched_dot) {
-                        huber_compute_dot_b8_avx2<T>(w, r0, w_tracker, kMaxSafeSumW, p0, p1, p2, p3, p4, p5, p6, p7);
-                        have_prefetched_vec = false;
-                    }
-                    have_prefetched_dot = false;
+                HuberWBoundTracker w_tracker;
+                if (!always_safe_sum) {
+                    w_tracker.init(w, T);
                 } else {
-                    if (!have_prefetched_dot) {
-                        __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                        if (w_tracker.can_single_chunk(kMaxSafeSumW)) {
-                            __m256i a0 = _mm256_setzero_si256();
-                            __m256i a1 = _mm256_setzero_si256();
-                            __m256i a2 = _mm256_setzero_si256();
-                            __m256i a3 = _mm256_setzero_si256();
-                            for (int j = 0; j < T; j += 16) {
-                                __m256i const vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
-                                const int16_t *rj = r0 + j;
-                                a0 = _mm256_add_epi32(
-                                    a0, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0)),
-                                                          vw));
-                                a1 = _mm256_add_epi32(
-                                    a1, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1)),
-                                                          vw));
-                                a2 = _mm256_add_epi32(
-                                    a2, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2)),
-                                                          vw));
-                                a3 = _mm256_add_epi32(
-                                    a3, _mm256_madd_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3)),
-                                                          vw));
-                            }
-                            if (w_tracker.can_fast_i32(kMaxSafeSumW)) {
-                                huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                            } else {
-                                huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
-                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
-                            }
-                        } else {
-                            for (int c = 0; c < T; c += 64) {
-                                constexpr int chunk = (T < 64) ? T : 64;
+                    w_tracker.max_lane_w = 0;
+                    w_tracker.total_sum_w = 0LL;
+                }
+                bool const always_fast_i32 = always_safe_sum;
+
+                int64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+                int64_t p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+                __m256i pref_p03v = _mm256_setzero_si256();
+                __m256i pref_p47v = _mm256_setzero_si256();
+                bool have_prefetched_dot = false;
+                bool have_prefetched_vec = false;
+
+                int i = start_i;
+                for (; i + B <= end_i; i += B) {
+                    const int16_t *__restrict r0 = reg + i;
+
+                    if constexpr (B == 8) {
+                        if (!have_prefetched_dot) {
+                            huber_compute_dot_b8_avx2<T>(w, r0, w_tracker, kMaxSafeSumW, p0, p1, p2, p3, p4, p5, p6,
+                                                         p7);
+                            have_prefetched_vec = false;
+                        }
+                        have_prefetched_dot = false;
+                    } else {
+                        if (!have_prefetched_dot) {
+                            __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                            if (w_tracker.can_single_chunk(kMaxSafeSumW)) {
                                 __m256i a0 = _mm256_setzero_si256();
                                 __m256i a1 = _mm256_setzero_si256();
                                 __m256i a2 = _mm256_setzero_si256();
                                 __m256i a3 = _mm256_setzero_si256();
-                                for (int j = c; j < c + chunk; j += 16) {
+                                for (int j = 0; j < T; j += 16) {
                                     __m256i const vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
                                     const int16_t *rj = r0 + j;
                                     a0 = _mm256_add_epi32(
@@ -3510,321 +3480,353 @@ namespace takx::detail {
                                         a3, _mm256_madd_epi16(
                                                 _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3)), vw));
                                 }
-                                huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
+                                if (w_tracker.can_fast_i32(kMaxSafeSumW)) {
+                                    huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                } else {
+                                    huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
+                                    huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                                }
+                            } else {
+                                for (int c = 0; c < T; c += 64) {
+                                    constexpr int chunk = (T < 64) ? T : 64;
+                                    __m256i a0 = _mm256_setzero_si256();
+                                    __m256i a1 = _mm256_setzero_si256();
+                                    __m256i a2 = _mm256_setzero_si256();
+                                    __m256i a3 = _mm256_setzero_si256();
+                                    for (int j = c; j < c + chunk; j += 16) {
+                                        __m256i const vw = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + j));
+                                        const int16_t *rj = r0 + j;
+                                        a0 = _mm256_add_epi32(
+                                            a0, _mm256_madd_epi16(
+                                                    _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 0)), vw));
+                                        a1 = _mm256_add_epi32(
+                                            a1, _mm256_madd_epi16(
+                                                    _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 1)), vw));
+                                        a2 = _mm256_add_epi32(
+                                            a2, _mm256_madd_epi16(
+                                                    _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 2)), vw));
+                                        a3 = _mm256_add_epi32(
+                                            a3, _mm256_madd_epi16(
+                                                    _mm256_loadu_si256(reinterpret_cast<const __m256i *>(rj + 3)), vw));
+                                    }
+                                    huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
+                                }
+                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
                             }
-                            huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                            have_prefetched_vec = false;
                         }
-                        have_prefetched_vec = false;
+                        have_prefetched_dot = false;
                     }
-                    have_prefetched_dot = false;
-                }
 
-                uint64_t const E_blk = (E >> 6) + reg_eps;
-                int const bw = static_cast<int>(std::bit_width(E_blk));
-                int64_t const inv_mul =
-                    mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
-                int64_t const thresh =
-                    (huber_q2 > 0)
-                        ? std::max<int64_t>(4LL, static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
-                        : 65535LL;
+                    uint64_t const E_blk = (E >> 6) + reg_eps;
+                    int const bw = static_cast<int>(std::bit_width(E_blk));
+                    int64_t const inv_mul =
+                        mu_q10 * static_cast<int64_t>(kRecipQ15[static_cast<size_t>((E_blk >> (bw - 5)) & 15ULL)]);
+                    int64_t const thresh =
+                        (huber_q2 > 0)
+                            ? std::max<int64_t>(4LL,
+                                                static_cast<int64_t>((err_ema * static_cast<uint64_t>(huber_q2)) >> 6))
+                            : 65535LL;
 
-                int16_t g_blk[B]{};
-                int any_nz = 0;
-                uint64_t abs_sum = 0ULL;
+                    int16_t g_blk[B]{};
+                    int any_nz = 0;
+                    uint64_t abs_sum = 0ULL;
 
-                if constexpr (B == 8) {
-                    if constexpr (FastShift) {
-                        __m256i const p03v = have_prefetched_vec ? pref_p03v : _mm256_set_epi64x(p3, p2, p1, p0);
-                        __m256i const p47v = have_prefetched_vec ? pref_p47v : _mm256_set_epi64x(p7, p6, p5, p4);
-                        huber_step_b8_fast_avx2(in_sig + i, out_sig + i, p03v, p47v, shift_s, fast_rsh, fast_rbias,
-                                                thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
-                    } else {
-                        huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 0], abs_sum, g_blk[0], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 1], abs_sum, g_blk[1], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 2], abs_sum, g_blk[2], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 3], abs_sum, g_blk[3], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 4], p4, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 4], abs_sum, g_blk[4], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 5], p5, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 5], abs_sum, g_blk[5], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 6], p6, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 6], abs_sum, g_blk[6], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 7], p7, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 7], abs_sum, g_blk[7], any_nz);
-                    }
-                    __m128i const v_in = _mm_loadu_si128(reinterpret_cast<const __m128i *>(reg + i + T));
-                    __m128i const v_out = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0));
-                    __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
-                    __m128i const ed2 = _mm_add_epi32(ed, _mm_shuffle_epi32(ed, 0xEE));
-                    __m128i const ed1 = _mm_add_epi32(ed2, _mm_shuffle_epi32(ed2, 0x55));
-                    E = static_cast<uint64_t>(static_cast<int64_t>(E) + static_cast<int64_t>(_mm_cvtsi128_si32(ed1)));
-                    if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
-                } else {
-                    if constexpr (FastShift) {
-                        __m256i const p03v = have_prefetched_vec ? pref_p03v : _mm256_set_epi64x(p3, p2, p1, p0);
-                        huber_step_b4_fast_avx2(in_sig + i, out_sig + i, p03v, shift_s, fast_rsh, fast_rbias, thresh,
-                                                inv_mul, bw, abs_sum, g_blk, any_nz);
-                    } else {
-                        huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 0], abs_sum, g_blk[0], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 1], abs_sum, g_blk[1], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 2], abs_sum, g_blk[2], any_nz);
-                        huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias, pred_rsh_fast,
-                                                     pred_rsh, pred_rbias, err_neg, err_lsh, thresh, inv_mul, bw,
-                                                     out_sig[i + 3], abs_sum, g_blk[3], any_nz);
-                    }
-                    __m128i const v_in = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(reg + i + T));
-                    __m128i const v_out = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0));
-                    __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
-                    __m128i const ed64 = _mm_cvtepi32_epi64(ed);
-                    __m128i const ed1 = _mm_add_epi64(ed64, _mm_srli_si128(ed64, 8));
-                    E = static_cast<uint64_t>(static_cast<int64_t>(E) + extract_lo_i64_avx2(ed1));
-                    if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
-                }
-
-                bool do_update = (any_nz != 0);
-                if constexpr (Leak) do_update = true;
-                if (do_update) {
-                    // Sparse non-zero g_blk compaction: |mulhrs(r, g)| <= 2048 so sum of <= 8 terms fits int16_t.
-                    int nz_cnt = 0;
-                    int64_t delta_max = 0;
-                    for (int k = 0; k < B; ++k) {
-                        int32_t const gk = g_blk[k];
-                        if (gk != 0) {
-                            ++nz_cnt;
-                            int64_t const ag = (gk < 0) ? -gk : gk;
-                            delta_max += ((static_cast<int64_t>(max_reg) * ag + 16384LL) >> 15) + 1LL;
-                        }
-                    }
-                    int64_t const next_ub = w_tracker.total_sum_w + static_cast<int64_t>(T) * delta_max;
-                    bool const lazy_fast_ok = always_fast_i32 || (next_ub <= static_cast<int64_t>(kMaxSafeSumW));
-                    int nz_off[B]{};
-                    __m256i nz_vg[B]{};
-                    if (nz_cnt > 0 && nz_cnt < B) {
-                        int idx = 0;
-                        for (int k = 0; k < B; ++k) {
-                            if (g_blk[k] != 0) {
-                                nz_off[idx] = k;
-                                nz_vg[idx] = _mm256_set1_epi16(g_blk[k]);
-                                ++idx;
-                            }
-                        }
-                    }
                     if constexpr (B == 8) {
-                        if (i + 16 <= end_i && (always_fast_i32 || w_tracker.can_single_chunk(kMaxSafeSumW))) {
-                            const int16_t *__restrict rn = r0 + 8;
-                            __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
-                            __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
-                            __m256i a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256();
-                            __m256i a6 = _mm256_setzero_si256(), a7 = _mm256_setzero_si256();
-                            __m256i vlane_u = _mm256_setzero_si256();
-                            if (lazy_fast_ok) {
-                                if (nz_cnt == 8) {
-                                    huber_fused_update_dot_b8_avx2<T, Leak, 8, false>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                      nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                      a3, a4, a5, a6, a7, vlane_u);
-                                } else if (nz_cnt == 0) {
-                                    huber_fused_update_dot_b8_avx2<T, Leak, 0, false>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                      nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                      a3, a4, a5, a6, a7, vlane_u);
-                                } else {
-                                    huber_fused_update_dot_b8_avx2<T, Leak, 1, false>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                      nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                      a3, a4, a5, a6, a7, vlane_u);
-                                }
-                                if (!always_fast_i32) {
-                                    w_tracker.total_sum_w = next_ub;
-                                    w_tracker.max_lane_w =
-                                        static_cast<int32_t>(std::min<int64_t>(2147483647LL, next_ub));
-                                }
-                                if constexpr (FastShift) {
-                                    pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
-                                    pref_p47v = huber_hadd_i32_4_vec_avx2(a4, a5, a6, a7);
-                                    have_prefetched_vec = true;
-                                } else {
-                                    huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                                    huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
-                                    have_prefetched_vec = false;
-                                }
-                                have_prefetched_dot = true;
-                            } else {
-                                if (nz_cnt == 8) {
-                                    huber_fused_update_dot_b8_avx2<T, Leak, 8, true>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                     nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                     a3, a4, a5, a6, a7, vlane_u);
-                                } else if (nz_cnt == 0) {
-                                    huber_fused_update_dot_b8_avx2<T, Leak, 0, true>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                     nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                     a3, a4, a5, a6, a7, vlane_u);
-                                } else {
-                                    huber_fused_update_dot_b8_avx2<T, Leak, 1, true>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                     nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                     a3, a4, a5, a6, a7, vlane_u);
-                                }
-                                w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
-                                if (w_tracker.can_single_chunk(kMaxSafeSumW)) {
-                                    if (w_tracker.can_fast_i32(kMaxSafeSumW)) {
-                                        if constexpr (FastShift) {
-                                            pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
-                                            pref_p47v = huber_hadd_i32_4_vec_avx2(a4, a5, a6, a7);
-                                            have_prefetched_vec = true;
-                                        } else {
-                                            huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                                            huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
-                                            have_prefetched_vec = false;
-                                        }
-                                    } else {
-                                        __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                                        __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
-                                        huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
-                                        huber_accum_u64_pair_avx2(a4, a5, a6, a7, u45, u67);
-                                        if constexpr (FastShift) {
-                                            pref_p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
-                                            pref_p47v = huber_extract_u64_pair_vec_avx2(u45, u67);
-                                            have_prefetched_vec = true;
-                                        } else {
-                                            huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
-                                            huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
-                                            have_prefetched_vec = false;
-                                        }
-                                    }
-                                    have_prefetched_dot = true;
-                                }
-                            }
+                        if constexpr (FastShift) {
+                            __m256i const p03v = have_prefetched_vec ? pref_p03v : _mm256_set_epi64x(p3, p2, p1, p0);
+                            __m256i const p47v = have_prefetched_vec ? pref_p47v : _mm256_set_epi64x(p7, p6, p5, p4);
+                            huber_step_b8_fast_avx2(in_sig + i, out_sig + i, p03v, p47v, shift_s, fast_rsh, fast_rbias,
+                                                    thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
                         } else {
-                            __m256i vlane_u = _mm256_setzero_si256();
-                            if (nz_cnt == 8) {
-                                huber_update_only_avx2<T, 8, Leak, 8>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
-                                                                      vmax_w, vlane_u);
-                            } else if (nz_cnt == 0) {
-                                huber_update_only_avx2<T, 8, Leak, 0>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
-                                                                      vmax_w, vlane_u);
-                            } else {
-                                huber_update_only_avx2<T, 8, Leak, 1>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
-                                                                      vmax_w, vlane_u);
-                            }
-                            if (!always_fast_i32) w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 0], abs_sum, g_blk[0], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 1], abs_sum, g_blk[1], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 2], abs_sum, g_blk[2], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 4], p4, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 4], abs_sum, g_blk[4], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 5], p5, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 5], abs_sum, g_blk[5], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 6], p6, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 6], abs_sum, g_blk[6], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 7], p7, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 7], abs_sum, g_blk[7], any_nz);
                         }
+                        __m128i const v_in = _mm_loadu_si128(reinterpret_cast<const __m128i *>(reg + i + T));
+                        __m128i const v_out = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0));
+                        __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
+                        __m128i const ed2 = _mm_add_epi32(ed, _mm_shuffle_epi32(ed, 0xEE));
+                        __m128i const ed1 = _mm_add_epi32(ed2, _mm_shuffle_epi32(ed2, 0x55));
+                        E = static_cast<uint64_t>(static_cast<int64_t>(E) +
+                                                  static_cast<int64_t>(_mm_cvtsi128_si32(ed1)));
+                        if (huber_q2 > 0) err_ema = ((err_ema * 3ULL) + (abs_sum << 1) + 2ULL) >> 2;
                     } else {
-                        if (i + 8 <= end_i && (always_fast_i32 || w_tracker.can_single_chunk(kMaxSafeSumW))) {
-                            const int16_t *__restrict rn = r0 + 4;
-                            __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
-                            __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
-                            __m256i vlane_u = _mm256_setzero_si256();
-                            if (lazy_fast_ok) {
-                                if (nz_cnt == 4) {
-                                    huber_fused_update_dot_b4_avx2<T, Leak, 4, false>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                      nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                      a3, vlane_u);
-                                } else if (nz_cnt == 0) {
-                                    huber_fused_update_dot_b4_avx2<T, Leak, 0, false>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                      nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                      a3, vlane_u);
-                                } else {
-                                    huber_fused_update_dot_b4_avx2<T, Leak, 1, false>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                      nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                      a3, vlane_u);
+                        if constexpr (FastShift) {
+                            __m256i const p03v = have_prefetched_vec ? pref_p03v : _mm256_set_epi64x(p3, p2, p1, p0);
+                            huber_step_b4_fast_avx2(in_sig + i, out_sig + i, p03v, shift_s, fast_rsh, fast_rbias,
+                                                    thresh, inv_mul, bw, abs_sum, g_blk, any_nz);
+                        } else {
+                            huber_step_k_avx2<FastShift>(in_sig[i + 0], p0, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 0], abs_sum, g_blk[0], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 1], p1, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 1], abs_sum, g_blk[1], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 2], p2, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 2], abs_sum, g_blk[2], any_nz);
+                            huber_step_k_avx2<FastShift>(in_sig[i + 3], p3, shift_s, fast_rsh, fast_rbias,
+                                                         pred_rsh_fast, pred_rsh, pred_rbias, err_neg, err_lsh, thresh,
+                                                         inv_mul, bw, out_sig[i + 3], abs_sum, g_blk[3], any_nz);
+                        }
+                        __m128i const v_in = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(reg + i + T));
+                        __m128i const v_out = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(r0));
+                        __m128i const ed = _mm_sub_epi32(_mm_madd_epi16(v_in, v_in), _mm_madd_epi16(v_out, v_out));
+                        __m128i const ed64 = _mm_cvtepi32_epi64(ed);
+                        __m128i const ed1 = _mm_add_epi64(ed64, _mm_srli_si128(ed64, 8));
+                        E = static_cast<uint64_t>(static_cast<int64_t>(E) + extract_lo_i64_avx2(ed1));
+                        if (huber_q2 > 0) err_ema = ((err_ema * 7ULL) + (abs_sum << 2) + 4ULL) >> 3;
+                    }
+
+                    bool do_update = (any_nz != 0);
+                    if constexpr (Leak) do_update = true;
+                    if (do_update) {
+                        // Sparse non-zero g_blk compaction: |mulhrs(r, g)| <= 2048 so sum of <= 8 terms fits int16_t.
+                        int nz_cnt = 0;
+                        int64_t delta_max = 0;
+                        for (int k = 0; k < B; ++k) {
+                            int32_t const gk = g_blk[k];
+                            if (gk != 0) {
+                                ++nz_cnt;
+                                int64_t const ag = (gk < 0) ? -gk : gk;
+                                delta_max += ((static_cast<int64_t>(max_reg) * ag + 16384LL) >> 15) + 1LL;
+                            }
+                        }
+                        int64_t const next_ub = w_tracker.total_sum_w + static_cast<int64_t>(T) * delta_max;
+                        bool const lazy_fast_ok = always_fast_i32 || (next_ub <= static_cast<int64_t>(kMaxSafeSumW));
+                        int nz_off[B]{};
+                        __m256i nz_vg[B]{};
+                        if (nz_cnt > 0 && nz_cnt < B) {
+                            int idx = 0;
+                            for (int k = 0; k < B; ++k) {
+                                if (g_blk[k] != 0) {
+                                    nz_off[idx] = k;
+                                    nz_vg[idx] = _mm256_set1_epi16(g_blk[k]);
+                                    ++idx;
                                 }
-                                if (!always_fast_i32) {
-                                    w_tracker.total_sum_w = next_ub;
-                                    w_tracker.max_lane_w =
-                                        static_cast<int32_t>(std::min<int64_t>(2147483647LL, next_ub));
-                                }
-                                if constexpr (FastShift) {
-                                    pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
-                                    have_prefetched_vec = true;
-                                } else {
-                                    huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                                    have_prefetched_vec = false;
-                                }
-                                have_prefetched_dot = true;
-                            } else {
-                                if (nz_cnt == 4) {
-                                    huber_fused_update_dot_b4_avx2<T, Leak, 4, true>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                     nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                     a3, vlane_u);
-                                } else if (nz_cnt == 0) {
-                                    huber_fused_update_dot_b4_avx2<T, Leak, 0, true>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                     nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                     a3, vlane_u);
-                                } else {
-                                    huber_fused_update_dot_b4_avx2<T, Leak, 1, true>(w, r0, rn, g_blk, nz_cnt, nz_off,
-                                                                                     nz_vg, vmin_w, vmax_w, a0, a1, a2,
-                                                                                     a3, vlane_u);
-                                }
-                                w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
-                                if (w_tracker.can_single_chunk(kMaxSafeSumW)) {
-                                    if (w_tracker.can_fast_i32(kMaxSafeSumW)) {
-                                        if constexpr (FastShift) {
-                                            pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
-                                            have_prefetched_vec = true;
-                                        } else {
-                                            huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
-                                            have_prefetched_vec = false;
-                                        }
+                            }
+                        }
+                        if constexpr (B == 8) {
+                            if (i + 16 <= end_i && (always_fast_i32 || w_tracker.can_single_chunk(kMaxSafeSumW))) {
+                                const int16_t *__restrict rn = r0 + 8;
+                                __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
+                                __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
+                                __m256i a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256();
+                                __m256i a6 = _mm256_setzero_si256(), a7 = _mm256_setzero_si256();
+                                __m256i vlane_u = _mm256_setzero_si256();
+                                if (lazy_fast_ok) {
+                                    if (nz_cnt == 8) {
+                                        huber_fused_update_dot_b8_avx2<T, Leak, 8, false>(
+                                            w, r0, rn, g_blk, nz_cnt, nz_off, nz_vg, vmin_w, vmax_w, a0, a1, a2, a3, a4,
+                                            a5, a6, a7, vlane_u);
+                                    } else if (nz_cnt == 0) {
+                                        huber_fused_update_dot_b8_avx2<T, Leak, 0, false>(
+                                            w, r0, rn, g_blk, nz_cnt, nz_off, nz_vg, vmin_w, vmax_w, a0, a1, a2, a3, a4,
+                                            a5, a6, a7, vlane_u);
                                     } else {
-                                        __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
-                                        huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
-                                        if constexpr (FastShift) {
-                                            pref_p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
-                                            have_prefetched_vec = true;
-                                        } else {
-                                            huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
-                                            have_prefetched_vec = false;
-                                        }
+                                        huber_fused_update_dot_b8_avx2<T, Leak, 1, false>(
+                                            w, r0, rn, g_blk, nz_cnt, nz_off, nz_vg, vmin_w, vmax_w, a0, a1, a2, a3, a4,
+                                            a5, a6, a7, vlane_u);
+                                    }
+                                    if (!always_fast_i32) {
+                                        w_tracker.total_sum_w = next_ub;
+                                        w_tracker.max_lane_w =
+                                            static_cast<int32_t>(std::min<int64_t>(2147483647LL, next_ub));
+                                    }
+                                    if constexpr (FastShift) {
+                                        pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                        pref_p47v = huber_hadd_i32_4_vec_avx2(a4, a5, a6, a7);
+                                        have_prefetched_vec = true;
+                                    } else {
+                                        huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                        huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                                        have_prefetched_vec = false;
                                     }
                                     have_prefetched_dot = true;
+                                } else {
+                                    if (nz_cnt == 8) {
+                                        huber_fused_update_dot_b8_avx2<T, Leak, 8, true>(
+                                            w, r0, rn, g_blk, nz_cnt, nz_off, nz_vg, vmin_w, vmax_w, a0, a1, a2, a3, a4,
+                                            a5, a6, a7, vlane_u);
+                                    } else if (nz_cnt == 0) {
+                                        huber_fused_update_dot_b8_avx2<T, Leak, 0, true>(
+                                            w, r0, rn, g_blk, nz_cnt, nz_off, nz_vg, vmin_w, vmax_w, a0, a1, a2, a3, a4,
+                                            a5, a6, a7, vlane_u);
+                                    } else {
+                                        huber_fused_update_dot_b8_avx2<T, Leak, 1, true>(
+                                            w, r0, rn, g_blk, nz_cnt, nz_off, nz_vg, vmin_w, vmax_w, a0, a1, a2, a3, a4,
+                                            a5, a6, a7, vlane_u);
+                                    }
+                                    w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
+                                    if (w_tracker.can_single_chunk(kMaxSafeSumW)) {
+                                        if (w_tracker.can_fast_i32(kMaxSafeSumW)) {
+                                            if constexpr (FastShift) {
+                                                pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                                pref_p47v = huber_hadd_i32_4_vec_avx2(a4, a5, a6, a7);
+                                                have_prefetched_vec = true;
+                                            } else {
+                                                huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                                huber_hadd_i32_4_avx2(a4, a5, a6, a7, p4, p5, p6, p7);
+                                                have_prefetched_vec = false;
+                                            }
+                                        } else {
+                                            __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                                            __m256i u45 = _mm256_setzero_si256(), u67 = _mm256_setzero_si256();
+                                            huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
+                                            huber_accum_u64_pair_avx2(a4, a5, a6, a7, u45, u67);
+                                            if constexpr (FastShift) {
+                                                pref_p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
+                                                pref_p47v = huber_extract_u64_pair_vec_avx2(u45, u67);
+                                                have_prefetched_vec = true;
+                                            } else {
+                                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                                                huber_extract_u64_pair_avx2(u45, u67, p4, p5, p6, p7);
+                                                have_prefetched_vec = false;
+                                            }
+                                        }
+                                        have_prefetched_dot = true;
+                                    }
                                 }
+                            } else {
+                                __m256i vlane_u = _mm256_setzero_si256();
+                                if (nz_cnt == 8) {
+                                    huber_update_only_avx2<T, 8, Leak, 8>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
+                                                                          vmax_w, vlane_u);
+                                } else if (nz_cnt == 0) {
+                                    huber_update_only_avx2<T, 8, Leak, 0>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
+                                                                          vmax_w, vlane_u);
+                                } else {
+                                    huber_update_only_avx2<T, 8, Leak, 1>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
+                                                                          vmax_w, vlane_u);
+                                }
+                                if (!always_fast_i32) w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
                             }
                         } else {
-                            __m256i vlane_u = _mm256_setzero_si256();
-                            if (nz_cnt == 4) {
-                                huber_update_only_avx2<T, 4, Leak, 4>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
-                                                                      vmax_w, vlane_u);
-                            } else if (nz_cnt == 0) {
-                                huber_update_only_avx2<T, 4, Leak, 0>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
-                                                                      vmax_w, vlane_u);
+                            if (i + 8 <= end_i && (always_fast_i32 || w_tracker.can_single_chunk(kMaxSafeSumW))) {
+                                const int16_t *__restrict rn = r0 + 4;
+                                __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
+                                __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
+                                __m256i vlane_u = _mm256_setzero_si256();
+                                if (lazy_fast_ok) {
+                                    if (nz_cnt == 4) {
+                                        huber_fused_update_dot_b4_avx2<T, Leak, 4, false>(w, r0, rn, g_blk, nz_cnt,
+                                                                                          nz_off, nz_vg, vmin_w, vmax_w,
+                                                                                          a0, a1, a2, a3, vlane_u);
+                                    } else if (nz_cnt == 0) {
+                                        huber_fused_update_dot_b4_avx2<T, Leak, 0, false>(w, r0, rn, g_blk, nz_cnt,
+                                                                                          nz_off, nz_vg, vmin_w, vmax_w,
+                                                                                          a0, a1, a2, a3, vlane_u);
+                                    } else {
+                                        huber_fused_update_dot_b4_avx2<T, Leak, 1, false>(w, r0, rn, g_blk, nz_cnt,
+                                                                                          nz_off, nz_vg, vmin_w, vmax_w,
+                                                                                          a0, a1, a2, a3, vlane_u);
+                                    }
+                                    if (!always_fast_i32) {
+                                        w_tracker.total_sum_w = next_ub;
+                                        w_tracker.max_lane_w =
+                                            static_cast<int32_t>(std::min<int64_t>(2147483647LL, next_ub));
+                                    }
+                                    if constexpr (FastShift) {
+                                        pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                        have_prefetched_vec = true;
+                                    } else {
+                                        huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                        have_prefetched_vec = false;
+                                    }
+                                    have_prefetched_dot = true;
+                                } else {
+                                    if (nz_cnt == 4) {
+                                        huber_fused_update_dot_b4_avx2<T, Leak, 4, true>(w, r0, rn, g_blk, nz_cnt,
+                                                                                         nz_off, nz_vg, vmin_w, vmax_w,
+                                                                                         a0, a1, a2, a3, vlane_u);
+                                    } else if (nz_cnt == 0) {
+                                        huber_fused_update_dot_b4_avx2<T, Leak, 0, true>(w, r0, rn, g_blk, nz_cnt,
+                                                                                         nz_off, nz_vg, vmin_w, vmax_w,
+                                                                                         a0, a1, a2, a3, vlane_u);
+                                    } else {
+                                        huber_fused_update_dot_b4_avx2<T, Leak, 1, true>(w, r0, rn, g_blk, nz_cnt,
+                                                                                         nz_off, nz_vg, vmin_w, vmax_w,
+                                                                                         a0, a1, a2, a3, vlane_u);
+                                    }
+                                    w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
+                                    if (w_tracker.can_single_chunk(kMaxSafeSumW)) {
+                                        if (w_tracker.can_fast_i32(kMaxSafeSumW)) {
+                                            if constexpr (FastShift) {
+                                                pref_p03v = huber_hadd_i32_4_vec_avx2(a0, a1, a2, a3);
+                                                have_prefetched_vec = true;
+                                            } else {
+                                                huber_hadd_i32_4_avx2(a0, a1, a2, a3, p0, p1, p2, p3);
+                                                have_prefetched_vec = false;
+                                            }
+                                        } else {
+                                            __m256i u01 = _mm256_setzero_si256(), u23 = _mm256_setzero_si256();
+                                            huber_accum_u64_pair_avx2(a0, a1, a2, a3, u01, u23);
+                                            if constexpr (FastShift) {
+                                                pref_p03v = huber_extract_u64_pair_vec_avx2(u01, u23);
+                                                have_prefetched_vec = true;
+                                            } else {
+                                                huber_extract_u64_pair_avx2(u01, u23, p0, p1, p2, p3);
+                                                have_prefetched_vec = false;
+                                            }
+                                        }
+                                        have_prefetched_dot = true;
+                                    }
+                                }
                             } else {
-                                huber_update_only_avx2<T, 4, Leak, 1>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
-                                                                      vmax_w, vlane_u);
+                                __m256i vlane_u = _mm256_setzero_si256();
+                                if (nz_cnt == 4) {
+                                    huber_update_only_avx2<T, 4, Leak, 4>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
+                                                                          vmax_w, vlane_u);
+                                } else if (nz_cnt == 0) {
+                                    huber_update_only_avx2<T, 4, Leak, 0>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
+                                                                          vmax_w, vlane_u);
+                                } else {
+                                    huber_update_only_avx2<T, 4, Leak, 1>(w, r0, g_blk, nz_cnt, nz_off, nz_vg, vmin_w,
+                                                                          vmax_w, vlane_u);
+                                }
+                                if (!always_fast_i32) w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
                             }
-                            if (!always_fast_i32) w_tracker.set_from_vlane(vlane_u, kMaxSafeSumW);
                         }
                     }
                 }
-            }
 
-            if (i < end_i && end_i == total_len) {
-                int const cnt = end_i - i;
-                for (int k = 0; k < cnt; ++k) {
-                    const int16_t *rk = reg + (i + k);
-                    int64_t dot = 0;
-                    for (int j = 0; j < T; ++j) dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
-                    int64_t const pred = scale_pred_q15_bi(dot, shift_s);
-                    out_sig[i + k] = in_sig[i + k] - pred;
+                if (i < end_i && end_i == total_len) {
+                    int const cnt = end_i - i;
+                    for (int k = 0; k < cnt; ++k) {
+                        const int16_t *rk = reg + (i + k);
+                        int64_t dot = 0;
+                        for (int j = 0; j < T; ++j) dot += static_cast<int64_t>(w[j]) * static_cast<int64_t>(rk[j]);
+                        int64_t const pred = scale_pred_q15_bi(dot, shift_s);
+                        out_sig[i + k] = in_sig[i + k] - pred;
+                    }
                 }
-            }
 
-            state.E = E;
-            state.err_ema = err_ema;
-            state.pos = end_i;
+                state.E = E;
+                state.err_ema = err_ema;
+                state.pos = end_i;
+            }
         }
 
         template <int B, bool FastShift, bool Leak>
@@ -3935,6 +3937,7 @@ namespace takx::detail {
             vst1q_s16(state.w + 8, vw1);
             state.E = E;
             state.err_ema = err_ema;
+            state.pos = end_i;
         }
 
         template <int T, int B, bool FastShift>
@@ -4168,6 +4171,7 @@ namespace takx::detail {
             }
             state.E = E;
             state.err_ema = err_ema;
+            state.pos = end_i;
         }
 
         template <int B, bool FastShift>

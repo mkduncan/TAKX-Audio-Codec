@@ -57,6 +57,13 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from check_docs import check_hosted_runner_times_text  # noqa: E402
 from check_fuzz_encode_stats import check_logs as check_encode_fuzz_logs  # noqa: E402
+from ci_plan import (  # noqa: E402
+    REQUIRED_BENCH_JOBS,
+    REQUIRED_CI_JOBS,
+    REQUIRED_CODEQL_JOBS,
+    REQUIRED_MATRIX_COMPAT_JOBS,
+    is_full_workflow_run,
+)
 
 REQUIRED_PUSH_WORKFLOWS = (
     "Build & Test",
@@ -157,6 +164,12 @@ class Provider:
     def list_artifacts(self, repo: str, run_id: int) -> list[dict]:
         raise NotImplementedError
 
+    def list_jobs(self, repo: str, run_id: int) -> list[dict]:
+        raise NotImplementedError
+
+    def list_recent_runs(self, repo: str) -> list[RunInfo]:
+        return []
+
     def download_artifact(self, repo: str, run_id: int, name: str, dest: pathlib.Path) -> bool:
         raise NotImplementedError
 
@@ -184,12 +197,18 @@ class Provider:
         """Return current UTC date as 'YYYY-MM-DD'."""
         raise NotImplementedError
 
+    def tag_utc_date(self, tag: str) -> str | None:
+        """Return the UTC 'YYYY-MM-DD' date of git tag `tag`, or None if absent locally."""
+        raise NotImplementedError
+
 
 class LiveProvider(Provider):
     def __init__(self, repo_root: pathlib.Path, repo: str = "") -> None:
         self.repo_root = repo_root
         self.repo = repo
         self._run_cache: dict[int, RunInfo | None] = {}
+        self._jobs_cache: dict[int, list[dict]] = {}
+        self._arts_cache: dict[int, list[dict]] = {}
         self._tree_cache: dict[str, str | None] = {}
         self._release_body_cache: dict[str, str | None] = {}
         self._preloaded = False
@@ -254,11 +273,30 @@ class LiveProvider(Provider):
         return info
 
     def list_artifacts(self, repo: str, run_id: int) -> list[dict]:
+        if run_id in self._arts_cache:
+            return list(self._arts_cache[run_id])
         out = subprocess.check_output(
             ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"],
             text=True,
         )
-        return list(json.loads(out).get("artifacts", []))
+        arts = list(json.loads(out).get("artifacts", []))
+        self._arts_cache[run_id] = arts
+        return list(arts)
+
+    def list_jobs(self, repo: str, run_id: int) -> list[dict]:
+        if run_id in self._jobs_cache:
+            return list(self._jobs_cache[run_id])
+        out = subprocess.check_output(
+            ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"],
+            text=True,
+        )
+        jobs = list(json.loads(out).get("jobs", []))
+        self._jobs_cache[run_id] = jobs
+        return list(jobs)
+
+    def list_recent_runs(self, repo: str) -> list[RunInfo]:
+        self.preload_runs(repo)
+        return [r for r in self._run_cache.values() if r is not None]
 
     def download_artifact(self, repo: str, run_id: int, name: str, dest: pathlib.Path) -> bool:
         dest.mkdir(parents=True, exist_ok=True)
@@ -378,6 +416,20 @@ class LiveProvider(Provider):
 
     def utc_today(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def tag_utc_date(self, tag: str) -> str | None:
+        proc = subprocess.run(
+            ["git", "for-each-ref", "--format=%(creatordate:unix)", f"refs/tags/{tag}"],
+            cwd=str(self.repo_root),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            return None
+        raw = proc.stdout.strip()
+        if not raw or not raw.isdigit():
+            return None
+        return datetime.fromtimestamp(int(raw), tz=timezone.utc).strftime("%Y-%m-%d")
 
 
 def required_fuzz_targets_for_paths(changed_paths: list[str]) -> dict[str, list[str]]:
@@ -566,6 +618,51 @@ def all_passing_timing_runs(runs: list[RunInfo]) -> list[RunInfo]:
     return matching
 
 
+_FRESHNESS_EXPLANATION_RE = re.compile(
+    r"\b(unchanged from|unchanged since|byte-identical|no codec change|no encoder/decoder change|carry-over)\b",
+    re.IGNORECASE,
+)
+
+
+def check_readme_figure_freshness(repo_root: pathlib.Path, current_tag: str, errors: list[str]) -> None:
+    """Fail release gate if archived competitor timing figures are older than `current_tag` without explanation."""
+    target_sv = parse_semver_tag(current_tag)
+    if target_sv is None:
+        return
+    ver = current_tag[1:] if current_tag.startswith("v") else current_tag
+    p1 = repo_root / "docs" / "assets" / "competitor_timing_win64_run1.json"
+    p2 = repo_root / "docs" / "assets" / "competitor_timing_win64_run2.json"
+    rm_path = repo_root / "README.md"
+    if not (p1.is_file() and p2.is_file() and rm_path.is_file()):
+        return
+    readme_text = rm_path.read_text(encoding="utf-8")
+    start_hdr = "### Encode & Decode Speed Ratios"
+    end_marker = "<!-- COMPETITOR_TIMING_TABLE_END -->"
+    i0 = readme_text.find(start_hdr)
+    i1 = readme_text.find(end_marker)
+    section = readme_text[i0 : i1 + len(end_marker)] if (i0 >= 0 and i1 > i0) else readme_text
+    for idx, p in ((1, p1), (2, p2)):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"Invalid JSON in {p.name}: {exc}")
+            continue
+        takc_s = str((doc.get("tool_versions") or {}).get("takc", ""))
+        m = re.search(r"TAKX Audio Codec\s+(\d+\.\d+\.\d+)", takc_s)
+        if not m:
+            continue
+        meas_ver = m.group(1)
+        meas_sv = parse_semver_tag(f"v{meas_ver}")
+        if meas_sv is not None and meas_sv < target_sv:
+            has_ver = meas_ver in section
+            has_reason = bool(_FRESHNESS_EXPLANATION_RE.search(section))
+            if not (has_ver and has_reason):
+                errors.append(
+                    f"README.md competitor timing run{idx} figures are from {meas_ver}, older than release {ver}, "
+                    f"without naming {meas_ver} and explaining why they still apply"
+                )
+
+
 def check_changelog_dates(
     repo: str,
     current_tag: str,
@@ -575,13 +672,14 @@ def check_changelog_dates(
     *,
     require_current_dated: bool = True,
 ) -> None:
-    """Enforce CHANGELOG.md section dates match GitHub Release UTC publication dates.
+    """Enforce CHANGELOG.md section dates match each tag's UTC date.
 
-    When `require_current_dated=True` (release gate / generation), `current_tag` must have a dated
-    heading matching its GitHub Release UTC date (or UTC today if unpublished). When `False`
-    (`--mode cited` during development), `current_tag` must use an undated heading `## [ver]` if
-    unpublished, and any date on an unpublished version (current or non-current, other than legacy
-    2.0.0 / 2.2.0) is rejected.
+    Checks dated headings against `provider.tag_utc_date(tag)` both before and after GitHub
+    Release publication, falling back to the GitHub Release `published_at` UTC date only when the
+    git tag is unavailable locally (or UTC today for unpublished pre-tag checks). When
+    `require_current_dated=False` (`--mode cited` during development), `current_tag` must use an
+    undated heading `## [ver]` if unpublished, and any date on an unpublished version (current or
+    non-current, other than legacy 2.0.0 / 2.2.0) is rejected.
     """
     try:
         published = provider.list_releases(repo)
@@ -590,16 +688,22 @@ def check_changelog_dates(
         return
     today = provider.utc_today()
     cur_ver = current_tag[1:] if current_tag.startswith("v") else current_tag
+    cur_tag_date = provider.tag_utc_date(current_tag) if require_current_dated else None
     found_current = False
     for m in CHANGELOG_HEADING_DATE_RE.finditer(changelog_text):
         ver, cl_date = m.group(1), m.group(2)
         tag = f"v{ver}"
         if tag in published:
-            pub_date = published[tag]
-            if cl_date != pub_date:
+            tag_date = provider.tag_utc_date(tag)
+            expected_date = tag_date if tag_date is not None else published[tag]
+            if cl_date != expected_date:
+                src_label = (
+                    f"tag {tag} UTC date is {tag_date}"
+                    if tag_date is not None
+                    else f"GitHub Release {tag} published_at UTC date is {published[tag]}"
+                )
                 errors.append(
-                    f"CHANGELOG.md date mismatch for [{ver}]: changelog has {cl_date}, "
-                    f"GitHub Release {tag} published_at UTC date is {pub_date}"
+                    f"CHANGELOG.md date mismatch for [{ver}]: changelog has {cl_date}, {src_label}"
                 )
         elif ver == cur_ver:
             if not require_current_dated:
@@ -607,6 +711,12 @@ def check_changelog_dates(
                     f"CHANGELOG.md has a date '{cl_date}' on unpublished current version [{ver}] "
                     f"(no GitHub Release {tag})"
                 )
+            elif cur_tag_date is not None:
+                if cl_date != cur_tag_date:
+                    errors.append(
+                        f"CHANGELOG.md date mismatch for unpublished current release [{ver}]: "
+                        f"changelog has {cl_date}, tag {current_tag} UTC date is {cur_tag_date}"
+                    )
             elif cl_date != today:
                 errors.append(
                     f"CHANGELOG.md date mismatch for unpublished current release [{ver}]: "
@@ -1118,19 +1228,57 @@ def check_gate(
     work_dir: pathlib.Path | None = None,
 ) -> tuple[RunInfo | None, RunInfo | None, list[RunInfo]]:
     runs = provider.list_runs_for_sha(repo, target_sha)
+    target_tree = provider.tree_for_ref(target_sha)
+    recent_runs = provider.list_recent_runs(repo)
+    seen_ids = {r.run_id for r in runs}
+    all_runs = list(runs) + [r for r in recent_runs if r.run_id not in seen_ids]
     cov_run: RunInfo | None = None
     timing_run: RunInfo | None = None
     passed_runs: list[RunInfo] = []
 
+    def _matches_target_tree(r: RunInfo) -> bool:
+        if r.head_sha == target_sha:
+            return True
+        if target_tree is None:
+            return False
+        return provider.tree_for_ref(r.head_sha) == target_tree
+
+    def _is_full_passing(wf_name: str, r: RunInfo) -> tuple[bool, str, list[dict]]:
+        if r.status != "completed" or r.conclusion != "success":
+            return False, f"{r.status}/{r.conclusion}", []
+        arts = provider.list_artifacts(repo, r.run_id) if wf_name == "Build & Test" else []
+        jobs = provider.list_jobs(repo, r.run_id)
+        ok, reason = is_full_workflow_run(wf_name, jobs, arts if wf_name == "Build & Test" else None)
+        return ok, reason, arts
+
     for wf in REQUIRED_PUSH_WORKFLOWS:
-        latest = latest_matching_run(runs, wf, require_success=False)
-        if latest is None or latest.status != "completed" or latest.conclusion != "success":
-            st = f"{latest.status}/{latest.conclusion}" if latest else "missing"
-            errors.append(f"Required push workflow '{wf}' on {target_sha[:12]} is not passing ({st})")
+        # Prefer exact target_sha (and main/master for Public Corpus Benchmark), then any same-tree full run.
+        cands = [r for r in all_runs if r.name == wf and _matches_target_tree(r)]
+        cands.sort(
+            key=lambda r: (
+                r.head_sha == target_sha,
+                r.head_branch in ("main", "master"),
+                r.created_at,
+                r.run_id,
+            ),
+            reverse=True,
+        )
+        matched_run: RunInfo | None = None
+        last_reason = "missing"
+        for cand in cands:
+            ok, reason, _ = _is_full_passing(wf, cand)
+            if ok:
+                matched_run = cand
+                break
+            last_reason = f"run {cand.run_id} on {cand.head_sha[:12]}: {reason}"
+        if matched_run is None:
+            errors.append(
+                f"Required push workflow '{wf}' on {target_sha[:12]} (or same tree) has no full passing run ({last_reason})"
+            )
         else:
-            passed_runs.append(latest)
+            passed_runs.append(matched_run)
             if wf == "Build & Test":
-                cov_run = latest
+                cov_run = matched_run
 
     timing_runs = all_passing_timing_runs(runs)
     if not timing_runs:
@@ -1159,6 +1307,7 @@ def check_gate(
     if not sec:
         errors.append(f"CHANGELOG.md has no non-empty '## [{ver}]' section")
     check_changelog_dates(repo, tag, changelog, provider, errors)
+    check_readme_figure_freshness(repo_root, tag, errors)
 
     verify_cited_runs(
         repo=repo,
@@ -1375,6 +1524,8 @@ def run_self_test() -> int:
             releases: dict[str, str] | None = None,
             release_bodies: dict[str, str] | None = None,
             today: str = "2026-12-18",
+            tag_dates: dict[str, str] | None = None,
+            jobs_by_run: dict[int, list[dict]] | None = None,
         ):
             self.runs = runs
             self.extra = {**{r.run_id: r for r in runs}, **extra}
@@ -1388,15 +1539,53 @@ def run_self_test() -> int:
             self.releases = dict(releases or {})
             self.release_bodies = dict(release_bodies or {})
             self.today = today
+            self.tag_dates = dict(tag_dates or {})
+            self.jobs_by_run = dict(jobs_by_run or {})
+
+        def _default_full_jobs(self, wf_name: str) -> list[dict]:
+            spec: dict[str, tuple[tuple[str, ...], dict[str, list[str]]]] = {
+                "Build & Test": (
+                    REQUIRED_CI_JOBS,
+                    {
+                        "macOS ARM64": ["Run CTest (All Local Suites)"],
+                        "Code Quality (Docs, Format, Tidy, README Build Commands)": ["Run clang-tidy"],
+                    },
+                ),
+                "TAK 2.3.3 Reference Compatibility": (
+                    REQUIRED_MATRIX_COMPAT_JOBS,
+                    {"Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)": ["Decoder Matrix (Reference Takc.exe -> takc)"]},
+                ),
+                "CodeQL": (REQUIRED_CODEQL_JOBS, {"Analyze (C++)": ["Perform CodeQL Analysis"]}),
+                "Public Corpus Benchmark": (REQUIRED_BENCH_JOBS, {}),
+            }
+            if wf_name not in spec:
+                return []
+            names, extra_steps = spec[wf_name]
+            return [
+                {"name": n, "conclusion": "success", "steps": [{"name": s, "conclusion": "success"} for s in extra_steps.get(n, [])]}
+                for n in names
+            ]
 
         def list_runs_for_sha(self, repo: str, s: str) -> list[RunInfo]:
             return list(self.runs) if s == sha else []
+
+        def list_recent_runs(self, repo: str) -> list[RunInfo]:
+            seen = {r.run_id for r in self.runs}
+            return list(self.runs) + [r for r in self.extra.values() if r.run_id not in seen]
 
         def get_run(self, repo: str, run_id: int) -> RunInfo | None:
             return self.extra.get(run_id)
 
         def list_artifacts(self, repo: str, run_id: int) -> list[dict]:
             return list(self.arts.get(run_id, []))
+
+        def list_jobs(self, repo: str, run_id: int) -> list[dict]:
+            if run_id in self.jobs_by_run:
+                return list(self.jobs_by_run[run_id])
+            for r in self.list_recent_runs(repo):
+                if r.run_id == run_id:
+                    return self._default_full_jobs(r.name)
+            return []
 
         def download_artifact(self, repo: str, run_id: int, name: str, dest: pathlib.Path) -> bool:
             if name not in self.dl_ok:
@@ -1434,6 +1623,9 @@ def run_self_test() -> int:
 
         def utc_today(self) -> str:
             return self.today
+
+        def tag_utc_date(self, tag: str) -> str | None:
+            return self.tag_dates.get(tag)
 
     def make_base():
         runs = [
@@ -1963,6 +2155,91 @@ def run_self_test() -> int:
         )
     print(f"  [PASS] dated_unpublished_other_version_rejected -> REJECTED: {_unpub_errs_cited[0]}")
 
+    # Tag-UTC-date checks: compare against the tag's UTC day, never the job-run day.
+    _td_prov = StubProvider(
+        _cl_runs, {}, _cl_arts, set(), _cl_trees, _cl_files,
+        releases={"v2.7.0": "2026-12-17"}, today="2026-12-23", tag_dates={"v2.13.0": "2026-12-22"},
+    )
+    total += 1
+    _td_ok_errs: list[str] = []
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-22\n- Release.\n", _td_prov, _td_ok_errs, require_current_dated=True)
+    if _td_ok_errs:
+        raise AssertionError(f"self-test [tag_utc_date_after_midnight_ok] expected PASS, got errs={_td_ok_errs}")
+    print("  [PASS] tag_utc_date_after_midnight_ok -> OK")
+
+    total += 1
+    _td_bad_errs: list[str] = []
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-23\n- Wrong day.\n", _td_prov, _td_bad_errs, require_current_dated=True)
+    if not _td_bad_errs or "tag v2.13.0 UTC date is 2026-12-22" not in _td_bad_errs[0]:
+        raise AssertionError(f"self-test [tag_utc_date_mismatch_rejected] expected FAIL, got errs={_td_bad_errs}")
+    print(f"  [PASS] tag_utc_date_mismatch_rejected -> REJECTED: {_td_bad_errs[0]}")
+
+    _td_pub_prov = StubProvider(
+        _cl_runs, {}, _cl_arts, set(), _cl_trees, _cl_files,
+        releases={"v2.13.0": "2026-12-23"}, today="2026-12-23", tag_dates={"v2.13.0": "2026-12-22"},
+    )
+    total += 1
+    _td_pub_ok_cited: list[str] = []
+    _td_pub_ok_gate: list[str] = []
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-22\n- Release.\n", _td_pub_prov, _td_pub_ok_cited, require_current_dated=False)
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-22\n- Release.\n", _td_pub_prov, _td_pub_ok_gate, require_current_dated=True)
+    if _td_pub_ok_cited or _td_pub_ok_gate:
+        raise AssertionError(
+            f"self-test [published_tag_utc_date_after_midnight_ok] expected PASS in both modes, "
+            f"got cited={_td_pub_ok_cited}, gate={_td_pub_ok_gate}"
+        )
+    print("  [PASS] published_tag_utc_date_after_midnight_ok -> OK")
+
+    total += 1
+    _td_pub_bad_cited: list[str] = []
+    _td_pub_bad_gate: list[str] = []
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-23\n- Wrong day.\n", _td_pub_prov, _td_pub_bad_cited, require_current_dated=False)
+    check_changelog_dates("o/r", "v2.13.0", "# CL\n\n## [2.13.0] - 2026-12-23\n- Wrong day.\n", _td_pub_prov, _td_pub_bad_gate, require_current_dated=True)
+    if (
+        not _td_pub_bad_cited
+        or "tag v2.13.0 UTC date is 2026-12-22" not in _td_pub_bad_cited[0]
+        or not _td_pub_bad_gate
+        or "tag v2.13.0 UTC date is 2026-12-22" not in _td_pub_bad_gate[0]
+    ):
+        raise AssertionError(
+            f"self-test [published_tag_utc_date_mismatch_rejected] expected FAIL in both modes, "
+            f"got cited={_td_pub_bad_cited}, gate={_td_pub_bad_gate}"
+        )
+    print(f"  [PASS] published_tag_utc_date_mismatch_rejected -> REJECTED: {_td_pub_bad_cited[0]}")
+
+    # README competitor timing freshness self-tests.
+    def _run_fresh_case(label: str, tag: str, takc_ver: str, readme_txt: str, expect_ok: bool) -> None:
+        nonlocal total
+        total += 1
+        with tempfile.TemporaryDirectory() as _ftd:
+            _fr = pathlib.Path(_ftd)
+            (_fr / "docs" / "assets").mkdir(parents=True)
+            _doc = json.dumps({"tool_versions": {"takc": f"TAKC 2.3.3 / TAK-X v2.1 (TAKX Audio Codec {takc_ver})"}})
+            (_fr / "docs" / "assets" / "competitor_timing_win64_run1.json").write_text(_doc, encoding="utf-8")
+            (_fr / "docs" / "assets" / "competitor_timing_win64_run2.json").write_text(_doc, encoding="utf-8")
+            (_fr / "README.md").write_text(readme_txt, encoding="utf-8")
+            _fe: list[str] = []
+            check_readme_figure_freshness(_fr, tag, _fe)
+            if expect_ok and _fe:
+                raise AssertionError(f"self-test [{label}] expected PASS, got errs={_fe}")
+            if not expect_ok and not _fe:
+                raise AssertionError(f"self-test [{label}] expected FAIL, got PASS")
+            print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + _fe[0]}")
+
+    _rm_no_reason = (
+        "### Encode & Decode Speed Ratios vs FLAC -8 and Reference TAK 2.3.3 (CI, Windows x64)\n"
+        "Old numbers.\n"
+        "<!-- COMPETITOR_TIMING_TABLE_END -->\n"
+    )
+    _rm_with_reason = (
+        "### Encode & Decode Speed Ratios vs FLAC -8 and Reference TAK 2.3.3 (CI, Windows x64)\n"
+        "Measured on 2.11.1; encoder speed is unchanged from 2.11.1.\n"
+        "<!-- COMPETITOR_TIMING_TABLE_END -->\n"
+    )
+    _run_fresh_case("readme_freshness_current_version_ok", "v2.13.0", "2.13.0", _rm_no_reason, True)
+    _run_fresh_case("readme_freshness_older_unexplained_rejected", "v2.13.0", "2.11.1", _rm_no_reason, False)
+    _run_fresh_case("readme_freshness_older_explained_ok", "v2.13.0", "2.11.1", _rm_with_reason, True)
+
     def bad_hosted_time_in_release_notes(ro, r, e, ar, d, t, f):
         (ro / "CHANGELOG.md").write_text(
             "# CL\n\n## [2.8.0] - 2026-12-18\n- Elapsed 118.80 s -> 126.09 s on `aaaa111`.\n",
@@ -2090,6 +2367,53 @@ def run_self_test() -> int:
         [],
         False,
     )
+
+    # Same-tree release-gate acceptance/rejection cases (CI budget support).
+    def _run_same_tree_case(label: str, pr_sha: str, pr_tree: str, pr_jobs: list[dict] | None, expect_ok: bool) -> None:
+        nonlocal total
+        total += 1
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td) / "repo"
+            (root / "docs").mkdir(parents=True)
+            (root / "CHANGELOG.md").write_text("# CL\n\n## [2.8.0] - 2026-12-18\n- OK on `aaaa111` (run `48000000004`).\n", encoding="utf-8")
+            (root / "README.md").write_text("Bench ([48000000004](https://github.com/o/r/actions/runs/48000000004) on `aaaa111`).\n", encoding="utf-8")
+            (root / "docs" / "VERIFICATION.md").write_text("| 2026-12-18 | `aaaa111` | `Bench` (`48000000004`) | `2/2` | PASS |\n", encoding="utf-8")
+            runs, arts, trees, files = make_base()
+            # Replace main Build & Test with a skipped-same-tree run and add PR Build & Test.
+            pr_rid = 48000000201
+            trees[pr_sha] = pr_tree
+            extra = {
+                pr_rid: RunInfo(pr_rid, "Build & Test", "completed", "success", pr_sha, "feat/x", "2026-12-18T00:30:00Z", f"https://github.com/o/r/actions/runs/{pr_rid}")
+            }
+            arts[48000000001] = []  # main push run skipped same-tree, no cov artifact
+            arts[pr_rid] = [{"name": COV_ARTIFACT, "expired": False}]
+            jobs_by_run = {
+                48000000001: [{"name": "Code Quality (Docs, Format, Tidy, README Build Commands)", "conclusion": "success", "steps": [{"name": "Report skipped (same-tree full run)", "conclusion": "success"}]}],
+            }
+            if pr_jobs is not None:
+                jobs_by_run[pr_rid] = pr_jobs
+            prov = StubProvider(runs, extra, arts, {COV_ARTIFACT, TIMING_ARTIFACT}, trees, files, jobs_by_run=jobs_by_run)
+            notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
+            ok = (not errs and notes is not None) if expect_ok else bool(errs)
+            if ok:
+                print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+            else:
+                print(f"  [FAIL] {label} -> expect_ok={expect_ok}, errs={errs}", file=sys.stderr)
+                raise AssertionError(label)
+
+    _run_same_tree_case("same_tree_pr_full_runs_accepted_when_main_skipped", "cccc3333cccc3333cccc3333cccc3333cccc3333", tree_a, None, True)
+    _run_same_tree_case(
+        "same_tree_draft_run_rejected_when_main_skipped",
+        "cccc3333cccc3333cccc3333cccc3333cccc3333",
+        tree_a,
+        [
+            {"name": "Code Quality (Docs, Format, Tidy, README Build Commands)", "conclusion": "success", "steps": [{"name": "Run clang-tidy", "conclusion": "success"}]},
+            {"name": "Linux x64 (GCC)", "conclusion": "success", "steps": []},
+            {"name": "Windows x64 (MSVC)", "conclusion": "success", "steps": []},
+        ],
+        False,
+    )
+    _run_same_tree_case("different_tree_pr_run_rejected", "dddd4444dddd4444dddd4444dddd4444dddd4444", tree_b, None, False)
 
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
