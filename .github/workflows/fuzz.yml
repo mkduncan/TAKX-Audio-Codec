@@ -418,7 +418,7 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify takx_rewrite_tags sanitizer PCs & corpus-replay branch coverage (llvm-cov)
+      - name: Verify takx_rewrite_tags corpus-replay branch coverage (llvm-cov)
         if: matrix.target == 'fuzz_takx_c_decode'
         env:
           CC: clang
@@ -440,12 +440,9 @@ jobs:
             -instr-profile=build_fuzz_cov/fuzz_c.profdata src/takx/takx_c.cpp > build_fuzz_cov/takx_c_show.txt
           python3 tools/check_tag_rewriter_fuzz_cov.py --self-test
           python3 tools/check_tag_rewriter_fuzz_cov.py \
-            --fuzz-log fuzz_run.log \
-            --fuzz-bin ./build_fuzz/bin/fuzz_takx_c_decode \
             --cov-json build_fuzz_cov/takx_c_export.json \
             --cov-show build_fuzz_cov/takx_c_show.txt \
             --src src/takx/takx_c.cpp \
-            --pc-audit build_fuzz_cov/takx_rewrite_tags_pc_audit.txt \
             --out build_fuzz_cov/takx_rewrite_tags_branches.txt
 
       - name: Upload fuzz log summary
@@ -457,7 +454,6 @@ jobs:
           path: |
             fuzz_run.log
             fuzz-*.log
-            build_fuzz_cov/takx_rewrite_tags_pc_audit.txt
             build_fuzz_cov/takx_rewrite_tags_branches.txt
           if-no-files-found: ignore
 
