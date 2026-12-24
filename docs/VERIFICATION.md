@@ -371,6 +371,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-24 | `09ef6b5` (`PR #95` att 1–5) | `Build & Test` ([51385669050](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51385669050)) | `14–15/17` | `macos-15` capacity cancels (`runner=''`, `0` steps); att 5 passed `find_package - macOS ARM64` (`159232764156`); rerun alone |
 | 2026-12-24 | `09ef6b5` -> `68f17c1` (`PR #95` merged, equal tree) | `51385669050` att 6, `51385669004`, `51385668987`, `51385669144` | `29/29` | `17/17 + 6/6 + 4/4 + 1/1 + CodeQL 1/1`; `0` unresolved threads; merged into `main` |
 | 2026-12-24 | `repo-maint` | Actions cache API pruning | `7/7` kept | Deleted `57/64` stale caches (incl. `46` `codeql-trap-1-*`); `7` `refs/heads/main` caches retained (`931.6 MB < 10 GB`) |
+| 2026-12-24 | `71aec04` (Item 3) | `Release` ([51553451366](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51553451366)) | `2/2` (x64+arm64) | `v2.11.1` vs `v2.12.0`: `10,000/10,000` eq (`0` diff), `505` mc+mf/preset (`p0..p4m`), `25/25` CLI eq both arches |
 
 ---
 
