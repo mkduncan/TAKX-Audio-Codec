@@ -225,6 +225,31 @@ def read_with_metaflac(path: Path) -> tuple[dict[str, list[str]], list[bytes]]:
     return tags, pics
 
 
+FAKE_FFMPEG = '''#!{python}
+import struct, sys
+
+def box(kind, payload):
+    return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+def synchsafe(n):
+    return bytes([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127])
+
+out = sys.argv[-1]
+if out == "-version":
+    sys.exit(0)
+with open(out, "wb") as f:
+    if out.endswith(".mp3"):
+        frame = b"TPE1" + synchsafe(2) + b"\\0\\0" + b"\\3X"
+        f.write(b"ID3\\4\\0\\0" + synchsafe(len(frame)) + frame)
+        f.truncate(f.tell() + {audio_bytes})
+    else:
+        f.write(struct.pack(">I", 8 + {audio_bytes}) + b"mdat")
+        f.seek({audio_bytes}, 1)
+        art = box(b"\\xa9ART", box(b"data", struct.pack(">II", 1, 0) + b"X"))
+        f.write(box(b"moov", box(b"udta", box(b"meta", bytes(4) + box(b"ilst", art)))))
+'''
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -544,6 +569,47 @@ def main() -> int:
                 print("  [SKIP] mutagen not installed for FFmpeg MP3/M4A tag assertions")
         else:
             print("  [SKIP] ffmpeg or libmp3lame not available")
+
+        print("\n=== 10. Repeated tags do not load the exported audio into memory ===")
+        if hasattr(os, "wait4"):
+            # A stand-in for FFmpeg writes a 256 MiB file, so that the audio is far larger than takc's own needs.
+            audio_mib = 256
+            fake_dir = tmp / "fake_ffmpeg"
+            fake_dir.mkdir()
+            fake = fake_dir / "ffmpeg"
+            fake.write_text(FAKE_FFMPEG.format(python=sys.executable, audio_bytes=audio_mib << 20), encoding="utf-8")
+            fake.chmod(0o755)
+            for ext, marker in (("mp3", b"Alice\0Bob"), ("m4a", b"Bob")):
+                out = tmp / f"large_export.{ext}"
+                proc = subprocess.Popen(
+                    [takc, "-d", "-overwrite", "-q", str(mid_takx), str(out)],
+                    env={**os.environ, "PATH": str(fake_dir)},
+                    stderr=subprocess.PIPE,
+                )
+                err = proc.stderr.read().decode("utf-8", "replace")
+                proc.stderr.close()
+                _, status, usage = os.wait4(proc.pid, 0)
+                proc.returncode = os.waitstatus_to_exitcode(status)
+                peak_mib = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+                head_tail = b""
+                if out.is_file():
+                    with open(out, "rb") as fh:
+                        head_tail = fh.read(4096)
+                        fh.seek(-4096, os.SEEK_END)
+                        head_tail += fh.read()
+                check(
+                    proc.returncode == 0 and marker in head_tail and out.stat().st_size >= audio_mib << 20,
+                    f"repeated tags are written to a {audio_mib} MiB {ext.upper()} export",
+                    err.strip()[:200],
+                )
+                check(
+                    peak_mib < audio_mib,
+                    f"exporting it to {ext.upper()} needs less memory than the audio's size",
+                    f"peak={peak_mib:.0f} MiB",
+                )
+                out.unlink(missing_ok=True)
+        else:
+            print("  [SKIP] this system does not report a child process's peak memory")
 
     print(f"\nSummary: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
