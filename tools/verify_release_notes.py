@@ -57,6 +57,13 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from check_docs import check_hosted_runner_times_text  # noqa: E402
 from check_fuzz_encode_stats import check_logs as check_encode_fuzz_logs  # noqa: E402
+from ci_plan import (  # noqa: E402
+    REQUIRED_BENCH_JOBS,
+    REQUIRED_CI_JOBS,
+    REQUIRED_CODEQL_JOBS,
+    REQUIRED_MATRIX_COMPAT_JOBS,
+    is_full_workflow_run,
+)
 
 REQUIRED_PUSH_WORKFLOWS = (
     "Build & Test",
@@ -157,6 +164,12 @@ class Provider:
     def list_artifacts(self, repo: str, run_id: int) -> list[dict]:
         raise NotImplementedError
 
+    def list_jobs(self, repo: str, run_id: int) -> list[dict]:
+        raise NotImplementedError
+
+    def list_recent_runs(self, repo: str) -> list[RunInfo]:
+        return []
+
     def download_artifact(self, repo: str, run_id: int, name: str, dest: pathlib.Path) -> bool:
         raise NotImplementedError
 
@@ -194,6 +207,8 @@ class LiveProvider(Provider):
         self.repo_root = repo_root
         self.repo = repo
         self._run_cache: dict[int, RunInfo | None] = {}
+        self._jobs_cache: dict[int, list[dict]] = {}
+        self._arts_cache: dict[int, list[dict]] = {}
         self._tree_cache: dict[str, str | None] = {}
         self._release_body_cache: dict[str, str | None] = {}
         self._preloaded = False
@@ -258,11 +273,30 @@ class LiveProvider(Provider):
         return info
 
     def list_artifacts(self, repo: str, run_id: int) -> list[dict]:
+        if run_id in self._arts_cache:
+            return list(self._arts_cache[run_id])
         out = subprocess.check_output(
             ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"],
             text=True,
         )
-        return list(json.loads(out).get("artifacts", []))
+        arts = list(json.loads(out).get("artifacts", []))
+        self._arts_cache[run_id] = arts
+        return list(arts)
+
+    def list_jobs(self, repo: str, run_id: int) -> list[dict]:
+        if run_id in self._jobs_cache:
+            return list(self._jobs_cache[run_id])
+        out = subprocess.check_output(
+            ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"],
+            text=True,
+        )
+        jobs = list(json.loads(out).get("jobs", []))
+        self._jobs_cache[run_id] = jobs
+        return list(jobs)
+
+    def list_recent_runs(self, repo: str) -> list[RunInfo]:
+        self.preload_runs(repo)
+        return [r for r in self._run_cache.values() if r is not None]
 
     def download_artifact(self, repo: str, run_id: int, name: str, dest: pathlib.Path) -> bool:
         dest.mkdir(parents=True, exist_ok=True)
@@ -1194,19 +1228,57 @@ def check_gate(
     work_dir: pathlib.Path | None = None,
 ) -> tuple[RunInfo | None, RunInfo | None, list[RunInfo]]:
     runs = provider.list_runs_for_sha(repo, target_sha)
+    target_tree = provider.tree_for_ref(target_sha)
+    recent_runs = provider.list_recent_runs(repo)
+    seen_ids = {r.run_id for r in runs}
+    all_runs = list(runs) + [r for r in recent_runs if r.run_id not in seen_ids]
     cov_run: RunInfo | None = None
     timing_run: RunInfo | None = None
     passed_runs: list[RunInfo] = []
 
+    def _matches_target_tree(r: RunInfo) -> bool:
+        if r.head_sha == target_sha:
+            return True
+        if target_tree is None:
+            return False
+        return provider.tree_for_ref(r.head_sha) == target_tree
+
+    def _is_full_passing(wf_name: str, r: RunInfo) -> tuple[bool, str, list[dict]]:
+        if r.status != "completed" or r.conclusion != "success":
+            return False, f"{r.status}/{r.conclusion}", []
+        arts = provider.list_artifacts(repo, r.run_id) if wf_name == "Build & Test" else []
+        jobs = provider.list_jobs(repo, r.run_id)
+        ok, reason = is_full_workflow_run(wf_name, jobs, arts if wf_name == "Build & Test" else None)
+        return ok, reason, arts
+
     for wf in REQUIRED_PUSH_WORKFLOWS:
-        latest = latest_matching_run(runs, wf, require_success=False)
-        if latest is None or latest.status != "completed" or latest.conclusion != "success":
-            st = f"{latest.status}/{latest.conclusion}" if latest else "missing"
-            errors.append(f"Required push workflow '{wf}' on {target_sha[:12]} is not passing ({st})")
+        # Prefer exact target_sha (and main/master for Public Corpus Benchmark), then any same-tree full run.
+        cands = [r for r in all_runs if r.name == wf and _matches_target_tree(r)]
+        cands.sort(
+            key=lambda r: (
+                r.head_sha == target_sha,
+                r.head_branch in ("main", "master"),
+                r.created_at,
+                r.run_id,
+            ),
+            reverse=True,
+        )
+        matched_run: RunInfo | None = None
+        last_reason = "missing"
+        for cand in cands:
+            ok, reason, _ = _is_full_passing(wf, cand)
+            if ok:
+                matched_run = cand
+                break
+            last_reason = f"run {cand.run_id} on {cand.head_sha[:12]}: {reason}"
+        if matched_run is None:
+            errors.append(
+                f"Required push workflow '{wf}' on {target_sha[:12]} (or same tree) has no full passing run ({last_reason})"
+            )
         else:
-            passed_runs.append(latest)
+            passed_runs.append(matched_run)
             if wf == "Build & Test":
-                cov_run = latest
+                cov_run = matched_run
 
     timing_runs = all_passing_timing_runs(runs)
     if not timing_runs:
@@ -1453,6 +1525,7 @@ def run_self_test() -> int:
             release_bodies: dict[str, str] | None = None,
             today: str = "2026-12-18",
             tag_dates: dict[str, str] | None = None,
+            jobs_by_run: dict[int, list[dict]] | None = None,
         ):
             self.runs = runs
             self.extra = {**{r.run_id: r for r in runs}, **extra}
@@ -1467,15 +1540,52 @@ def run_self_test() -> int:
             self.release_bodies = dict(release_bodies or {})
             self.today = today
             self.tag_dates = dict(tag_dates or {})
+            self.jobs_by_run = dict(jobs_by_run or {})
+
+        def _default_full_jobs(self, wf_name: str) -> list[dict]:
+            spec: dict[str, tuple[tuple[str, ...], dict[str, list[str]]]] = {
+                "Build & Test": (
+                    REQUIRED_CI_JOBS,
+                    {
+                        "macOS ARM64": ["Run CTest (All Local Suites)"],
+                        "Code Quality (Docs, Format, Tidy, README Build Commands)": ["Run clang-tidy"],
+                    },
+                ),
+                "TAK 2.3.3 Reference Compatibility": (
+                    REQUIRED_MATRIX_COMPAT_JOBS,
+                    {"Decoder, Loud Stereo & Integrity Matrix (Linux + Wine)": ["Decoder Matrix (Reference Takc.exe -> takc)"]},
+                ),
+                "CodeQL": (REQUIRED_CODEQL_JOBS, {"Analyze (C++)": ["Perform CodeQL Analysis"]}),
+                "Public Corpus Benchmark": (REQUIRED_BENCH_JOBS, {}),
+            }
+            if wf_name not in spec:
+                return []
+            names, extra_steps = spec[wf_name]
+            return [
+                {"name": n, "conclusion": "success", "steps": [{"name": s, "conclusion": "success"} for s in extra_steps.get(n, [])]}
+                for n in names
+            ]
 
         def list_runs_for_sha(self, repo: str, s: str) -> list[RunInfo]:
             return list(self.runs) if s == sha else []
+
+        def list_recent_runs(self, repo: str) -> list[RunInfo]:
+            seen = {r.run_id for r in self.runs}
+            return list(self.runs) + [r for r in self.extra.values() if r.run_id not in seen]
 
         def get_run(self, repo: str, run_id: int) -> RunInfo | None:
             return self.extra.get(run_id)
 
         def list_artifacts(self, repo: str, run_id: int) -> list[dict]:
             return list(self.arts.get(run_id, []))
+
+        def list_jobs(self, repo: str, run_id: int) -> list[dict]:
+            if run_id in self.jobs_by_run:
+                return list(self.jobs_by_run[run_id])
+            for r in self.list_recent_runs(repo):
+                if r.run_id == run_id:
+                    return self._default_full_jobs(r.name)
+            return []
 
         def download_artifact(self, repo: str, run_id: int, name: str, dest: pathlib.Path) -> bool:
             if name not in self.dl_ok:
@@ -2257,6 +2367,53 @@ def run_self_test() -> int:
         [],
         False,
     )
+
+    # Same-tree release-gate acceptance/rejection cases (CI budget support).
+    def _run_same_tree_case(label: str, pr_sha: str, pr_tree: str, pr_jobs: list[dict] | None, expect_ok: bool) -> None:
+        nonlocal total
+        total += 1
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td) / "repo"
+            (root / "docs").mkdir(parents=True)
+            (root / "CHANGELOG.md").write_text("# CL\n\n## [2.8.0] - 2026-12-18\n- OK on `aaaa111` (run `48000000004`).\n", encoding="utf-8")
+            (root / "README.md").write_text("Bench ([48000000004](https://github.com/o/r/actions/runs/48000000004) on `aaaa111`).\n", encoding="utf-8")
+            (root / "docs" / "VERIFICATION.md").write_text("| 2026-12-18 | `aaaa111` | `Bench` (`48000000004`) | `2/2` | PASS |\n", encoding="utf-8")
+            runs, arts, trees, files = make_base()
+            # Replace main Build & Test with a skipped-same-tree run and add PR Build & Test.
+            pr_rid = 48000000201
+            trees[pr_sha] = pr_tree
+            extra = {
+                pr_rid: RunInfo(pr_rid, "Build & Test", "completed", "success", pr_sha, "feat/x", "2026-12-18T00:30:00Z", f"https://github.com/o/r/actions/runs/{pr_rid}")
+            }
+            arts[48000000001] = []  # main push run skipped same-tree, no cov artifact
+            arts[pr_rid] = [{"name": COV_ARTIFACT, "expired": False}]
+            jobs_by_run = {
+                48000000001: [{"name": "Code Quality (Docs, Format, Tidy, README Build Commands)", "conclusion": "success", "steps": [{"name": "Report skipped (same-tree full run)", "conclusion": "success"}]}],
+            }
+            if pr_jobs is not None:
+                jobs_by_run[pr_rid] = pr_jobs
+            prov = StubProvider(runs, extra, arts, {COV_ARTIFACT, TIMING_ARTIFACT}, trees, files, jobs_by_run=jobs_by_run)
+            notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
+            ok = (not errs and notes is not None) if expect_ok else bool(errs)
+            if ok:
+                print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
+            else:
+                print(f"  [FAIL] {label} -> expect_ok={expect_ok}, errs={errs}", file=sys.stderr)
+                raise AssertionError(label)
+
+    _run_same_tree_case("same_tree_pr_full_runs_accepted_when_main_skipped", "cccc3333cccc3333cccc3333cccc3333cccc3333", tree_a, None, True)
+    _run_same_tree_case(
+        "same_tree_draft_run_rejected_when_main_skipped",
+        "cccc3333cccc3333cccc3333cccc3333cccc3333",
+        tree_a,
+        [
+            {"name": "Code Quality (Docs, Format, Tidy, README Build Commands)", "conclusion": "success", "steps": [{"name": "Run clang-tidy", "conclusion": "success"}]},
+            {"name": "Linux x64 (GCC)", "conclusion": "success", "steps": []},
+            {"name": "Windows x64 (MSVC)", "conclusion": "success", "steps": []},
+        ],
+        False,
+    )
+    _run_same_tree_case("different_tree_pr_run_rejected", "dddd4444dddd4444dddd4444dddd4444dddd4444", tree_b, None, False)
 
     print(f"SUMMARY [verify_release_notes_self_test]: PASS={total}, FAIL=0, TOTAL={total}")
     return 0
