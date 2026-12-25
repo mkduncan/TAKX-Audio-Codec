@@ -1395,7 +1395,7 @@ namespace takc_cli {
         return out;
     }
 
-    void check_tak_header(const std::string &tak_path) {
+    uint64_t check_tak_header(const std::string &tak_path) {
         std::ifstream ifs(tak_path, std::ios::binary | std::ios::ate);
         if (!ifs) throw std::runtime_error("cannot open input file: " + tak_path);
         auto const size = static_cast<uint64_t>(ifs.tellg());
@@ -1404,6 +1404,9 @@ namespace takc_cli {
         std::string err;
         if (!parse_metadata_stream(ifs, size, md, err, true)) throw std::runtime_error("invalid TAK file: " + err);
         if (!md.has_stream_info || md.audio_start >= size) throw std::runtime_error("invalid TAK file: no audio");
+        StreamInfo const &si = md.stream_info;
+        return static_cast<uint64_t>(si.samples) * static_cast<uint64_t>(si.channels) *
+               static_cast<uint64_t>(si.bps / 8);
     }
 
     bool tak_file_has_wave_meta(const std::string &tak_path) {

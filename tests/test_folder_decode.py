@@ -521,7 +521,7 @@ def main() -> int:
         long_out = work / "long_out"
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         proc = subprocess.Popen(
-            [takc, "-d", "-f=flac", str(long_src), str(long_out)],
+            [takc, "-d", "-f=flac", "-tn2", str(long_src), str(long_out)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -544,6 +544,34 @@ def main() -> int:
         r = run("-e", "-x", "-p0", "-q", long_out, work / "long_check")
         check(r.returncode == 0 and parse_summary(r.stdout)[1] == len(done), "and decodes", r.stderr[:200])
         convert("the next run does the rest", (16, 16 - len(done), len(done), 0), "-d", "-f=flac", long_src, long_out)
+
+        print("\n=== 8. Several files at once give what one after another gives ===")
+        many_src = work / "many"
+        many_src.mkdir()
+        for i in range(24):
+            shutil.copyfile(next(library.rglob(f"*{i:03d}.takx")), many_src / f"{i:02d}.takx")
+        shutil.copyfile(long_src / "00.takx", many_src / "03.takx")  # its successors are ready before it
+        for bad in (many_src / "05.takx", many_src / "17.takx"):
+            data = bytearray(bad.read_bytes())
+            data[len(data) // 2] ^= 0x55
+            bad.write_bytes(bytes(data))
+        shutil.copyfile(kinds / "float.takx", many_src / "08.takx")
+        shutil.copyfile(many_src / "11.takx", many_src / "11.tak")  # two sources for one output
+        shutil.copyfile(tak_lib / "0.tak", many_src / "20a.tak")
+        (many_src / "20b.tak").write_bytes((tak_lib / "0.tak").read_bytes()[:3000])
+        results = {}
+        for threads in (1, 2, 4, 9):
+            out = work / f"many_out{threads}"
+            out.mkdir()
+            (out / "14.flac").write_bytes(b"not written by takc")
+            r = convert(f"-tn{threads}", (27, 20, 0, 7), "-d", "-f=flac", f"-tn{threads}", many_src, out)
+            files = {p.name: sha(p.read_bytes()) for p in out.iterdir() if p.suffix == ".flac"}
+            state = sorted(ln.split("\t")[0] for ln in (out / ".takc_state.tsv").read_text(encoding="utf-8").splitlines()[1:])
+            results[threads] = (r.returncode, files, state, (r.stdout + r.stderr).replace(out.name, "out"))
+        check(len(results[1][1]) == 21, "20 files and the one that was there", str(sorted(results[1][1])))
+        for threads in (2, 4, 9):
+            for what, one, several in zip(("exit code", "files", "record", "messages"), results[1], results[threads]):
+                check(one == several, f"-tn{threads}: the same {what} as with -tn1", f"{one!r}\n{several!r}"[:900])
 
         leftovers = [p.name for p in scratch.iterdir()]
         check(not leftovers, "no temporary file is left behind", str(leftovers[:5]))
