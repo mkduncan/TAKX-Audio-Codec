@@ -13,7 +13,7 @@ extern "C" {
 
 /** Semantic version of the TAK-X C11 ABI/API (independent of library release version). */
 #define TAKX_C_API_VERSION_MAJOR 1u
-#define TAKX_C_API_VERSION_MINOR 1u
+#define TAKX_C_API_VERSION_MINOR 2u
 #define TAKX_C_API_VERSION_PATCH 0u
 #define TAKX_C_API_VERSION_ENCODE(maj, min, pat)                                                                       \
     ((((uint32_t)(maj)) << 16u) | (((uint32_t)(min)) << 8u) | ((uint32_t)(pat)))
@@ -177,6 +177,13 @@ TAKX_API takx_status takx_decoder_open(const takx_decoder_callbacks *cb, const t
 /** Copies current stream metadata into *out_info (total_samples/md5/tags reflect footer when seekable). */
 TAKX_API takx_status takx_decoder_get_info(const takx_decoder *dec, takx_stream_info *out_info);
 
+/**
+ * Stores in *out_bytes how many bytes follow the footer of the stream, for example a second stream or junk. Decoding
+ * ignores them. Returns TAKX_ERR_UNSUPPORTED and stores 0 when the input is not seekable.
+ * @since C API 1.2.0
+ */
+TAKX_API takx_status takx_decoder_get_trailing_bytes(const takx_decoder *dec, uint64_t *out_bytes);
+
 /** Returns the number of UTF-8 metadata tags parsed from the stream (0 if dec is NULL). */
 TAKX_API size_t takx_decoder_get_tag_count(const takx_decoder *dec);
 
@@ -252,6 +259,9 @@ typedef struct takx_tag_entry {
  * chunk verbatim; replaces any existing TagMeta chunk with `tags` (or drops it when tag_count == 0);
  * rebuilds SeekTable byte offsets when the source carries a seek table; and emits an updated header
  * and footer (preserving total_samples, total_frames, and canonical PCM MD5).
+ *
+ * Reads the input to its end. Returns TAKX_ERR_FORMAT when data follows the footer, because the output would lack it
+ * (since C API 1.2.0; takx_decoder_get_trailing_bytes() tells how much). Discard the output unless TAKX_OK is returned.
  *
  * Requires non-NULL in_cb->read and out_cb->write; seek callbacks are ignored.
  * @since C API 1.1.0

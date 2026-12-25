@@ -123,6 +123,94 @@ static int write_file(const char *path, const uint8_t *data, size_t size) {
         }                                                                                                              \
     } while (0)
 
+static int encode_frames(mem_buf *out, const int16_t *pcm, size_t frames) {
+    takx_encoder_callbacks cb = {mem_write_cb, mem_seek_cb, out};
+    takx_encoder_config cfg;
+    takx_encoder_config_init(&cfg);
+    cfg.sample_format = TAKX_SAMPLE_INT16;
+    cfg.channels = 1u;
+    cfg.sample_rate = 44100u;
+    cfg.preset = 0;
+    cfg.threads = 1;
+    takx_encoder *enc = NULL;
+    CHECK(takx_encoder_create(&cb, &cfg, &enc) == TAKX_OK);
+    CHECK(takx_encoder_write_frames(enc, pcm, frames) == TAKX_OK);
+    CHECK(takx_encoder_finish(enc) == TAKX_OK);
+    takx_encoder_destroy(enc);
+    return 0;
+}
+
+/* A stream with `tail` after its footer: length, audio, and seeking are those of the stream, and its tags cannot be
+ * rewritten unless the tail is empty. */
+static int check_tail(const mem_buf *stream, const int16_t *pcm, size_t frames, const uint8_t *tail, size_t tail_size) {
+    mem_buf in = {NULL, 0u, 0u, 0u, -1};
+    CHECK(mem_write_cb(&in, stream->data, stream->size) == (int64_t)stream->size);
+    CHECK(mem_write_cb(&in, tail, tail_size) == (int64_t)tail_size);
+    int16_t *got_pcm = (int16_t *)malloc((frames + 1u) * sizeof(int16_t));
+    CHECK(got_pcm != NULL);
+
+    for (int seekable = 1; seekable >= 0; --seekable) {
+        in.pos = 0u;
+        takx_decoder_callbacks cb = {mem_read_cb, seekable ? mem_seek_cb : NULL, &in};
+        takx_decoder *dec = NULL;
+        CHECK(takx_decoder_open(&cb, NULL, &dec) == TAKX_OK);
+        takx_stream_info info;
+        CHECK(takx_decoder_get_info(dec, &info) == TAKX_OK && info.total_samples == frames);
+        uint64_t trailing = 99u;
+        CHECK(takx_decoder_get_trailing_bytes(dec, &trailing) == (seekable ? TAKX_OK : TAKX_ERR_UNSUPPORTED));
+        CHECK(trailing == (seekable ? tail_size : 0u));
+        size_t total = 0u, got = 0u;
+        do {
+            CHECK(takx_decoder_read_frames(dec, got_pcm + total, frames + 1u - total, &got) == TAKX_OK);
+            total += got;
+        } while (got > 0u);
+        CHECK(total == frames && memcmp(got_pcm, pcm, frames * sizeof(int16_t)) == 0);
+        if (seekable) {
+            CHECK(takx_decoder_seek(dec, frames - 5u) == TAKX_OK);
+            CHECK(takx_decoder_read_frames(dec, got_pcm, 5u, &got) == TAKX_OK && got == 5u);
+            CHECK(memcmp(got_pcm, pcm + frames - 5u, 5u * sizeof(int16_t)) == 0);
+            CHECK(takx_decoder_seek(dec, frames + 1u) == TAKX_ERR_OUT_OF_RANGE);
+        }
+        takx_decoder_close(dec);
+    }
+
+    mem_buf out = {NULL, 0u, 0u, 0u, -1};
+    in.pos = 0u;
+    takx_decoder_callbacks rcb = {mem_read_cb, NULL, &in};
+    takx_encoder_callbacks wcb = {mem_write_cb, NULL, &out};
+    takx_tag_entry tag = {"TITLE", "New"};
+    CHECK(takx_rewrite_tags(&rcb, &wcb, &tag, 1u) == ((tail_size > 0u) ? TAKX_ERR_FORMAT : TAKX_OK));
+    mem_buf_free(&out);
+    mem_buf_free(&in);
+    free(got_pcm);
+    return 0;
+}
+
+static int run_trailing_data_test(void) {
+    enum { kLong = 60000, kShort = 700 };
+    int16_t *pcm = (int16_t *)malloc(kLong * sizeof(int16_t));
+    CHECK(pcm != NULL);
+    for (size_t i = 0u; i < (size_t)kLong; ++i) pcm[i] = (int16_t)((i * 131u) ^ (i * 17u));
+    mem_buf a = {NULL, 0u, 0u, 0u, -1};
+    mem_buf b = {NULL, 0u, 0u, 0u, -1};
+    CHECK(encode_frames(&a, pcm, kLong) == 0);
+    CHECK(encode_frames(&b, pcm, kShort) == 0);
+    uint8_t id3v1[128] = {'T', 'A', 'G'};
+
+    uint64_t unused = 0u;
+    CHECK(takx_decoder_get_trailing_bytes(NULL, &unused) == TAKX_ERR_INVALID_ARG);
+    CHECK(check_tail(&a, pcm, kLong, a.data, 0u) == 0);
+    CHECK(check_tail(&a, pcm, kLong, b.data, b.size) == 0);
+    CHECK(check_tail(&b, pcm, kShort, a.data, a.size) == 0);
+    CHECK(check_tail(&a, pcm, kLong, a.data, a.size) == 0);
+    CHECK(check_tail(&a, pcm, kLong, (const uint8_t *)"junk", 4u) == 0);
+    CHECK(check_tail(&a, pcm, kLong, id3v1, sizeof(id3v1)) == 0);
+    mem_buf_free(&a);
+    mem_buf_free(&b);
+    free(pcm);
+    return 0;
+}
+
 static int run_self_test(void) {
     CHECK(takx_c_api_version() == TAKX_C_API_VERSION);
     CHECK(takx_library_version_string() != NULL && strlen(takx_library_version_string()) >= 5u);
@@ -240,6 +328,7 @@ static int run_self_test(void) {
     mem_buf_free(&empty_out);
 
     mem_buf_free(&out);
+    CHECK(run_trailing_data_test() == 0);
     printf("C API self-test PASS (API v%u.%u.%u, lib %s)\n", TAKX_C_API_VERSION_MAJOR, TAKX_C_API_VERSION_MINOR,
            TAKX_C_API_VERSION_PATCH, takx_library_version_string());
     return 0;

@@ -108,6 +108,18 @@ namespace {
         return ReadResult::Ok;
     }
 
+    // Reads the input to its end and counts the bytes.
+    ReadResult cb_count_rest(const takx_decoder_callbacks &cb, uint64_t &count) {
+        std::vector<uint8_t> buf(65536u);
+        count = 0u;
+        while (true) {
+            int64_t const r = cb.read(cb.user_data, buf.data(), buf.size());
+            if (r < 0 || static_cast<uint64_t>(r) > buf.size()) return ReadResult::IoError;
+            if (r == 0) return ReadResult::Ok;
+            count += static_cast<uint64_t>(r);
+        }
+    }
+
     bool cb_write_all(const takx_encoder_callbacks &cb, const uint8_t *src, size_t n) noexcept {
         size_t sent = 0;
         while (sent < n) {
@@ -155,6 +167,7 @@ struct takx_decoder {
     bool seekable = false;
     bool has_footer = false;
     uint64_t file_size = 0;
+    uint64_t trailing_bytes = 0;
     uint64_t first_audio_offset = kHeaderSize;
     uint64_t total_known_samples = 0;
     bool total_samples_known = false;
@@ -588,13 +601,21 @@ TAKX_API takx_status takx_decoder_open(const takx_decoder_callbacks *cb, const t
                 dec->seekable = true;
                 dec->file_size = static_cast<uint64_t>(end_pos);
                 if (dec->file_size >= static_cast<uint64_t>(kHeaderSize + kFooterSize)) {
-                    int64_t const foff = static_cast<int64_t>(dec->file_size - kFooterSize);
+                    auto const read_at = [&dec](uint64_t offset, uint8_t *dst, size_t n) {
+                        auto const pos = static_cast<int64_t>(offset);
+                        return dec->cb.seek(dec->cb.user_data, pos, TAKX_SEEK_SET) == pos &&
+                               cb_read_exact(dec->cb, dst, n) == ReadResult::Ok;
+                    };
+                    uint64_t const last = dec->file_size - kFooterSize;
+                    int64_t const foff =
+                        static_cast<int64_t>(find_stream_footer(read_at, dec->file_size).value_or(last));
                     if (dec->cb.seek(dec->cb.user_data, foff, TAKX_SEEK_SET) == foff) {
                         std::array<uint8_t, kFooterSize> fbytes{};
                         if (cb_read_exact(dec->cb, fbytes.data(), fbytes.size()) == ReadResult::Ok) {
                             try {
                                 parse_footer_bytes(fbytes, dec->info);
                                 dec->has_footer = true;
+                                dec->trailing_bytes = last - static_cast<uint64_t>(foff);
                                 dec->total_known_samples = dec->info.total_samples;
                                 dec->total_samples_known = true;
                             } catch (const std::exception &) {
@@ -706,6 +727,12 @@ TAKX_API takx_status takx_decoder_get_info(const takx_decoder *dec, takx_stream_
     out_info->tag_count = static_cast<uint32_t>(dec->tag_list.size());
     std::memcpy(out_info->md5, dec->info.md5.data(), 16u);
     return TAKX_OK;
+}
+
+TAKX_API takx_status takx_decoder_get_trailing_bytes(const takx_decoder *dec, uint64_t *out_bytes) {
+    if (dec == nullptr || out_bytes == nullptr) return TAKX_ERR_INVALID_ARG;
+    *out_bytes = dec->trailing_bytes;
+    return dec->seekable ? TAKX_OK : TAKX_ERR_UNSUPPORTED;
 }
 
 TAKX_API size_t takx_decoder_get_tag_count(const takx_decoder *dec) {
@@ -1190,6 +1217,10 @@ TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, cons
 
                 TakxStreamInfo foot_info = hdr_info;
                 parse_footer_bytes(foot_in, foot_info);
+
+                uint64_t trailing = 0u;
+                if (cb_count_rest(*in_cb, trailing) == ReadResult::IoError) return TAKX_ERR_IO;
+                if (trailing > 0u) return TAKX_ERR_FORMAT; // the output would silently lack it
 
                 takx_status st = flush_tags();
                 if (st != TAKX_OK) return st;
