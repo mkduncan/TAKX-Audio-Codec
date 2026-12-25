@@ -172,6 +172,7 @@ namespace {
                     }
                     pcm_out.insert(pcm_out.end(), tmp.data(), tmp.data() + got * info_out.bytes_per_frame);
                 }
+                if (ok && total_read != info_out.total_samples) std::abort(); // the length reported on opening
             }
         }
         takx_decoder_close(dec);
@@ -341,6 +342,7 @@ namespace {
                         uint8_t const ctype = data[pos];
                         if (ctype == 0xFFu) {
                             add_read_off(pos + 1u);
+                            add_read_off(pos + 49u); // while looking for data after the footer
                             break;
                         }
                         if (stream_len - pos < 9u) break;

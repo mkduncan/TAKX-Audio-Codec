@@ -205,7 +205,7 @@ int main(int argc, char **argv) {
     tag_list tl = {NULL, 0u, 0u};
     int rc = 1;
 
-    if (!clear_tags || !do_edit) {
+    {
         FILE *fin = fopen(in_path, "rb");
         if (!fin) {
             perror("fopen input");
@@ -214,7 +214,15 @@ int main(int argc, char **argv) {
         takx_decoder_callbacks dcb = {file_read_cb, file_seek_cb, fin};
         takx_decoder *dec = NULL;
         takx_status st = takx_decoder_open(&dcb, NULL, &dec);
-        if (st != TAKX_OK) {
+        uint64_t trailing = 0u;
+        if (st == TAKX_OK && do_edit && takx_decoder_get_trailing_bytes(dec, &trailing) == TAKX_OK && trailing > 0u) {
+            fprintf(stderr, "%s: tags not changed: %llu byte(s) follow the end of the TAK-X stream and would be lost\n",
+                    in_path, (unsigned long long)trailing);
+            takx_decoder_close(dec);
+            fclose(fin);
+            goto cleanup;
+        }
+        if (st != TAKX_OK && !(do_edit && clear_tags)) {
             fprintf(stderr, "takx_decoder_open failed: %s\n", takx_status_string(st));
             fclose(fin);
             goto cleanup;
@@ -238,7 +246,7 @@ int main(int argc, char **argv) {
             fclose(fin);
             goto cleanup;
         }
-        size_t n = takx_decoder_get_tag_count(dec);
+        size_t n = (do_edit && clear_tags) ? 0u : takx_decoder_get_tag_count(dec);
         for (size_t i = 0u; i < n; ++i) {
             const char *k = NULL;
             const char *v = NULL;

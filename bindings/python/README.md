@@ -39,6 +39,9 @@ with takx.Encoder(
 takx.rewrite_tags("output.takx", "retagged.takx", {"TITLE": "Updated"})
 ```
 
+Bytes after the end of the stream, such as a second stream, are not decoded. `Decoder.trailing_bytes` tells how many
+there are, and `rewrite_tags` raises an error instead of leaving them out (both need C API >= 1.2.0).
+
 ## Running the test
 
 ```bash

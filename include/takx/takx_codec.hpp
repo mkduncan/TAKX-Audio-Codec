@@ -105,6 +105,7 @@ namespace takx {
         uint64_t total_samples = 0;
         uint64_t total_frames = 0;
         uint64_t seek_table_offset = 0;
+        uint64_t trailing_bytes = 0; // bytes after the footer; decoding ignores them. 0 for stdin.
         bool has_wave_meta = false;
         bool has_seek_table = false;
         bool has_md5 = false;

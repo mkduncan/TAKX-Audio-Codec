@@ -856,6 +856,20 @@ static int run_takc_main(int argc, char **argv) {
 
     int ret = 0;
     try {
+        std::error_code ec;
+        if (!test_only && !from_stdin && !to_stdout && takx::TakxCodec::is_takx_file(input_file) &&
+            std::filesystem::equivalent(path_from_utf8(input_file), path_from_utf8(output_file), ec)) {
+            uint64_t trailing = 0u;
+            try {
+                trailing = takx::TakxCodec::inspect_file(input_file).trailing_bytes;
+            } catch (const std::exception &) {
+                trailing = 0u; // a damaged file: the conversion below reports what is wrong with it
+            }
+            if (trailing > 0u) {
+                throw std::runtime_error(std::to_string(trailing) + " byte(s) follow the end of the TAK-X stream in '" +
+                                         input_file + "' and would be lost; choose another output file");
+            }
+        }
         if (is_cross_tak) {
             // Direct .tak <-> .takx cross-codec transcoding with tag & WaveMeta preservation
             takio::TempWavGuard mid_wav;

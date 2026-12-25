@@ -145,12 +145,17 @@ namespace takx {
             if (fsize < static_cast<std::streamoff>(kHeaderSize + kFooterSize)) {
                 throw std::runtime_error("TAK-X: truncated file (missing footer)");
             }
-            takx_in.seekg(fsize - static_cast<std::streamoff>(kFooterSize), std::ios::beg);
+            uint64_t const last = static_cast<uint64_t>(fsize) - kFooterSize;
+            uint64_t const footer_at =
+                find_stream_footer(read_at_from(takx_in), static_cast<uint64_t>(fsize)).value_or(last);
+            takx_in.clear();
+            takx_in.seekg(static_cast<std::streamoff>(footer_at), std::ios::beg);
             std::array<uint8_t, kFooterSize> fbytes{};
             if (!read_exact(takx_in, fbytes.data(), fbytes.size())) {
                 throw std::runtime_error("TAK-X: failed to read footer");
             }
             parse_footer_bytes(fbytes, info);
+            info.trailing_bytes = last - footer_at;
 
             uint64_t const range_start = std::min(opts.start_sample, info.total_samples);
             uint64_t const range_end =
@@ -187,7 +192,7 @@ namespace takx {
                                     jumped = true;
                                 } else {
                                     jumped = true;
-                                    takx_in.seekg(fsize - static_cast<std::streamoff>(kFooterSize), std::ios::beg);
+                                    takx_in.seekg(static_cast<std::streamoff>(footer_at), std::ios::beg);
                                 }
                             }
                         }
@@ -516,7 +521,10 @@ namespace takx {
                 std::streamoff const fsize = takx_in.tellg();
                 if (fsize >= static_cast<std::streamoff>(kHeaderSize + kFooterSize)) {
                     recovery_file_size = static_cast<uint64_t>(fsize);
-                    takx_in.seekg(fsize - static_cast<std::streamoff>(kFooterSize), std::ios::beg);
+                    uint64_t const footer_at = find_stream_footer(read_at_from(takx_in), recovery_file_size)
+                                                   .value_or(recovery_file_size - kFooterSize);
+                    takx_in.clear();
+                    takx_in.seekg(static_cast<std::streamoff>(footer_at), std::ios::beg);
                     std::array<uint8_t, kFooterSize> pfbytes{};
                     if (read_exact(takx_in, pfbytes.data(), pfbytes.size())) {
                         TakxStreamInfo probe_info = info;
@@ -1157,6 +1165,14 @@ namespace takx {
             }
             wav_out->flush();
             if (!(*wav_out)) throw std::runtime_error("TAK-X: output flush error");
+        }
+
+        if (saw_footer && !is_stdin) {
+            std::streamoff const footer_end = takx_in.tellg();
+            if (footer_end >= 0 && takx_in.seekg(0, std::ios::end)) {
+                info.trailing_bytes = static_cast<uint64_t>(static_cast<std::streamoff>(takx_in.tellg()) - footer_end);
+                takx_in.seekg(footer_end, std::ios::beg);
+            }
         }
 
         res.info = std::move(info);

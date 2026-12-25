@@ -38,7 +38,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.12.0 CI Gates, Wheels, Tag-Rewriter Fuzz, Competitor Timing & Records (`V2112-01`–`V2112-04`, `V2120-01`–`V2120-06`, `V2120-08`–`V2120-11`) | 14 | 13 | 0 | 0 | 1 | 0 |
 | 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`–`V2130-10`) | 10 | 8 | 1 | 0 | 1 | 0 |
-| 2.14.0 Folder Conversion in Both Directions, Strict Archival (`V2140-01`–`V2140-02`) | 2 | 2 | 0 | 0 | 0 | 0 |
+| 2.14.0 Folder Conversion in Both Directions, Strict Archival, Data After the Stream (`V2140-01`–`V2140-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 
 ---
 
@@ -48,6 +48,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 |---|---|---|---|---|---|
 | V2140-01 | `takc -d [-f=flac] <in_dir> [out_dir]` converts a folder back, and `--dry-run` announces what either direction would do. One function (`decide_folder_file`) decides for both directions and for the dry run (`tests/test_folder_decode.py`) | `verified` | `52b8516` (PR #107) | `Build & Test` `51836909224` (`17/17`), trial build `51836911175` (all 7 unpacked packages). 200 files to `.takx` and back: every audio hash, tag, picture, and cue sheet equal; the second run converts none; every run is preceded by a dry run with the same counts | A dry run reads the start of each file only, so damage further on shows only in the real run |
 | V2140-02 | `takc -e -tak --strict-archival` refuses a `.wav` file whose other chunks a `.tak` file cannot hold, and without the option `takc` warns (`src/tak_compat/tak_encoder.cpp`, `tests/test_folder_decode.py`) | `verified` | `52b8516` (PR #107) | `Build & Test` `51836909224` (`17/17`), trial build `51836911175` (all 7 unpacked packages). A file with 17 MiB of other chunks is refused with the option and named in a warning without it | Releases 2.1.0 to 2.13.0 left out more than 16 MiB and reported success |
+| V2140-03 | A `.takx` file with data after its first footer: length, format, and seek table come from that footer in the C interface, `takc`, `takx_tag`, and Python; changing the tags is refused instead of dropping the data; `takc` names the ignored bytes (`find_stream_footer` in `src/takx/takx_codec.cpp`) | `verified` | `7cb9a2e` (PR #109) | `Build & Test` `51856480137` (`17/17`), `fuzz_takx_c_decode` for 600 s `51853848298` (`735c48b`, same library). `c_api_self_test`, `takx_tag_suite`, `python_bindings_suite`, `folder_decode_suite` (section 8), and the failing input of `51840215032` in the corpus of `fuzz_takx_c_decode`. All five suites fail on the program of `e8eb29f` (`51853278632`) | The footer of a `.takxc` file is still read from its last 65 bytes |
 
 ---
 
