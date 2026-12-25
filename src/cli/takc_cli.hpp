@@ -57,17 +57,11 @@ inline void set_binary_mode(FILE *stream) {
 inline bool is_stdout_tty() noexcept {
     return _isatty(_fileno(stdout)) != 0;
 }
-inline bool is_stdin_tty() noexcept {
-    return _isatty(_fileno(stdin)) != 0;
-}
 #else
 #include <unistd.h>
 inline void set_binary_mode(FILE *) {}
 inline bool is_stdout_tty() noexcept {
     return isatty(STDOUT_FILENO) != 0;
-}
-inline bool is_stdin_tty() noexcept {
-    return isatty(STDIN_FILENO) != 0;
 }
 #endif
 

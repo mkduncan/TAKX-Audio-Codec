@@ -75,6 +75,16 @@ namespace takc_cli {
 #endif
         };
 
+        // Whether someone can answer a question.
+        bool stdin_is_terminal() noexcept {
+#ifdef _WIN32
+            DWORD mode = 0; // _isatty() is true for the null device too
+            return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+#else
+            return isatty(STDIN_FILENO) != 0;
+#endif
+        }
+
         std::string truncate_utf8_tail(const std::string &utf8, size_t max_codepoints, size_t &est_cols_out) {
             std::vector<size_t> starts;
             starts.reserve(utf8.size() + 1u);
@@ -1264,7 +1274,7 @@ namespace takc_cli {
                 continue;
             }
             if (decision.action == FolderAction::AskToReplace) {
-                if (opts.dry_run || !is_stdin_tty()) {
+                if (opts.dry_run || !stdin_is_terminal()) {
                     fail(e, "destination file '" + e.dest_utf8 + "' " + decision.reason +
                                 "; pass -overwrite to replace it");
                     continue;
