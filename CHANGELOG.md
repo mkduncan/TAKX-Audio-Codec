@@ -35,6 +35,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 ### Changed (CI)
 - **Cited runs are checked in every pull request (`tools/verify_release_notes.py`, `.github/workflows/ci.yml`):** a run that the README, the changelog, or the ledger cites must have run on the commit named beside it. Until now only the release gate checked this, and it stopped the first dry run of 2.13.0.
 
+### Size and speed against 2.13.0
+- **No file grew:** every encoded file of both public corpora (54 and 178 files, all presets) is byte-identical to that of 2.13.0.
+- **No preset is more than 3% slower:** in four runs on `f384893`, which has the program of this release, `-p0`, `-p1`, `-p2`, `-p3`, `-p4`, and `-p4m` encoded at `0.995x` to `1.012x` and decoded at `0.987x` to `1.015x` the speed of 2.13.0 (AMD EPYC 7763 and 9V74). `-p2e` was not timed.
+
 ## [2.13.0] - 2026-12-25
 
 > **Convert and check a whole music library.** `takc -e -x <music> <library>` converts a folder and everything below it, checks every file it writes by decoding it, and converts only what changed when you run it again. `takc --verify <library>` checks a folder of `.takx`/`.tak` files and names the damaged ones. Cover pictures and repeated tags (three `ARTIST` values, for example) now survive `FLAC -> TAK-X -> FLAC` and the export to MP3 and M4A. The format (`TKX2`/`TKXC` v2.1), the C API (`1.1.0`), the decoder, and every encoded byte are unchanged from `2.12.0`.

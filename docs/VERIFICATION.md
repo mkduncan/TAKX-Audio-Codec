@@ -400,6 +400,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-25 | `a45eff2` | `Folder Speed Ceiling` ([51818701290](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51818701290)) | `0/1`, cancelled | Time limit reached; the figures before it (four directions) are in `EXPERIMENTS.md` |
 | 2026-12-25 | `bc4859a` | `Folder Speed Ceiling` ([51823762274](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274)) | `1/1` PASS | Folder to `.flac` and `.wav`; figures in `EXPERIMENTS.md` |
 | 2026-12-25 | `d80b81d` | `Folder Speed Ceiling` ([51835432775](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51835432775)) | `1/4`, cancelled | Several files at once: target `2.5x` missed. Three jobs reached the time limit; figures in `EXPERIMENTS.md` |
+| 2026-12-25 | `f384893` (`release/v2.14.0`) | `Public Corpus Timing Ratio` ([51840218667](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51840218667), [51840229441](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51840229441), [51840239361](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51840239361), [51840248867](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51840248867)) | `4/4` PASS | Against `v2.13.0`, `-p0` to `-p4m` without `-p2e`, two CPU models: encode `0.995x`-`1.012x`, decode `0.987x`-`1.015x` |
 
 ---
 
