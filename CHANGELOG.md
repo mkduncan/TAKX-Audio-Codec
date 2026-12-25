@@ -7,6 +7,12 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+> **Please check archives made with `takc -e -tak --strict-archival`.** In every release from 2.1.0 to 2.13.0, this command left out the other chunks of a `.wav` file when they took up more than 16 MiB after the audio, and still reported success. The audio in these `.tak` files is intact, and `.takx` files are not affected. To find affected files, look for `.wav` sources that are more than 16 MiB larger than their audio; where you still have the source, convert it again with `-x`, which keeps up to 256 MiB of other chunks. `takc` now refuses such a file.
+
+### Fixed
+- **`--strict-archival` accepted a file that `.tak` cannot restore (`src/tak_compat/tak_encoder.cpp`), in every release from 2.1.0 to 2.13.0:** when a `.wav` file had more than 16 MiB of other chunks after the audio, `takc -e -tak --strict-archival` left them out and still reported success. It now refuses such a file. See above for how to find affected files.
+- **Other chunks that a `.tak` file cannot hold are no longer dropped in silence:** without `--strict-archival`, `takc -e -tak` now warns with their size when they exceed 1 MiB or the limit of `-wm`. The `.tak` files are the same as before.
+
 ### Changed behaviour
 - **A folder conversion does not replace a file with its own copy (`src/cli/takc_folder.cpp`):** when `song.tak` was made from `song.takx` in the same folder, `takc -e -x <folder>` now refuses to make `song.takx` from it, because the copy may hold less (a lossy `.tak`, for example). `-overwrite` does it anyway.
 - **On Windows, a folder conversion started without a console asks nothing (`src/cli/takc_folder.cpp`):** with the null device as input, as in a scheduled task, `takc` printed a question that nobody could answer. It now reports the file as failed with a hint at `-overwrite`, as on the other systems.
@@ -21,10 +27,6 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **Progress of a single TAK-X file (`src/cli/takc_cli.hpp`, `src/cli/takc_takx.cpp`):** encoding, decoding, and testing show the percentage done and the time left on a terminal. `-q` turns it off.
 - **FLAC cue sheets are kept (`src/io/native_flac.cpp`, `src/cli/takc.cpp`):** the CUESHEET block of a FLAC file is stored in the TAK-X file and written back byte for byte. A part cut out with `--seek` gets no cue sheet, because its positions refer to the whole recording; this now also holds for a `CUESHEET` text tag.
 - **Cover pictures in MP3 and M4A (`src/io/ffmpeg_bridge.cpp`):** pictures stored in a TAK or TAK-X file are written to MP3 with their type and description, and to M4A. M4A files take only JPEG and PNG; a warning says how many other pictures were left out.
-
-### Fixed
-- **`--strict-archival` accepted a file that `.tak` cannot restore (`src/tak_compat/tak_encoder.cpp`), in every release from 2.1.0 to 2.13.0:** when a `.wav` file had more than 16 MiB of other chunks after the audio, `takc -e -tak --strict-archival` left them out and still reported success. It now refuses such a file. The audio itself was never affected, and `.takx` files hold up to 256 MiB of other chunks. To check an archive made with this option, look for `.wav` sources that are more than 16 MiB larger than their audio.
-- **Other chunks that a `.tak` file cannot hold are no longer dropped in silence:** without `--strict-archival`, `takc -e -tak` now warns with their size when they exceed 1 MiB or the limit of `-wm`. The `.tak` files are the same as before.
 
 ### Changed (CI)
 - **Cited runs are checked in every pull request (`tools/verify_release_notes.py`, `.github/workflows/ci.yml`):** a run that the README, the changelog, or the ledger cites must have run on the commit named beside it. Until now only the release gate checked this, and it stopped the first dry run of 2.13.0.
