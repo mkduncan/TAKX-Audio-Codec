@@ -419,6 +419,7 @@ namespace takx {
                 }
                 res.decoded_samples += static_cast<uint64_t>(slice_n);
                 res.decoded_frames++;
+                if (opts.progress) opts.progress(res.decoded_samples, want_samples);
             }
 
             if (res.decoded_samples != want_samples) {
@@ -638,6 +639,7 @@ namespace takx {
             }
             res.decoded_samples += dj.f_n;
             res.decoded_frames++;
+            if (opts.progress) opts.progress(res.decoded_samples, info.total_samples);
         };
 
         auto drain_decoded = [&]() {

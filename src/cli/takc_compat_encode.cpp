@@ -239,7 +239,6 @@ namespace takc_cli {
 
     int do_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
                   bool quiet) {
-        const auto start_time = std::chrono::steady_clock::now();
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (output_file == "-");
 
@@ -252,50 +251,14 @@ namespace takc_cli {
             quiet = true;
         }
 
-        double wav_sample_rate = 44100.0;
-        if (!quiet && !from_stdin) {
-            try {
-                std::ifstream probe(input_file, std::ios::binary);
-                if (probe) {
-                    takenc::WavInfo const wi =
-                        takenc::read_wav_header(probe, eff_cfg.ignore_header_size, eff_cfg.lossy_quality >= 0);
-                    if (wi.sample_rate > 0) wav_sample_rate = static_cast<double>(wi.sample_rate);
-                }
-            } catch (const std::exception &) {
-                // Let encoder report any WAV header errors cleanly.
-                wav_sample_rate = 44100.0;
-            }
-        }
-
-        takenc::ProgressCallback progress = nullptr;
-
-        if (!quiet) {
-            progress = [&, wav_sample_rate](const int64_t processed, const int64_t total) {
-                if (total == 0) return;
-                const double pct = static_cast<double>(processed) * 100.0 / static_cast<double>(total);
-
-                auto const now = std::chrono::steady_clock::now();
-                std::chrono::duration<double> const elapsed = now - start_time;
-                double speed = 0.0;
-                if (elapsed.count() > 0.0) {
-                    double const audio_time = static_cast<double>(processed) / wav_sample_rate;
-                    speed = audio_time / elapsed.count();
-                }
-
-                std::cout << "\rProgress: " << std::fixed << std::setprecision(1) << std::setw(5) << pct << " % ";
-                if (speed > 0.0) {
-                    std::cout << "(speed: " << std::fixed << std::setprecision(2) << std::setw(5) << speed << "x)";
-                }
-                std::cout << std::flush;
-            };
-        }
-
         std::string const corr_path =
             eff_cfg.write_correction ? (eff_cfg.correction_file.empty() ? (output_file + "c") : eff_cfg.correction_file)
                                      : std::string();
 
         try {
             takenc::EncodeResult result;
+            std::optional<ProgressLine> progress_line(std::in_place, !quiet);
+            takenc::ProgressCallback const progress = progress_line->callback<int64_t>();
             if (!from_stdin && !to_stdout) {
                 result = takenc::Encoder::encode_file(input_file.c_str(), output_file.c_str(), eff_cfg, progress);
             } else {
@@ -358,10 +321,11 @@ namespace takc_cli {
                     corr_guard.keep();
                 }
             }
+            progress_line.reset();
 
             if (!quiet) {
                 if (result.lossy) {
-                    std::cout << "\n\nPsychoacoustic lossy (-lossy" << eff_cfg.lossy_quality << "): avg shift "
+                    std::cout << "Psychoacoustic lossy (-lossy" << eff_cfg.lossy_quality << "): avg shift "
                               << std::fixed << std::setprecision(2) << result.avg_shift_bits << " bits/sample, RMS SNR "
                               << std::setprecision(1) << result.snr_db << " dB";
                     if (eff_cfg.write_md5 || result.has_correction)
@@ -374,10 +338,7 @@ namespace takc_cli {
                                   << (result.exact_file_reconstructible ? "guaranteed" : "PCM only") << "\n";
                     }
                 } else {
-                    if (eff_cfg.write_md5)
-                        std::cout << "\n\nMD5: " << result.md5 << "\n";
-                    else
-                        std::cout << "\n\n";
+                    if (eff_cfg.write_md5) std::cout << "MD5: " << result.md5 << "\n";
                     if (eff_cfg.require_exact_file) {
                         std::cout << "Exact WAV reconstruction: guaranteed\n";
                     }
@@ -405,7 +366,7 @@ namespace takc_cli {
                 }
             }
         } catch (const std::exception &e) {
-            std::cerr << "\nError: " << e.what() << "\n";
+            std::cerr << "Error: " << e.what() << "\n";
             return 1;
         }
 

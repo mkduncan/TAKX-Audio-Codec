@@ -187,13 +187,74 @@ namespace takio::detail {
             return {};
         }
 
+        struct EmbeddedPicture {
+            std::vector<uint8_t> block;
+            FlacPicture picture; // points into `block`
+        };
+
+        // `stored` counts every picture in the tags, including those that cannot be read.
+        std::vector<EmbeddedPicture> read_embedded_pictures(const std::map<std::string, std::string> &tags,
+                                                            size_t &stored) {
+            std::vector<EmbeddedPicture> pictures;
+            for (const auto &[k, v] : tags) {
+                if (to_lower_ascii(strip_nul_bytes(k)) != "metadata_block_picture") continue;
+                for (const auto &part : split_multivalue_tag_parts(v)) {
+                    ++stored;
+                    EmbeddedPicture p;
+                    if (base64_decode(part, p.block) && parse_flac_picture_block(p.block, p.picture)) {
+                        pictures.push_back(std::move(p));
+                    }
+                }
+            }
+            return pictures;
+        }
+
+        // The type is taken from the picture itself: taggers often declare the wrong one.
+        bool is_jpeg(std::span<const uint8_t> data) noexcept {
+            return data.size() >= 3u && std::memcmp(data.data(), "\xFF\xD8\xFF", 3u) == 0;
+        }
+        bool is_png(std::span<const uint8_t> data) noexcept {
+            return data.size() >= 8u && std::memcmp(data.data(), "\x89PNG\r\n\x1A\n", 8u) == 0;
+        }
+
+        void append_apic_frames(std::vector<uint8_t> &body, const std::vector<EmbeddedPicture> &pictures) {
+            // ID3v2.4 allows each description once. The first picture with a description keeps it; the others get
+            // a number that no picture has.
+            std::map<std::string, bool> used;
+            for (const auto &p : pictures) used.emplace(strip_nul_bytes(std::string(p.picture.description)), false);
+            for (const auto &p : pictures) {
+                std::string const mime = is_jpeg(p.picture.data)  ? "image/jpeg"
+                                         : is_png(p.picture.data) ? "image/png"
+                                                                  : strip_nul_bytes(std::string(p.picture.mime_type));
+                std::string desc = strip_nul_bytes(std::string(p.picture.description));
+                if (used[desc]) {
+                    std::string const base = desc.empty() ? "(" : desc + " (";
+                    for (size_t n = 2u; used.contains(desc); ++n) desc = base + std::to_string(n) + ")";
+                }
+                used[desc] = true;
+                size_t const frame_size = 1u + mime.size() + 1u + 1u + desc.size() + 1u + p.picture.data.size();
+                uint8_t size_enc[4]{};
+                encode_synchsafe_u32(static_cast<uint32_t>(frame_size), size_enc);
+                body.insert(body.end(), {'A', 'P', 'I', 'C'});
+                body.insert(body.end(), size_enc, size_enc + 4u);
+                body.insert(body.end(), {0u, 0u, 0x03u}); // no flags, UTF-8
+                body.insert(body.end(), mime.begin(), mime.end());
+                body.push_back(0u);
+                body.push_back(static_cast<uint8_t>(p.picture.type <= 20u ? p.picture.type : 0u));
+                body.insert(body.end(), desc.begin(), desc.end());
+                body.push_back(0u);
+                body.insert(body.end(), p.picture.data.begin(), p.picture.data.end());
+            }
+        }
+
         // `id3` holds the complete ID3v2.4 tag and nothing after it.
-        bool patch_id3v24_multivalue_tag(std::vector<uint8_t> &id3, const std::map<std::string, std::string> &tags) {
+        bool patch_id3v24_tag(std::vector<uint8_t> &id3, const std::map<std::string, std::string> &tags,
+                              const std::vector<EmbeddedPicture> &pictures) {
             std::map<std::string, std::vector<std::string>> std_frames;
             std::map<std::string, std::vector<std::string>> custom_frames;
             for (const auto &[k, v] : tags) {
                 std::string const lk = to_lower_ascii(strip_nul_bytes(k));
-                if (lk.empty() || lk == "metadata_block_picture") continue;
+                if (lk.empty() || is_binary_block_tag(lk)) continue;
                 auto parts = split_multivalue_tag_parts(v);
                 if (parts.size() < 2u) continue;
                 std::string const fid = id3v24_frame_id_for_key(lk);
@@ -203,7 +264,7 @@ namespace takio::detail {
                     custom_frames.try_emplace(lk, std::move(parts));
                 }
             }
-            if (std_frames.empty() && custom_frames.empty()) return false;
+            if (std_frames.empty() && custom_frames.empty() && pictures.empty()) return false;
 
             size_t const tag_end = id3.size();
             std::vector<uint8_t> body;
@@ -211,11 +272,7 @@ namespace takio::detail {
             bool modified = false;
             size_t pos = 10u;
             while (pos < tag_end) {
-                if (id3[pos] == 0u) {
-                    body.insert(body.end(), id3.begin() + static_cast<std::ptrdiff_t>(pos),
-                                id3.begin() + static_cast<std::ptrdiff_t>(tag_end));
-                    break;
-                }
+                if (id3[pos] == 0u) break; // padding
                 if (tag_end - pos < 10u) return false;
                 std::string const fid(reinterpret_cast<const char *>(id3.data() + pos), 4u);
                 uint32_t frame_sz = 0u;
@@ -272,7 +329,10 @@ namespace takio::detail {
                 pos += 10u + static_cast<size_t>(frame_sz);
             }
 
-            if (!modified || body.size() >= kMaxSynchsafeSize) return false;
+            append_apic_frames(body, pictures);
+            body.insert(body.end(), id3.begin() + static_cast<std::ptrdiff_t>(pos), id3.end());
+
+            if ((!modified && pictures.empty()) || body.size() >= kMaxSynchsafeSize) return false;
             id3.resize(10u);
             encode_synchsafe_u32(static_cast<uint32_t>(body.size()), id3.data() + 6u);
             id3.insert(id3.end(), body.begin(), body.end());
@@ -280,17 +340,18 @@ namespace takio::detail {
         }
 
         // `moov` holds the complete movie box and nothing after it.
-        bool patch_moov_multivalue_tags(std::vector<uint8_t> &moov, const std::map<std::string, std::string> &tags) {
+        bool patch_moov_tags(std::vector<uint8_t> &moov, const std::map<std::string, std::string> &tags,
+                             const std::vector<EmbeddedPicture> &covers) {
             std::map<std::string, std::vector<std::string>> ilst_map;
             for (const auto &[k, v] : tags) {
                 std::string const lk = to_lower_ascii(strip_nul_bytes(k));
-                if (lk.empty() || lk == "metadata_block_picture") continue;
+                if (lk.empty() || is_binary_block_tag(lk)) continue;
                 auto parts = split_multivalue_tag_parts(v);
                 if (parts.size() < 2u) continue;
                 std::string const fourcc = mp4_ilst_fourcc_for_key(lk);
                 if (!fourcc.empty()) ilst_map.try_emplace(fourcc, std::move(parts));
             }
-            if (ilst_map.empty()) return false;
+            if (ilst_map.empty() && covers.empty()) return false;
 
             uint32_t const moov_sz = rd_be32(moov.data());
             size_t udta_off = 0u;
@@ -350,9 +411,23 @@ namespace takio::detail {
                 }
                 ipos += static_cast<size_t>(item_sz);
             }
-            if (ipos != ilst_end || !modified) return false;
+            if (ipos != ilst_end || (!modified && covers.empty())) return false;
 
             constexpr uint64_t kMaxBox = std::numeric_limits<uint32_t>::max();
+            if (!covers.empty()) {
+                std::vector<uint8_t> covr;
+                for (const auto &p : covers) {
+                    push_be32(covr, static_cast<uint32_t>(16u + p.picture.data.size()));
+                    covr.insert(covr.end(), {'d', 'a', 't', 'a'});
+                    push_be32(covr, is_jpeg(p.picture.data) ? 13u : 14u); // JPEG or PNG
+                    push_be32(covr, 0u);                                  // default locale
+                    covr.insert(covr.end(), p.picture.data.begin(), p.picture.data.end());
+                }
+                if (covr.size() > static_cast<size_t>(kMaxBox) - 8u) return false;
+                push_be32(new_ilst_body, static_cast<uint32_t>(8u + covr.size()));
+                new_ilst_body.insert(new_ilst_body.end(), {'c', 'o', 'v', 'r'});
+                new_ilst_body.insert(new_ilst_body.end(), covr.begin(), covr.end());
+            }
             if (new_ilst_body.size() > static_cast<size_t>(kMaxBox) - 8u) return false;
             uint64_t const new_ilst_sz = 8ULL + static_cast<uint64_t>(new_ilst_body.size());
             int64_t const delta = static_cast<int64_t>(new_ilst_sz) - static_cast<int64_t>(ilst_sz);
@@ -381,9 +456,10 @@ namespace takio::detail {
         }
 
         // Both writers below touch only the metadata. The audio can be gigabytes and never enters memory.
-        bool patch_mp3_file(const std::string &path, const std::map<std::string, std::string> &tags) {
+        bool patch_mp3_file(const std::string &path, const std::map<std::string, std::string> &tags,
+                            const std::vector<EmbeddedPicture> &pictures) {
             std::ifstream in(path, std::ios::binary | std::ios::ate);
-            if (!in) throw std::runtime_error("Cannot reopen '" + path + "' to write repeated tags");
+            if (!in) throw std::runtime_error("Cannot reopen '" + path + "' to write its tags");
             auto const file_size = static_cast<uint64_t>(in.tellg());
             uint8_t hdr[10]{};
             in.seekg(0);
@@ -395,7 +471,7 @@ namespace takio::detail {
             std::vector<uint8_t> id3(sizeof(hdr) + static_cast<size_t>(tag_size));
             in.seekg(0);
             if (!in.read(reinterpret_cast<char *>(id3.data()), static_cast<std::streamsize>(id3.size()))) return false;
-            if (!patch_id3v24_multivalue_tag(id3, tags)) return false;
+            if (!patch_id3v24_tag(id3, tags, pictures)) return false;
 
             TempWavGuard tmp;
             tmp.path = path + ".tags";
@@ -407,18 +483,19 @@ namespace takio::detail {
                 out.write(chunk, in.gcount());
             } while (in && out);
             out.close();
-            if (!out || !in.eof()) throw std::runtime_error("Failed writing repeated tags to '" + path + "'");
+            if (!out || !in.eof()) throw std::runtime_error("Failed writing the tags of '" + path + "'");
             in.close();
             std::error_code ec;
             std::filesystem::rename(tmp.path, path, ec);
-            if (ec) throw std::runtime_error("Failed writing repeated tags to '" + path + "': " + ec.message());
+            if (ec) throw std::runtime_error("Failed writing the tags of '" + path + "': " + ec.message());
             tmp.path.clear();
             return true;
         }
 
-        bool patch_mp4_file(const std::string &path, const std::map<std::string, std::string> &tags) {
+        bool patch_mp4_file(const std::string &path, const std::map<std::string, std::string> &tags,
+                            const std::vector<EmbeddedPicture> &covers) {
             std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out | std::ios::ate);
-            if (!file) throw std::runtime_error("Cannot reopen '" + path + "' to write repeated tags");
+            if (!file) throw std::runtime_error("Cannot reopen '" + path + "' to write its tags");
             auto const file_size = static_cast<uint64_t>(file.tellg());
             bool found_mdat = false;
             uint64_t pos = 0u;
@@ -444,11 +521,11 @@ namespace takio::detail {
                     if (!file.read(reinterpret_cast<char *>(moov.data()), static_cast<std::streamsize>(moov.size()))) {
                         return false;
                     }
-                    if (!patch_moov_multivalue_tags(moov, tags)) return false;
+                    if (!patch_moov_tags(moov, tags, covers)) return false;
                     file.seekp(static_cast<std::streamoff>(pos));
                     file.write(reinterpret_cast<const char *>(moov.data()), static_cast<std::streamsize>(moov.size()));
                     file.close();
-                    if (!file) throw std::runtime_error("Failed writing repeated tags to '" + path + "'");
+                    if (!file) throw std::runtime_error("Failed writing the tags of '" + path + "'");
                     std::filesystem::resize_file(path, pos + moov.size());
                     return true;
                 }
@@ -458,9 +535,18 @@ namespace takio::detail {
         }
     } // namespace
 
-    bool patch_multivalue_tags_in_file(const std::string &path, AudioFormat fmt,
-                                       const std::map<std::string, std::string> &tags) {
-        return (fmt == AudioFormat::Mp3) ? patch_mp3_file(path, tags) : patch_mp4_file(path, tags);
+    bool patch_tags_in_file(const std::string &path, AudioFormat fmt, const std::map<std::string, std::string> &tags,
+                            size_t &pictures_left_out) {
+        size_t stored = 0u;
+        auto pictures = read_embedded_pictures(tags, stored);
+        if (fmt != AudioFormat::Mp3) {
+            std::erase_if(pictures,
+                          [](const EmbeddedPicture &p) { return !is_jpeg(p.picture.data) && !is_png(p.picture.data); });
+        }
+        bool const changed =
+            (fmt == AudioFormat::Mp3) ? patch_mp3_file(path, tags, pictures) : patch_mp4_file(path, tags, pictures);
+        pictures_left_out = stored - (changed ? pictures.size() : 0u);
+        return changed;
     }
 
     namespace {
@@ -1068,15 +1154,17 @@ namespace takio::detail {
             }
         }
 
-        bool has_multivalue_tag = false;
+        bool patch_tags = false; // FFmpeg takes neither repeated tags nor pictures as arguments
         if (opts.copy_tags) {
             for (const auto &[k, v] : tags) {
                 std::string const clean_k = strip_nul_bytes(k);
                 if (clean_k.empty()) continue;
-                // Picture payloads (base64 METADATA_BLOCK_PICTURE) can exceed OS per-argument
-                // limits (e.g., Linux MAX_ARG_STRLEN / Windows command line) and are not text tags.
-                if (to_lower_ascii(clean_k) == "metadata_block_picture") continue;
-                if (split_multivalue_tag_parts(v).size() >= 2u) has_multivalue_tag = true;
+                // Base64 pictures and cue sheets can exceed OS per-argument limits (e.g., Linux
+                // MAX_ARG_STRLEN / Windows command line) and are not text tags.
+                std::string const lower_k = to_lower_ascii(clean_k);
+                if (lower_k == "metadata_block_picture" || split_multivalue_tag_parts(v).size() >= 2u)
+                    patch_tags = true;
+                if (is_binary_block_tag(lower_k)) continue;
                 std::string const clean_v = sanitize_ffmpeg_metadata_value(v);
                 std::string kv;
                 kv.reserve(clean_k.size() + 1u + clean_v.size());
@@ -1110,9 +1198,15 @@ namespace takio::detail {
         if (r.exit_code != 0) {
             throw std::runtime_error("FFmpeg failed encoding '" + output_path + "': " + r.output);
         }
-        if (opts.copy_tags && has_multivalue_tag &&
+        if (patch_tags &&
             (out_fmt == AudioFormat::Mp3 || out_fmt == AudioFormat::M4a || out_fmt == AudioFormat::Alac)) {
-            (void)patch_multivalue_tags_in_file(target_out, out_fmt, tags);
+            size_t left_out = 0u;
+            (void)patch_tags_in_file(target_out, out_fmt, tags, left_out);
+            if (left_out > 0u) {
+                emit_warning(opts, "Warning: " + std::to_string(left_out) + " embedded picture(s) not written to '" +
+                                       output_path + "'" +
+                                       (out_fmt == AudioFormat::Mp3 ? "." : "; M4A files take JPEG and PNG pictures."));
+            }
         }
         if (output_path == "-") {
             stream_file_to_stdout(stdout_tmp.path);

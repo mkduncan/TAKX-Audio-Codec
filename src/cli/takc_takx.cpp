@@ -94,12 +94,15 @@ namespace takc_cli {
                     std::string lk = k;
                     for (char &c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     bool const is_pic = (lk == "metadata_block_picture");
+                    bool const is_cue = (lk == "metadata_block_cuesheet");
                     size_t pos = 0u;
                     while (true) {
                         size_t const nul = v.find('\0', pos);
                         std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
                         if (is_pic) {
                             std::cout << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                        } else if (is_cue) {
+                            std::cout << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
                         } else {
                             std::cout << "  " << k << " = " << part << "\n";
                         }
@@ -153,6 +156,8 @@ namespace takc_cli {
                     : std::string{};
 
             auto const t0 = std::chrono::steady_clock::now();
+            std::optional<ProgressLine> progress(std::in_place, !quiet);
+            xcfg.progress = progress->callback<uint64_t>();
             takx::TakxEncodeResult res;
             if (from_stdin || to_stdout) {
                 PartialOutputFile out_guard;
@@ -214,6 +219,7 @@ namespace takc_cli {
             } else {
                 res = takx::TakxCodec::encode_file(input_file, output_file, xcfg);
             }
+            progress.reset();
             auto const t1 = std::chrono::steady_clock::now();
             double const sec = std::chrono::duration<double>(t1 - t0).count();
 
@@ -265,7 +271,11 @@ namespace takc_cli {
                 } else {
                     vopts.ignore_correction = true;
                 }
-                takx::TakxCodec::decode_file(output_file, {}, vopts);
+                {
+                    ProgressLine verify_progress(!quiet);
+                    vopts.progress = verify_progress.callback<uint64_t>();
+                    takx::TakxCodec::decode_file(output_file, {}, vopts);
+                }
                 if (!quiet) std::cout << "Verification OK (CRC-32 + MD5 verified).\n";
             }
             return 0;
@@ -341,6 +351,8 @@ namespace takc_cli {
             }
 
             auto const t0 = std::chrono::steady_clock::now();
+            std::optional<ProgressLine> progress(std::in_place, !quiet);
+            opts.progress = progress->callback<uint64_t>();
             takx::TakxDecodeResult res;
             if (from_stdin || to_stdout) {
                 PartialOutputFile out_guard;
@@ -392,6 +404,7 @@ namespace takc_cli {
             } else {
                 res = takx::TakxCodec::decode_file(input_file, output_file, opts);
             }
+            progress.reset();
             auto const t1 = std::chrono::steady_clock::now();
             double const sec = std::chrono::duration<double>(t1 - t0).count();
 

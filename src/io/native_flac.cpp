@@ -24,26 +24,37 @@ namespace takio::detail {
             return true;
         }
 
-        // Validates exact RFC 9639 section 8.8 METADATA_BLOCK_PICTURE binary layout without overflow.
-        bool is_valid_flac_picture_block(std::span<const uint8_t> data) noexcept {
-            if (data.size() < 32u || data.size() > kMaxFlacMetaBlockBytes) return false;
-            size_t off = 4u; // picture_type (u32 BE)
-            if (data.size() - off < 4u) return false;
-            uint32_t const mime_len = rd_be32(data.data() + off);
-            off += 4u;
-            if (static_cast<size_t>(mime_len) > data.size() - off) return false;
-            off += static_cast<size_t>(mime_len);
-            if (data.size() - off < 4u) return false;
-            uint32_t const desc_len = rd_be32(data.data() + off);
-            off += 4u;
-            if (static_cast<size_t>(desc_len) > data.size() - off) return false;
-            off += static_cast<size_t>(desc_len);
-            // width (4) + height (4) + depth (4) + colors (4) + data_len (4)
-            if (data.size() - off < 20u) return false;
-            uint32_t const pic_len = rd_be32(data.data() + off + 16u);
-            off += 20u;
-            return static_cast<size_t>(pic_len) == data.size() - off;
-        }
+    } // namespace
+
+    // Checks the exact RFC 9639 section 8.8 METADATA_BLOCK_PICTURE binary layout without overflow.
+    bool parse_flac_picture_block(std::span<const uint8_t> data, FlacPicture &out) noexcept {
+        if (data.size() < 32u || data.size() > kMaxFlacMetaBlockBytes) return false;
+        auto const text = [&](size_t at, uint32_t len) {
+            return std::string_view(reinterpret_cast<const char *>(data.data()) + at, len);
+        };
+        out.type = rd_be32(data.data());
+        size_t off = 4u; // picture_type (u32 BE)
+        if (data.size() - off < 4u) return false;
+        uint32_t const mime_len = rd_be32(data.data() + off);
+        off += 4u;
+        if (static_cast<size_t>(mime_len) > data.size() - off) return false;
+        out.mime_type = text(off, mime_len);
+        off += static_cast<size_t>(mime_len);
+        if (data.size() - off < 4u) return false;
+        uint32_t const desc_len = rd_be32(data.data() + off);
+        off += 4u;
+        if (static_cast<size_t>(desc_len) > data.size() - off) return false;
+        out.description = text(off, desc_len);
+        off += static_cast<size_t>(desc_len);
+        // width (4) + height (4) + depth (4) + colors (4) + data_len (4)
+        if (data.size() - off < 20u) return false;
+        uint32_t const pic_len = rd_be32(data.data() + off + 16u);
+        off += 20u;
+        out.data = data.subspan(off);
+        return static_cast<size_t>(pic_len) == out.data.size();
+    }
+
+    namespace {
 
         std::string base64_encode(std::span<const uint8_t> raw) {
             static constexpr char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -85,42 +96,45 @@ namespace takio::detail {
             return -1;
         }
 
-        bool base64_decode(std::string_view text, std::vector<uint8_t> &out) {
-            out.clear();
-            std::string clean;
-            clean.reserve(text.size());
-            for (char const ch : text) {
-                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
-                clean.push_back(ch);
-            }
-            if (clean.empty() || (clean.size() % 4u) != 0u) return false;
-            size_t const groups = clean.size() / 4u;
-            out.reserve(groups * 3u);
-            for (size_t g = 0u; g < groups; ++g) {
-                size_t const base = g * 4u;
-                unsigned char const c0 = static_cast<unsigned char>(clean[base]);
-                unsigned char const c1 = static_cast<unsigned char>(clean[base + 1u]);
-                unsigned char const c2 = static_cast<unsigned char>(clean[base + 2u]);
-                unsigned char const c3 = static_cast<unsigned char>(clean[base + 3u]);
-                int const v0 = base64_val(c0);
-                int const v1 = base64_val(c1);
-                if (v0 < 0 || v1 < 0) return false;
-                bool const pad2 = (c2 == '=');
-                bool const pad3 = (c3 == '=');
-                if (pad2 && !pad3) return false;
-                if ((pad2 || pad3) && (g + 1u != groups)) return false;
-                int const v2 = pad2 ? 0 : base64_val(c2);
-                int const v3 = pad3 ? 0 : base64_val(c3);
-                if (v2 < 0 || v3 < 0) return false;
-                uint32_t const n = (static_cast<uint32_t>(v0) << 18) | (static_cast<uint32_t>(v1) << 12) |
-                                   (static_cast<uint32_t>(v2) << 6) | static_cast<uint32_t>(v3);
-                out.push_back(static_cast<uint8_t>((n >> 16) & 0xFFu));
-                if (!pad2) out.push_back(static_cast<uint8_t>((n >> 8) & 0xFFu));
-                if (!pad3) out.push_back(static_cast<uint8_t>(n & 0xFFu));
-            }
-            return true;
-        }
+    } // namespace
 
+    bool base64_decode(std::string_view text, std::vector<uint8_t> &out) {
+        out.clear();
+        std::string clean;
+        clean.reserve(text.size());
+        for (char const ch : text) {
+            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
+            clean.push_back(ch);
+        }
+        if (clean.empty() || (clean.size() % 4u) != 0u) return false;
+        size_t const groups = clean.size() / 4u;
+        out.reserve(groups * 3u);
+        for (size_t g = 0u; g < groups; ++g) {
+            size_t const base = g * 4u;
+            unsigned char const c0 = static_cast<unsigned char>(clean[base]);
+            unsigned char const c1 = static_cast<unsigned char>(clean[base + 1u]);
+            unsigned char const c2 = static_cast<unsigned char>(clean[base + 2u]);
+            unsigned char const c3 = static_cast<unsigned char>(clean[base + 3u]);
+            int const v0 = base64_val(c0);
+            int const v1 = base64_val(c1);
+            if (v0 < 0 || v1 < 0) return false;
+            bool const pad2 = (c2 == '=');
+            bool const pad3 = (c3 == '=');
+            if (pad2 && !pad3) return false;
+            if ((pad2 || pad3) && (g + 1u != groups)) return false;
+            int const v2 = pad2 ? 0 : base64_val(c2);
+            int const v3 = pad3 ? 0 : base64_val(c3);
+            if (v2 < 0 || v3 < 0) return false;
+            uint32_t const n = (static_cast<uint32_t>(v0) << 18) | (static_cast<uint32_t>(v1) << 12) |
+                               (static_cast<uint32_t>(v2) << 6) | static_cast<uint32_t>(v3);
+            out.push_back(static_cast<uint8_t>((n >> 16) & 0xFFu));
+            if (!pad2) out.push_back(static_cast<uint8_t>((n >> 8) & 0xFFu));
+            if (!pad3) out.push_back(static_cast<uint8_t>(n & 0xFFu));
+        }
+        return true;
+    }
+
+    namespace {
         std::vector<std::string> split_multivalue(const std::string &val) {
             std::vector<std::string> parts;
             size_t start = 0u;
@@ -488,6 +502,23 @@ namespace takio::detail {
 
     } // namespace
 
+    // Validates exact RFC 9639 section 8.7 METADATA_BLOCK_CUESHEET framing without overflow.
+    bool is_valid_flac_cuesheet_block(std::span<const uint8_t> data) noexcept {
+        if (data.size() < 396u || data.size() > kMaxFlacPictureRawBytes) return false;
+        uint8_t const num_tracks = data[395];
+        if (num_tracks == 0u) return false;
+        size_t off = 396u;
+        for (uint32_t ti = 0u; ti < num_tracks; ++ti) {
+            if (data.size() - off < 36u) return false;
+            uint8_t const num_indices = data[off + 35u];
+            off += 36u;
+            size_t const idx_bytes = static_cast<size_t>(num_indices) * 12u;
+            if (idx_bytes > data.size() - off) return false;
+            off += idx_bytes;
+        }
+        return off == data.size();
+    }
+
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size) {
         takx::ByteReader mr(data, size);
         // Skip optional prepended ID3v2 header present in some wild FLAC files.
@@ -504,6 +535,7 @@ namespace takio::detail {
         mr.skip(4u, "Invalid FLAC stream marker (expected fLaC)");
 
         bool got_streaminfo = false;
+        bool seen_cuesheet = false;
         uint32_t si_sr = 0u;
         uint16_t si_ch = 0u, si_bps = 0u;
         uint64_t si_total_samples = 0ULL;
@@ -548,8 +580,13 @@ namespace takio::detail {
                         }
                     }
                 }
+            } else if (btype == 5u) {
+                if (!seen_cuesheet && is_valid_flac_cuesheet_block(bspan)) {
+                    seen_cuesheet = true;
+                    append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_CUESHEET", base64_encode(bspan));
+                }
             } else if (btype == 6u) {
-                if (is_valid_flac_picture_block(bspan)) {
+                if (FlacPicture picture; parse_flac_picture_block(bspan, picture)) {
                     if (bspan.size() > kMaxFlacPictureRawBytes ||
                         !append_multivalue_tag(out.tags, tag_lower_index, "METADATA_BLOCK_PICTURE",
                                                base64_encode(bspan))) {
@@ -1063,15 +1100,26 @@ namespace takio::detail {
             std::vector<uint8_t> payload;
         };
         std::vector<std::string> vc_entries;
+        std::vector<uint8_t> cuesheet_block;
         std::vector<std::vector<uint8_t>> picture_blocks;
         for (const auto &[k, v] : tags) {
             if (k.empty() || k.find('=') != std::string::npos) continue;
             bool const is_pic = ieq_ascii(k, "METADATA_BLOCK_PICTURE");
+            bool const is_cue = ieq_ascii(k, "METADATA_BLOCK_CUESHEET");
             for (const auto &part : split_multivalue(v)) {
                 if (is_pic) {
                     std::vector<uint8_t> raw_pic;
-                    if (base64_decode(part, raw_pic) && is_valid_flac_picture_block(raw_pic)) {
+                    FlacPicture picture;
+                    if (base64_decode(part, raw_pic) && parse_flac_picture_block(raw_pic, picture)) {
                         picture_blocks.push_back(std::move(raw_pic));
+                        continue;
+                    }
+                } else if (is_cue) {
+                    std::vector<uint8_t> raw_cue;
+                    if (base64_decode(part, raw_cue) && is_valid_flac_cuesheet_block(raw_cue)) {
+                        if (cuesheet_block.empty()) {
+                            cuesheet_block = std::move(raw_cue);
+                        }
                         continue;
                     }
                 }
@@ -1099,6 +1147,12 @@ namespace takio::detail {
                 throw std::runtime_error("FLAC VORBIS_COMMENT block exceeds 16 MiB metadata limit");
             }
             extra_blocks.push_back({4u, std::move(vc)});
+        }
+        if (!cuesheet_block.empty()) {
+            if (cuesheet_block.size() > kMaxFlacMetaBlockBytes) {
+                throw std::runtime_error("FLAC CUESHEET block exceeds 16 MiB metadata limit");
+            }
+            extra_blocks.push_back({5u, std::move(cuesheet_block)});
         }
         for (auto &pic : picture_blocks) {
             if (pic.size() > kMaxFlacMetaBlockBytes) {

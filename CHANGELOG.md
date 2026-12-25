@@ -7,6 +7,18 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Changed behaviour
+- **Progress of a `.tak` encode (`src/cli/takc_compat_encode.cpp`):** the percentage and speed are no longer written when the output goes to a file or a pipe, and the summary no longer starts with empty lines. On a terminal the line shows the time left instead of the speed.
+
+### Added
+- **An archive for Intel Macs (`.github/workflows/release.yml`):** releases include `takx-macos-intel.tar.gz` for macOS 14 or later, built and fully tested on an Intel Mac.
+- **Progress of a single TAK-X file (`src/cli/takc_cli.hpp`, `src/cli/takc_takx.cpp`):** encoding, decoding, and testing show the percentage done and the time left on a terminal. `-q` turns it off.
+- **FLAC cue sheets are kept (`src/io/native_flac.cpp`, `src/cli/takc.cpp`):** the CUESHEET block of a FLAC file is stored in the TAK-X file and written back byte for byte. A part cut out with `--seek` gets no cue sheet, because its positions refer to the whole recording; this now also holds for a `CUESHEET` text tag.
+- **Cover pictures in MP3 and M4A (`src/io/ffmpeg_bridge.cpp`):** pictures stored in a TAK or TAK-X file are written to MP3 with their type and description, and to M4A. M4A files take only JPEG and PNG; a warning says how many other pictures were left out.
+
+### Changed (CI)
+- **Cited runs are checked in every pull request (`tools/verify_release_notes.py`, `.github/workflows/ci.yml`):** a run that the README, the changelog, or the ledger cites must have run on the commit named beside it. Until now only the release gate checked this, and it stopped the first dry run of 2.13.0.
+
 ## [2.13.0] - 2026-12-25
 
 > **Convert and check a whole music library.** `takc -e -x <music> <library>` converts a folder and everything below it, checks every file it writes by decoding it, and converts only what changed when you run it again. `takc --verify <library>` checks a folder of `.takx`/`.tak` files and names the damaged ones. Cover pictures and repeated tags (three `ARTIST` values, for example) now survive `FLAC -> TAK-X -> FLAC` and the export to MP3 and M4A. The format (`TKX2`/`TKXC` v2.1), the C API (`1.1.0`), the decoder, and every encoded byte are unchanged from `2.12.0`.

@@ -494,7 +494,9 @@ namespace takio {
                 if (!dec.tags.empty()) {
                     os << "Tags:                 " << dec.tags.size() << " item(s)\n";
                     for (const auto &[k, v] : dec.tags) {
-                        bool const is_pic = (to_lower_ascii(k) == "metadata_block_picture");
+                        std::string const lk = to_lower_ascii(k);
+                        bool const is_pic = (lk == "metadata_block_picture");
+                        bool const is_cue = (lk == "metadata_block_cuesheet");
                         size_t pos = 0u;
                         while (true) {
                             size_t const nul = v.find('\0', pos);
@@ -502,6 +504,8 @@ namespace takio {
                                 (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
                             if (is_pic) {
                                 os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                            } else if (is_cue) {
+                                os << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
                             } else {
                                 os << "  " << k << " = " << part << "\n";
                             }
@@ -528,13 +532,17 @@ namespace takio {
             if (!pr.tags.empty()) {
                 os << "Tags:                 " << pr.tags.size() << " item(s)\n";
                 for (const auto &[k, v] : pr.tags) {
-                    bool const is_pic = (to_lower_ascii(k) == "metadata_block_picture");
+                    std::string const lk = to_lower_ascii(k);
+                    bool const is_pic = (lk == "metadata_block_picture");
+                    bool const is_cue = (lk == "metadata_block_cuesheet");
                     size_t pos = 0u;
                     while (true) {
                         size_t const nul = v.find('\0', pos);
                         std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
                         if (is_pic) {
                             os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                        } else if (is_cue) {
+                            os << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
                         } else {
                             os << "  " << k << " = " << part << "\n";
                         }
@@ -678,11 +686,7 @@ namespace takio {
                         wmsg << dec.dropped_picture_sizes[wi] << " bytes";
                     }
                     wmsg << "); the pictures of one file may take up 12 MiB together.";
-                    if (opts.warnings != nullptr) {
-                        opts.warnings->push_back(wmsg.str());
-                    } else {
-                        std::cerr << wmsg.str() << "\n";
-                    }
+                    emit_warning(opts, wmsg.str());
                 }
                 if (opts.copy_tags) extracted_tags_out = dec.tags;
                 if (opts.target_pcm_bits != 0) {

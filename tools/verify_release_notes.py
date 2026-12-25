@@ -2539,6 +2539,7 @@ def main() -> int:
     ap.add_argument("--out", default="dist/RELEASE_NOTES.md")
     ap.add_argument("--repo-root", default=".")
     ap.add_argument("--no-ledger", action="store_true", help="Skip docs/VERIFICATION.md in --mode cited")
+    ap.add_argument("--runs-only", action="store_true", help="Leave the changelog dates to check_docs.py in --mode cited")
     args = ap.parse_args()
 
     if args.mode == "self-test":
@@ -2620,7 +2621,8 @@ def main() -> int:
         ver = args.tag[1:] if args.tag.startswith("v") else args.tag
         cl = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         check_text_encoding(f"CHANGELOG.md[{ver}]", extract_changelog_section(cl, ver), errors)
-        check_changelog_dates(args.repo, args.tag, cl, prov, errors, require_current_dated=False)
+        if not args.runs_only:
+            check_changelog_dates(args.repo, args.tag, cl, prov, errors, require_current_dated=False)
         if errors:
             for e in errors:
                 print(f"  [FAIL] {e}", file=sys.stderr)
