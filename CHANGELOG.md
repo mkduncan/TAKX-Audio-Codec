@@ -16,7 +16,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **FLAC cue sheets are kept (`src/io/native_flac.cpp`, `src/cli/takc.cpp`):** the CUESHEET block of a FLAC file is stored in the TAK-X file and written back byte for byte. A part cut out with `--seek` gets no cue sheet, because its positions refer to the whole recording; this now also holds for a `CUESHEET` text tag.
 - **Cover pictures in MP3 and M4A (`src/io/ffmpeg_bridge.cpp`):** pictures stored in a TAK or TAK-X file are written to MP3 with their type and description, and to M4A. M4A files take only JPEG and PNG; a warning says how many other pictures were left out.
 
-## [2.13.0]
+### Changed (CI)
+- **Cited runs are checked in every pull request (`tools/verify_release_notes.py`, `.github/workflows/ci.yml`):** a run that the README, the changelog, or the ledger cites must have run on the commit named beside it. Until now only the release gate checked this, and it stopped the first dry run of 2.13.0.
+
+## [2.13.0] - 2026-12-25
 
 > **Convert and check a whole music library.** `takc -e -x <music> <library>` converts a folder and everything below it, checks every file it writes by decoding it, and converts only what changed when you run it again. `takc --verify <library>` checks a folder of `.takx`/`.tak` files and names the damaged ones. Cover pictures and repeated tags (three `ARTIST` values, for example) now survive `FLAC -> TAK-X -> FLAC` and the export to MP3 and M4A. The format (`TKX2`/`TKXC` v2.1), the C API (`1.1.0`), the decoder, and every encoded byte are unchanged from `2.12.0`.
 
