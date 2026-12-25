@@ -863,7 +863,7 @@ static int run_takc_main(int argc, char **argv) {
             try {
                 trailing = takx::TakxCodec::inspect_file(input_file).trailing_bytes;
             } catch (const std::exception &) {
-                // A damaged file: the conversion below reports what is wrong with it.
+                trailing = 0u; // a damaged file: the conversion below reports what is wrong with it
             }
             if (trailing > 0u) {
                 throw std::runtime_error(std::to_string(trailing) + " byte(s) follow the end of the TAK-X stream in '" +
