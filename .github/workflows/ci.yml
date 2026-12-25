@@ -564,6 +564,16 @@ jobs:
             --repo "$GH_REPO" \
             --min-published-tag v2.11.0
 
+      - name: Verify the runs that the changelog, the README and the ledger cite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          VER=$(sed -nE 's/.*TAKX_VERSION_STRING "([^"]+)".*/\1/p' include/takx/version.hpp)
+          python3 tools/verify_release_notes.py --mode cited --runs-only \
+            --repo "$GH_REPO" --sha "$TARGET_SHA" --tag "v${VER}"
+
       - name: Prove published-notes check rejects a planted citation of another commit
         env:
           GH_TOKEN: ${{ github.token }}
