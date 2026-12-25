@@ -276,6 +276,31 @@ def main() -> int:
         convert("the same with -overwrite", (4, 4, 0, 0), "-d", "-f=flac", "-overwrite", ed_src, ed_out)
         convert("and once more without", (4, 0, 4, 0), "-d", "-f=flac", ed_src, ed_out)
 
+        # An edit far inside a long file. takc samples a source of this size in sixteen pieces of 64 KiB, which begin
+        # every 160 KB: the edited bytes lie between the first two, where a sample would miss them.
+        long_src, long_out = work / "edit_long", work / "edit_long_out"
+        long_src.mkdir()
+        write_wav_16s(tmp / "edit_long.wav", make_pcm16_stereo(44100, 9) * 14)
+        for name in ("copied", "edited"):
+            r = run("-e", "-x", "-p0", "-q", tmp / "edit_long.wav", long_src / f"{name}.takx")
+            check(r.returncode == 0, f"made {name}.takx of 14 seconds")
+        convert("two long files", (2, 2, 0, 0), "-d", long_src, long_out)
+        edited, copied = long_out / "edited.wav", long_out / "copied.wav"
+        data = bytearray(edited.read_bytes())
+        check(len(data) > 2 << 20, "they are longer than 1 MiB")
+        data[100000:100200] = bytes(200)
+        edited.write_bytes(bytes(data))
+        for path in (edited, copied):
+            os.utime(path, (later, later))
+        for label, expected, options in (
+            ("200 bytes edited, same options", (2, 0, 1, 1), []),
+            ("200 bytes edited, other options", (2, 1, 0, 1), ["--pcm-bits=24"]),
+        ):
+            r = convert(label, expected, "-d", *options, long_src, long_out)
+            check("edited.wav' was changed after takc wrote it" in r.stderr, f"{label}: the edited file is named", r.stderr[:300])
+            check(edited.read_bytes() == bytes(data), f"{label}: the edited file is left alone")
+        check(len(read_wav_pcm(copied)) == 14 * 44100 * 6, "the copied file, which nobody edited, is converted again")
+
         print("\n=== 4. Both directions in one folder ===")
         one = work / "one_folder"
         shutil.copytree(ed_src, one)
@@ -323,6 +348,51 @@ def main() -> int:
         same = all((work / "kinds_wav" / f"{n}.wav").read_bytes() == (tmp / f"{n}.wav").read_bytes() for n in sources)
         check(same, ".wav files of every sample type are restored byte for byte")
 
+        # What the encoders refuse, in every container with a built-in reader, longer and shorter than the 64 KiB
+        # that a dry run reads.
+        wide = work / "wide"
+        wide.mkdir()
+        for size, frames in (("short", 2000), ("long", 40000)):
+            samples = [((i * 7919) % 100003 - 50000) for i in range(2 * frames)]
+            for kind, code, tag, bits, scale in (("f32", "f", 3, 32, 2.0**-17), ("i32", "i", 1, 32, 20011), ("i16", "h", 1, 16, 0.5)):
+                pcm = struct.pack(f"<{2 * frames}{code}", *(v * scale if code == "f" else int(v * scale) for v in samples))
+                base = wide / f"{size}_{kind}.wav"
+                write_wav(base, pcm, tag, 2, bits)
+                made = run("-e", "-x", "-p0", "-q", "-overwrite", base, tmp / "wide.takx")
+                exts = ["aiff", "caf", "au", "w64", "rf64"] + ["flac"] * (kind != "f32") + ["qoa"] * (kind == "i16")
+                for ext in exts:
+                    if made.returncode == 0:
+                        made = run("-d", "-q", f"-f={ext}", tmp / "wide.takx", wide / f"{size}_{kind}_{ext}.{ext}")
+                if made.returncode != 0:
+                    raise AssertionError(f"cannot make the sources: {made.stderr}")
+        many = len(list(wide.iterdir()))
+        good = len([p for p in wide.iterdir() if "_i16" in p.name])
+        check(many == 2 * (6 + 7 + 8) and good == 2 * 8, f"made {many} files, {good} of them with 16 bits")
+        convert("all kinds to .takx", (many, many, 0, 0), "-e", "-x", "-p0", wide, work / "wide_takx")
+        r = convert("all kinds to .tak", (many, good, 0, many - good), "-e", "-tak", "-p0", wide, work / "wide_tak")
+        check("--pcm-bits=24" in r.stderr, "the message names a way out", r.stderr[:300])
+        convert("all kinds to .tak with --pcm-bits=24", (many, many, 0, 0), "-e", "-tak", "-p0", "--pcm-bits=24", wide, work / "wide_tak24")
+        convert("all kinds to lossy .tak", (many, many - 14, 0, 14), "-e", "-tak", "-lossy", wide, work / "wide_lossy")
+
+        odd = work / "odd"
+        odd.mkdir()
+        write_wav(odd / "channels.wav", bytes(2 * 8 * 3000), 1, 8, 16)
+        write_wav(odd / "rate.wav", bytes(4 * 3000), 1, 2, 16, rate=4000)
+        write_wav(odd / "empty.wav", b"", 1, 2, 16)
+        write_wav(odd / "cut.wav", bytes(4 * 30000), 1, 2, 16)
+        (odd / "cut.wav").write_bytes((odd / "cut.wav").read_bytes()[:50000])
+        (odd / "noise.wav").write_bytes(b"no audio at all " * 40)
+        (odd / "noise.flac").write_bytes(b"no audio at all " * 40)
+        (odd / "noise.mp3").write_bytes(b"no audio at all " * 40)
+        (odd / "noise.tak").write_bytes(b"no audio at all " * 40)
+        (odd / "nothing.aiff").write_bytes(b"")
+        shutil.move(odd / "noise.flac", odd / "noise_flac.flac")
+        shutil.move(odd / "noise.mp3", odd / "noise_mp3.mp3")
+        shutil.move(odd / "noise.tak", odd / "noise_tak.tak")
+        convert("odd and damaged files to .takx", (9, 3, 0, 6), "-e", "-x", "-p0", odd, work / "odd_takx")
+        convert("odd and damaged files to .tak", (8, 0, 0, 8), "-e", "-tak", "-p0", odd, work / "odd_tak")
+        convert("a damaged .tak file back", (1, 0, 0, 1), "-d", odd, work / "odd_back")
+
         tak_lib = work / "tak_library"
         flac_src = work / "flac_src"
         flac_src.mkdir()
@@ -349,7 +419,10 @@ def main() -> int:
         hyb_out = work / "hybrid_out"
         convert("a lossy file with its correction file", (1, 1, 0, 0), "-d", "-f=flac", hybrid, hyb_out)
         check(flac_audio_md5(hyb_out / "h.flac") == hashlib.md5(hyb_pcm).digest(), "it is restored losslessly")
+        convert("-c with the correction file", (1, 1, 0, 0), "-d", "-f=flac", "-c", hybrid, hyb_out)
         (hybrid / "h.takxc").unlink()
+        r = convert("-c without it", (1, 0, 0, 1), "-d", "-f=flac", "-c", hybrid, work / "hybrid_required")
+        check("h.takxc" in r.stderr, "the missing correction file is named", r.stderr[:300])
         convert("the correction file is gone", (1, 1, 0, 0), "-d", "-f=flac", hybrid, hyb_out)
         check(flac_audio_md5(hyb_out / "h.flac") != hashlib.md5(hyb_pcm).digest(), "it is converted again, now lossy")
 

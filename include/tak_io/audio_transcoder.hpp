@@ -113,6 +113,11 @@ namespace takio {
                                std::string &effective_wav_path_out, bool &is_original_wav_out,
                                std::map<std::string, std::string> &extracted_tags_out);
 
+    // The first samples of a file as a small WAV file, in the format that decode_foreign_to_wav() would write.
+    // Throws when that function would refuse the file, as far as the start of the file tells. Reads all of a file only
+    // when its start does not show the format.
+    std::string convert_start_to_wav(const std::string &input_path, const TranscodeOptions &opts);
+
     // Encodes a canonical RIFF/RF64 WAV file into any foreign lossless or lossy output
     // format (or stdout '-'), propagating metadata tags when `opts.copy_tags` is true.
     // Writes via a sibling temp file + rename so failures leave no partial output.

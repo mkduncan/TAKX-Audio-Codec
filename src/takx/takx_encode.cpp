@@ -129,6 +129,13 @@ namespace takx {
         return enc_res;
     }
 
+    void TakxCodec::check_wav_input(std::istream &wav_in, uint64_t input_file_size, bool ignore_header_size) {
+        ExtendedWavInfo const wav = parse_extended_wav(wav_in, ignore_header_size, input_file_size);
+        if (!wav.unknown_length && wav.head.size() + wav.data_bytes > input_file_size) {
+            throw std::runtime_error("TAK-X: truncated WAV PCM data (fewer samples than header declared)");
+        }
+    }
+
     TakxEncodeResult TakxCodec::encode_stream(std::istream &wav_in, std::ostream &takx_out, const TakxConfig &cfg,
                                               uint64_t input_file_size, std::ostream *corr_out) {
         bool const is_stdin = (&wav_in == &std::cin);

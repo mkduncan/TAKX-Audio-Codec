@@ -46,7 +46,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| V2140-01 | `takc -d [-f=flac] <in_dir> [out_dir]` converts a folder back, and `--dry-run` announces what either direction would do. One function (`decide_folder_file`) decides for both directions and for the dry run (`tests/test_folder_decode.py`) | `implemented` | this change | 200 files to `.takx` and back: every audio hash, tag, picture, and cue sheet equal; the second run converts none; every run is preceded by a dry run with the same counts | A dry run reads headers only, so damaged audio shows only in the real run |
+| V2140-01 | `takc -d [-f=flac] <in_dir> [out_dir]` converts a folder back, and `--dry-run` announces what either direction would do. One function (`decide_folder_file`) decides for both directions and for the dry run (`tests/test_folder_decode.py`) | `implemented` | this change | 200 files to `.takx` and back: every audio hash, tag, picture, and cue sheet equal; the second run converts none; every run is preceded by a dry run with the same counts | A dry run reads the start of each file only, so damage further on shows only in the real run |
 
 ---
 

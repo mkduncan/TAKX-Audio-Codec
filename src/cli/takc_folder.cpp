@@ -5,6 +5,7 @@
 
 #include <csignal>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 
 #ifdef _WIN32
@@ -321,17 +322,17 @@ namespace takc_cli {
             std::string sidecar_sig;
             std::string src_rel_key; // source path below the input folder
             std::string root_id;     // hash of the input folder's absolute path
-            std::string sample_hash; // see sample_file_hash()
+            std::string sample_hash; // see sample_source_hash()
             // Only for .flac and .wav outputs, which people edit: they tell whether the file is still as takc wrote it.
             long long dst_mtime_ticks = 0;
-            std::string dst_sample_hash;
+            std::string dst_hash; // MD5 of the whole file
         };
 
         // MD5 over up to sixteen 64 KiB pieces spread evenly over the file (all of a file of at
         // most 1 MiB). It tells a moved input folder from another folder whose files have the same
-        // names, sizes, and times, and a copied output from an edited one, and is read only then.
-        // Empty when the file cannot be read.
-        std::string sample_file_hash(const std::filesystem::path &path, uint64_t size) {
+        // names, sizes, and times, and is read only then. Not for deciding whether a file was edited, because an edit
+        // between two pieces changes nothing here. Empty when the file cannot be read.
+        std::string sample_source_hash(const std::filesystem::path &path, uint64_t size) {
             constexpr uint64_t kPiece = 64u << 10;
             constexpr uint64_t kPieces = 16u;
             std::ifstream ifs(path, std::ios::binary);
@@ -348,6 +349,23 @@ namespace takc_cli {
                 if (ifs.gcount() != static_cast<std::streamsize>(want)) return {};
                 md5.update(reinterpret_cast<const uint8_t *>(buf.data()), want);
             }
+            md5.finalize();
+            return md5.to_string();
+        }
+
+        // MD5 of all of a .flac or .wav output, taken when it is written, and again when its time is no longer the
+        // recorded one: it tells a copied file from an edited one, wherever the edit is. Empty when the file cannot be
+        // read.
+        std::string whole_file_hash(const std::filesystem::path &path) {
+            std::ifstream ifs(path, std::ios::binary);
+            if (!ifs) return {};
+            takenc::MD5 md5;
+            std::vector<char> buf(1u << 20);
+            while (ifs) {
+                ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                md5.update(reinterpret_cast<const uint8_t *>(buf.data()), static_cast<size_t>(ifs.gcount()));
+            }
+            if (!ifs.eof()) return {};
             md5.finalize();
             return md5.to_string();
         }
@@ -478,8 +496,8 @@ namespace takc_cli {
             return hex_encode_utf8(key) + '\t' + std::to_string(st.src_size) + '\t' +
                    std::to_string(st.src_mtime_ticks) + '\t' + std::to_string(st.dst_size) + '\t' + st.cfg_hash + '\t' +
                    st.sidecar_sig + '\t' + hex_encode_utf8(st.src_rel_key) + '\t' + st.root_id + '\t' + st.sample_hash +
-                   (st.dst_sample_hash.empty() ? std::string()
-                                               : '\t' + std::to_string(st.dst_mtime_ticks) + '\t' + st.dst_sample_hash);
+                   (st.dst_hash.empty() ? std::string()
+                                        : '\t' + std::to_string(st.dst_mtime_ticks) + '\t' + st.dst_hash);
         }
 
         bool parse_state_entry(const std::string &line, std::string &key, SourceState &st) {
@@ -506,7 +524,7 @@ namespace takc_cli {
             st.sidecar_sig = f[5];
             st.root_id = f[7];
             st.sample_hash = f[8];
-            if (f.size() == 11u) st.dst_sample_hash = f[10];
+            if (f.size() == 11u) st.dst_hash = f[10];
             return !st.cfg_hash.empty() && !st.sidecar_sig.empty() && !st.src_rel_key.empty() && !st.root_id.empty() &&
                    !st.sample_hash.empty();
         }
@@ -805,6 +823,12 @@ namespace takc_cli {
             return e.in_fmt == takio::AudioFormat::Takx || takx::TakxCodec::is_takx_file(e.src_utf8);
         }
 
+        // An uncompressed .wav file goes to the encoder as it is; other files are converted to .wav first.
+        bool reads_wav_directly(const FolderConvertOptions &opts, const FolderEntry &e) {
+            return !opts.topts.raw_spec.valid && opts.topts.target_pcm_bits == 0 &&
+                   takio::is_standard_uncompressed_wav_file(e.src_utf8);
+        }
+
         enum class FolderAction : uint8_t { Skip, Convert, Refuse, AskToReplace };
 
         struct FolderDecision {
@@ -877,19 +901,53 @@ namespace takc_cli {
                    read_mtime_ticks(e.dest_fs, dest_mtime) && it->second.src_mtime_ticks == dest_mtime;
         }
 
+        // For --dry-run: throws when the start of a file that is not .takx shows that converting it will fail. The real
+        // run finds that out by converting.
+        void check_start_of_source(const FolderConvertOptions &opts, const FolderEntry &e) {
+            if (e.in_fmt == takio::AudioFormat::Tak) {
+                check_tak_header(e.src_utf8);
+                return;
+            }
+            std::ifstream file;
+            std::istringstream converted;
+            uint64_t size = e.src_size;
+            bool const direct = reads_wav_directly(opts, e);
+            if (direct) {
+                file.open(e.src_fs, std::ios::binary);
+                if (!file) throw std::runtime_error("cannot open input file");
+            } else {
+                std::string wav = takio::convert_start_to_wav(e.src_utf8, opts.topts);
+                size = wav.size();
+                converted.str(std::move(wav));
+            }
+            std::istream &is = direct ? static_cast<std::istream &>(file) : converted;
+            if (opts.use_takx) {
+                takx::TakxCodec::check_wav_input(is, size, opts.cfg.ignore_header_size);
+                return;
+            }
+            takenc::WavInfo const wav =
+                takenc::read_wav_header(is, opts.cfg.ignore_header_size, opts.cfg.lossy_quality >= 0);
+            if (!opts.cfg.ignore_header_size && !wav.unknown_length && wav.data_size == 0u) {
+                throw std::runtime_error("Input file contains no audio samples");
+            }
+        }
+
         // Why a source cannot be converted, as far as its header tells; empty when it can. Throws when the header
         // of a .takx file is damaged.
         std::string find_unsupported_source(const FolderConvertOptions &opts, const FolderEntry &e, bool &drops_tags) {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             bool const wants_tags = opts.decode_to == takio::AudioFormat::Wav && opts.topts.copy_tags;
+            if (opts.require_correction && e.sidecar_sig == "none") {
+                return "-c requires the correction file '" + e.src_utf8 + "c', which does not exist";
+            }
             if (decoding ? !is_takx_source(e) : e.in_fmt != takio::AudioFormat::Takx) {
                 if (decoding) {
                     drops_tags = wants_tags && !extract_tak_ape_tags(e.src_utf8).empty();
                 } else if (e.in_fmt != takio::AudioFormat::Tak && opts.cfg.require_exact_file &&
-                           (opts.topts.raw_spec.valid || opts.topts.target_pcm_bits != 0 ||
-                            !takio::is_standard_uncompressed_wav_file(e.src_utf8))) {
+                           !reads_wav_directly(opts, e)) {
                     return "--strict-archival requires an uncompressed RIFF/RF64 WAV source file";
                 }
+                if (opts.dry_run) check_start_of_source(opts, e);
                 return {};
             }
 
@@ -964,7 +1022,7 @@ namespace takc_cli {
                     long long dest_mtime = 0;
                     if (as_written && decoding &&
                         (!read_mtime_ticks(e.dest_fs, dest_mtime) || known.dst_mtime_ticks != dest_mtime)) {
-                        as_written = known.dst_sample_hash == sample_file_hash(e.dest_fs, dest_size);
+                        as_written = !known.dst_hash.empty() && known.dst_hash == whole_file_hash(e.dest_fs);
                         if (as_written) {
                             known.dst_mtime_ticks = dest_mtime;
                             run.state_updated = true;
@@ -974,7 +1032,8 @@ namespace takc_cli {
                         known.src_mtime_ticks == e.src_mtime_ticks && known.cfg_hash == run.cfg_hash &&
                         known.sidecar_sig == e.sidecar_sig && known.src_rel_key == e.rel_src_key &&
                         is_valid_existing_output(e.dest_utf8, opts) &&
-                        (known.root_id == run.root_id || known.sample_hash == sample_file_hash(e.src_fs, e.src_size))) {
+                        (known.root_id == run.root_id ||
+                         known.sample_hash == sample_source_hash(e.src_fs, e.src_size))) {
                         if (known.root_id != run.root_id) {
                             known.root_id = run.root_id;
                             run.state_updated = true;
@@ -1079,9 +1138,7 @@ namespace takc_cli {
                     eff_in_wav = temp_in.path;
                 }
             } else {
-                bool const direct_wav = !opts.topts.raw_spec.valid && opts.topts.target_pcm_bits == 0 &&
-                                        takio::is_standard_uncompressed_wav_file(e.src_utf8);
-                if (!direct_wav) {
+                if (!reads_wav_directly(opts, e)) {
                     std::map<std::string, std::string> ext_tags;
                     std::vector<std::string> file_warnings;
                     takio::TranscodeOptions eff_topts = opts.topts;
@@ -1314,7 +1371,7 @@ namespace takc_cli {
             PartialOutputFile tmp_guard;
             tmp_guard.track(tmp_dest);
 
-            std::string const cur_sample = sample_file_hash(e.src_fs, e.src_size);
+            std::string const cur_sample = sample_source_hash(e.src_fs, e.src_size);
 
             try {
                 bool const complete =
@@ -1329,6 +1386,7 @@ namespace takc_cli {
                 if (dsz_ec || out_sz == 0u) {
                     throw std::runtime_error("encoded output file is empty");
                 }
+                std::string const out_hash = decoding ? whole_file_hash(path_from_utf8(tmp_dest)) : std::string{};
 
                 bool const direction_changed = source_was_made_from_destination(run, e);
                 atomic_replace_file(tmp_dest, e.dest_utf8);
@@ -1345,9 +1403,7 @@ namespace takc_cli {
                     st.src_rel_key = e.rel_src_key;
                     st.root_id = run.root_id;
                     st.sample_hash = cur_sample;
-                    if (decoding && read_mtime_ticks(e.dest_fs, st.dst_mtime_ticks)) {
-                        st.dst_sample_hash = sample_file_hash(e.dest_fs, st.dst_size);
-                    }
+                    if (decoding && read_mtime_ticks(e.dest_fs, st.dst_mtime_ticks)) st.dst_hash = out_hash;
                     run.state[e.rel_dest_key] = st;
                     if (direction_changed) run.state.erase(e.rel_src_key);
                     append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);

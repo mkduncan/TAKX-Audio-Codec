@@ -313,6 +313,7 @@ namespace takc_cli {
                   bool require_correction = false, const std::string &seek_spec = {}, int threads = 0);
     std::map<std::string, std::string> extract_tak_ape_tags(const std::string &tak_path);
     bool tak_file_has_wave_meta(const std::string &tak_path);
+    void check_tak_header(const std::string &tak_path); // throws when the metadata in front of the audio is damaged
 
     // --- takc_compat_encode.cpp ---
     int verify_encoded(const std::string &input_file, const std::string &tak_file, bool ignore_header_size,

@@ -558,6 +558,163 @@ namespace takio {
         }
     }
 
+    static bool uses_native_reader(AudioFormat fmt, const TranscodeOptions &opts) {
+        if (fmt == AudioFormat::Raw || fmt == AudioFormat::Ulaw || fmt == AudioFormat::Alaw ||
+            fmt == AudioFormat::Qoa) {
+            return true;
+        }
+        if (opts.backend == BackendPref::Native && !is_native_readable_format(fmt)) {
+            throw std::runtime_error("Format '" + format_display_name(fmt) +
+                                     "' requires FFmpeg backend (remove --backend=native)");
+        }
+        return opts.backend != BackendPref::FFmpeg && is_native_readable_format(fmt);
+    }
+
+    static bool may_fall_back_to_ffmpeg(AudioFormat fmt, const TranscodeOptions &opts) {
+        return opts.backend == BackendPref::Auto && fmt != AudioFormat::Raw && fmt != AudioFormat::Ulaw &&
+               fmt != AudioFormat::Alaw && fmt != AudioFormat::Qoa;
+    }
+
+    static DecodedAudio decode_native_bytes(AudioFormat fmt, const std::vector<uint8_t> &bytes,
+                                            const TranscodeOptions &opts) {
+        switch (fmt) {
+        case AudioFormat::Wav:
+        case AudioFormat::Rf64:
+            return read_wav_bytes_any(bytes.data(), bytes.size());
+        case AudioFormat::Wave64:
+            return decode_w64_bytes(bytes.data(), bytes.size());
+        case AudioFormat::Aiff:
+            return decode_aiff_bytes(bytes.data(), bytes.size());
+        case AudioFormat::Caf:
+            return decode_caf_bytes(bytes.data(), bytes.size());
+        case AudioFormat::Au:
+            return decode_au_bytes(bytes.data(), bytes.size());
+        case AudioFormat::Raw:
+        case AudioFormat::Ulaw:
+        case AudioFormat::Alaw: {
+            if (!opts.raw_spec.valid) {
+                throw std::runtime_error(
+                    "Headerless raw/G.711 input requires --raw=<sr>:<ch>:<fmt> (e.g. --raw=44100:2:ulaw)");
+            }
+            RawAudioSpec rspec = opts.raw_spec;
+            if (fmt == AudioFormat::Ulaw) {
+                rspec.is_ulaw = true;
+                rspec.bits_per_sample = 8;
+            }
+            if (fmt == AudioFormat::Alaw) {
+                rspec.is_alaw = true;
+                rspec.bits_per_sample = 8;
+            }
+            return decode_raw_bytes(bytes.data(), bytes.size(), rspec);
+        }
+        case AudioFormat::Qoa:
+            return decode_qoa_bytes(bytes.data(), bytes.size());
+        case AudioFormat::Flac:
+            return decode_flac_bytes(bytes.data(), bytes.size());
+        default:
+            throw std::runtime_error("Format '" + format_display_name(fmt) + "' has no built-in reader");
+        }
+    }
+
+    // Converts the samples to what the target can hold, or throws when that needs --pcm-bits.
+    static void convert_for_target(DecodedAudio &dec, const TranscodeOptions &opts) {
+        if (opts.target_pcm_bits != 0) {
+            convert_pcm_bits_in_place(dec, opts.target_pcm_bits);
+        } else if (opts.target_is_tak233) {
+            if (!opts.target_is_lossy_tak &&
+                (dec.kind == PcmKind::Int32 || dec.kind == PcmKind::Float32 || dec.kind == PcmKind::Float64)) {
+                throw std::runtime_error(
+                    "Input sample format is 32/64-bit, while TAK 2.3.3 lossless supports 8/16/24-bit integer "
+                    "PCM; "
+                    "use -x (.takx) for bit-exact 32/64-bit lossless, or specify --pcm-bits=24 or -lossy");
+            }
+            if (opts.target_is_lossy_tak && dec.kind == PcmKind::Float64) {
+                // Convert Float64 -> Float32 for TAK 2.3.3 -lossy reader
+                std::vector<uint8_t> f32(static_cast<size_t>(dec.num_frames) * dec.channels * 4u);
+                for (size_t i = 0; i < static_cast<size_t>(dec.num_frames) * dec.channels; ++i) {
+                    double const d = std::bit_cast<double>(rd_le64(dec.wav_pcm.data() + i * 8u));
+                    float const f = std::isfinite(d) ? static_cast<float>(d) : 0.0f;
+                    wr_le32(f32.data() + i * 4u, std::bit_cast<uint32_t>(f));
+                }
+                dec.kind = PcmKind::Float32;
+                dec.wav_pcm = std::move(f32);
+            }
+        }
+    }
+
+    // Cuts a file after its first 64 KiB and changes the lengths in its header so that the built-in reader takes the
+    // piece for a complete file. The readers of the other containers accept a file that ends early.
+    static std::vector<uint8_t> read_start_as_file(const std::string &path, AudioFormat fmt) {
+        std::vector<uint8_t> b(64u << 10);
+        std::ifstream ifs(path, std::ios::binary);
+        if (!ifs) throw std::runtime_error("Cannot open input audio file: " + path);
+        ifs.read(reinterpret_cast<char *>(b.data()), static_cast<std::streamsize>(b.size()));
+        b.resize(static_cast<size_t>(ifs.gcount()));
+        if (fmt == AudioFormat::Flac && b.size() > 42u && std::memcmp(b.data(), "fLaC", 4) == 0 && b[4] == 0u) {
+            b.resize(42u); // the marker and STREAMINFO
+            b[4] = 0x80u;
+            std::fill(b.begin() + 26, b.end(), uint8_t{0}); // MD5 of the audio
+        } else if (fmt == AudioFormat::Qoa && b.size() > 16u) {
+            wr_be32(b.data() + 4u, rd_be16(b.data() + 12u)); // as many samples as the first frame has
+        } else if ((fmt == AudioFormat::Wav || fmt == AudioFormat::Rf64) && b.size() > 12u) {
+            if (std::memcmp(b.data(), "RF64", 4) == 0) std::memcpy(b.data(), "RIFF", 4);
+        } else if (fmt == AudioFormat::Aiff) {
+            for (size_t pos = 12u; pos + 8u <= b.size();) {
+                uint64_t const len = rd_be32(b.data() + pos + 4u);
+                size_t const left = b.size() - pos - 8u;
+                if (len > left) {
+                    if (std::memcmp(b.data() + pos, "SSND", 4) == 0) {
+                        wr_be32(b.data() + pos + 4u, static_cast<uint32_t>(left));
+                    }
+                    break;
+                }
+                pos += 8u + static_cast<size_t>(len + (len & 1u));
+            }
+        }
+        return b;
+    }
+
+    std::string convert_start_to_wav(const std::string &input_path, const TranscodeOptions &opts) {
+        AudioFormat fmt =
+            opts.in_format_hint.empty() ? detect_format_from_path(input_path) : parse_format_name(opts.in_format_hint);
+        if (opts.raw_spec.valid && fmt == AudioFormat::Unknown) fmt = AudioFormat::Raw;
+
+        DecodedAudio dec;
+        bool have_format = false;
+        if (uses_native_reader(fmt, opts)) {
+            try {
+                auto const start = read_start_as_file(input_path, fmt);
+                dec = decode_native_bytes(fmt, start, opts);
+                if (fmt == AudioFormat::Flac && start.size() == 42u && (rd_be64(start.data() + 18u) << 28) != 0u) {
+                    dec.num_frames = 1u; // STREAMINFO counts samples; take one, which is silent
+                    dec.wav_pcm.resize(static_cast<size_t>(dec.channels) * (pcm_kind_bits(dec.kind) / 8u));
+                }
+                have_format = dec.num_frames > 0u;
+            } catch (const std::exception &) {
+                have_format = false;
+            }
+            if (!have_format) {
+                // Empty, damaged, or with so much before the audio that the start does not reach it.
+                try {
+                    dec = decode_native_bytes(fmt, slurp_file_or_stdin(input_path), opts);
+                    have_format = true;
+                } catch (const std::exception &) {
+                    if (!may_fall_back_to_ffmpeg(fmt, opts)) throw;
+                }
+            }
+        }
+        if (have_format) {
+            dec.num_frames = std::min<uint64_t>(dec.num_frames, 1u);
+            dec.wav_pcm.resize(static_cast<size_t>(dec.num_frames) * dec.channels * (pcm_kind_bits(dec.kind) / 8u));
+            convert_for_target(dec, opts);
+        } else {
+            dec = probe_ffmpeg_output(input_path, fmt, opts);
+        }
+        std::ostringstream wav;
+        write_canonical_wav_stream(wav, dec, false);
+        return std::move(wav).str();
+    }
+
     void decode_foreign_to_wav(const std::string &input_path, const TranscodeOptions &opts, TempWavGuard &temp_wav_out,
                                std::string &effective_wav_path_out, bool &is_original_wav_out,
                                std::map<std::string, std::string> &extracted_tags_out) {
@@ -594,86 +751,21 @@ namespace takio {
             }
         }
 
-        bool use_native = false;
-        if (in_fmt == AudioFormat::Raw || in_fmt == AudioFormat::Ulaw || in_fmt == AudioFormat::Alaw ||
-            in_fmt == AudioFormat::Qoa) {
-            use_native = true;
-        } else if (opts.backend == BackendPref::Native) {
-            if (!is_native_readable_format(in_fmt)) {
-                throw std::runtime_error("Format '" + format_display_name(in_fmt) +
-                                         "' requires FFmpeg backend (remove --backend=native)");
-            }
-            use_native = true;
-        } else if (opts.backend == BackendPref::Auto && is_native_readable_format(in_fmt)) {
-            use_native = true;
-        }
-
-        if (use_native) {
+        if (uses_native_reader(in_fmt, opts)) {
             if (!have_preloaded) {
                 preloaded = slurp_file_or_stdin(input_path);
             }
             // Check if a misnamed .wav/.flac is actually a Tier-2 format (e.g. MP3-in-WAV)
             DecodedAudio dec;
             bool fallback_ffmpeg = false;
-            bool const can_fallback_ffmpeg =
-                (opts.backend == BackendPref::Auto && in_fmt != AudioFormat::Raw && in_fmt != AudioFormat::Ulaw &&
-                 in_fmt != AudioFormat::Alaw && in_fmt != AudioFormat::Qoa && input_path != "-");
-            auto run_native_decode = [&]() {
-                switch (in_fmt) {
-                case AudioFormat::Wav:
-                case AudioFormat::Rf64:
-                    dec = read_wav_bytes_any(preloaded.data(), preloaded.size());
-                    break;
-                case AudioFormat::Wave64:
-                    dec = decode_w64_bytes(preloaded.data(), preloaded.size());
-                    break;
-                case AudioFormat::Aiff:
-                    dec = decode_aiff_bytes(preloaded.data(), preloaded.size());
-                    break;
-                case AudioFormat::Caf:
-                    dec = decode_caf_bytes(preloaded.data(), preloaded.size());
-                    break;
-                case AudioFormat::Au:
-                    dec = decode_au_bytes(preloaded.data(), preloaded.size());
-                    break;
-                case AudioFormat::Raw:
-                case AudioFormat::Ulaw:
-                case AudioFormat::Alaw: {
-                    if (!opts.raw_spec.valid) {
-                        throw std::runtime_error(
-                            "Headerless raw/G.711 input requires --raw=<sr>:<ch>:<fmt> (e.g. --raw=44100:2:ulaw)");
-                    }
-                    RawAudioSpec rspec = opts.raw_spec;
-                    if (in_fmt == AudioFormat::Ulaw) {
-                        rspec.is_ulaw = true;
-                        rspec.bits_per_sample = 8;
-                    }
-                    if (in_fmt == AudioFormat::Alaw) {
-                        rspec.is_alaw = true;
-                        rspec.bits_per_sample = 8;
-                    }
-                    dec = decode_raw_bytes(preloaded.data(), preloaded.size(), rspec);
-                    break;
-                }
-                case AudioFormat::Qoa:
-                    dec = decode_qoa_bytes(preloaded.data(), preloaded.size());
-                    break;
-                case AudioFormat::Flac:
-                    dec = decode_flac_bytes(preloaded.data(), preloaded.size());
-                    break;
-                default:
-                    fallback_ffmpeg = true;
-                    break;
-                }
-            };
-            if (can_fallback_ffmpeg) {
+            if (input_path != "-" && may_fall_back_to_ffmpeg(in_fmt, opts)) {
                 try {
-                    run_native_decode();
+                    dec = decode_native_bytes(in_fmt, preloaded, opts);
                 } catch (const std::exception &) {
                     fallback_ffmpeg = true;
                 }
             } else {
-                run_native_decode();
+                dec = decode_native_bytes(in_fmt, preloaded, opts);
             }
 
             if (!fallback_ffmpeg) {
@@ -689,28 +781,7 @@ namespace takio {
                     emit_warning(opts, wmsg.str());
                 }
                 if (opts.copy_tags) extracted_tags_out = dec.tags;
-                if (opts.target_pcm_bits != 0) {
-                    convert_pcm_bits_in_place(dec, opts.target_pcm_bits);
-                } else if (opts.target_is_tak233) {
-                    if (!opts.target_is_lossy_tak &&
-                        (dec.kind == PcmKind::Int32 || dec.kind == PcmKind::Float32 || dec.kind == PcmKind::Float64)) {
-                        throw std::runtime_error(
-                            "Input sample format is 32/64-bit, while TAK 2.3.3 lossless supports 8/16/24-bit integer "
-                            "PCM; "
-                            "use -x (.takx) for bit-exact 32/64-bit lossless, or specify --pcm-bits=24 or -lossy");
-                    }
-                    if (opts.target_is_lossy_tak && dec.kind == PcmKind::Float64) {
-                        // Convert Float64 -> Float32 for TAK 2.3.3 -lossy reader
-                        std::vector<uint8_t> f32(static_cast<size_t>(dec.num_frames) * dec.channels * 4u);
-                        for (size_t i = 0; i < static_cast<size_t>(dec.num_frames) * dec.channels; ++i) {
-                            double const d = std::bit_cast<double>(rd_le64(dec.wav_pcm.data() + i * 8u));
-                            float const f = std::isfinite(d) ? static_cast<float>(d) : 0.0f;
-                            wr_le32(f32.data() + i * 4u, std::bit_cast<uint32_t>(f));
-                        }
-                        dec.kind = PcmKind::Float32;
-                        dec.wav_pcm = std::move(f32);
-                    }
-                }
+                convert_for_target(dec, opts);
                 write_canonical_wav_file(temp_wav_out.path, dec);
                 return;
             }
