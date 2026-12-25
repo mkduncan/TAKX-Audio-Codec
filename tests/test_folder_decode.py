@@ -558,13 +558,21 @@ def main() -> int:
         shutil.copyfile(kinds / "float.takx", many_src / "08.takx")
         shutil.copyfile(many_src / "11.takx", many_src / "11.tak")  # two sources for one output
         shutil.copyfile(tak_lib / "0.tak", many_src / "20a.tak")
-        (many_src / "20b.tak").write_bytes((tak_lib / "0.tak").read_bytes()[:3000])
+        whole = (tak_lib / "0.tak").read_bytes()
+        (many_src / "20b.tak").write_bytes(whole[: whole.index(b"APETAGEX") - 100])  # the tags follow the audio
         results = {}
         for threads in (1, 2, 4, 9):
             out = work / f"many_out{threads}"
             out.mkdir()
             (out / "14.flac").write_bytes(b"not written by takc")
-            r = convert(f"-tn{threads}", (27, 20, 0, 7), "-d", "-f=flac", f"-tn{threads}", many_src, out)
+            r = run("-d", "-f=flac", f"-tn{threads}", many_src, out)
+            check(
+                r.returncode == 1
+                and parse_summary(r.stdout)[:4] == (27, 20, 0, 7)
+                and failed_names(r.stderr) == ["05.takx", "08.takx", "11.tak", "11.takx", "14.takx", "17.takx", "20b.tak"],
+                f"-tn{threads}: 20 converted, 7 failed",
+                f"rc={r.returncode}, {r.stdout.strip()[:200]!r}, stderr={r.stderr.strip()[:900]!r}",
+            )
             files = {p.name: sha(p.read_bytes()) for p in out.iterdir() if p.suffix == ".flac"}
             state = sorted(ln.split("\t")[0] for ln in (out / ".takc_state.tsv").read_text(encoding="utf-8").splitlines()[1:])
             results[threads] = (r.returncode, files, state, (r.stdout + r.stderr).replace(out.name, "out"))
