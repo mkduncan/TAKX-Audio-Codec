@@ -36,6 +36,7 @@ namespace takc_cli {
                 info = takx::TakxCodec::inspect_stream(std::cin);
             } else {
                 info = takx::TakxCodec::inspect_file(input_file);
+                if (info.trailing_bytes > 0u) std::cerr << trailing_bytes_warning(info.trailing_bytes) << ".\n";
                 std::error_code ec;
                 fsize = std::filesystem::file_size(input_file, ec);
                 if (!no_correction) {
@@ -285,9 +286,22 @@ namespace takc_cli {
         }
     }
 
+    std::string trailing_bytes_warning(uint64_t bytes) {
+        return "Warning: " + std::to_string(bytes) + " byte(s) after the end of the TAK-X stream are ignored";
+    }
+
+    static uint64_t count_rest_of_stdin() {
+        std::vector<char> buf(65536);
+        uint64_t count = 0;
+        while (std::cin.read(buf.data(), static_cast<std::streamsize>(buf.size())), std::cin.gcount() > 0) {
+            count += static_cast<uint64_t>(std::cin.gcount());
+        }
+        return count;
+    }
+
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
-                       const std::string &seek_spec, bool recover_damaged) {
+                       const std::string &seek_spec, bool recover_damaged, std::string *warning) {
         try {
             bool const from_stdin = (input_file == "-");
             bool const to_stdout = (!test_only && output_file == "-");
@@ -392,6 +406,7 @@ namespace takc_cli {
                         }
                     }
                     res = takx::TakxCodec::decode_stream(*in_ptr, out_ptr, opts, corr_ptr);
+                    if (from_stdin) res.info.trailing_bytes = count_rest_of_stdin();
                     if (!test_only && !to_stdout) {
                         ofs.flush();
                         if (!ofs) throw std::runtime_error("failed writing decoded WAV file: " + output_file);
@@ -407,6 +422,15 @@ namespace takc_cli {
             progress.reset();
             auto const t1 = std::chrono::steady_clock::now();
             double const sec = std::chrono::duration<double>(t1 - t0).count();
+
+            if (res.info.trailing_bytes > 0u) {
+                std::string const text = trailing_bytes_warning(res.info.trailing_bytes);
+                if (warning != nullptr) {
+                    *warning = text;
+                } else {
+                    std::cerr << text << ".\n";
+                }
+            }
 
             bool const partial_recovery =
                 recover_damaged && (res.damaged_frames > 0 || res.lost_samples > 0 || res.stream_damaged);

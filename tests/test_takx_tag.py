@@ -167,6 +167,18 @@ def main() -> int:
         run_cmd([tag_bin, "-o", str(tmp / "x.takx"), "--set", "=noval", str(orig)], expect_ok=False)
         passed += 1
 
+        # 9-11. Data after the end of the stream would be lost, so the tags are not changed
+        for tail in (mf_orig, b"some junk", b"TAG" + bytes(125)):
+            longer = tmp / "longer.takx"
+            longer.write_bytes(orig_bytes + tail)
+            files = sorted(p.name for p in tmp.iterdir())
+            for args in (["-i", "--set", "K=V"], ["--clear"], ["-o", str(tmp / "none.takx"), "--set", "K=V"]):
+                r = run_cmd([tag_bin, *args, str(longer)], expect_ok=False)
+                assert f"{len(tail)} byte(s)" in r.stderr, r.stderr
+            assert longer.read_bytes() == orig_bytes + tail, "The refused file was changed"
+            assert sorted(p.name for p in tmp.iterdir()) == files, "A refused edit left a file behind"
+            passed += 1
+
     print(f"SUMMARY [takx_tag_suite]: PASS={passed}, FAIL=0, TOTAL={passed}")
     return 0
 

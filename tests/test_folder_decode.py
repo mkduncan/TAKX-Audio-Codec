@@ -545,6 +545,98 @@ def main() -> int:
         check(r.returncode == 0 and parse_summary(r.stdout)[1] == len(done), "and decodes", r.stderr[:200])
         convert("the next run does the rest", (16, 16 - len(done), len(done), 0), "-d", "-f=flac", long_src, long_out)
 
+        print("\n=== 8. Data after the end of a .takx stream ===")
+        tails = work / "tails"
+        tails.mkdir()
+        pcm_a, pcm_b = make_pcm16_stereo(44100, 5), make_pcm16_stereo(22050, 6)
+        for name, pcm in (("a", pcm_a), ("b", pcm_b)):
+            write_wav_16s(tmp / f"{name}.wav", pcm)
+            check(run("-e", "-x", "-p0", "-q", tmp / f"{name}.wav", tmp / f"{name}.takx").returncode == 0, f"made {name}.takx")
+        raw_a, raw_b = (tmp / "a.takx").read_bytes(), (tmp / "b.takx").read_bytes()
+        cases = {"plain": b"", "joined": raw_b, "longer": raw_a + raw_b, "junk": b"some junk", "id3v1": b"TAG" + bytes(125)}
+        for name, tail in cases.items():
+            (tails / f"{name}.takx").write_bytes(raw_a + tail)
+        frames = len(pcm_a) // 4
+
+        def warned(r: subprocess.CompletedProcess[str], name: str) -> bool:
+            size = len(cases[name])
+            return (f"{size} byte(s) after the end" in r.stderr) if size else "after the end" not in r.stderr
+
+        for name in cases:
+            src = tails / f"{name}.takx"
+            r = run("-fi", src)
+            check(
+                r.returncode == 0 and re.search(rf"^Samples: +{frames} ", r.stdout, re.M) is not None and warned(r, name),
+                f"{name}: -fi shows the length of the first stream",
+                f"rc={r.returncode}, stderr={r.stderr[:200]!r}",
+            )
+            r = run("-t", src)
+            check(r.returncode == 0 and warned(r, name), f"{name}: -t", f"rc={r.returncode}, stderr={r.stderr[:200]!r}")
+            for args, want in (([], pcm_a), (["--seek=40000:"], pcm_a[160000:]), (["--seek=100:300"], pcm_a[400:1200])):
+                out = tmp / f"tail_{name}.flac"
+                r = run("-d", "-f=flac", "-overwrite", *args, src, out)
+                check(
+                    r.returncode == 0 and warned(r, name) and flac_audio_md5(out) == hashlib.md5(want).digest(),
+                    f"{name}: {' '.join(args) or 'the whole file'} to .flac",
+                    f"rc={r.returncode}, stderr={r.stderr[:200]!r}",
+                )
+            with src.open("rb") as f:
+                p = subprocess.run([takc, "-d", "-", "-"], stdin=f, capture_output=True, env=env)
+            r = subprocess.CompletedProcess(p.args, p.returncode, "", p.stderr.decode("utf-8", "replace"))
+            check(p.returncode == 0 and warned(r, name) and p.stdout.endswith(pcm_a), f"{name}: through a pipe", r.stderr[:200])
+
+        def warnings_per_file(r: subprocess.CompletedProcess[str]) -> bool:
+            lines = [line for line in r.stderr.splitlines() if "after the end" in line]
+            return len(lines) == 4 and all(
+                any(f"{len(tail)} byte(s)" in line and f"{name}.takx" in line for line in lines)
+                for name, tail in cases.items()
+                if tail
+            )
+
+        check(warnings_per_file(convert("to .flac", (5, 5, 0, 0), "-d", "-f=flac", tails, work / "tails_flac")), "one warning for each")
+        check(warnings_per_file(convert("to .tak", (5, 5, 0, 0), "-e", "-tak", tails, work / "tails_tak")), "one warning for each")
+        for name in cases:
+            check(flac_audio_md5(work / "tails_flac" / f"{name}.flac") == hashlib.md5(pcm_a).digest(), f"{name}: audio of the first stream")
+        r = run("--verify", tails)
+        check(r.returncode == 0 and warnings_per_file(r), "--verify passes with one warning for each", r.stderr[:300])
+        joined = tails / "joined.takx"
+        for args in (["-e", "-tak"], ["-d", "-f=wav"], ["-d", "-f=wav", "--recover"]):
+            r = run(*args, "-overwrite", joined, joined)
+            check(
+                r.returncode == 1 and f"{len(raw_b)} byte(s)" in r.stderr and joined.read_bytes() == raw_a + raw_b,
+                f"{' '.join(args)} does not replace a file when data would be lost",
+                r.stderr[:200],
+            )
+
+        # The tag block at the end of a .tak file belongs to the file.
+        tagged = tmp / "tagged.tak"
+        r = run("-e", "-tak", "-tt", "TITLE=Kept", "-q", tmp / "a.wav", tagged)
+        check(r.returncode == 0 and b"APETAGEX" in tagged.read_bytes()[-32:], "made a .tak file with a tag block", r.stderr[:200])
+        r = run("-d", "-f=flac", "-overwrite", tagged, tmp / "tagged.flac")
+        check(
+            r.returncode == 0 and "after the end" not in r.stderr and ("TITLE", "Kept") in extract_flac_blocks(tmp / "tagged.flac")[0],
+            "it is read without a warning, and its tags are kept",
+            r.stderr[:200],
+        )
+
+        suffix = ".exe" if os.name == "nt" else ""
+        folder = Path(takc).parent
+        tag_tool = next((p for p in (folder / f"takx_tag{suffix}", folder / "bin" / f"takx_tag{suffix}") if p.is_file()), None)
+        print(f"takx_tag: {tag_tool or 'not found next to takc, not tested here'}")
+        for name, tail in cases.items() if tag_tool else ():
+            src = tails / f"{name}.takx"
+            r = subprocess.run([str(tag_tool), "--set", "TITLE=New", str(src)], capture_output=True, text=True, errors="replace")
+            if tail:
+                check(r.returncode == 1 and f"{len(tail)} byte(s)" in r.stderr, f"{name}: takx_tag refuses to change it", r.stderr[:200])
+            else:
+                check(r.returncode == 0, f"{name}: takx_tag changes it", r.stderr[:200])
+                src.write_bytes(raw_a)
+        check(
+            all((tails / f"{name}.takx").read_bytes() == raw_a + tail for name, tail in cases.items())
+            and len(list(tails.iterdir())) == len(cases),
+            "every source file is as it was",
+        )
+
         leftovers = [p.name for p in scratch.iterdir()]
         check(not leftovers, "no temporary file is left behind", str(leftovers[:5]))
 
