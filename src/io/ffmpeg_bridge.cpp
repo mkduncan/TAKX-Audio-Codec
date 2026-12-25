@@ -218,14 +218,20 @@ namespace takio::detail {
         }
 
         void append_apic_frames(std::vector<uint8_t> &body, const std::vector<EmbeddedPicture> &pictures) {
-            std::map<std::string, size_t> uses; // ID3v2.4 allows each description once
+            // ID3v2.4 allows each description once. The first picture with a description keeps it; the others get
+            // a number that no picture has.
+            std::map<std::string, bool> used;
+            for (const auto &p : pictures) used.emplace(strip_nul_bytes(std::string(p.picture.description)), false);
             for (const auto &p : pictures) {
                 std::string const mime = is_jpeg(p.picture.data)  ? "image/jpeg"
                                          : is_png(p.picture.data) ? "image/png"
                                                                   : strip_nul_bytes(std::string(p.picture.mime_type));
                 std::string desc = strip_nul_bytes(std::string(p.picture.description));
-                size_t const n = ++uses[desc];
-                if (n > 1u) desc += (desc.empty() ? "(" : " (") + std::to_string(n) + ")";
+                if (used[desc]) {
+                    std::string const base = desc.empty() ? "(" : desc + " (";
+                    for (size_t n = 2u; used.contains(desc); ++n) desc = base + std::to_string(n) + ")";
+                }
+                used[desc] = true;
                 size_t const frame_size = 1u + mime.size() + 1u + 1u + desc.size() + 1u + p.picture.data.size();
                 uint8_t size_enc[4]{};
                 encode_synchsafe_u32(static_cast<uint32_t>(frame_size), size_enc);

@@ -1115,6 +1115,22 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
         CHECK(mp3_s.ends_with(std::string(16u, '\0') +
                               std::string(reinterpret_cast<const char *>(audio_tail.data()), audio_tail.size())));
 
+        // A number that a picture already has in its description is not given to another one.
+        std::map<std::string, std::string> numbered_tags;
+        numbered_tags["METADATA_BLOCK_PICTURE"] = b64_enc(jpeg_blk) + std::string(1u, '\0') + b64_enc(png_blk) +
+                                                  std::string(1u, '\0') +
+                                                  b64_enc(make_pic_block(5u, "image/png", "Front (2)", png_img));
+        auto numbered = plain_mp3;
+        CHECK(patch(numbered, takio::AudioFormat::Mp3, numbered_tags));
+        std::string const numbered_s(reinterpret_cast<const char *>(numbered.data()), numbered.size());
+        CHECK(numbered_s.find(front_text) != std::string::npos);
+        CHECK(numbered_s.find(std::string("\x03image/png\0\x04"
+                                          "Front (3)\0\x89PNG",
+                                          26u)) != std::string::npos);
+        CHECK(numbered_s.find(std::string("\x03image/png\0\x05"
+                                          "Front (2)\0\x89PNG",
+                                          26u)) != std::string::npos);
+
         // A picture that cannot be read, or a file that cannot be changed, is counted as left out.
         std::map<std::string, std::string> bad_tags;
         bad_tags["METADATA_BLOCK_PICTURE"] = "not base64";
