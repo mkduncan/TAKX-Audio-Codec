@@ -396,6 +396,10 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-25 | `6c4ea8a` (`main`) | `Build & Test` ([51727295830](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51727295830)) | PASS | Merge of `PR #103`; same files as `e27aeb7`, so the test jobs were not repeated |
 | 2026-12-25 | `e12c9f0` (`PR #107`) | `Build & Test` ([51822426788](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51822426788)) | `3/3` PASS | Quick checks: `30/30` suites on Linux and Windows; the reference `flac` program decoded all 200 files |
 | 2026-12-25 | `99727dc` (`PR #107`) | `Build & Test` ([51828287901](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51828287901)) | `3/3` PASS | Quick checks with the review corrections |
+| 2026-12-25 | `978f232` | `Folder Speed Ceiling` ([51812890576](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51812890576)) | `0/1`, cancelled | Time limit reached; the figures before it (`-p0`, `-p2`) are in `EXPERIMENTS.md` |
+| 2026-12-25 | `a45eff2` | `Folder Speed Ceiling` ([51818701290](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51818701290)) | `0/1`, cancelled | Time limit reached; the figures before it (four directions) are in `EXPERIMENTS.md` |
+| 2026-12-25 | `bc4859a` | `Folder Speed Ceiling` ([51823762274](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274)) | `1/1` PASS | Folder to `.flac` and `.wav`; figures in `EXPERIMENTS.md` |
+| 2026-12-25 | `d80b81d` | `Folder Speed Ceiling` ([51835432775](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51835432775)) | `1/4`, cancelled | Several files at once: target `2.5x` missed. Three jobs reached the time limit; figures in `EXPERIMENTS.md` |
 
 ---
 
