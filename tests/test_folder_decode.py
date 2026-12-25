@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 mkduncan
+"""End-to-end tests of a folder of .takx/.tak files converted back to .flac or .wav, and of --dry-run.
+
+Works with a packaged takc: pass `--takc <path>` or set `TAKC_BIN`. Needs only the standard library. Where the
+reference `flac` program is installed, it checks every FLAC file too.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import random
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from test_flac_cuesheet import build_cuesheet_block, extract_flac_blocks, write_flac_with_blocks
+from test_folder_convert import (
+    build_picture_block,
+    make_minimal_png,
+    make_pcm16_stereo,
+    parse_summary,
+    read_wav_pcm,
+    resolve_takc,
+    write_aiff_16s,
+    write_au_16s,
+    write_caf_16s,
+    write_wav_16s,
+)
+
+SUBDIRS = ["日本語/アルバム一", "Cafe_Été/Disque_1", "Кириллица/Треки", "Ελληνικά/Μουσική", "Album_Ü_ñ/CD_02"]
+PER_FORMAT = 40  # of each of the five formats: 200 files
+
+
+def write_wav(path: Path, pcm: bytes, fmt_tag: int, channels: int, bits: int, rate: int = 44100) -> None:
+    align = channels * bits // 8
+    path.write_bytes(
+        struct.pack("<4sI4s4sIHHIIHH", b"RIFF", 36 + len(pcm), b"WAVE", b"fmt ", 16, fmt_tag, channels, rate, rate * align, align, bits)
+        + struct.pack("<4sI", b"data", len(pcm))
+        + pcm
+    )
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def flac_audio_md5(path: Path) -> bytes:
+    return path.read_bytes()[26:42]
+
+
+def parse_dry_summary(text: str) -> tuple[int, int, int, int]:
+    m = re.search(r"^Files: (\d+) total \((\d+) to convert, (\d+) to skip, (\d+) to fail\)$", text, re.M)
+    if not m or not text.rstrip().endswith("Dry run: nothing was written."):
+        raise AssertionError(f"Missing dry-run summary in stdout:\n{text}")
+    return tuple(int(g) for g in m.groups())  # type: ignore[return-value]
+
+
+def failed_names(stderr: str) -> list[str]:
+    return sorted(re.findall(r"^Error \[(.+?)\]: ", stderr, re.M))
+
+
+def snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    return {str(p.relative_to(root)): (p.stat().st_size if p.is_file() else -1, p.stat().st_mtime_ns) for p in root.rglob("*")}
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--takc", default=None)
+    takc = os.path.abspath(resolve_takc(parser.parse_args().takc))
+    if not os.path.exists(takc):
+        print(f"[FAIL] takc binary not found: {takc}")
+        return 1
+
+    counts = {"passed": 0, "failed": 0}
+
+    def check(cond: bool, label: str, detail: str = "") -> None:
+        counts["passed" if cond else "failed"] += 1
+        print(f"  [{'PASS' if cond else 'FAIL'}] {label}" + (f" ({detail})" if detail and not cond else ""))
+
+    with tempfile.TemporaryDirectory(prefix="takx_folder_back_") as tmp_str:
+        tmp = Path(tmp_str)
+        work = tmp / "work"
+        scratch = tmp / "scratch"  # where takc keeps its temporary files
+        work.mkdir()
+        scratch.mkdir()
+        env = {**os.environ, "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)}
+
+        def run(*args: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [takc, *map(str, args)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+            )
+
+        def convert(label: str, expected: tuple[int, int, int, int], *args: object) -> subprocess.CompletedProcess[str]:
+            """The dry run first, then the real run: same counts, same failures, and the dry run writes nothing."""
+            before = snapshot(work)
+            dry = run(*args, "--dry-run")
+            untouched = snapshot(work) == before
+            real = run(*args)
+            dry_counts = parse_dry_summary(dry.stdout)
+            real_counts = parse_summary(real.stdout)[:4]
+            check(
+                real_counts == expected and real.returncode == (1 if expected[3] else 0),
+                f"{label}: {expected[1]} converted, {expected[2]} skipped, {expected[3]} failed",
+                f"got {real_counts}, rc={real.returncode}, stderr={real.stderr.strip()[:300]!r}",
+            )
+            check(
+                untouched
+                and dry_counts == real_counts
+                and dry.returncode == real.returncode
+                and failed_names(dry.stderr) == failed_names(real.stderr)
+                and len(re.findall(r"^Would convert: ", dry.stdout, re.M)) == dry_counts[1],
+                f"{label}: --dry-run says the same and writes nothing",
+                f"untouched={untouched}, dry={dry_counts}, rc={dry.returncode}, stderr={dry.stderr.strip()[:300]!r}",
+            )
+            return real
+
+        print(f"=== 1. {5 * PER_FORMAT} files to .takx and back ===")
+        music = work / "music"
+        library = work / "library"
+        writers = [(".wav", write_wav_16s), (".flac", None), (".aiff", write_aiff_16s), (".caf", write_caf_16s), (".au", write_au_16s)]
+        pcm_of: dict[Path, bytes] = {}
+        meta_of: dict[Path, tuple[list[tuple[str, str]], list[bytes], list[bytes]]] = {}
+        for idx in range(5 * PER_FORMAT):
+            ext, writer = writers[idx // PER_FORMAT]
+            rel = Path(SUBDIRS[idx % 5]) / f"Stück №{idx:03d}{ext}"
+            (music / rel).parent.mkdir(parents=True, exist_ok=True)
+            pcm = make_pcm16_stereo(2048 + (idx % 4) * 256, idx + 1)
+            pcm_of[rel.with_suffix("")] = pcm
+            if writer is not None:
+                writer(music / rel, pcm)
+                meta_of[rel.with_suffix("")] = ([], [], [])
+                continue
+            tags = [("ALBUM", f"アルバム {idx % 5}"), ("ARTIST", f"Künstler {idx}"), ("ARTIST", "Gast"), ("TITLE", f"Lied {idx}")]
+            pics = [
+                build_picture_block(kind, "image/png", f"Bild {kind}", 2, 2, 24, 0, make_minimal_png(2, 2, seed=idx + kind))
+                for kind in (3, 4)
+            ]
+            cues = [build_cuesheet_block(len(pcm) // 4)] if idx % 4 == 0 else []
+            write_flac_with_blocks(music / rel, pcm, tags, cues, pics)
+            meta_of[rel.with_suffix("")] = (tags, cues, pics)
+        total = len(pcm_of)
+
+        convert("music -> .takx", (total, total, 0, 0), "-e", "-x", "-p1", music, library)
+        convert("music -> .takx, second run", (total, 0, total, 0), "-e", "-x", "-p1", music, library)
+        state_lines = (library / ".takc_state.tsv").read_text(encoding="utf-8").splitlines()
+        check(
+            len(state_lines) == total + 1 and all(ln.count("\t") == 8 for ln in state_lines[1:]),
+            "the record of a library keeps the form that takc 2.13.0 reads",
+        )
+
+        flacs = work / "flacs"
+        r = convert(".takx -> .flac", (total, total, 0, 0), "-d", "-f=flac", library, flacs)
+        check(r.stderr == "", "no warning: .flac holds everything", r.stderr[:200])
+        convert(".takx -> .flac, second run", (total, 0, total, 0), "-d", "-f=flac", library, flacs)
+        bad_audio = [str(s) for s, pcm in pcm_of.items() if flac_audio_md5(flacs / f"{s}.flac") != hashlib.md5(pcm).digest()]
+        check(not bad_audio, f"all {total} .flac files declare the audio MD5 of their original", str(bad_audio[:3]))
+        bad_meta = []
+        for stem, (tags, cues, pics) in meta_of.items():
+            got_tags, got_cues, got_pics = extract_flac_blocks(flacs / f"{stem}.flac")
+            if sorted(got_tags) != sorted(tags) or got_cues != cues or got_pics != pics:
+                bad_meta.append(str(stem))
+        check(not bad_meta, f"tags, cue sheets and pictures of all {total} files are the original ones", str(bad_meta[:3]))
+        flac_bin = shutil.which("flac")
+        if flac_bin:
+            r_flac = subprocess.run([flac_bin, "--test", "--silent", *map(str, sorted(flacs.rglob("*.flac")))], capture_output=True)
+            check(r_flac.returncode == 0, f"the reference flac program decodes all {total} files", repr(r_flac.stderr[:300]))
+        else:
+            print("  [SKIP] the reference flac program is not installed")
+
+        wavs = work / "wavs"
+        r = convert(".takx -> .wav (default)", (total, total, 0, 0), "-d", library, wavs)
+        check(f"Warning: {PER_FORMAT} file(s) have tags" in r.stderr, "a warning counts the files whose tags .wav cannot hold", r.stderr[:200])
+        convert(".takx -> .wav, second run", (total, 0, total, 0), "-d", library, wavs)
+        bad_audio = [str(s) for s, pcm in pcm_of.items() if sha(read_wav_pcm(wavs / f"{s}.wav")) != sha(pcm)]
+        check(not bad_audio, f"the audio of all {total} .wav files is the original one", str(bad_audio[:3]))
+        originals = sorted(music.rglob("*.wav"))
+        same_files = sum(p.read_bytes() == (wavs / p.relative_to(music)).read_bytes() for p in originals)
+        check(len(originals) == PER_FORMAT and same_files == PER_FORMAT, "files that were .wav are restored byte for byte", f"{same_files}")
+
+        # The frames of the .flac files hold that audio too, not only their headers.
+        convert(".flac -> .takx again", (total, total, 0, 0), "-e", "-x", "-p0", flacs, work / "again")
+        convert(".takx -> .wav again", (total, total, 0, 0), "-d", "--no-tags", work / "again", work / "again_wav")
+        bad_audio = [str(s) for s, pcm in pcm_of.items() if sha(read_wav_pcm(work / "again_wav" / f"{s}.wav")) != sha(pcm)]
+        check(not bad_audio, f"all {total} .flac files decode to the original audio", str(bad_audio[:3]))
+
+        print("\n=== 2. The same rules in both directions ===")
+        for args, src_ext, out_ext in ((["-e", "-x", "-p0"], ".wav", ".takx"), (["-d", "-f=flac"], ".takx", ".flac")):
+            way = f"{src_ext} -> {out_ext}"
+            src = work / f"rules{src_ext}"
+            out = work / f"rules_out{out_ext}"
+            src.mkdir()
+
+            def write_source(name: str, seed: int) -> None:
+                if src_ext == ".wav":
+                    write_wav_16s(src / f"{name}.wav", make_pcm16_stereo(3000 + seed, seed))
+                    return
+                wav = tmp / "source.wav"
+                write_wav_16s(wav, make_pcm16_stereo(3000 + seed, seed))
+                if run("-e", "-x", "-p0", "-q", "-overwrite", wav, src / f"{name}{src_ext}").returncode != 0:
+                    raise AssertionError("cannot make a .takx source")
+
+            for i in range(4):
+                write_source(f"song{i}", 10 + i)
+            convert(f"{way}: first run", (4, 4, 0, 0), *args, src, out)
+            write_source("song1", 20)
+            write_source("new", 21)
+            (out / f"song3{out_ext}").unlink()
+            convert(f"{way}: changed, new and deleted files", (5, 3, 2, 0), *args, src, out)
+            convert(f"{way}: other options", (5, 5, 0, 0), *args, "-tt", "GENRE=Jazz", src, out)
+
+            shutil.move(src, work / f"moved{src_ext}")
+            shutil.move(out, work / f"moved_out{out_ext}")
+            src, out = work / f"moved{src_ext}", work / f"moved_out{out_ext}"
+            convert(f"{way}: both folders moved", (5, 0, 5, 0), *args, "-tt", "GENRE=Jazz", src, out)
+
+            # A file that takc did not write stays, also when it is newer than the source.
+            write_source("other", 22)
+            own = out / f"other{out_ext}"
+            own.write_bytes(b"not written by takc")
+            r = convert(f"{way}: a file that takc did not write", (6, 0, 5, 1), *args, "-tt", "GENRE=Jazz", src, out)
+            check("not tracked" in r.stderr and own.read_bytes() == b"not written by takc", f"{way}: it is named and left alone")
+            convert(f"{way}: the same with -overwrite", (6, 6, 0, 0), *args, "-tt", "GENRE=Jazz", "-overwrite", src, out)
+            check(own.read_bytes()[:4] in (b"fLaC", b"TKX2"), f"{way}: -overwrite replaces it")
+
+            # Two sources for one output, and two names that only the file system treats as one.
+            for name in ("twice.tak", "twice.takx") if out_ext == ".flac" else ("twice.wav", "twice.aiff"):
+                shutil.copyfile(src / f"song0{src_ext}", src / name)
+            r = convert(f"{way}: two sources for one output", (8, 0, 6, 2), *args, "-tt", "GENRE=Jazz", src, out)
+            check(r.stderr.count("collision") == 2, f"{way}: both are named")
+
+            case_src = work / f"case{src_ext}"
+            case_src.mkdir()
+            other_ext = ".tak" if out_ext == ".flac" else ".rf64"
+            shutil.copyfile(src / f"song0{src_ext}", case_src / f"\u00c4rger{src_ext}")
+            shutil.copyfile(src / f"song1{src_ext}", case_src / f"\u00e4rger{other_ext}")
+            one_name = (case_src / f"\u00e4rger{src_ext}").exists()
+            expected = (2, 1, 0, 1) if one_name else (2, 2, 0, 0)
+            convert(f"{way}: names that differ in case (one file: {one_name})", expected, *args, case_src, work / f"case_out{out_ext}")
+            expected = (2, 0, 1, 1) if one_name else (2, 0, 2, 0)
+            convert(f"{way}: the same, second run", expected, *args, case_src, work / f"case_out{out_ext}")
+
+        print("\n=== 3. Outputs that were edited or copied ===")
+        ed_src = work / "moved.takx"
+        ed_out = work / "edited"
+        for name in ("twice.tak", "twice.takx", "other.takx", "new.takx"):
+            (ed_src / name).unlink()
+        convert("four files", (4, 4, 0, 0), "-d", "-f=flac", ed_src, ed_out)
+        later = time.time() + 60
+        edited = ed_out / "song2.flac"
+        data = bytearray(edited.read_bytes())
+        data[-1] ^= 0xFF
+        edited.write_bytes(bytes(data))  # same size
+        os.utime(edited, (later, later))
+        os.utime(ed_out / "song3.flac", (later, later))  # same content, as after a plain copy
+        r = convert("one edited, one copied", (4, 0, 3, 1), "-d", "-f=flac", ed_src, ed_out)
+        check("song2.flac' was changed after takc wrote it" in r.stderr, "the edited file is named", r.stderr[:300])
+        check(edited.read_bytes() == bytes(data), "the edited file is left alone")
+        convert("the same with -overwrite", (4, 4, 0, 0), "-d", "-f=flac", "-overwrite", ed_src, ed_out)
+        convert("and once more without", (4, 0, 4, 0), "-d", "-f=flac", ed_src, ed_out)
+
+        print("\n=== 4. Both directions in one folder ===")
+        one = work / "one_folder"
+        shutil.copytree(ed_src, one)
+        takx_before = {p.name: p.read_bytes() for p in one.glob("*.takx")}
+        convert("decode beside the .takx files", (4, 4, 0, 0), "-d", one)
+        convert("encode the results, whose outputs exist", (4, 0, 0, 4), "-e", "-x", one)
+        # Once the folder has a record of its own .takx files, they are still not replaced by their copies.
+        convert("the same with -overwrite", (4, 4, 0, 0), "-e", "-x", "-overwrite", one)
+        convert("decode again", (4, 0, 0, 4), "-d", one)
+        convert("decode again with -overwrite", (4, 4, 0, 0), "-d", "-overwrite", one)
+        r = convert("encode again", (4, 0, 0, 4), "-e", "-x", one)
+        check(r.stderr.count("already exists and is not tracked") == 4, "a pair of files has one direction in the record", r.stderr[:300])
+        archive = work / "archive"
+        archive_src = work / "archive_src"
+        archive_src.mkdir()
+        write_flac_with_blocks(archive_src / "a.flac", make_pcm16_stereo(4000, 5), [("TITLE", "Kept")], [], [])
+        convert("a library from a .flac file", (1, 1, 0, 0), "-e", "-x", archive_src, archive)
+        archived = (archive / "a.takx").read_bytes()
+        convert("its .wav copy in the same folder", (1, 1, 0, 0), "-d", archive)
+        r = convert("the copy does not replace its source", (1, 0, 0, 1), "-e", "-x", archive)
+        check(
+            "is the file that 'a.wav' was made from" in r.stderr and (archive / "a.takx").read_bytes() == archived,
+            "the .takx file with the tags is left alone",
+            r.stderr[:300],
+        )
+        check(len(takx_before) == 4, "four files were compared")
+
+        print("\n=== 5. Samples that FLAC cannot hold, .tak files, correction files, damage ===")
+        kinds = work / "kinds"
+        kinds.mkdir()
+        float_pcm = struct.pack("<6000f", *(0.6 * ((i * 37) % 200 - 100) / 100.0 for i in range(6000)))
+        int32_pcm = struct.pack("<6000i", *(((i * 7919) % 100003 - 50000) * 20011 for i in range(6000)))
+        int8_pcm = bytes((i * 31) % 256 for i in range(6000))
+        sources = {"float": (float_pcm, 3, 32), "int32": (int32_pcm, 1, 32), "int8": (int8_pcm, 1, 8)}
+        for name, (pcm, tag, bits) in sources.items():
+            write_wav(tmp / f"{name}.wav", pcm, tag, 2, bits)
+            check(run("-e", "-x", "-p1", "-q", tmp / f"{name}.wav", kinds / f"{name}.takx").returncode == 0, f"made {name}.takx")
+        r = convert("8-bit, 32-bit and floating-point to .flac", (3, 2, 0, 1), "-d", "-f=flac", kinds, work / "kinds_flac")
+        check("float.takx" in r.stderr and "--pcm-bits=24" in r.stderr, "the floating-point file is named, with a way out", r.stderr[:300])
+        check(not (work / "kinds_flac" / "float.flac").exists(), "no .flac file with converted samples is written")
+        convert("the same with --pcm-bits=24", (3, 3, 0, 0), "-d", "-f=flac", "--pcm-bits=24", kinds, work / "kinds_flac")
+        convert("--pcm-bits=24 to .wav", (3, 3, 0, 0), "-d", "--pcm-bits=24", kinds, work / "kinds_wav24")
+        check(len(read_wav_pcm(work / "kinds_wav24" / "float.wav")) == 6000 * 3, "--pcm-bits=24 writes 24-bit samples")
+        convert("all of them to .wav", (3, 3, 0, 0), "-d", kinds, work / "kinds_wav")
+        same = all((work / "kinds_wav" / f"{n}.wav").read_bytes() == (tmp / f"{n}.wav").read_bytes() for n in sources)
+        check(same, ".wav files of every sample type are restored byte for byte")
+
+        tak_lib = work / "tak_library"
+        flac_src = work / "flac_src"
+        flac_src.mkdir()
+        flac_stems = [s for s, m in meta_of.items() if m[0]][:3]
+        for i, stem in enumerate(flac_stems):
+            shutil.copyfile(music / f"{stem}.flac", flac_src / f"{i}.flac")
+        convert(".flac -> .tak", (3, 3, 0, 0), "-e", "-tak", flac_src, tak_lib)
+        convert(".tak -> .flac", (3, 3, 0, 0), "-d", "-f=flac", tak_lib, work / "tak_back")
+        ok = True
+        for i, stem in enumerate(flac_stems):
+            back = work / "tak_back" / f"{i}.flac"
+            got_tags, got_cues, got_pics = extract_flac_blocks(back)
+            tags, cues, pics = meta_of[stem]
+            ok = ok and flac_audio_md5(back) == hashlib.md5(pcm_of[stem]).digest()
+            ok = ok and sorted((k.upper(), v) for k, v in got_tags) == sorted(tags) and got_cues == cues and got_pics == pics
+        check(ok, "audio, tags, cue sheets and pictures also survive .tak")
+
+        hybrid = work / "hybrid"
+        hybrid.mkdir()
+        noise = random.Random(77)
+        hyb_pcm = struct.pack("<40000h", *(noise.randint(-12000, 12000) for _ in range(40000)))
+        write_wav_16s(tmp / "hybrid.wav", hyb_pcm)
+        check(run("-e", "-x", "-lossy0", "-c", "-q", tmp / "hybrid.wav", hybrid / "h.takx").returncode == 0, "made a hybrid pair")
+        hyb_out = work / "hybrid_out"
+        convert("a lossy file with its correction file", (1, 1, 0, 0), "-d", "-f=flac", hybrid, hyb_out)
+        check(flac_audio_md5(hyb_out / "h.flac") == hashlib.md5(hyb_pcm).digest(), "it is restored losslessly")
+        (hybrid / "h.takxc").unlink()
+        convert("the correction file is gone", (1, 1, 0, 0), "-d", "-f=flac", hybrid, hyb_out)
+        check(flac_audio_md5(hyb_out / "h.flac") != hashlib.md5(hyb_pcm).digest(), "it is converted again, now lossy")
+
+        damaged = work / "damaged"
+        shutil.copytree(ed_src, damaged)
+        cut = (damaged / "song0.takx").read_bytes()
+        (damaged / "song0.takx").write_bytes(cut[:20])
+        r = convert("a cut-off header", (4, 3, 0, 1), "-d", "-f=flac", damaged, work / "damaged_out")
+        check("song0.takx" in r.stderr and not (work / "damaged_out" / "song0.flac").exists(), "it is named and leaves no output")
+        spoiled = bytearray(cut)
+        spoiled[len(spoiled) // 2] ^= 0x55
+        (damaged / "song0.takx").write_bytes(bytes(spoiled))
+        for fmt in ("flac", "wav"):
+            r = run("-d", f"-f={fmt}", damaged, work / f"damaged_{fmt}")
+            check(
+                r.returncode == 1
+                and parse_summary(r.stdout)[:4] == (4, 3, 0, 1)
+                and failed_names(r.stderr) == ["song0.takx"]
+                and sorted(p.name for p in (work / f"damaged_{fmt}").iterdir())
+                == [".takc_state.tsv", *(f"song{i}.{fmt}" for i in (1, 2, 3))],
+                f"damaged audio: no .{fmt} file, the others are converted",
+                f"rc={r.returncode}, stderr={r.stderr.strip()[:300]!r}",
+            )
+
+        print("\n=== 6. Refused options ===")
+        nowhere = work / "nowhere"
+        single = ed_src / "song0.takx"
+        before = snapshot(work)
+        for args, word in (
+            (["-d", "-f=mp3", ed_src, nowhere], ".wav or .flac"),
+            (["-d", "-x", ed_src, nowhere], "-tak and -x"),
+            (["-d", "-f=flac", "--backend=ffmpeg", ed_src, nowhere], "--backend=ffmpeg"),
+            (["-d", "-oc=alaw", ed_src, nowhere], "--out-codec"),
+            (["-d", "--recover", ed_src, nowhere], "--recover"),
+            (["-d", "--seek=0:100", ed_src, nowhere], "--seek"),
+            (["-d", ed_src, "-"], "stdout"),
+            (["-d", music, nowhere], "no .takx or .tak file"),
+            (["-e", "-f=flac", music, nowhere], "-d to convert back"),
+            (["--verify", "--dry-run", ed_src], "--dry-run"),
+            (["-d", "--dry-run", single, nowhere], "--dry-run"),
+            (["-e", "--dry-run", music / "missing", nowhere], "--dry-run"),
+        ):
+            r = run(*args)
+            shown = " ".join(str(a) for a in args if isinstance(a, str))
+            check(r.returncode == 1 and word in r.stderr, f"{shown} is refused", f"rc={r.returncode}, stderr={r.stderr[:200]!r}")
+        check(snapshot(work) == before, "none of them wrote anything")
+
+        print("\n=== 7. Interrupted run ===")
+        long_src = work / "long"
+        long_src.mkdir()
+        long_pcm = make_pcm16_stereo(44100, 3) * 20
+        write_wav_16s(tmp / "long.wav", long_pcm)
+        check(run("-e", "-x", "-p0", "-q", tmp / "long.wav", long_src / "00.takx").returncode == 0, "made a long file")
+        for i in range(1, 16):
+            shutil.copyfile(long_src / "00.takx", long_src / f"{i:02d}.takx")
+        long_out = work / "long_out"
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        proc = subprocess.Popen(
+            [takc, "-d", "-f=flac", str(long_src), str(long_out)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            creationflags=flags,
+        )
+        deadline = time.time() + 60
+        while time.time() < deadline and proc.poll() is None and not list(long_out.glob("*.flac")):
+            time.sleep(0.01)
+        alive = proc.poll() is None
+        if alive:
+            proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+        rc = proc.wait(timeout=60)
+        done = sorted(p.name for p in long_out.glob("*.flac"))
+        check(alive and rc == 1 and 1 <= len(done) < 16, "the run stops early and exits 1", f"alive={alive}, rc={rc}, files={len(done)}")
+        others = sorted(p.name for p in long_out.iterdir() if p.suffix != ".flac")
+        check(others == [".takc_state.tsv"], "it leaves no temporary file", str(others))
+        want = hashlib.md5(long_pcm).digest()
+        check(all(flac_audio_md5(long_out / n) == want for n in done), "every file it wrote is complete")
+        r = run("-e", "-x", "-p0", "-q", long_out, work / "long_check")
+        check(r.returncode == 0 and parse_summary(r.stdout)[1] == len(done), "and decodes", r.stderr[:200])
+        convert("the next run does the rest", (16, 16 - len(done), len(done), 0), "-d", "-f=flac", long_src, long_out)
+
+        leftovers = [p.name for p in scratch.iterdir()]
+        check(not leftovers, "no temporary file is left behind", str(leftovers[:5]))
+
+    print(f"\nSummary: {counts['passed']} passed, {counts['failed']} failed")
+    return 0 if counts["failed"] == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

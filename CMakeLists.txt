@@ -532,6 +532,12 @@ if(TAKX_BUILD_TESTS)
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
                     TIMEOUT 180)
 
+                add_test(NAME folder_decode_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_decode.py)
+                set_tests_properties(folder_decode_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 180)
+
                 add_test(NAME cover_art_and_tags_suite
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cover_art_and_tags.py)
                 set_tests_properties(cover_art_and_tags_suite PROPERTIES
