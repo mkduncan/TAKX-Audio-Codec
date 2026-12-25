@@ -144,6 +144,22 @@ def main() -> int:
         with takx.Decoder(rw_path) as dec:
             assert dec.tags == {"COMMENT": "a=b", "TITLE": "Updated"}, dec.tags
             assert dec.read_all() == full_pcm
+            assert dec.trailing_bytes == 0
+        passed += 1
+
+        # Two joined files: the first one is decoded, and its tags are not rewritten
+        joined = tmp / "py_joined.takx"
+        joined.write_bytes(enc_path.read_bytes() + rw_path.read_bytes())
+        with takx.Decoder(joined) as dec:
+            assert dec.info.total_samples == info.total_samples
+            assert dec.trailing_bytes == rw_path.stat().st_size
+            assert dec.read_all() == full_pcm
+        try:
+            takx.rewrite_tags(joined, tmp / "py_none.takx", {"TITLE": "Lost"})
+            raise AssertionError("rewrite_tags dropped the second stream")
+        except takx.TakxError as err:
+            assert str(rw_path.stat().st_size) in str(err), err
+        assert not (tmp / "py_none.takx").exists()
         passed += 1
 
     print(f"SUMMARY [python_bindings_suite]: PASS={passed}, FAIL=0, TOTAL={passed} ({len(vectors)} vectors)")
