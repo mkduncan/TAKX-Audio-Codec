@@ -7,7 +7,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-> **Please check archives made with `takc -e -tak --strict-archival`.** In every release from 2.1.0 to 2.13.0, this command left out the other chunks of a `.wav` file when they took up more than 16 MiB after the audio, and still reported success. The audio in these `.tak` files is intact, and `.takx` files are not affected. To find affected files, look for `.wav` sources that are more than 16 MiB larger than their audio; where you still have the source, convert it again with `-x`, which keeps up to 256 MiB of other chunks. `takc` now refuses such a file.
+> **Please check archives made with `takc -e -tak --strict-archival`.** In every release from 2.1.0 to 2.13.0, this command left out the other chunks of a `.wav` file when they took up more than 16 MiB after the audio, and still reported success. The audio in these `.tak` files is intact, and `.takx` files are not affected. To find affected files, look for `.wav` sources that are more than 16 MiB larger than their audio, and convert them again with `-x`, which keeps up to 256 MiB of other chunks. Without the source, decode the `.tak` file: an affected one gives a `.wav` file that is shorter than the size in its own header (bytes 5 to 8, plus 8). `takc` now refuses such a file.
 
 ### Fixed
 - **`--strict-archival` accepted a file that `.tak` cannot restore (`src/tak_compat/tak_encoder.cpp`), in every release from 2.1.0 to 2.13.0:** when a `.wav` file had more than 16 MiB of other chunks after the audio, `takc -e -tak --strict-archival` left them out and still reported success. It now refuses such a file. See above for how to find affected files.
