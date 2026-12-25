@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.13.0](https://img.shields.io/badge/Version-2.13.0-informational.svg)](include/takx/version.hpp)
+[![Version: 2.14.0](https://img.shields.io/badge/Version-2.14.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -243,7 +243,7 @@ All 7 targets below are built with `-Wall -Wextra -Wpedantic -Werror` (or `/W4 /
 | macOS (`macos-15`) | ARM64 | Apple Clang | Build + CTest + scalar parity + Consumer jobs |
 | Windows (`windows-2022`) | x64 & x86 (`Win32`) | MSVC | Build + CTest + Consumer jobs |
 
-Releases after 2.13.0 also have an archive for Intel Macs (`takx-macos-intel.tar.gz`, macOS 14 or later). The release workflow builds it on an Intel Mac and runs the full test suite and the checks of the unpacked archive there; only the export through FFmpeg is not checked on Intel. Pull requests are tested on Apple Silicon only, and the Python wheels are for Apple Silicon.
+Releases since 2.14.0 also have an archive for Intel Macs (`takx-macos-intel.tar.gz`, macOS 14 or later). The release workflow builds it on an Intel Mac and runs the full test suite and the checks of the unpacked archive there; only the export through FFmpeg is not checked on Intel. Pull requests are tested on Apple Silicon only, and the Python wheels are for Apple Silicon.
 
 ### CMake (Recommended)
 
@@ -372,9 +372,9 @@ takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that 
 | `--no-pitch`, `--no-sparse`, `--no-nlms`, `--no-adaptive-frames` | Disable individual TAK-X predictor/framing stages (TAK-X only) |
 | `-ex`, `--exhaustive-entropy` / `--max-entropy-mode=M` | Exhaustive TAK 2.3.3 entropy DP / entropy mode cap `1..50` (TAK 2.3.3 only; no-op in TAK-X mode) |
 | `-dcl=W`, `--decode-cost=W` / `--max-decode-taps=N` | Explicit decoder-complexity RD weight (`J = B + W * C_d`) / hard predictor order ceiling (`0` = preset default, or `4..256`) |
-| `--strict-archival` | Require guaranteed whole-file byte-identical WAV/RF64 recovery |
+| `--strict-archival` | Require guaranteed whole-file byte-identical WAV/RF64 recovery. For `.wav` files with more than 1 MiB of other chunks, use `-x`: a `.tak` file cannot hold them and is refused |
 | `-fsl#` | TAK 2.3.3 frame size limit (`512`, `1024`, `2048`, `4096`, `8192`, `16384`; no-op in TAK-X mode) |
-| `-wm#` | Wave metadata archival (`0` = disable, `1` = default 1 MiB, `46..1048576` = TAK 2.3.3 byte cap; numeric byte limits are no-ops in TAK-X mode) |
+| `-wm#` | Wave metadata archival (`0` = disable, `1` = default 1 MiB, `46..1048576` = TAK 2.3.3 byte cap; numeric byte limits are no-ops in TAK-X mode). `takc` warns when a `.tak` file leaves out chunks that exceed the limit |
 | `-tt k=v` / `--no-tags` | Add UTF-8 metadata tag / suppress automatic cross-format tag propagation |
 | `-tn#` | Thread count (`0`/`Auto`/`Max` = automatic, `1..64`; parallelizes encode & both TAK 2.3.3 and TAK-X decode) |
 | `-md5`, `-v`, `-ihs`, `-fi[#]`/`-fim#`, `-overwrite`/`--overwrite`, `-q`/`-silent`/`--quiet`, `-w`, `-h`/`--help`, `-version`/`--version` | MD5 store/verify, post-encode verify, streaming header ignore, file info (`-fi0..5` accepted for `Takc.exe` compat), overwrite, quiet, wait-on-exit, help, version |

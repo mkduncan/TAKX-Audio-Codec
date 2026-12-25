@@ -7,7 +7,11 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-26
+
 > **Please check archives made with `takc -e -tak --strict-archival`.** In every release from 2.1.0 to 2.13.0, this command left out the other chunks of a `.wav` file when they took up more than 16 MiB after the audio, and still reported success. The audio in these `.tak` files is intact, and `.takx` files are not affected. To find affected files, look for `.wav` sources that are more than 16 MiB larger than their audio, and convert them again with `-x`, which keeps up to 256 MiB of other chunks. Without the source, decode the `.tak` file: an affected one gives a `.wav` file that is shorter than the size in its own header (bytes 5 to 8, plus 8). `takc` now refuses such a file.
+
+> **A music library in both directions.** `takc -d -f=flac <library> <music>` converts a folder of `.takx` and `.tak` files, and everything below it, back to `.flac` with its tags, pictures, and cue sheets, or to `.wav` with `-f=wav`. Every file is checked before it gets its final name, a second run converts only what changed, and a file that you edited since is not replaced without asking. `--dry-run` first says what a conversion in either direction would do, and writes nothing. FLAC cue sheets now survive `FLAC -> TAK-X -> FLAC`, cover pictures reach MP3 and M4A files, and there is an archive for Macs with an Intel processor.
 
 ### Fixed
 - **`--strict-archival` accepted a file that `.tak` cannot restore (`src/tak_compat/tak_encoder.cpp`), in every release from 2.1.0 to 2.13.0:** when a `.wav` file had more than 16 MiB of other chunks after the audio, `takc -e -tak --strict-archival` left them out and still reported success. It now refuses such a file. See above for how to find affected files.
@@ -471,8 +475,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...HEAD
-[2.13.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...HEAD
+[2.14.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.13.0...v2.14.0
+[2.13.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...v2.13.0
 [2.12.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.1...v2.12.0
 [2.11.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.10.0...v2.11.0

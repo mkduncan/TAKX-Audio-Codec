@@ -930,7 +930,7 @@ Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polis
 | `.takx` to `.flac` | `2.75x` (`2.70x`–`2.78x`) | AMD EPYC 9V45, [`51823762274`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274) |
 | `.tak` to `.flac` | `2.78x` (`2.76x`–`2.78x`) | AMD EPYC 9V45, [`51823762274`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274) |
 
-**The change (`c9efd79`, `PR #108`, against `52b8516`, run [`51835432775`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51835432775)).** Every output byte was equal. The runners have two cores with two threads each.
+**The change (`c9efd79`, `PR #108`, against `52b8516`, run [`51835432775`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51835432775)).** Every output byte was equal.
 
 | CPU | `.takx` to `.flac` | `.tak` to `.flac` |
 | :--- | :--- | :--- |
@@ -939,4 +939,4 @@ Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polis
 | AMD EPYC 7763 | `2.05x` (`2.04x`–`2.05x`) | `2.10x` (`2.10x`–`2.11x`) |
 | AMD EPYC 7763 | `2.04x` (`2.04x`–`2.05x`) | `2.10x` (`2.10x`–`2.11x`) |
 
-**Conclusion (Rejected for `2.14.0`).** Encoding cannot gain, because one file already keeps all threads busy. Decoding to `.flac` is two to two and a half times as fast; `.takx` missed the target on all four machines, `.tak` on two of three. The change is not merged; its tests compare exit code, files, record, and messages of `-tn1`, `-tn2`, `-tn4`, and `-tn9`.
+**Conclusion (Rejected for `2.14.0`).** Encoding cannot gain, because one file already keeps all threads busy. Decoding to `.flac` is two to two and a half times as fast; `.takx` missed the target on all four machines, `.tak` on two of three. The runners have two cores with two threads each, so a factor of 2.0 to 2.5 is close to what they can give; there is no figure for machines with more cores. The change is not part of `2.14.0`; its tests compare exit code, files, record, and messages of `-tn1`, `-tn2`, `-tn4`, and `-tn9`.

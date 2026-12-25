@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.13.0 In Progress — 2.12.0 Published & Verified)
+## Summary Totals (2.14.0 In Progress — 2.13.0 Published & Verified)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -38,7 +38,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.12.0 CI Gates, Wheels, Tag-Rewriter Fuzz, Competitor Timing & Records (`V2112-01`–`V2112-04`, `V2120-01`–`V2120-06`, `V2120-08`–`V2120-11`) | 14 | 13 | 0 | 0 | 1 | 0 |
 | 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`–`V2130-10`) | 10 | 8 | 1 | 0 | 1 | 0 |
-| 2.14.0 Folder Conversion in Both Directions (`V2140-01`) | 1 | 0 | 1 | 0 | 0 | 0 |
+| 2.14.0 Folder Conversion in Both Directions, Strict Archival (`V2140-01`–`V2140-02`) | 2 | 0 | 2 | 0 | 0 | 0 |
 
 ---
 
@@ -46,7 +46,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| V2140-01 | `takc -d [-f=flac] <in_dir> [out_dir]` converts a folder back, and `--dry-run` announces what either direction would do. One function (`decide_folder_file`) decides for both directions and for the dry run (`tests/test_folder_decode.py`) | `implemented` | this change | 200 files to `.takx` and back: every audio hash, tag, picture, and cue sheet equal; the second run converts none; every run is preceded by a dry run with the same counts | A dry run reads the start of each file only, so damage further on shows only in the real run |
+| V2140-01 | `takc -d [-f=flac] <in_dir> [out_dir]` converts a folder back, and `--dry-run` announces what either direction would do. One function (`decide_folder_file`) decides for both directions and for the dry run (`tests/test_folder_decode.py`) | `implemented` | `52b8516` (PR #107) | 200 files to `.takx` and back: every audio hash, tag, picture, and cue sheet equal; the second run converts none; every run is preceded by a dry run with the same counts | A dry run reads the start of each file only, so damage further on shows only in the real run |
+| V2140-02 | `takc -e -tak --strict-archival` refuses a `.wav` file whose other chunks a `.tak` file cannot hold, and without the option `takc` warns (`src/tak_compat/tak_encoder.cpp`, `tests/test_folder_decode.py`) | `implemented` | `635b855` (PR #107) | A file with 17 MiB of other chunks is refused with the option and named in a warning without it | Releases 2.1.0 to 2.13.0 left out more than 16 MiB and reported success |
 
 ---
 
