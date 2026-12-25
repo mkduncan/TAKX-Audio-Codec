@@ -394,6 +394,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-25 | `19c873e` (`PR #103`) | `Build & Test` ([51713428151](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51713428151)) | `3/3` PASS | Quick checks: `29/29` suites on Linux and Windows, with `metaflac` 1.4.3 for the cue sheets |
 | 2026-12-25 | `e27aeb7` (`PR #103`) | `Build & Test` ([51716428391](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51716428391)), `TAK 2.3.3 Reference Compatibility` ([51716428394](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51716428394)), `Public Corpus Benchmark` ([51716428502](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51716428502)) | `17/17`, `5/5`, `7/7` PASS | Full set on the merged head. One macOS job got a machine only on the fifth attempt |
 | 2026-12-25 | `6c4ea8a` (`main`) | `Build & Test` ([51727295830](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51727295830)) | PASS | Merge of `PR #103`; same files as `e27aeb7`, so the test jobs were not repeated |
+| 2026-12-25 | `e12c9f0` (`PR #107`) | `Build & Test` ([51822426788](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51822426788)) | `3/3` PASS | Quick checks: `30/30` suites on Linux and Windows; the reference `flac` program decoded all 200 files |
+| 2026-12-25 | `99727dc` (`PR #107`) | `Build & Test` ([51828287901](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51828287901)) | `3/3` PASS | Quick checks with the review corrections |
 
 ---
 
