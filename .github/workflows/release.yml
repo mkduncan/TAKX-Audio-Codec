@@ -536,6 +536,7 @@ jobs:
             (cd /tmp && python3 "$repo_dir/tests/test_folder_convert.py" \
               --takc "$sdk/takc" \
               --require-independent-reader)
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_decode.py" --takc "$sdk/takc")
           elif [ "${{ matrix.asset }}" = "takx-macos-arm64" ] || [ "${{ matrix.asset }}" = "takx-macos-intel" ]; then
             rm -rf /tmp/takx_cover_venv /tmp/prev_rel_pkg
             python3 -m venv /tmp/takx_cover_venv
@@ -566,9 +567,11 @@ jobs:
             (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_folder_convert.py" \
               --takc "$sdk/takc" \
               --require-independent-reader)
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_decode.py" --takc "$sdk/takc")
           else
             (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" --takc "$sdk/takc")
             (cd /tmp && python3 "$repo_dir/tests/test_folder_convert.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_decode.py" --takc "$sdk/takc")
           fi
 
       - name: Package & Verify Extracted Archive SDK (Windows)
@@ -670,6 +673,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "packaged takc cover art & tags check failed" }
             & "$coverVenv\Scripts\python.exe" (Join-Path $repoDir "tests\test_folder_convert.py") --takc "$sdk\takc.exe" --require-independent-reader
             if ($LASTEXITCODE -ne 0) { throw "packaged takc folder convert & verify check failed" }
+            python (Join-Path $repoDir "tests\test_folder_decode.py") --takc "$sdk\takc.exe"
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc folder decode & dry-run check failed" }
           } finally {
             Pop-Location
           }

@@ -392,6 +392,10 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-25 | `8c626b1` (`v2.13.0`) | `Release` ([51711577456](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51711577456)) | `15/15` PASS | `v2.13.0` published; all 10 packages equal their `SHA256SUMS.txt` entries |
 | 2026-12-25 | `8eca425` (`PR #103`) | `Release` ([51711777473](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51711777473)) | `5/7` packages, FAIL | Trial build. The new Intel Mac package was built and passed its smoke test. Both Windows packages failed: a new unit test did not compile with MSVC. Corrected in `19c873e` |
 | 2026-12-25 | `19c873e` (`PR #103`) | `Build & Test` ([51713428151](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51713428151)) | `3/3` PASS | Quick checks: `29/29` suites on Linux and Windows, with `metaflac` 1.4.3 for the cue sheets |
+| 2026-12-25 | `e27aeb7` (`PR #103`) | `Build & Test` ([51716428391](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51716428391)), `TAK 2.3.3 Reference Compatibility` ([51716428394](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51716428394)), `Public Corpus Benchmark` ([51716428502](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51716428502)) | `17/17`, `5/5`, `7/7` PASS | Full set on the merged head. One macOS job got a machine only on the fifth attempt |
+| 2026-12-25 | `6c4ea8a` (`main`) | `Build & Test` ([51727295830](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51727295830)) | PASS | Merge of `PR #103`; same files as `e27aeb7`, so the test jobs were not repeated |
+| 2026-12-25 | `e12c9f0` (`PR #107`) | `Build & Test` ([51822426788](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51822426788)) | `3/3` PASS | Quick checks: `30/30` suites on Linux and Windows; the reference `flac` program decoded all 200 files |
+| 2026-12-25 | `99727dc` (`PR #107`) | `Build & Test` ([51828287901](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51828287901)) | `3/3` PASS | Quick checks with the review corrections |
 
 ---
 
@@ -483,6 +487,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/fw3-24bit-corpus` | `3aa200d` | none | Its download addresses and hashes were never tried in CI; deleted unmerged. |
 | `perf/fw2-p4m-decode-speed` | `aafa0a5` | none | AVX2 code without tests against the scalar code, never timed in CI; deleted unmerged. |
 | `perf/item11-p2-speed` | `a8fc439` | none | `-p2` encodes 1.04x and 1.05x as fast as 2.12.0 ([51682803483](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51682803483), [51682806500](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51682806500)); goal 1.25x; deleted. |
+| `feat/cue-sheets-pictures-progress` | `e27aeb7` | [#103](https://github.com/mkduncan/TAKX-Audio-Codec/pull/103) | Merged; it is part of 2.14.0. |
 
 ---
 

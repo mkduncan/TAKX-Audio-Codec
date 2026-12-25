@@ -238,7 +238,7 @@ namespace takc_cli {
     }
 
     int do_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
-                  bool quiet) {
+                  bool quiet, std::string *warning) {
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (output_file == "-");
 
@@ -322,6 +322,17 @@ namespace takc_cli {
                 }
             }
             progress_line.reset();
+
+            if (result.unstored_wave_bytes > 0u) {
+                std::string const text = "Warning: " + std::to_string(result.unstored_wave_bytes) +
+                                         " bytes of other WAV chunks after the audio are not stored; a .tak file holds "
+                                         "up to 1 MiB of them (-wm), a .takx file up to 256 MiB";
+                if (warning != nullptr) {
+                    *warning = text;
+                } else {
+                    std::cerr << text << ".\n";
+                }
+            }
 
             if (!quiet) {
                 if (result.lossy) {

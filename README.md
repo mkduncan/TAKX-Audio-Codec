@@ -304,6 +304,9 @@ takc -d album_track.takx restored.flac
 # Recursively convert a music library folder (decode-verifies each file, skips unchanged via .takc_state.tsv)
 takc -e -x -p2 /path/to/music /path/to/takx_library
 
+# And back, with tags, pictures, and cue sheets (add --dry-run to either direction to see what it would do)
+takc -d -f=flac /path/to/takx_library /path/to/flac
+
 # Recursively verify all .takx / .tak files in a folder (CRC + stored MD5)
 takc --verify /path/to/takx_library
 
@@ -327,11 +330,15 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 ```bash
 takc -e -x -p2 /path/to/music /path/to/library   # convert, then run again whenever the music changes
 takc --verify /path/to/library                   # check every .takx/.tak file
+takc -d -f=flac /path/to/library /path/to/flac   # and back to .flac, or to .wav with -f=wav
+takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that would do
 ```
 
-- Every output is decoded and compared before it gets its final name. A file that fails is named on `stderr`, the others continue, and the exit code is `1`.
-- **Run again**, `takc` converts only files whose size, modification time, or correction file changed, or all of them when other options are given. It keeps this record in `/path/to/library/.takc_state.tsv`. Both folders may be moved or renamed.
-- **Existing files that `takc` did not record** (copied there, or converted one by one) are not replaced without `-overwrite`. On a terminal `takc` asks; in a script it reports them as failed.
+- Every output is checked before it gets its final name: a `.takx`, `.tak`, or `.flac` file is decoded and compared, and for a `.wav` file the checksums stored in the source must match. A file that fails is named on `stderr`, the others continue, and the exit code is `1`.
+- **Run again**, `takc` converts only files whose size, modification time, or correction file changed, or all of them when other options are given. It keeps this record in the output folder, in `.takc_state.tsv`. Both folders may be moved or renamed.
+- **Existing files that `takc` did not record** (copied there, or converted one by one) are not replaced without `-overwrite`. On a terminal `takc` asks; in a script it reports them as failed. The same holds for a `.flac` or `.wav` file that you changed after `takc` wrote it, and for a file from which the source itself was made. When the size of such a file is the same but its time is not, `takc` compares all of it, so a copied file is not taken for a changed one; it does not notice a change that keeps both size and time.
+- **`-d` keeps** the audio of every `.takx` and `.tak` file, using the correction file beside it if there is one. `-f=flac` also keeps tags, pictures, and cue sheets. `.wav`, the default as for a single file, holds none of these, and a warning says how many files have them; a file that was made from a `.wav` file becomes the same file again. FLAC has no floating-point samples: such files are refused unless you choose `-f=wav` or `--pcm-bits=24`.
+- **`--dry-run`** lists what would be converted and what would fail, and writes nothing. It reads only the start of each file, so damage further on shows only in the real run. Where `takc` would ask before it replaces a file, it counts the file as failed.
 - Two sources that would get the same output name, such as `song.wav` and `song.flac` in one folder, are both refused.
 - The embedded pictures of one FLAC file may take up 12 MiB together. Pictures that do not fit are left out, with one warning that names the file.
 - Hybrid mode (`-lossy -c`), a correction file path (`-c=<path>`), `--seek`, and `--recover` work on single files only.
@@ -342,8 +349,9 @@ takc --verify /path/to/library                   # check every .takx/.tak file
 
 | Flag | Description |
 | :--- | :--- |
-| `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). `-e <in_dir> [out_dir]` converts a whole folder (see [below](#converting-a-folder)). For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
+| `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). `-e <in_dir> [out_dir]` and `-d [-f=flac] <in_dir> [out_dir]` convert a whole folder (see [above](#converting-a-folder)). For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
 | `--verify` | Verify a file or recursively verify a folder of `.tak`/`.takx` files (CRC-32/CRC-24 + stored MD5). Names damaged files on `stderr`, prints a summary, and exits `1` when a file is damaged or the folder has none. Always checks whole files, so it cannot be combined with `--seek`. |
+| `--dry-run` | With `-e` or `-d` and a folder: list what would be converted and what would fail, and write nothing. |
 | `-x`, `-takx`, `--takx`, `--format=takx` | Use **TAK-X v2.1** format (`.takx` / `.takxc`) |
 | `-tak`, `--tak`, `--compat`, `--format=tak` | Force **TAK 2.3.3** compatible format (`.tak` / `.takc`) |
 | `--formats`, `-formats` | List all supported lossless and lossy audio formats and backends |

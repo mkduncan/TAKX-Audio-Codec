@@ -828,29 +828,8 @@ namespace takio::detail {
                cn == "pcm_alaw" || cn.rfind("adpcm_", 0u) == 0u;
     }
 
-    void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,
-                              const std::string &wav_out_path, std::map<std::string, std::string> &tags_out) {
-        TempWavGuard stdin_tmp;
-        std::string eff_in = input_path;
-        if (input_path == "-") {
-            auto const bytes = slurp_file_or_stdin("-");
-            std::string ext = default_extension_for_format(in_fmt);
-            if (ext.empty()) ext = ".bin";
-            stdin_tmp.path = make_unique_temp_path("_stdin" + ext);
-            std::ofstream ofs(stdin_tmp.path, std::ios::binary | std::ios::trunc);
-            if (!ofs) throw std::runtime_error("Cannot stage stdin audio to temporary file");
-            if (!bytes.empty()) {
-                ofs.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            }
-            ofs.close();
-            eff_in = stdin_tmp.path;
-        }
-
-        ProbedAudioInfo const pr = probe_with_ffprobe(eff_in);
-        if (opts.copy_tags) {
-            for (const auto &[k, v] : pr.tags) tags_out[k] = v;
-        }
-
+    // The sample format of the WAV file that FFmpeg writes. Throws when the target cannot hold the source.
+    static std::string choose_pcm_codec(AudioFormat in_fmt, const TranscodeOptions &opts, const ProbedAudioInfo &pr) {
         std::string pcm_codec = "pcm_s24le";
         if (opts.target_pcm_bits != 0) {
             if (opts.target_pcm_bits == 8)
@@ -902,6 +881,54 @@ namespace takio::detail {
                 }
             }
         }
+        return pcm_codec;
+    }
+
+    DecodedAudio probe_ffmpeg_output(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts) {
+        ProbedAudioInfo const pr = probe_with_ffprobe(input_path);
+        if (!pr.ok || pr.channels < 1 || pr.sample_rate < 1) {
+            throw std::runtime_error("FFmpeg cannot read this file, or is not installed (required for " +
+                                     format_display_name(in_fmt) + " decoding)");
+        }
+        std::string const codec = choose_pcm_codec(in_fmt, opts, pr);
+        DecodedAudio out;
+        out.kind = (codec == "pcm_u8")      ? PcmKind::Int8
+                   : (codec == "pcm_s16le") ? PcmKind::Int16
+                   : (codec == "pcm_s24le") ? PcmKind::Int24
+                   : (codec == "pcm_s32le") ? PcmKind::Int32
+                   : (codec == "pcm_f32le") ? PcmKind::Float32
+                                            : PcmKind::Float64;
+        out.channels = static_cast<uint16_t>(std::min(pr.channels, 65535));
+        out.sample_rate = static_cast<uint32_t>(pr.sample_rate);
+        out.num_frames = 1u;
+        out.wav_pcm.resize(static_cast<size_t>(out.channels) * (pcm_kind_bits(out.kind) / 8u));
+        return out;
+    }
+
+    void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,
+                              const std::string &wav_out_path, std::map<std::string, std::string> &tags_out) {
+        TempWavGuard stdin_tmp;
+        std::string eff_in = input_path;
+        if (input_path == "-") {
+            auto const bytes = slurp_file_or_stdin("-");
+            std::string ext = default_extension_for_format(in_fmt);
+            if (ext.empty()) ext = ".bin";
+            stdin_tmp.path = make_unique_temp_path("_stdin" + ext);
+            std::ofstream ofs(stdin_tmp.path, std::ios::binary | std::ios::trunc);
+            if (!ofs) throw std::runtime_error("Cannot stage stdin audio to temporary file");
+            if (!bytes.empty()) {
+                ofs.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            }
+            ofs.close();
+            eff_in = stdin_tmp.path;
+        }
+
+        ProbedAudioInfo const pr = probe_with_ffprobe(eff_in);
+        if (opts.copy_tags) {
+            for (const auto &[k, v] : pr.tags) tags_out[k] = v;
+        }
+
+        std::string const pcm_codec = choose_pcm_codec(in_fmt, opts, pr);
 
         std::vector<std::string> args = {"ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error"};
         if (!opts.in_format_hint.empty() && in_fmt != AudioFormat::M4a && in_fmt != AudioFormat::Alac) {

@@ -57,17 +57,11 @@ inline void set_binary_mode(FILE *stream) {
 inline bool is_stdout_tty() noexcept {
     return _isatty(_fileno(stdout)) != 0;
 }
-inline bool is_stdin_tty() noexcept {
-    return _isatty(_fileno(stdin)) != 0;
-}
 #else
 #include <unistd.h>
 inline void set_binary_mode(FILE *) {}
 inline bool is_stdout_tty() noexcept {
     return isatty(STDOUT_FILENO) != 0;
-}
-inline bool is_stdin_tty() noexcept {
-    return isatty(STDIN_FILENO) != 0;
 }
 #endif
 
@@ -319,14 +313,16 @@ namespace takc_cli {
                   bool require_correction = false, const std::string &seek_spec = {}, int threads = 0);
     std::map<std::string, std::string> extract_tak_ape_tags(const std::string &tak_path);
     bool tak_file_has_wave_meta(const std::string &tak_path);
+    void check_tak_header(const std::string &tak_path); // throws when the metadata in front of the audio is damaged
 
     // --- takc_compat_encode.cpp ---
     int verify_encoded(const std::string &input_file, const std::string &tak_file, bool ignore_header_size,
                        bool check_stored_md5, bool quiet, bool no_correction = true,
                        const std::string &explicit_corr_file = {});
     bool configure_preset(const std::string &p, takenc::EncoderConfig &cfg);
+    // `warning` receives what is otherwise written to stderr about parts of the source that are not stored.
     int do_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
-                  bool quiet);
+                  bool quiet, std::string *warning = nullptr);
 
     // --- takc_takx.cpp ---
     bool has_takx_ext(const std::string &path);
@@ -344,6 +340,8 @@ namespace takc_cli {
         takenc::EncoderConfig cfg;
         takio::TranscodeOptions topts;
         bool use_takx = true;
+        takio::AudioFormat decode_to = takio::AudioFormat::Unknown; // Flac or Wav: convert .tak/.takx files back
+        bool dry_run = false;
         bool takx_no_pitch = false;
         bool takx_no_sparse = false;
         bool takx_no_nlms = false;

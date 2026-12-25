@@ -45,6 +45,30 @@ namespace takenc {
     static EncodeResult encode_stream_impl(std::istream &is, std::ostream &os, WavInfo wav, const EncoderConfig &cfg,
                                            const ProgressCallback &progress, std::ostream *corr_os);
 
+    static constexpr const char *kNotExactFile =
+        "Strict archival mode (--strict-archival) requires exact whole-file WAV preservation (requires lossless or "
+        "hybrid -c mode, integer PCM, seekable known-length input, and WAV metadata <= -wm limit)";
+
+    // The most bytes around the PCM data of a WAV file that are stored for restoring the file.
+    static size_t max_wave_metadata(const EncoderConfig &cfg) {
+        return static_cast<size_t>(cfg.wave_metadata_mode == 1 ? 1048576
+                                                               : std::clamp(cfg.wave_metadata_mode, 46, 1048576));
+    }
+
+    void Encoder::check_wav_input(std::istream &is, const EncoderConfig &cfg) {
+        WavInfo const wav = read_wav_header(is, cfg.ignore_header_size, cfg.lossy_quality >= 0);
+        if (has_no_audio_samples(wav, is, cfg)) {
+            throw std::runtime_error("Input file contains no audio samples");
+        }
+        if (!cfg.require_exact_file) return;
+        is.seekg(0, std::ios::end);
+        uint64_t const size = static_cast<uint64_t>(is.tellg());
+        if (cfg.ignore_header_size || wav.unknown_length || cfg.wave_metadata_mode == 0 || wav.is_float ||
+            (cfg.lossy_quality >= 0 && !cfg.write_correction) || size - wav.data_size > max_wave_metadata(cfg)) {
+            throw std::runtime_error(kNotExactFile);
+        }
+    }
+
     EncodeResult Encoder::encode_file(const char *wav_path, const char *tak_path, const EncoderConfig &cfg,
                                       const ProgressCallback &progress) {
         bool const use_lossy = (cfg.lossy_quality >= 0);
@@ -325,6 +349,7 @@ namespace takenc {
         // Skip SimpleWaveData for float inputs because TAK stores 24-bit integer PCM
         // (restoring a float WAVE header over 24-bit int PCM would corrupt the WAV).
         bool wrote_simple_wave_data = false;
+        uint64_t unstored_tail = 0;
         if (cfg.wave_metadata_mode != 0 && !wav.is_float) {
             // "Simple wave data": the source file's bytes before and after the
             // PCM payload ([head:24][tail:24][head][tail][crc]), so a decoder can
@@ -342,6 +367,7 @@ namespace takenc {
                     std::streampos const end_pos = is.tellg();
                     if (end_pos >= after_header) {
                         int64_t const tail_size = static_cast<int64_t>(end_pos - after_header) - data_bytes;
+                        if (tail_size > 0) unstored_tail = static_cast<uint64_t>(tail_size);
                         if (tail_size > 0 && static_cast<uint64_t>(tail_size) <= 0xFFFFF0u) {
                             is.seekg(after_header + static_cast<std::streamoff>(data_bytes), std::ios::beg);
                             tail.resize(static_cast<size_t>(tail_size));
@@ -355,9 +381,7 @@ namespace takenc {
                 }
             }
 
-            size_t const max_wm_bytes = (cfg.wave_metadata_mode == 1)
-                                            ? static_cast<size_t>(1048576u)
-                                            : static_cast<size_t>(std::clamp(cfg.wave_metadata_mode, 46, 1048576));
+            size_t const max_wm_bytes = max_wave_metadata(cfg);
 
             // -ihs or a non-seekable pipe cannot read trailing WAV chunks, so do not
             // embed the source RIFF header (whose riffSize might include unread tail chunks);
@@ -383,15 +407,13 @@ namespace takenc {
                 swd.push_back(static_cast<uint8_t>(swd_crc & 0xFFu));
                 write_metadata_block(os, 0x03, swd.data(), swd.size());
                 wrote_simple_wave_data = true;
+                unstored_tail -= tail.size();
             }
         }
 
-        bool const exact_file_guaranteed = (!use_lossy || write_corr) && wrote_simple_wave_data;
+        bool const exact_file_guaranteed = (!use_lossy || write_corr) && wrote_simple_wave_data && unstored_tail == 0u;
         if (cfg.require_exact_file && !exact_file_guaranteed) {
-            throw std::runtime_error(
-                "Strict archival mode (--strict-archival) requires exact whole-file WAV preservation "
-                "(requires lossless or hybrid -c mode, integer PCM, seekable known-length input, and WAV metadata <= "
-                "-wm limit)");
+            throw std::runtime_error(kNotExactFile);
         }
 
         // Optional CRC-24-protected SeekTable (0x02) placeholder when total_samples is known up front.
@@ -994,6 +1016,7 @@ namespace takenc {
         EncodeResult out_res;
         out_res.md5 = need_md5 ? md5.to_string() : "";
         out_res.exact_file_reconstructible = exact_file_guaranteed;
+        out_res.unstored_wave_bytes = unstored_tail;
         out_res.total_samples = static_cast<uint64_t>(real_total_samples);
         out_res.total_frames = static_cast<uint64_t>(frame_num);
         if (write_corr) {

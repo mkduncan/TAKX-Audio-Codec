@@ -129,6 +129,22 @@ namespace takx {
         return enc_res;
     }
 
+    static constexpr const char *kNotExactFile =
+        "TAK-X: --strict-archival failed: exact whole-file WAV/RF64 roundtrip requires lossless (or -lossy -c hybrid) "
+        "encoding from a seekable input with preserved metadata <= 256 MiB (-wm1)";
+
+    void TakxCodec::check_wav_input(std::istream &wav_in, uint64_t input_file_size, const TakxConfig &cfg) {
+        ExtendedWavInfo const wav = parse_extended_wav(wav_in, cfg.ignore_header_size, input_file_size);
+        if (!wav.unknown_length && wav.head.size() + wav.data_bytes > input_file_size) {
+            throw std::runtime_error("TAK-X: truncated WAV PCM data (fewer samples than header declared)");
+        }
+        if (cfg.require_exact_file &&
+            (wav.unknown_length || cfg.wave_metadata_mode == 0 || (cfg.lossy_quality >= 0 && !cfg.write_correction) ||
+             input_file_size - wav.data_bytes > kMaxMetaChunkBytes - 16ULL)) {
+            throw std::runtime_error(kNotExactFile);
+        }
+    }
+
     TakxEncodeResult TakxCodec::encode_stream(std::istream &wav_in, std::ostream &takx_out, const TakxConfig &cfg,
                                               uint64_t input_file_size, std::ostream *corr_out) {
         bool const is_stdin = (&wav_in == &std::cin);
@@ -175,9 +191,7 @@ namespace takx {
         bool const write_wave_meta = wave_meta_fits;
         bool const exact_file = (write_wave_meta && can_seek_in && tail_captured && (!is_lossy || write_corr));
         if (cfg.require_exact_file && !exact_file) {
-            throw std::runtime_error("TAK-X: --strict-archival failed: exact whole-file WAV/RF64 roundtrip requires "
-                                     "lossless (or -lossy -c hybrid) encoding from a seekable input with preserved "
-                                     "metadata <= 256 MiB (-wm1)");
+            throw std::runtime_error(kNotExactFile);
         }
 
         TakxStreamInfo hdr_info;

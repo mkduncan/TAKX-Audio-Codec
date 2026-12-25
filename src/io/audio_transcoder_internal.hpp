@@ -269,6 +269,8 @@ namespace takio::detail {
                             size_t &pictures_left_out);
     ProbedAudioInfo probe_with_ffprobe(const std::string &path);
     bool is_lossy_codec_name(const std::string &cn);
+    // One silent sample in the format that ffmpeg_decode_to_wav() would write. Throws when it would refuse the file.
+    DecodedAudio probe_ffmpeg_output(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts);
     void ffmpeg_decode_to_wav(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts,
                               const std::string &wav_out_path, std::map<std::string, std::string> &tags_out);
     void ffmpeg_encode_from_wav(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,
