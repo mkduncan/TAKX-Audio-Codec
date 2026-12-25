@@ -38,7 +38,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.11.1 Release Gate, Pinned Output Paths & Records (`V2111-01`–`V2111-04`) | 4 | 4 | 0 | 0 | 0 | 0 |
 | 2.12.0 CI Gates, Wheels, Tag-Rewriter Fuzz, Competitor Timing & Records (`V2112-01`–`V2112-04`, `V2120-01`–`V2120-06`, `V2120-08`–`V2120-11`) | 14 | 13 | 0 | 0 | 1 | 0 |
 | 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`–`V2130-10`) | 10 | 8 | 1 | 0 | 1 | 0 |
-| 2.14.0 Folder Conversion in Both Directions (`V2140-01`) | 1 | 0 | 1 | 0 | 0 | 0 |
+| 2.14.0 Folder Conversion in Both Directions, Data After the Stream (`V2140-01`, `V2140-03`) | 2 | 0 | 2 | 0 | 0 | 0 |
 
 ---
 
@@ -47,6 +47,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | V2140-01 | `takc -d [-f=flac] <in_dir> [out_dir]` converts a folder back, and `--dry-run` announces what either direction would do. One function (`decide_folder_file`) decides for both directions and for the dry run (`tests/test_folder_decode.py`) | `implemented` | this change | 200 files to `.takx` and back: every audio hash, tag, picture, and cue sheet equal; the second run converts none; every run is preceded by a dry run with the same counts | A dry run reads the start of each file only, so damage further on shows only in the real run |
+| V2140-03 | A `.takx` file with data after its first footer: length, format, and seek table come from that footer in the C interface, `takc`, `takx_tag`, and Python; changing the tags is refused instead of dropping the data; `takc` names the ignored bytes (`find_stream_footer` in `src/takx/takx_codec.cpp`) | `implemented` | this change | `c_api_self_test`, `takx_tag_suite`, `python_bindings_suite`, `folder_decode_suite` (section 8), and two seeds of `fuzz_takx_c_decode` | The footer of a `.takxc` file is still read from its last 65 bytes |
 
 ---
 
