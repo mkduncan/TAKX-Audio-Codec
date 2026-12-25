@@ -344,6 +344,8 @@ namespace takc_cli {
         takenc::EncoderConfig cfg;
         takio::TranscodeOptions topts;
         bool use_takx = true;
+        takio::AudioFormat decode_to = takio::AudioFormat::Unknown; // Flac or Wav: convert .tak/.takx files back
+        bool dry_run = false;
         bool takx_no_pitch = false;
         bool takx_no_sparse = false;
         bool takx_no_nlms = false;

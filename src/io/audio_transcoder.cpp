@@ -736,6 +736,26 @@ namespace takio {
         ffmpeg_decode_to_wav(input_path, in_fmt, opts, temp_wav_out.path, extracted_tags_out);
     }
 
+    // Decodes the file that was just written and throws unless it holds the audio of `dec`. Hashes and frees that audio
+    // first, so that two decoded copies are never in memory together.
+    static void verify_written_audio(const std::string &path, AudioFormat fmt, DecodedAudio &dec) {
+        auto const pcm_md5 = [](const DecodedAudio &a) {
+            takx::Md5 md5;
+            if (!a.wav_pcm.empty()) md5.update(a.wav_pcm.data(), a.wav_pcm.size());
+            md5.finalize();
+            return md5.digest();
+        };
+        auto const expected = pcm_md5(dec);
+        dec.wav_pcm = std::vector<uint8_t>();
+        auto const bytes = slurp_file_or_stdin(path);
+        DecodedAudio const back = (fmt == AudioFormat::Flac) ? decode_flac_bytes(bytes.data(), bytes.size())
+                                                             : read_wav_bytes_any(bytes.data(), bytes.size());
+        if (back.kind != dec.kind || back.channels != dec.channels || back.sample_rate != dec.sample_rate ||
+            back.num_frames != dec.num_frames || pcm_md5(back) != expected) {
+            throw std::runtime_error("the written file does not decode to the same audio");
+        }
+    }
+
     void encode_wav_to_foreign(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,
                                const TranscodeOptions &opts, const std::map<std::string, std::string> &tags) {
         if (out_fmt == AudioFormat::Unknown) {
@@ -765,8 +785,11 @@ namespace takio {
         }
 
         if (use_native) {
-            auto const wav_bytes = slurp_file_or_stdin(wav_in_path);
-            DecodedAudio dec = read_wav_bytes_any(wav_bytes.data(), wav_bytes.size());
+            DecodedAudio dec;
+            {
+                auto const wav_bytes = slurp_file_or_stdin(wav_in_path);
+                dec = read_wav_bytes_any(wav_bytes.data(), wav_bytes.size());
+            }
             if (opts.target_pcm_bits != 0) {
                 convert_pcm_bits_in_place(dec, opts.target_pcm_bits);
             }
@@ -843,6 +866,9 @@ namespace takio {
                     write_to_stream(ofs);
                     ofs.flush();
                     if (!ofs) throw std::runtime_error("Failed writing output audio file: " + output_path);
+                }
+                if (opts.verify_output && (out_fmt == AudioFormat::Flac || out_fmt == AudioFormat::Wav)) {
+                    verify_written_audio(tmp_path, out_fmt, dec);
                 }
                 std::error_code ec;
                 std::filesystem::rename(tmp_path, output_path, ec);

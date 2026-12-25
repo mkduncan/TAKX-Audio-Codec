@@ -57,7 +57,8 @@ static void print_help(const char *prog_name) {
         << "  -e                Encode mode (default for WAV/FLAC/WV/ALAC/MP3/Opus/AIFF/W64/CAF/AU/QOA/etc.;\n"
         << "                    when <input> is a folder, recursively encodes, verifies, and skips up-to-date "
            "outputs)\n"
-        << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc)\n"
+        << "  -d                Decode mode (default for .tak/.takx; auto-restores via adjacent .takc/.takxc;\n"
+        << "                    when <input> is a folder, recursively converts back to .wav, or .flac with -f=flac)\n"
         << "                    Note: .tak <-> .takx cross-codec transcoding runs automatically when specified!\n"
         << "  -t                Test mode: decode and verify, write no audio (supports folder input)\n"
         << "  --verify          Verify a file or recursively verify a folder of .tak/.takx files\n"
@@ -124,6 +125,12 @@ static void print_help(const char *prog_name) {
         << "                    may be moved. A file in <out_dir> that takc did not record is only\n"
         << "                    replaced with -overwrite. Embedded FLAC pictures over 12 MiB are not\n"
         << "                    stored; a warning names the file.\n"
+        << "  " << prog_name << " -d [-f=flac|-f=wav] <in_dir> [out_dir]\n"
+        << "                    The other direction: recursively converts .takx and .tak files to .wav (default)\n"
+        << "                    or .flac, by the same rules. FLAC keeps tags, pictures, and cue sheets. An output\n"
+        << "                    that was changed since is only replaced with -overwrite.\n"
+        << "  --dry-run         With -e or -d and a folder: lists what would be converted and what would fail,\n"
+        << "                    and writes nothing\n"
         << "  " << prog_name << " --verify <dir>\n"
         << "                    Recursively verifies CRC-32/CRC-24 and stored MD5 for .takx/.tak files;\n"
         << "                    exits 1 when a file is damaged or the folder has none.\n"
@@ -168,6 +175,7 @@ static int run_takc_main(int argc, char **argv) {
     bool takx_no_nlms = false;
     bool takx_no_adaptive = false;
     bool recover_damaged = false;
+    bool dry_run = false;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -272,6 +280,8 @@ static int run_takc_main(int argc, char **argv) {
             takx_no_adaptive = true;
         } else if (arg == "--recover") {
             recover_damaged = true;
+        } else if (arg == "--dry-run") {
+            dry_run = true;
         } else if (arg == "-h" || arg == "--help") {
             print_help(argv[0]);
             return EXIT_SUCCESS;
@@ -531,8 +541,10 @@ static int run_takc_main(int argc, char **argv) {
                 return 1;
             }
             if (verify_flag || test_only) {
-                if (want_file_info || force_encode || explicit_decode || recover_damaged || !output_file.empty()) {
-                    std::cerr << "Error: folder verify (--verify / -t) takes a single folder with no output path.\n";
+                if (want_file_info || force_encode || explicit_decode || recover_damaged || dry_run ||
+                    !output_file.empty()) {
+                    std::cerr << "Error: folder verify (--verify / -t) takes a single folder, no output path, and no "
+                                 "--dry-run.\n";
                     return 1;
                 }
                 FolderVerifyOptions vopts;
@@ -543,20 +555,39 @@ static int run_takc_main(int argc, char **argv) {
                 vopts.quiet = quiet;
                 return do_folder_verify(vopts);
             }
-            if (want_file_info || force_decode || recover_damaged) {
-                std::cerr << "Error: folder input is supported in encode (-e) and verify (--verify / -t) modes only.\n";
+            if (want_file_info || recover_damaged) {
+                std::cerr << "Error: folder input is supported in encode (-e), decode (-d), and verify (--verify / -t) "
+                             "modes only, without --recover.\n";
                 return 1;
             }
             if (output_file == "-") {
                 std::cerr << "Error: cannot write folder conversion output to stdout ('-').\n";
                 return 1;
             }
-            if (!force_tak && !force_takx && !topts.out_format_hint.empty()) {
+            takio::AudioFormat decode_to = takio::AudioFormat::Unknown;
+            if (force_decode) {
+                if (force_tak || force_takx) {
+                    std::cerr << "Error: -d converts both .tak and .takx files of a folder; -tak and -x choose what -e "
+                                 "writes.\n";
+                    return 1;
+                }
+                decode_to = topts.out_format_hint.empty() ? takio::AudioFormat::Wav
+                                                          : takio::parse_format_name(topts.out_format_hint);
+                if (decode_to != takio::AudioFormat::Wav && decode_to != takio::AudioFormat::Flac) {
+                    std::cerr << "Error: folder conversion with -d writes .wav or .flac files only, not '"
+                              << topts.out_format_hint << "'.\n";
+                    return 1;
+                }
+                if (!topts.out_codec.empty() || topts.backend == takio::BackendPref::FFmpeg) {
+                    std::cerr << "Error: --out-codec and --backend=ffmpeg cannot be used with -d and a folder.\n";
+                    return 1;
+                }
+            } else if (!force_tak && !force_takx && !topts.out_format_hint.empty()) {
                 std::cerr << "Error: folder conversion writes .tak or .takx files only, not '" << topts.out_format_hint
-                          << "'; specify -tak or -x.\n";
+                          << "'; specify -tak or -x, or -d to convert back.\n";
                 return 1;
             }
-            if (cfg.write_correction && cfg.lossy_quality >= 0) {
+            if (!force_decode && cfg.write_correction && cfg.lossy_quality >= 0) {
                 std::cerr << "Error: hybrid correction sidecar (-c) is not supported in folder conversion mode.\n";
                 return 1;
             }
@@ -578,8 +609,10 @@ static int run_takc_main(int argc, char **argv) {
             fopts.takx_no_nlms = takx_no_nlms;
             fopts.takx_no_adaptive = takx_no_adaptive;
             fopts.no_correction = no_correction;
-            fopts.require_correction = (cfg.lossy_quality < 0) ? require_correction : false;
+            fopts.require_correction = (force_decode || cfg.lossy_quality < 0) ? require_correction : false;
             fopts.quiet = quiet;
+            fopts.decode_to = decode_to;
+            fopts.dry_run = dry_run;
             return do_folder_convert(fopts);
         }
         if (verify_flag) {
@@ -592,6 +625,11 @@ static int run_takc_main(int argc, char **argv) {
             force_decode = true;
             check_md5 = true;
         }
+    }
+
+    if (dry_run) {
+        std::cerr << "Error: --dry-run needs an existing folder as input.\n";
+        return 1;
     }
 
     auto pause_if_requested = [&cfg, from_stdin](bool stdout_piped) {

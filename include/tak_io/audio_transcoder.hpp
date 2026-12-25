@@ -69,6 +69,7 @@ namespace takio {
         bool copy_tags = true;
         bool target_is_tak233 = false;
         bool target_is_lossy_tak = false;
+        bool verify_output = false; // built-in .flac and .wav writers: decode the file and compare the audio
         std::vector<std::string> *warnings = nullptr;
     };
 
