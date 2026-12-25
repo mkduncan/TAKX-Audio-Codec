@@ -396,7 +396,9 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-25 | `6c4ea8a` (`main`) | `Build & Test` ([51727295830](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51727295830)) | PASS | Merge of `PR #103`; same files as `e27aeb7`, so the test jobs were not repeated |
 | 2026-12-25 | `e12c9f0` (`PR #107`) | `Build & Test` ([51822426788](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51822426788)) | `3/3` PASS | Quick checks: `30/30` suites on Linux and Windows; the reference `flac` program decoded all 200 files |
 | 2026-12-25 | `99727dc` (`PR #107`) | `Build & Test` ([51828287901](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51828287901)) | `3/3` PASS | Quick checks with the review corrections |
-| 2026-12-25 | `f384893` (`release/v2.14.0`) | `Scheduled libFuzzer Fuzzing` ([51840215032](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51840215032)) | FAIL, `12/13` | `fuzz_takx_c_decode` joined two streams: the length came from the second footer, decoding stopped at the first (`V2140-03`) |
+| 2026-12-25 | `f384893` (`release/v2.14.0`) | `Scheduled libFuzzer Fuzzing` ([51840215032](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51840215032)) | FAIL, `12/13` | `fuzz_takx_c_decode`: two joined streams, length of the second one (`V2140-03`) |
+| 2026-12-25 | `12ed560` (never merged) | `Data After Footer Proof` ([51853278632](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51853278632)) | FAIL, intended | The new tests on the program of `e8eb29f`: all 5 suites fail. The second job stopped at 2.2.1, which has no Linux package |
+| 2026-12-25 | `6561625` (never merged) | `Data After Footer Proof` ([51853525678](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51853525678)) | `1/1` PASS | 16 releases: wrong length since 2.1.0 (C interface 2.8.0), data dropped by `takx_tag` since 2.10.0 |
 
 ---
 
