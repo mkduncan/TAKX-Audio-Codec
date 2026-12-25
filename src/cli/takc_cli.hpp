@@ -320,8 +320,9 @@ namespace takc_cli {
                        bool check_stored_md5, bool quiet, bool no_correction = true,
                        const std::string &explicit_corr_file = {});
     bool configure_preset(const std::string &p, takenc::EncoderConfig &cfg);
+    // `warning` receives what is otherwise written to stderr about parts of the source that are not stored.
     int do_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
-                  bool quiet);
+                  bool quiet, std::string *warning = nullptr);
 
     // --- takc_takx.cpp ---
     bool has_takx_ext(const std::string &path);

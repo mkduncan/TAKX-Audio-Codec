@@ -292,9 +292,9 @@ namespace takx {
         static TakxEncodeResult encode_stream(std::istream &wav_in, std::ostream &takx_out, const TakxConfig &cfg,
                                               uint64_t input_file_size = 0, std::ostream *corr_out = nullptr);
 
-        // Throws when encode_stream() would refuse this WAV/RF64 stream because of its header or length. Reads no
-        // audio.
-        static void check_wav_input(std::istream &wav_in, uint64_t input_file_size, bool ignore_header_size = false);
+        // Throws when encode_stream() would refuse this WAV/RF64 stream because of its header or length, or because
+        // cfg.require_exact_file cannot be met. Reads no audio.
+        static void check_wav_input(std::istream &wav_in, uint64_t input_file_size, const TakxConfig &cfg);
 
         // Decodes or verifies a .takx file (supports O(1) --seek via 64-bit SeekTable and .takxc restoration).
         static TakxDecodeResult decode_file(const std::string &takx_path, const std::string &wav_out_path,

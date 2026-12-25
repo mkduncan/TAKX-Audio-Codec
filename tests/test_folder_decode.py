@@ -379,6 +379,7 @@ def main() -> int:
         write_wav(odd / "channels.wav", bytes(2 * 8 * 3000), 1, 8, 16)
         write_wav(odd / "rate.wav", bytes(4 * 3000), 1, 2, 16, rate=4000)
         write_wav(odd / "empty.wav", b"", 1, 2, 16)
+        write_wav(odd / "half_sample.wav", b"\1\2", 1, 2, 16)
         write_wav(odd / "cut.wav", bytes(4 * 30000), 1, 2, 16)
         (odd / "cut.wav").write_bytes((odd / "cut.wav").read_bytes()[:50000])
         (odd / "noise.wav").write_bytes(b"no audio at all " * 40)
@@ -389,9 +390,48 @@ def main() -> int:
         shutil.move(odd / "noise.flac", odd / "noise_flac.flac")
         shutil.move(odd / "noise.mp3", odd / "noise_mp3.mp3")
         shutil.move(odd / "noise.tak", odd / "noise_tak.tak")
-        convert("odd and damaged files to .takx", (9, 3, 0, 6), "-e", "-x", "-p0", odd, work / "odd_takx")
-        convert("odd and damaged files to .tak", (8, 0, 0, 8), "-e", "-tak", "-p0", odd, work / "odd_tak")
+        convert("odd and damaged files to .takx", (10, 3, 0, 7), "-e", "-x", "-p0", odd, work / "odd_takx")
+        convert("odd and damaged files to .tak", (9, 0, 0, 9), "-e", "-tak", "-p0", odd, work / "odd_tak")
         convert("a damaged .tak file back", (1, 0, 0, 1), "-d", odd, work / "odd_back")
+
+        strict = work / "strict"
+        strict.mkdir()
+        plain_pcm = struct.pack("<6000h", *((i * 7919) % 20011 - 10000 for i in range(6000)))
+        for name, extra in (("plain", 0), ("extra2", 2 << 20), ("extra17", 17 << 20)):
+            write_wav(strict / f"{name}.wav", plain_pcm, 1, 2, 16)
+            if extra:  # a chunk after the audio
+                data = bytearray((strict / f"{name}.wav").read_bytes())
+                data += b"note" + struct.pack("<I", extra) + bytes(range(256)) * (extra // 256)
+                data[4:8] = struct.pack("<I", len(data) - 8)
+                (strict / f"{name}.wav").write_bytes(data)
+        shutil.copyfile(tmp / "float.wav", strict / "float.wav")
+        shutil.copyfile(wide / "short_i16_flac.flac", strict / "other.flac")
+        for flag, ext in (("-x", "takx"), ("-tak", "tak")):
+            r = run("-e", flag, "-p0", "-q", strict / "plain.wav", strict / f"from_{ext}.{ext}")
+            check(r.returncode == 0, f"made a .{ext} file", r.stderr[:300])
+        r = convert("the same files to .tak without it", (6, 5, 0, 1), "-e", "-tak", "-p0", strict, work / "strict_not")
+        warned = [ln for ln in r.stderr.splitlines() if ln.startswith("Warning")]
+        check(
+            len(warned) == 2 and "extra17.wav" in warned[0] and "extra2.wav" in warned[1],
+            "a warning names the files with more than 1 MiB of other chunks",
+            r.stderr[:600],
+        )
+        for name, rc in (("extra17", 1), ("extra2", 1), ("plain", 0)):
+            out = tmp / f"strict_{name}.tak"
+            r = run("-e", "-tak", "-p0", "-q", "--strict-archival", strict / f"{name}.wav", out)
+            check(r.returncode == rc and out.exists() == (rc == 0), f"--strict-archival, {name}.wav alone", r.stderr[:300])
+            r = run("-e", "-tak", "-p0", "-q", "-overwrite", strict / f"{name}.wav", out)
+            check(r.returncode == 0 and ("Warning" in r.stderr) == (rc == 1), f"without it, {name}.wav alone", r.stderr[:300])
+        archive = ("-p0", "--strict-archival")
+        convert("--strict-archival to .takx", (6, 5, 0, 1), "-e", "-x", *archive, strict, work / "strict_takx")
+        convert("--strict-archival to .tak", (6, 2, 0, 4), "-e", "-tak", *archive, strict, work / "strict_tak")
+        for i, option in enumerate(("-lossy", "-wm0", "-ihs", "--pcm-bits=24")):
+            for flag in ("-x", "-tak"):
+                convert(f"--strict-archival {flag} {option}", (6, 0, 0, 6), "-e", flag, *archive, option, strict, work / f"strict{flag}{i}")
+        for kind, names in (("takx", ("plain", "extra2", "extra17", "float")), ("tak", ("plain",))):
+            r = run("-d", "-q", work / f"strict_{kind}", work / f"strict_{kind}_back")
+            same = [(work / f"strict_{kind}_back" / f"{n}.wav").read_bytes() == (strict / f"{n}.wav").read_bytes() for n in names]
+            check(r.returncode == 0 and all(same), f"--strict-archival: .{kind} files restore the whole .wav file", str(same))
 
         tak_lib = work / "tak_library"
         flac_src = work / "flac_src"

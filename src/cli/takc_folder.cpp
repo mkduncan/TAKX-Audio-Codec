@@ -921,15 +921,16 @@ namespace takc_cli {
                 converted.str(std::move(wav));
             }
             std::istream &is = direct ? static_cast<std::istream &>(file) : converted;
-            if (opts.use_takx) {
-                takx::TakxCodec::check_wav_input(is, size, opts.cfg.ignore_header_size);
+            if (!opts.use_takx) {
+                takenc::Encoder::check_wav_input(is, opts.cfg);
                 return;
             }
-            takenc::WavInfo const wav =
-                takenc::read_wav_header(is, opts.cfg.ignore_header_size, opts.cfg.lossy_quality >= 0);
-            if (!opts.cfg.ignore_header_size && !wav.unknown_length && wav.data_size == 0u) {
-                throw std::runtime_error("Input file contains no audio samples");
-            }
+            takx::TakxConfig cfg;
+            cfg.ignore_header_size = opts.cfg.ignore_header_size;
+            cfg.require_exact_file = opts.cfg.require_exact_file;
+            cfg.wave_metadata_mode = opts.cfg.wave_metadata_mode;
+            cfg.lossy_quality = opts.cfg.lossy_quality;
+            takx::TakxCodec::check_wav_input(is, size, cfg);
         }
 
         // Why a source cannot be converted, as far as its header tells; empty when it can. Throws when the header
@@ -939,6 +940,12 @@ namespace takc_cli {
             bool const wants_tags = opts.decode_to == takio::AudioFormat::Wav && opts.topts.copy_tags;
             if (opts.require_correction && e.sidecar_sig == "none") {
                 return "-c requires the correction file '" + e.src_utf8 + "c', which does not exist";
+            }
+            if (!decoding && opts.cfg.require_exact_file &&
+                (opts.cfg.lossy_quality >= 0 || opts.cfg.wave_metadata_mode == 0 || opts.cfg.ignore_header_size ||
+                 opts.topts.target_pcm_bits != 0)) {
+                return "--strict-archival restores whole files and cannot be used with -lossy, -wm0, -ihs or "
+                       "--pcm-bits";
             }
             if (decoding ? !is_takx_source(e) : e.in_fmt != takio::AudioFormat::Takx) {
                 if (decoding) {
@@ -1159,7 +1166,9 @@ namespace takc_cli {
                 enc_rc = do_takx_encode(eff_in_wav, tmp_dest, eff_cfg, opts.takx_no_pitch, opts.takx_no_sparse,
                                         opts.takx_no_nlms, opts.takx_no_adaptive, true);
             } else {
-                enc_rc = do_encode(eff_in_wav, tmp_dest, eff_cfg, true);
+                std::string warning;
+                enc_rc = do_encode(eff_in_wav, tmp_dest, eff_cfg, true, &warning);
+                if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
             }
             if (enc_rc != 0) {
                 throw std::runtime_error("encode failed");

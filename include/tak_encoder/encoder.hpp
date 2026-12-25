@@ -97,6 +97,7 @@ namespace takenc {
         bool lossy = false;
         bool has_correction = false;
         bool exact_file_reconstructible = false; // true iff full original WAV header+tail preserved verbatim
+        uint64_t unstored_wave_bytes = 0;        // bytes after the audio that did not fit into the metadata
         uint64_t total_samples = 0;
         uint64_t total_frames = 0;
         double avg_shift_bits = 0.0;
@@ -148,6 +149,10 @@ namespace takenc {
 
         static EncodeResult encode_file(const char *in_file, const char *out_file, const EncoderConfig &cfg,
                                         const ProgressCallback &progress = nullptr);
+
+        // Throws when encode_file() would refuse this WAV file because of its header or length, or because
+        // cfg.require_exact_file cannot be met. Reads no audio.
+        static void check_wav_input(std::istream &is, const EncoderConfig &cfg);
 
         /**
          * @brief encodes WAV PCM data from an input stream into a TAK output stream.
