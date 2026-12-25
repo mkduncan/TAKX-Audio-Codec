@@ -398,10 +398,12 @@ def main() -> int:
             check(re_m.returncode == 0 and rd_m.returncode == 0, "metaflac-imported FLAC round-trips through TAK-X")
             ex_src = run_cmd(["metaflac", "--export-cuesheet-to=-", str(mf_flac)])
             ex_out = run_cmd(["metaflac", "--export-cuesheet-to=-", str(mf_out)])
+            # metaflac names the file it reads in the FILE line.
+            out_cue = ex_out.stdout.replace(mf_out.name, mf_flac.name)
             check(
-                ex_src.returncode == 0 and ex_out.returncode == 0 and ex_src.stdout == ex_out.stdout,
-                "metaflac --export-cuesheet-to=- matches verbatim after round-trip",
-                f"src_len={len(ex_src.stdout)} out_len={len(ex_out.stdout)}",
+                ex_src.returncode == 0 and ex_out.returncode == 0 and ex_src.stdout == out_cue,
+                "metaflac --export-cuesheet-to=- is the same after the round-trip, except for the file name",
+                f"source={ex_src.stdout!r} result={ex_out.stdout!r}",
             )
         else:
             print("  [SKIP] metaflac not installed")

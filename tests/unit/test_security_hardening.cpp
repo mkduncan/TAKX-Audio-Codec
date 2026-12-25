@@ -1223,8 +1223,8 @@ TEST_CASE("flac_cuesheet_validation") {
     cue.push_back(0x80u);    // is_cd = 1
     cue.insert(cue.end(), 258u, 0u);
     cue.push_back(3u); // 2 audio tracks + lead-out
-    auto t1 = make_track(0ULL, 1u, "USRC17607839", 0x00u, {{0ULL, 0u}, {588ULL, 1u}});
-    auto t2 = make_track(88200ULL, 2u, "", 0x40u, {{0ULL, 1u}});
+    auto t1 = make_track(0ULL, 1u, "USRC17607839", 0x00u, {{0ULL, uint8_t{0}}, {588ULL, uint8_t{1}}});
+    auto t2 = make_track(88200ULL, 2u, "", 0x40u, {{0ULL, uint8_t{1}}});
     auto tl = make_track(176400ULL, 170u, "", 0x00u, {});
     cue.insert(cue.end(), t1.begin(), t1.end());
     cue.insert(cue.end(), t2.begin(), t2.end());
