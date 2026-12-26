@@ -600,7 +600,7 @@ namespace takc_cli {
     // in lockstep in O(frame) memory to restore bit-exact lossless PCM.
     int do_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
                   bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
-                  const std::string &seek_spec, int threads) {
+                  const std::string &seek_spec, int threads, const std::atomic<bool> *cancel) {
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (!test_only && output_file == "-");
         bool const has_seek = !seek_spec.empty();
@@ -1012,6 +1012,7 @@ namespace takc_cli {
         par_pool.need_pcm = need_pcm_bytes;
 
         for (;;) {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return 1;
             main_reader.ensure();
             std::span<const uint8_t> const audio = main_reader.available();
             if (audio.empty()) break;
@@ -1395,7 +1396,7 @@ namespace takc_cli {
         return out;
     }
 
-    void check_tak_header(const std::string &tak_path) {
+    StreamInfo check_tak_header(const std::string &tak_path) {
         std::ifstream ifs(tak_path, std::ios::binary | std::ios::ate);
         if (!ifs) throw std::runtime_error("cannot open input file: " + tak_path);
         auto const size = static_cast<uint64_t>(ifs.tellg());
@@ -1404,6 +1405,7 @@ namespace takc_cli {
         std::string err;
         if (!parse_metadata_stream(ifs, size, md, err, true)) throw std::runtime_error("invalid TAK file: " + err);
         if (!md.has_stream_info || md.audio_start >= size) throw std::runtime_error("invalid TAK file: no audio");
+        return md.stream_info;
     }
 
     bool tak_file_has_wave_meta(const std::string &tak_path) {

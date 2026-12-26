@@ -7,6 +7,12 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Changed
+- **A folder is converted to `.flac` in about half the time (`src/cli/takc_folder.cpp`):** `takc -d -f=flac <folder>` now works on several files at the same time, as many as `-tn` allows. On machines with four threads this was 2.0 to 2.8 times as fast as one after another. The files, the messages and their order, and the record in the output folder are the same as with `-tn1`, which still converts one file after another. Long files now take more memory: up to about 1 GiB (256 MiB in 32-bit builds), or what the longest file needs alone. The other directions are unchanged, because there one file already uses all threads.
+
+### Fixed
+- **Ctrl+C did not stop `takc -d <folder>` within a file (`src/io/native_flac.cpp`, `src/cli/takc_folder.cpp`, `src/cli/takc_takx.cpp`, `src/cli/takc_compat_decode.cpp`), in 2.14.0:** `takc` first finished the file it was working on, and then discarded it. It now stops almost at once, or within a few seconds when a recording is several hours long. Files that were already complete stay, and the next run converts the rest.
+
 ## [2.14.0] - 2026-12-26
 
 > **Please check archives made with `takc -e -tak --strict-archival`.** In every release from 2.1.0 to 2.13.0, this command left out the other chunks of a `.wav` file when they took up more than 16 MiB after the audio, and still reported success. The audio in these `.tak` files is intact, and `.takx` files are not affected. To find affected files, look for `.wav` sources that are more than 16 MiB larger than their audio, and convert them again with `-x`, which keeps up to 256 MiB of other chunks. Without the source, decode the `.tak` file: an affected one gives a `.wav` file that is shorter than the size in its own header (bytes 5 to 8, plus 8). `takc` now refuses such a file.

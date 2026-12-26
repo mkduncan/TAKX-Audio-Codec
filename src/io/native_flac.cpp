@@ -519,7 +519,12 @@ namespace takio::detail {
         return off == data.size();
     }
 
-    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size) {
+    static void throw_if_cancelled(const std::atomic<bool> *cancel) {
+        if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");
+    }
+
+    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel,
+                                   size_t expected_bytes) {
         takx::ByteReader mr(data, size);
         // Skip optional prepended ID3v2 header present in some wild FLAC files.
         if (mr.has(10u) && mr.match_bytes("ID3", 3u)) {
@@ -611,9 +616,10 @@ namespace takio::detail {
         if (si_total_samples > 0ULL) {
             constexpr uint64_t kMaxInitialReserve = 64ULL * 1024ULL * 1024ULL;
             uint64_t const frame_bytes = static_cast<uint64_t>(si_ch) * static_cast<uint64_t>(wav_bytes);
-            uint64_t const input_cap = (static_cast<uint64_t>(size) <= kMaxInitialReserve / 16ULL)
-                                           ? (static_cast<uint64_t>(size) * 16ULL)
-                                           : kMaxInitialReserve;
+            uint64_t const input_cap =
+                std::max<uint64_t>(expected_bytes, (static_cast<uint64_t>(size) <= kMaxInitialReserve / 16ULL)
+                                                       ? (static_cast<uint64_t>(size) * 16ULL)
+                                                       : kMaxInitialReserve);
             uint64_t const wanted =
                 (si_total_samples <= input_cap / frame_bytes) ? (si_total_samples * frame_bytes) : input_cap;
             out.wav_pcm.reserve(static_cast<size_t>(wanted));
@@ -628,6 +634,7 @@ namespace takio::detail {
         uint64_t total_decoded = 0ULL;
 
         while (br.byte_pos() < size) {
+            throw_if_cancelled(cancel);
             // Skip any trailing zero padding or APE/ID3 tags at EOF if present
             size_t const frame_start = br.byte_pos();
             if (frame_start + 6u > size) break;
@@ -1058,7 +1065,7 @@ namespace takio::detail {
     } // namespace
 
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
-                           const std::map<std::string, std::string> &tags) {
+                           const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel) {
         if (src_a.channels == 0u || src_a.channels > 8u || src_a.sample_rate == 0u || src_a.sample_rate > 655350u) {
             throw std::runtime_error("FLAC supports 1..8 channels and sample rates up to 655350 Hz");
         }
@@ -1220,6 +1227,7 @@ namespace takio::detail {
         while (pos < a.num_frames || (a.num_frames == 0ULL && frame_num == 0ULL)) {
             uint32_t const n = static_cast<uint32_t>(std::min<uint64_t>(kBlockSize, a.num_frames - pos));
             if (n == 0u) break;
+            throw_if_cancelled(cancel);
             for (uint16_t c = 0; c < a.channels; ++c) {
                 ch_s[c].resize(n);
                 for (uint32_t i = 0; i < n; ++i) {

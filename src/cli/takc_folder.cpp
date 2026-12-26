@@ -3,7 +3,11 @@
 #include "tak_encoder/md5.hpp"
 #include "takc_cli.hpp"
 
+#include "takx/worker_pool.hpp"
+
 #include <csignal>
+#include <deque>
+#include <future>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -835,6 +839,7 @@ namespace takc_cli {
             FolderAction action = FolderAction::Convert;
             std::string reason;      // Refuse: the message. AskToReplace: what the existing file is.
             uint64_t dest_size = 0;  // Skip: the size of the output, which is up to date.
+            uint64_t pcm_bytes = 0;  // Convert, when decoding: the size of the audio in memory.
             bool drops_tags = false; // Convert: the source has tags, and .wav holds none.
         };
 
@@ -874,6 +879,11 @@ namespace takc_cli {
                 if (it != run.planned.end()) return it->second;
             }
             return {};
+        }
+
+        std::string same_output_message(const FolderEntry &e, const std::string &other) {
+            return "destination path collision for '" + e.dest_utf8 + "': on this file system it is the output of '" +
+                   other + "'";
         }
 
         void remember_output(FolderRun &run, const FolderEntry &e) {
@@ -935,9 +945,14 @@ namespace takc_cli {
 
         // Why a source cannot be converted, as far as its header tells; empty when it can. Throws when the header
         // of a .takx file is damaged.
-        std::string find_unsupported_source(const FolderConvertOptions &opts, const FolderEntry &e, bool &drops_tags) {
+        std::string find_unsupported_source(const FolderConvertOptions &opts, const FolderEntry &e, FolderDecision &d) {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             bool const wants_tags = opts.decode_to == takio::AudioFormat::Wav && opts.topts.copy_tags;
+            // A source that is larger than its audio holds other chunks of a .wav file, which are in memory too.
+            auto const set_pcm_bytes = [&](uint64_t samples, uint64_t channels, int bits) {
+                d.pcm_bytes =
+                    std::max(takio::widest_pcm_bytes(samples * channels, bits, opts.topts.target_pcm_bits), e.src_size);
+            };
             if (opts.require_correction && e.sidecar_sig == "none") {
                 return "-c requires the correction file '" + e.src_utf8 + "c', which does not exist";
             }
@@ -949,12 +964,14 @@ namespace takc_cli {
             }
             if (decoding ? !is_takx_source(e) : e.in_fmt != takio::AudioFormat::Takx) {
                 if (decoding) {
-                    drops_tags = wants_tags && !extract_tak_ape_tags(e.src_utf8).empty();
+                    auto const si = check_tak_header(e.src_utf8);
+                    set_pcm_bytes(static_cast<uint64_t>(si.samples), static_cast<uint64_t>(si.channels), si.bps);
+                    d.drops_tags = wants_tags && !extract_tak_ape_tags(e.src_utf8).empty();
                 } else if (e.in_fmt != takio::AudioFormat::Tak && opts.cfg.require_exact_file &&
                            !reads_wav_directly(opts, e)) {
                     return "--strict-archival requires an uncompressed RIFF/RF64 WAV source file";
                 }
-                if (opts.dry_run) check_start_of_source(opts, e);
+                if (opts.dry_run && !decoding) check_start_of_source(opts, e);
                 return {};
             }
 
@@ -963,7 +980,8 @@ namespace takc_cli {
                 info.format == takx::SampleFormat::Float32 || info.format == takx::SampleFormat::Float64;
             bool const keeps_samples = opts.topts.target_pcm_bits == 0;
             if (decoding) {
-                drops_tags = wants_tags && !info.tags.empty();
+                d.drops_tags = wants_tags && !info.tags.empty();
+                set_pcm_bytes(info.total_samples, info.channels, info.bits_per_sample);
                 if (opts.decode_to == takio::AudioFormat::Flac && is_float && keeps_samples) {
                     return "FLAC cannot hold floating-point samples; use -f=wav, or --pcm-bits=24 to convert them";
                 }
@@ -1008,8 +1026,7 @@ namespace takc_cli {
                 return refuse("destination '" + e.dest_utf8 + "' exists and is not a file");
             }
             if (std::string const other = find_same_output(run, e, dest_exists); !other.empty()) {
-                return refuse("destination path collision for '" + e.dest_utf8 +
-                              "': on this file system it is the output of '" + other + "'");
+                return refuse(same_output_message(e, other));
             }
 
             // A recorded output is up to date when the path below the input folder, size, time and correction file
@@ -1070,7 +1087,7 @@ namespace takc_cli {
             }
 
             try {
-                std::string why = find_unsupported_source(opts, e, d.drops_tags);
+                std::string why = find_unsupported_source(opts, e, d);
                 if (!why.empty()) return refuse(std::move(why));
             } catch (const std::exception &ex) {
                 return refuse(ex.what());
@@ -1193,16 +1210,18 @@ namespace takc_cli {
 
         // The other direction: a .tak or .takx file to .flac or .wav. The checksums of the source are verified, and
         // a new .flac file is decoded and compared.
+        // `warning` receives a line about ignored parts of the source.
         bool decode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest,
-                                FolderProgressReporter &progress) {
+                                std::string &warning) {
             bool const is_takx = is_takx_source(e);
             auto const decode_to_wav = [&](const std::string &wav_path) {
-                std::string warning;
-                int const rc = is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
-                                                        opts.require_correction, opts.cfg.threads, {}, false, &warning)
-                                       : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
-                                                   opts.require_correction, {}, opts.cfg.threads);
-                if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
+                int const rc = is_takx
+                                   ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
+                                                    opts.require_correction, opts.cfg.threads, {}, false, &warning,
+                                                    &g_folder_interrupted)
+                                   : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
+                                               opts.require_correction, {}, opts.cfg.threads, &g_folder_interrupted);
+                if (!warning.empty()) warning += " (" + e.rel_utf8 + ").";
                 if (rc != 0) throw std::runtime_error("decode failed");
             };
             if (opts.decode_to == takio::AudioFormat::Wav && opts.topts.target_pcm_bits == 0) {
@@ -1223,9 +1242,96 @@ namespace takc_cli {
             takio::TranscodeOptions topts = opts.topts;
             topts.copy_tags = true; // --no-tags is about the tags of the source, which `tags` then lacks
             topts.verify_output = true;
+            topts.cancel = &g_folder_interrupted;
             takio::encode_wav_to_foreign(temp_wav.path, tmp_dest, opts.decode_to, topts, tags);
             return true;
         }
+
+        thread_local std::string *g_collected_messages = nullptr;
+
+        // While it exists, a thread that has set g_collected_messages writes there instead of to stderr, so that the
+        // messages about several files do not mix.
+        class StderrCollector : public std::streambuf {
+          public:
+            StderrCollector() : stderr_buf_(std::cerr.rdbuf(this)) {}
+            ~StderrCollector() override { std::cerr.rdbuf(stderr_buf_); }
+            StderrCollector(const StderrCollector &) = delete;
+            StderrCollector &operator=(const StderrCollector &) = delete;
+
+          protected:
+            int_type overflow(int_type ch) override {
+                if (traits_type::eq_int_type(ch, traits_type::eof())) return traits_type::not_eof(ch);
+                char const c = traits_type::to_char_type(ch);
+                return xsputn(&c, 1) == 1 ? ch : traits_type::eof();
+            }
+            std::streamsize xsputn(const char *text, std::streamsize n) override {
+                if (g_collected_messages == nullptr) return stderr_buf_->sputn(text, n);
+                g_collected_messages->append(text, static_cast<size_t>(n));
+                return n;
+            }
+            int sync() override { return g_collected_messages == nullptr ? stderr_buf_->pubsync() : 0; }
+
+          private:
+            std::streambuf *stderr_buf_;
+        };
+
+        // A converted file under its temporary name.
+        struct ConvertedFile {
+            bool complete = false;     // false: failed or interrupted
+            std::string error;         // why it failed
+            std::string messages;      // for stderr
+            std::string source_sample; // see sample_source_hash()
+            std::string hash;          // see whole_file_hash(); only when decoding
+            uint64_t size = 0;
+        };
+
+        // The part of a conversion that depends on no other file. Runs on a worker thread when several files are
+        // converted at the same time.
+        ConvertedFile convert_folder_file(const FolderConvertOptions &opts, const FolderEntry &e,
+                                          const std::string &tmp_dest, FolderProgressReporter &progress) {
+            ConvertedFile out;
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) return out;
+            bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
+            try {
+                out.source_sample = sample_source_hash(e.src_fs, e.src_size);
+                if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages)
+                               : encode_folder_file(opts, e, tmp_dest, progress))) {
+                    return out;
+                }
+                std::error_code ec;
+                uintmax_t const size = std::filesystem::file_size(path_from_utf8(tmp_dest), ec);
+                if (ec || size == 0u) throw std::runtime_error("encoded output file is empty");
+                out.size = static_cast<uint64_t>(size);
+                if (decoding) out.hash = whole_file_hash(path_from_utf8(tmp_dest));
+                out.complete = true;
+            } catch (const std::exception &ex) {
+                if (!g_folder_interrupted.load(std::memory_order_relaxed)) out.error = ex.what();
+            }
+            return out;
+        }
+
+        // The number of threads that the decoders use for a file.
+        size_t thread_count(int requested) {
+            if (requested > 0) return static_cast<size_t>(std::min(requested, 64));
+            return std::clamp<size_t>(std::thread::hardware_concurrency(), 1u, 16u);
+        }
+
+        // Decoded audio that may be in memory at the same time; a longer file is converted alone.
+        constexpr uint64_t kMaxPcmInFlight = (sizeof(void *) >= 8u ? 512ULL : 128ULL) << 20;
+
+        // One file on its way from the decision to its final name.
+        struct FolderJob {
+            FolderEntry *entry = nullptr;
+            FolderDecision decision;
+            std::string replaces; // identity of the existing output
+            std::string tmp_dest;
+            PartialOutputFile tmp_guard;
+            std::future<ConvertedFile> result;
+
+            [[nodiscard]] bool running() const {
+                return result.valid() && result.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+            }
+        };
 
     } // namespace
 
@@ -1331,106 +1437,182 @@ namespace takc_cli {
             report_progress();
         };
 
+        // One file already keeps all threads busy, except when it becomes a .flac file: one thread writes that. So
+        // there, the threads are shared between several files.
+        size_t const threads = thread_count(opts.cfg.threads);
+        size_t const at_once = (opts.decode_to == takio::AudioFormat::Flac && !opts.dry_run)
+                                   ? std::clamp<size_t>(entries.size(), 1u, threads)
+                                   : 1u;
+        FolderConvertOptions file_opts = opts;
+        std::deque<FolderJob> jobs; // in the order of the files, which is also the order of outputs and messages
+        std::optional<StderrCollector> collector;
+        std::unique_ptr<takx::WorkerPool> pool; // after `jobs`, so that its threads end first
+        if (at_once > 1u) {
+            file_opts.cfg.threads = static_cast<int>(threads / at_once);
+            collector.emplace();
+            pool = std::make_unique<takx::WorkerPool>(at_once, 2u * at_once);
+        }
+
+        auto const commit = [&](const FolderEntry &e, FolderJob &job, const ConvertedFile &file) {
+            // Another file of this run may have got this name since the decision, when names that differ are the same
+            // to the file system.
+            std::error_code ec_exists;
+            if (std::filesystem::exists(e.dest_fs, ec_exists)) {
+                if (std::string const other = find_same_output(run, e, true); !other.empty()) {
+                    throw std::runtime_error(same_output_message(e, other));
+                }
+            }
+            bool const direction_changed = source_was_made_from_destination(run, e);
+            atomic_replace_file(job.tmp_dest, e.dest_utf8);
+            job.tmp_guard.keep();
+            remember_output(run, e);
+
+            if (e.have_src_mtime && e.sidecar_sig != "err" && !file.source_sample.empty()) {
+                SourceState st;
+                st.src_size = e.src_size;
+                st.src_mtime_ticks = e.src_mtime_ticks;
+                st.dst_size = file.size;
+                st.cfg_hash = run.cfg_hash;
+                st.sidecar_sig = e.sidecar_sig;
+                st.src_rel_key = e.rel_src_key;
+                st.root_id = run.root_id;
+                st.sample_hash = file.source_sample;
+                if (decoding && read_mtime_ticks(e.dest_fs, st.dst_mtime_ticks)) st.dst_hash = file.hash;
+                run.state[e.rel_dest_key] = st;
+                if (direction_changed) run.state.erase(e.rel_src_key);
+                append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
+            }
+        };
+
+        // Waits for the oldest job and does what is left to do for its file.
+        auto const finish_oldest = [&]() {
+            FolderJob &job = jobs.front();
+            FolderEntry const &e = *job.entry;
+            if (job.decision.action == FolderAction::Refuse) {
+                fail(e, job.decision.reason);
+            } else if (job.decision.action == FolderAction::Skip) {
+                bytes_before += e.src_size;
+                bytes_after += job.decision.dest_size;
+                ++skipped;
+                remember_output(run, e);
+                report_progress();
+            } else if (opts.dry_run) {
+                if (job.decision.drops_tags) ++without_tags;
+                if (!opts.quiet) std::cout << "Would convert: " << e.rel_utf8 << " -> " << e.dest_utf8 << "\n";
+                ++converted;
+                remember_output(run, e);
+            } else {
+                if (job.decision.drops_tags) ++without_tags;
+                ConvertedFile const file = job.result.get();
+                if (!file.messages.empty()) progress.report_error(file.messages);
+                if (!file.error.empty()) {
+                    fail(e, file.error);
+                } else if (!file.complete || g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                } else {
+                    try {
+                        commit(e, job, file);
+                        bytes_before += e.src_size;
+                        bytes_after += file.size;
+                        ++converted;
+                        report_progress();
+                    } catch (const std::exception &ex) {
+                        fail(e, ex.what());
+                    }
+                }
+            }
+            jobs.pop_front();
+        };
+        auto const finish_all = [&]() {
+            while (!jobs.empty() && !interrupted) finish_oldest();
+        };
+
         for (auto &e : entries) {
-            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+            if (interrupted || g_folder_interrupted.load(std::memory_order_relaxed)) {
                 interrupted = true;
                 break;
             }
 
             progress.set_current(e.rel_utf8);
 
-            FolderDecision const decision = decide_folder_file(run, e);
-            if (decision.action == FolderAction::Refuse) {
-                fail(e, decision.reason);
-                continue;
+            // When a file on its way has the same output, the decision depends on how it ends.
+            std::string const replaces = file_identity(e.dest_fs);
+            if (!replaces.empty() && std::any_of(jobs.begin(), jobs.end(), [&replaces](const FolderJob &job) {
+                    return job.replaces == replaces;
+                })) {
+                finish_all();
+                if (interrupted) break;
             }
+
+            FolderDecision decision = decide_folder_file(run, e);
+            auto const refuse = [&decision](std::string why) {
+                decision.action = FolderAction::Refuse;
+                decision.reason = std::move(why);
+            };
             if (decision.action == FolderAction::AskToReplace) {
                 if (opts.dry_run || !stdin_is_terminal()) {
-                    fail(e, "destination file '" + e.dest_utf8 + "' " + decision.reason +
-                                "; pass -overwrite to replace it");
-                    continue;
-                }
-                if (!progress.prompt_overwrite(e.dest_utf8, decision.reason)) {
-                    fail(e, "destination file '" + e.dest_utf8 + "' not overwritten");
-                    continue;
-                }
-            }
-            if (decision.action == FolderAction::Skip) {
-                bytes_before += e.src_size;
-                bytes_after += decision.dest_size;
-                ++skipped;
-                remember_output(run, e);
-                report_progress();
-                continue;
-            }
-            if (decision.drops_tags) ++without_tags;
-            if (opts.dry_run) {
-                if (!opts.quiet) std::cout << "Would convert: " << e.rel_utf8 << " -> " << e.dest_utf8 << "\n";
-                ++converted;
-                remember_output(run, e);
-                continue;
-            }
-
-            std::error_code mk_ec;
-            std::filesystem::path const dest_parent = e.dest_fs.parent_path();
-            if (!dest_parent.empty()) {
-                std::filesystem::create_directories(dest_parent, mk_ec);
-                if (mk_ec) {
-                    fail(e, "cannot create output directory: " + mk_ec.message());
-                    continue;
+                    refuse("destination file '" + e.dest_utf8 + "' " + decision.reason +
+                           "; pass -overwrite to replace it");
+                } else {
+                    finish_all();
+                    if (interrupted) break;
+                    if (progress.prompt_overwrite(e.dest_utf8, decision.reason)) {
+                        decision.action = FolderAction::Convert;
+                    } else {
+                        refuse("destination file '" + e.dest_utf8 + "' not overwritten");
+                    }
                 }
             }
+            if (decision.action == FolderAction::Convert && !opts.dry_run) {
+                std::error_code mk_ec;
+                std::filesystem::path const dest_parent = e.dest_fs.parent_path();
+                if (!dest_parent.empty()) std::filesystem::create_directories(dest_parent, mk_ec);
+                if (mk_ec) refuse("cannot create output directory: " + mk_ec.message());
+            }
 
-            std::string const tmp_dest = make_sibling_temp_path(e.dest_utf8);
-            PartialOutputFile tmp_guard;
-            tmp_guard.track(tmp_dest);
+            bool const convert = decision.action == FolderAction::Convert && !opts.dry_run;
+            auto const too_much_audio = [&]() {
+                uint64_t in_flight = 0;
+                for (const auto &job : jobs) in_flight += job.running() ? job.decision.pcm_bytes : 0u;
+                return in_flight > 0u && in_flight + decision.pcm_bytes > kMaxPcmInFlight;
+            };
+            while (convert && !interrupted && too_much_audio()) finish_oldest();
+            if (interrupted) break;
 
-            std::string const cur_sample = sample_source_hash(e.src_fs, e.src_size);
-
-            try {
-                bool const complete = decoding ? decode_folder_file(opts, e, tmp_dest, progress)
-                                               : encode_folder_file(opts, e, tmp_dest, progress);
-                if (!complete || g_folder_interrupted.load(std::memory_order_relaxed)) {
-                    interrupted = true;
-                    break;
+            FolderJob &job = jobs.emplace_back();
+            job.entry = &e;
+            job.decision = decision;
+            job.replaces = replaces;
+            if (convert) {
+                job.tmp_dest = make_sibling_temp_path(e.dest_utf8);
+                job.tmp_guard.track(job.tmp_dest);
+                if (pool != nullptr) {
+                    job.result = pool->submit([&file_opts, &e, &progress, tmp_dest = job.tmp_dest]() {
+                        std::string messages;
+                        g_collected_messages = &messages;
+                        ConvertedFile file = convert_folder_file(file_opts, e, tmp_dest, progress);
+                        g_collected_messages = nullptr;
+                        messages += file.messages;
+                        if (messages.ends_with('\n')) messages.pop_back();
+                        file.messages = std::move(messages);
+                        return file;
+                    });
+                } else {
+                    job.result =
+                        std::async(std::launch::deferred, [&file_opts, &e, &progress, tmp_dest = job.tmp_dest] {
+                            return convert_folder_file(file_opts, e, tmp_dest, progress);
+                        });
                 }
-
-                std::error_code dsz_ec;
-                uintmax_t const out_sz = std::filesystem::file_size(path_from_utf8(tmp_dest), dsz_ec);
-                if (dsz_ec || out_sz == 0u) {
-                    throw std::runtime_error("encoded output file is empty");
-                }
-                std::string const out_hash = decoding ? whole_file_hash(path_from_utf8(tmp_dest)) : std::string{};
-
-                bool const direction_changed = source_was_made_from_destination(run, e);
-                atomic_replace_file(tmp_dest, e.dest_utf8);
-                tmp_guard.keep();
-                remember_output(run, e);
-
-                if (e.have_src_mtime && e.sidecar_sig != "err" && !cur_sample.empty()) {
-                    SourceState st;
-                    st.src_size = e.src_size;
-                    st.src_mtime_ticks = e.src_mtime_ticks;
-                    st.dst_size = static_cast<uint64_t>(out_sz);
-                    st.cfg_hash = run.cfg_hash;
-                    st.sidecar_sig = e.sidecar_sig;
-                    st.src_rel_key = e.rel_src_key;
-                    st.root_id = run.root_id;
-                    st.sample_hash = cur_sample;
-                    if (decoding && read_mtime_ticks(e.dest_fs, st.dst_mtime_ticks)) st.dst_hash = out_hash;
-                    run.state[e.rel_dest_key] = st;
-                    if (direction_changed) run.state.erase(e.rel_src_key);
-                    append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
-                }
-
-                bytes_before += e.src_size;
-                bytes_after += static_cast<uint64_t>(out_sz);
-                ++converted;
-                report_progress();
-            } catch (const std::exception &ex) {
-                fail(e, ex.what());
+            }
+            size_t const most_jobs = (at_once > 1u) ? 2u * at_once : 0u;
+            while (!jobs.empty() && !interrupted && (jobs.size() > most_jobs || !jobs.front().running())) {
+                finish_oldest();
             }
         }
+        finish_all();
+        pool.reset();
+        jobs.clear(); // removes the temporary files of an interrupted run
+        collector.reset();
 
         progress.finish(converted + skipped + failures.size(), failures.size());
 

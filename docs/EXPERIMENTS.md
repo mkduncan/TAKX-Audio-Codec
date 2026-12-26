@@ -939,4 +939,25 @@ Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polis
 | AMD EPYC 7763 | `2.05x` (`2.04x`–`2.05x`) | `2.10x` (`2.10x`–`2.11x`) |
 | AMD EPYC 7763 | `2.04x` (`2.04x`–`2.05x`) | `2.10x` (`2.10x`–`2.11x`) |
 
-**Conclusion (Rejected for `2.14.0`).** Encoding cannot gain, because one file already keeps all threads busy. Decoding to `.flac` is two to two and a half times as fast; `.takx` missed the target on all four machines, `.tak` on two of three. The runners have two cores with two threads each, so a factor of 2.0 to 2.5 is close to what they can give; there is no figure for machines with more cores. The change is not part of `2.14.0`; its tests compare exit code, files, record, and messages of `-tn1`, `-tn2`, `-tn4`, and `-tn9`.
+**Conclusion (Rejected for `2.14.0`).** Encoding cannot gain, because one file already keeps all threads busy. Decoding to `.flac` is two to two and a half times as fast; `.takx` missed the target on all four machines, `.tak` on two of three. The runners have two cores with two threads each, so a factor of 2.0 to 2.5 is close to what they can give; there is no figure for machines with more cores. The change is not part of `2.14.0`. `PR #108` adds it afterwards, because twice the speed is worth having below the target too. Its tests compare exit code, files, record, and messages of `-tn1`, `-tn2`, `-tn4`, and `-tn9`.
+
+**Afterwards (`b6972eb`, `PR #108` with `2.14.0` merged in, against `v2.14.0`, run [`51885111010`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51885111010)).** Every output byte was equal.
+
+| `.takx` to `.flac` | Intel Xeon 6975P-C | AMD EPYC 9V45 |
+| :--- | :--- | :--- |
+| 40 half-minute files, `-tn4` | `2.36x` (`2.35x`–`2.37x`) | `2.69x` (`2.66x`–`2.70x`) |
+| 40 half-minute files, `-tn2` | `1.90x` (`1.90x`–`1.91x`) | `1.91x` (`1.91x`–`1.93x`) |
+| 40 half-minute files, `-tn1` | `0.99x` (`0.99x`–`1.00x`) | `1.01x` (`1.00x`–`1.01x`) |
+| 4 ten-minute files, `-tn4` (one round) | `2.41x` | `2.75x` |
+| the same, peak memory | 211 MiB before, 792 MiB after | 211 MiB before, 808 MiB after |
+
+The peak is about twice the decoded audio in memory, which the program limits to 512 MiB at a time. For the short files it was at most 132 MiB, the least that this measurement can show.
+
+At first the limit counted only the samples of the source, although `--pcm-bits` can make them wider. Peak memory before (`370110a`) and after (`c5fe2f2`) that was corrected, run [`51890654115`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51890654115), every output byte equal:
+
+| `-d -f=flac -tn4` | Before | After |
+| :--- | :--- | :--- |
+| 3 `.takx` files of 150 MiB, 8 to 24 bits | 1,658 MiB | 611 MiB |
+| 3 `.tak` files of 150 MiB, 8 to 24 bits | 1,656 MiB | 613 MiB |
+| 1 `.takx` file of 135 MiB | 339 MiB | 278 MiB |
+| 4 `.takx` files of 127 MiB, which fill the limit | 968 MiB | 966 MiB |

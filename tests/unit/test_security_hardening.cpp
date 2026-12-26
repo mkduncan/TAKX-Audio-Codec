@@ -1193,6 +1193,31 @@ TEST_CASE("ffmpeg_multivalue_tag_patch_and_sanitize") {
     }
 }
 
+TEST_CASE("folder_memory_estimate_uses_the_wider_samples") {
+    constexpr uint64_t kMiB = 1ULL << 20;
+    // Three files of 150 MiB with 8-bit samples hold 1,350 MiB after --pcm-bits=24.
+    CHECK_EQ(3u * takio::widest_pcm_bytes(150u * kMiB, 8, 24), 1350u * kMiB);
+    CHECK_EQ(takio::widest_pcm_bytes(1000u, 8, 0), uint64_t{1000});
+    CHECK_EQ(takio::widest_pcm_bytes(1000u, 24, 16), uint64_t{3000});  // the source is in memory too
+    CHECK_EQ(takio::widest_pcm_bytes(1000u, 64, 24), uint64_t{8000});  // 64-bit float
+    CHECK_EQ(takio::widest_pcm_bytes(1ULL << 32, 16, 32), 1ULL << 34); // in 32-bit builds too
+
+    // The comparison of a new .flac file reserves the size of its audio, instead of growing past it.
+    takio::detail::DecodedAudio silence;
+    silence.kind = takio::detail::PcmKind::Int16;
+    silence.channels = 2u;
+    silence.sample_rate = 44100u;
+    silence.num_frames = 300001u;
+    silence.wav_pcm.assign(size_t{300001} * 4u, uint8_t{0});
+    std::ostringstream os(std::ios::binary);
+    takio::detail::write_flac_stream(os, silence, 2, {});
+    std::string const flac = os.str();
+    auto const back = takio::detail::decode_flac_bytes(reinterpret_cast<const uint8_t *>(flac.data()), flac.size(),
+                                                       nullptr, silence.wav_pcm.size());
+    CHECK(back.wav_pcm == silence.wav_pcm);
+    CHECK(back.wav_pcm.capacity() < silence.wav_pcm.size() + 4096u);
+}
+
 TEST_CASE("flac_cuesheet_validation") {
     using takio::detail::is_valid_flac_cuesheet_block;
 

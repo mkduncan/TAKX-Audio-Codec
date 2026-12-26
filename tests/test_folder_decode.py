@@ -9,6 +9,7 @@ reference `flac` program is installed, it checks every FLAC file too.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import os
 import random
@@ -521,7 +522,7 @@ def main() -> int:
         long_out = work / "long_out"
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         proc = subprocess.Popen(
-            [takc, "-d", "-f=flac", str(long_src), str(long_out)],
+            [takc, "-d", "-f=flac", "-tn2", str(long_src), str(long_out)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -544,6 +545,78 @@ def main() -> int:
         r = run("-e", "-x", "-p0", "-q", long_out, work / "long_check")
         check(r.returncode == 0 and parse_summary(r.stdout)[1] == len(done), "and decodes", r.stderr[:200])
         convert("the next run does the rest", (16, 16 - len(done), len(done), 0), "-d", "-f=flac", long_src, long_out)
+
+        slow_src = work / "slow"
+        slow_src.mkdir()
+        write_wav_16s(tmp / "slow.wav", long_pcm * 3)
+        check(run("-e", "-x", "-p0", "-q", tmp / "slow.wav", slow_src / "0.takx").returncode == 0, "made a longer file")
+        shutil.copyfile(slow_src / "0.takx", slow_src / "1.takx")
+        for threads in (1, 2):
+            args = [takc, "-d", "-f=flac", f"-tn{threads}", str(slow_src)]
+            began = time.perf_counter()
+            subprocess.run([*args, str(work / f"slow_all{threads}")], stdin=subprocess.DEVNULL, capture_output=True, env=env, check=True)
+            whole_run = time.perf_counter() - began
+            out = work / f"slow_out{threads}"
+            proc = subprocess.Popen(
+                [*args, str(out)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                creationflags=flags,
+            )
+            deadline = time.time() + 60
+            while time.time() < deadline and proc.poll() is None and not (out.is_dir() and any(out.iterdir())):
+                time.sleep(0.01)
+            proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+            began = time.perf_counter()
+            stderr = proc.communicate(timeout=60)[1]
+            stopped = time.perf_counter() - began
+            check(
+                proc.returncode == 1 and stopped < whole_run / 3 and stderr.count("\n") == 1 and not list(out.glob("*.flac")),
+                f"-tn{threads}: the run stops within a file, and that is no failure",
+                f"rc={proc.returncode}, stopped after {stopped:.2f} s of {whole_run:.2f} s, stderr={stderr[:300]!r}",
+            )
+
+        # To .wav there is only the decoding, which is the first step to .flac too. Its temporary file shows how far it got.
+        (work / "slow_tak").mkdir()
+        r = run("-e", "-tak", "-p0", "-q", tmp / "slow.wav", work / "slow_tak" / "0.tak")
+        check(r.returncode == 0, "made a longer .tak file", r.stderr[:200])
+        full = (tmp / "slow.wav").stat().st_size
+        for src in (slow_src, work / "slow_tak"):
+            reached = []
+            clean = True
+            for attempt in range(3):  # a busy machine may send the signal late
+                out = work / f"{src.name}_wav{attempt}"
+                proc = subprocess.Popen(
+                    [takc, "-d", "-f=wav", "-tn1", str(src), str(out)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    env=env,
+                    creationflags=flags,
+                )
+                size = -1
+                while proc.poll() is None:
+                    waiting = size < 0
+                    for f in out.glob("*"):
+                        with contextlib.suppress(OSError):
+                            size = max(size, f.stat().st_size)
+                    if waiting and size >= 0:
+                        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+                    time.sleep(0.002)
+                stderr = proc.communicate(timeout=60)[1]
+                reached.append(size / full)
+                clean = clean and proc.returncode == 1 and stderr.count("\n") == 1 and not list(out.glob("*.wav"))
+            check(
+                clean and min(reached) < 0.5,
+                f"{src.name}: the run stops within the decoding of a file, and that is no failure",
+                f"rc={proc.returncode}, reached {reached}, stderr={stderr[:300]!r}",
+            )
 
         print("\n=== 8. Data after the end of a .takx stream ===")
         tails = work / "tails"
@@ -636,6 +709,46 @@ def main() -> int:
             and len(list(tails.iterdir())) == len(cases),
             "every source file is as it was",
         )
+        print("\n=== 9. Several files at once give what one after another gives ===")
+        many_src = work / "many"
+        many_src.mkdir()
+        for i in range(24):
+            shutil.copyfile(next(library.rglob(f"*{i:03d}.takx")), many_src / f"{i:02d}.takx")
+        shutil.copyfile(long_src / "00.takx", many_src / "03.takx")  # its successors are ready before it
+        for bad in (many_src / "05.takx", many_src / "17.takx"):
+            data = bytearray(bad.read_bytes())
+            data[len(data) // 2] ^= 0x55
+            bad.write_bytes(bytes(data))
+        with (many_src / "13.takx").open("ab") as f:
+            f.write(b"some junk")
+        shutil.copyfile(kinds / "float.takx", many_src / "08.takx")
+        shutil.copyfile(many_src / "11.takx", many_src / "11.tak")  # two sources for one output
+        shutil.copyfile(tak_lib / "0.tak", many_src / "20a.tak")
+        whole = (tak_lib / "0.tak").read_bytes()
+        (many_src / "20b.tak").write_bytes(whole[: whole.index(b"APETAGEX") - 100])  # the tags follow the audio
+        results = {}
+        for threads in (1, 2, 4, 9):
+            out = work / f"many_out{threads}"
+            out.mkdir()
+            (out / "14.flac").write_bytes(b"not written by takc")
+            r = run("-d", "-f=flac", f"-tn{threads}", many_src, out)
+            check(
+                r.returncode == 1
+                and parse_summary(r.stdout)[:4] == (27, 20, 0, 7)
+                and failed_names(r.stderr) == ["05.takx", "08.takx", "11.tak", "11.takx", "14.takx", "17.takx", "20b.tak"],
+                f"-tn{threads}: 20 converted, 7 failed",
+                f"rc={r.returncode}, {r.stdout.strip()[:200]!r}, stderr={r.stderr.strip()[:900]!r}",
+            )
+            lines = [ln for ln in r.stderr.splitlines() if ".takx" in ln]
+            at = [i for i, ln in enumerate(lines) if "9 byte(s) after the end" in ln and "13.takx" in ln]
+            check(len(at) == 1 and "11.takx" in lines[at[0] - 1] and "14.takx" in lines[at[0] + 1], f"-tn{threads}: the warning is in its place", str(lines)[:600])
+            files = {p.name: sha(p.read_bytes()) for p in out.iterdir() if p.suffix == ".flac"}
+            state = sorted(ln.split("\t")[0] for ln in (out / ".takc_state.tsv").read_text(encoding="utf-8").splitlines()[1:])
+            results[threads] = (r.returncode, files, state, (r.stdout + r.stderr).replace(out.name, "out"))
+        check(len(results[1][1]) == 21, "20 files and the one that was there", str(sorted(results[1][1])))
+        for threads in (2, 4, 9):
+            for what, one, several in zip(("exit code", "files", "record", "messages"), results[1], results[threads]):
+                check(one == several, f"-tn{threads}: the same {what} as with -tn1", f"{one!r}\n{several!r}"[:900])
 
         leftovers = [p.name for p in scratch.iterdir()]
         check(not leftovers, "no temporary file is left behind", str(leftovers[:5]))

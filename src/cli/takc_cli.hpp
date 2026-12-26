@@ -308,12 +308,15 @@ namespace takc_cli {
     // --- takc_compat_decode.cpp ---
     int do_file_info(const std::string &input_file, bool no_correction = false,
                      const std::string &explicit_corr_file = {});
+    // Fails without a message soon after `cancel` becomes true.
     int do_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
                   bool quiet = false, bool no_correction = false, const std::string &explicit_corr_file = {},
-                  bool require_correction = false, const std::string &seek_spec = {}, int threads = 0);
+                  bool require_correction = false, const std::string &seek_spec = {}, int threads = 0,
+                  const std::atomic<bool> *cancel = nullptr);
     std::map<std::string, std::string> extract_tak_ape_tags(const std::string &tak_path);
     bool tak_file_has_wave_meta(const std::string &tak_path);
-    void check_tak_header(const std::string &tak_path); // throws when the metadata in front of the audio is damaged
+    // Throws when the metadata in front of the audio is damaged.
+    takdecomp::StreamInfo check_tak_header(const std::string &tak_path);
 
     // --- takc_compat_encode.cpp ---
     int verify_encoded(const std::string &input_file, const std::string &tak_file, bool ignore_header_size,
@@ -330,10 +333,12 @@ namespace takc_cli {
     int do_takx_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
                        bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet);
     std::string trailing_bytes_warning(uint64_t bytes);
-    // `warning` receives what is otherwise written to stderr about ignored bytes after the end of the stream.
+    // `warning` receives what is otherwise written to stderr about ignored bytes after the end of the stream. Fails
+    // without a message soon after `cancel` becomes true.
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
-                       const std::string &seek_spec, bool recover_damaged = false, std::string *warning = nullptr);
+                       const std::string &seek_spec, bool recover_damaged = false, std::string *warning = nullptr,
+                       const std::atomic<bool> *cancel = nullptr);
 
     // --- takc_folder.cpp ---
     struct FolderConvertOptions {

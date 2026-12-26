@@ -3,6 +3,7 @@
 #ifndef TAK_IO_AUDIO_TRANSCODER_HPP
 #define TAK_IO_AUDIO_TRANSCODER_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <iosfwd>
 #include <map>
@@ -71,6 +72,7 @@ namespace takio {
         bool target_is_lossy_tak = false;
         bool verify_output = false; // built-in .flac and .wav writers: decode the file and compare the audio
         std::vector<std::string> *warnings = nullptr;
+        const std::atomic<bool> *cancel = nullptr; // built-in .flac writer: throws soon after this becomes true
     };
 
     struct TempWavGuard {
@@ -117,6 +119,10 @@ namespace takio {
     // Throws when that function would refuse the file, as far as the start of the file tells. Reads all of a file only
     // when its start does not show the format.
     std::string convert_start_to_wav(const std::string &input_path, const TranscodeOptions &opts);
+
+    // Bytes of `values` samples (of all channels together) as wide as in the source or, when --pcm-bits changes them,
+    // in the output, whichever is wider. encode_wav_to_foreign() holds at most about two such copies.
+    uint64_t widest_pcm_bytes(uint64_t values, int source_bits, int target_pcm_bits) noexcept;
 
     // Encodes a canonical RIFF/RF64 WAV file into any foreign lossless or lossy output
     // format (or stdout '-'), propagating metadata tags when `opts.copy_tags` is true.

@@ -301,7 +301,8 @@ namespace takc_cli {
 
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
-                       const std::string &seek_spec, bool recover_damaged, std::string *warning) {
+                       const std::string &seek_spec, bool recover_damaged, std::string *warning,
+                       const std::atomic<bool> *cancel) {
         try {
             bool const from_stdin = (input_file == "-");
             bool const to_stdout = (!test_only && output_file == "-");
@@ -367,6 +368,12 @@ namespace takc_cli {
             auto const t0 = std::chrono::steady_clock::now();
             std::optional<ProgressLine> progress(std::in_place, !quiet);
             opts.progress = progress->callback<uint64_t>();
+            if (cancel != nullptr) {
+                opts.progress = [cancel, show = std::move(opts.progress)](uint64_t done, uint64_t total) {
+                    if (cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");
+                    if (show) show(done, total);
+                };
+            }
             takx::TakxDecodeResult res;
             if (from_stdin || to_stdout) {
                 PartialOutputFile out_guard;
@@ -462,7 +469,9 @@ namespace takc_cli {
             }
             return 0;
         } catch (const std::exception &e) {
-            std::cerr << "Error: " << e.what() << "\n";
+            if (cancel == nullptr || !cancel->load(std::memory_order_relaxed)) {
+                std::cerr << "Error: " << e.what() << "\n";
+            }
             return 1;
         }
     }
