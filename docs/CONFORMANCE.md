@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.14.0 In Progress — 2.13.0 Published & Verified)
+## Summary Totals (2.15.0 In Progress — 2.14.0 Published & Verified)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -39,6 +39,17 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.12.0 CI Gates, Wheels, Tag-Rewriter Fuzz, Competitor Timing & Records (`V2112-01`–`V2112-04`, `V2120-01`–`V2120-06`, `V2120-08`–`V2120-11`) | 14 | 13 | 0 | 0 | 1 | 0 |
 | 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`–`V2130-10`) | 10 | 8 | 1 | 0 | 1 | 0 |
 | 2.14.0 Folder Conversion in Both Directions, Strict Archival, Data After the Stream (`V2140-01`–`V2140-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+| 2.15.0 A Converted Folder Follows Its Source, Several Files at Once, Cut-Off Tags (`V2150-01`–`V2150-03`) | 3 | 2 | 1 | 0 | 0 | 0 |
+
+---
+
+## 2.15.0 A Converted Folder Follows Its Source
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2150-01 | `takc -d -f=flac <folder>` converts several files at once, and Ctrl+C stops within a file (`src/cli/takc_folder.cpp`) | `verified` | `177c555` (PR #108) | `Build & Test` `51897760081` (`17/17`). `folder_decode_suite` compares files, record, messages, and exit code of `-tn1` with those of more threads; speed, memory, and interruption: `E-Folder-2140` in `EXPERIMENTS.md` | The other directions still convert one file after another, because one file already uses all threads there |
+| V2150-02 | A `.tak` file that ends within its tag block gives one warning with its name in `-d`, `-t`, `--verify`, and conversions (`src/cli/takc_compat_decode.cpp`, `src/tak_compat/ape_tag.cpp`) | `verified` | `29a9232` (PR #111) | `Build & Test` `52000468453` (`17/17`). `folder_decode_suite` (section 10) | With `--seek`, no warning when the last frame is damaged too. Checking several files at once with `--verify` missed its target: `E-Verify-2150` |
+| V2150-03 | A folder conversion names the outputs whose source is gone; `--prune` moves the outputs of moved sources and deletes those of deleted ones, if `takc` wrote them and they are unchanged (`src/cli/takc_folder.cpp`) | `implemented` | PR #112 | `folder_prune_suite`: 200 files in both directions end as an oracle says that is written from the rules in the README; an interruption at each step loses no file that has a source | Outputs recorded by 2.14.0 or older are never deleted |
 
 ---
 
