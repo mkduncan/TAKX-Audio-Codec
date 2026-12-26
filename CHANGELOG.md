@@ -7,6 +7,20 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-26
+
+> **Please check archives made with `takc -e -tak --strict-archival`.** In every release from 2.1.0 to 2.13.0, this command left out the other chunks of a `.wav` file when they took up more than 16 MiB after the audio, and still reported success. The audio in these `.tak` files is intact, and `.takx` files are not affected. To find affected files, look for `.wav` sources that are more than 16 MiB larger than their audio, and convert them again with `-x`, which keeps up to 256 MiB of other chunks. Without the source, decode the `.tak` file: an affected one gives a `.wav` file that is shorter than the size in its own header (bytes 5 to 8, plus 8). `takc` now refuses such a file.
+
+> **Please also check `.takx` files that were joined from several and then got new tags.** In every release from 2.10.0 to 2.13.0, `takx_tag`, the C function `takx_rewrite_tags()`, and the Python function `rewrite_tags` kept only the first stream of such a file and dropped everything after it, without a word. `takc` never writes joined files; they come from putting files together with another program, such as `cat a.takx b.takx`. What was dropped is not in the changed file any more, so compare its length with that of your sources. These tools now refuse such a file and leave it as it was.
+
+> **A music library in both directions.** `takc -d -f=flac <library> <music>` converts a folder of `.takx` and `.tak` files, and everything below it, back to `.flac` with its tags, pictures, and cue sheets, or to `.wav` with `-f=wav`. Every file is checked before it gets its final name, a second run converts only what changed, and a file that you edited since is not replaced without asking. `--dry-run` first says what a conversion in either direction would do, and writes nothing. FLAC cue sheets now survive `FLAC -> TAK-X -> FLAC`, cover pictures reach MP3 and M4A files, and there is an archive for Macs with an Intel processor.
+
+### Fixed
+- **`--strict-archival` accepted a file that `.tak` cannot restore (`src/tak_compat/tak_encoder.cpp`), in every release from 2.1.0 to 2.13.0:** when a `.wav` file had more than 16 MiB of other chunks after the audio, `takc -e -tak --strict-archival` left them out and still reported success. It now refuses such a file. See above for how to find affected files.
+- **Other chunks that a `.tak` file cannot hold are no longer dropped in silence:** without `--strict-archival`, `takc -e -tak` now warns with their size when they exceed 1 MiB or the limit of `-wm`. The `.tak` files are the same as before.
+- **Changing the tags of a `.takx` file dropped everything after the end of its stream, without a word (`src/takx/takx_c.cpp`), in every release from 2.10.0 to 2.13.0:** when two `.takx` files had been joined into one, `takx_tag`, `takx_rewrite_tags()`, and the Python function `rewrite_tags` kept only the first. `takc` never writes such files. Now they are refused.
+- **The length of a `.takx` file with data after its end was wrong (`src/takx/takx_codec.cpp`, `src/takx/takx_decode.cpp`, `src/takx/takx_c.cpp`):** decoding stops at the end of the first stream, but the length was read from the last bytes of the file. For two joined files, `takc -fi` (since 2.1.0) and the C interface (since 2.8.0) showed the length of the second one, and `--seek` took its range from it. With other data at the end, `-fi`, `--seek`, and the export to FLAC and other formats failed (since 2.1.0). All of them now use the first stream.
+
 ### Changed behaviour
 - **Tags of a `.takx` file with data after its end are not changed (`src/takx/takx_c.cpp`, `tools/takx_tag.c`, `bindings/python/takx/__init__.py`):** `takx_tag` and the Python function `rewrite_tags` report how many bytes would be lost and leave the file as it is. The C function `takx_rewrite_tags()` returns `TAKX_ERR_FORMAT`, and it reads its input to the end to find out.
 - **`takc` warns about data after the end of a `.takx` stream (`src/cli/takc_takx.cpp`, `src/cli/takc_folder.cpp`):** `-d`, `-t`, `-fi`, `--verify`, and folder conversions name the number of ignored bytes on `stderr`. The exit code is still `0`, and the audio is that of the stream, as before. Input from a pipe is read to its end to count them. `takc` refuses to write over such a file with its own conversion.
@@ -25,14 +39,12 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **FLAC cue sheets are kept (`src/io/native_flac.cpp`, `src/cli/takc.cpp`):** the CUESHEET block of a FLAC file is stored in the TAK-X file and written back byte for byte. A part cut out with `--seek` gets no cue sheet, because its positions refer to the whole recording; this now also holds for a `CUESHEET` text tag.
 - **Cover pictures in MP3 and M4A (`src/io/ffmpeg_bridge.cpp`):** pictures stored in a TAK or TAK-X file are written to MP3 with their type and description, and to M4A. M4A files take only JPEG and PNG; a warning says how many other pictures were left out.
 
-### Fixed
-- **Changing the tags of a `.takx` file dropped everything after the end of its stream, without a word (`src/takx/takx_c.cpp`), in every release from 2.10.0 to 2.13.0:** when two `.takx` files had been joined into one, `takx_tag`, `takx_rewrite_tags()`, and the Python function `rewrite_tags` kept only the first. `takc` never writes such files. Now they are refused.
-- **The length of a `.takx` file with data after its end was wrong (`src/takx/takx_codec.cpp`, `src/takx/takx_decode.cpp`, `src/takx/takx_c.cpp`):** decoding stops at the end of the first stream, but the length was read from the last bytes of the file. For two joined files, `takc -fi` (since 2.1.0) and the C interface (since 2.8.0) showed the length of the second one, and `--seek` took its range from it. With other data at the end, `-fi`, `--seek`, and the export to FLAC and other formats failed (since 2.1.0). All of them now use the first stream.
-- **`--strict-archival` accepted a file that `.tak` cannot restore (`src/tak_compat/tak_encoder.cpp`), in every release from 2.1.0 to 2.13.0:** when a `.wav` file had more than 16 MiB of other chunks after the audio, `takc -e -tak --strict-archival` left them out and still reported success. It now refuses such a file. The audio itself was never affected, and `.takx` files hold up to 256 MiB of other chunks. To check an archive made with this option, look for `.wav` sources that are more than 16 MiB larger than their audio.
-- **Other chunks that a `.tak` file cannot hold are no longer dropped in silence:** without `--strict-archival`, `takc -e -tak` now warns with their size when they exceed 1 MiB or the limit of `-wm`. The `.tak` files are the same as before.
-
 ### Changed (CI)
 - **Cited runs are checked in every pull request (`tools/verify_release_notes.py`, `.github/workflows/ci.yml`):** a run that the README, the changelog, or the ledger cites must have run on the commit named beside it. Until now only the release gate checked this, and it stopped the first dry run of 2.13.0.
+
+### Size and speed against 2.13.0
+- **No file grew:** every encoded file of both public corpora (54 and 178 files, all presets) is byte-identical to that of 2.13.0.
+- **No preset is more than 3% slower:** in four runs on `f384893`, which has the same encoder and audio decoder as this release, `-p0`, `-p1`, `-p2`, `-p3`, `-p4`, and `-p4m` encoded at `0.995x` to `1.012x` and decoded at `0.987x` to `1.015x` the speed of 2.13.0 (AMD EPYC 7763 and 9V74). `-p2e` was not timed.
 
 ## [2.13.0] - 2026-12-25
 
@@ -474,8 +486,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...HEAD
-[2.13.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...HEAD
+[2.14.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.13.0...v2.14.0
+[2.13.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...v2.13.0
 [2.12.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.1...v2.12.0
 [2.11.1]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.10.0...v2.11.0
