@@ -7,6 +7,14 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added
+- **A converted folder follows its source (`src/cli/takc_folder.cpp`, `src/cli/takc.cpp`):** when a source file is moved, renamed, or deleted, its output stays behind. A folder conversion in either direction now names these outputs and counts them. With `--prune` it moves the output of a moved or renamed source, which it recognises by its content, instead of converting it again, and deletes the output of a deleted source. `takc` changes only outputs that it wrote itself and that are unchanged since, which it checks by their MD5 right before. It deletes nothing when the input folder is empty or cannot be read completely, when its record is damaged, or when more than half of the sources are gone, unless you use `--prune=all`. `--prune --dry-run` lists everything first. Do not use `--prune` if you delete your originals after converting them. The README has the rules.
+
+### Changed behaviour
+- **A folder conversion names the outputs whose source is gone,** one line each on `stdout`, and one more line at the end of the summary with their number. Without such outputs, and with `-q` except for that last line, the text is as before. The exit code does not change.
+- **The record of a folder conversion holds checksums (`.takc_state.tsv`):** one more line for each output, with the MD5 of the source and of the output. `takc` 2.13.0 and 2.14.0 skip it, so you can go back to them. Existing records stay valid, and nothing is converted again. `--prune` only names the outputs that an older version recorded; it moves and deletes those that 2.15.0 converted. To record a library anew, convert it once with `-overwrite`.
+- **An interrupted folder conversion recognises its own file:** if `takc` was killed right between naming a new file and recording it, the next run refused that file as "not tracked". It now recognises it by its content.
+
 ### Changed
 - **A folder is converted to `.flac` in about half the time (`src/cli/takc_folder.cpp`):** `takc -d -f=flac <folder>` now works on several files at the same time, as many as `-tn` allows. On machines with four threads this was 2.0 to 2.8 times as fast as one after another. The files, the messages and their order, and the record in the output folder are the same as with `-tn1`, which still converts one file after another. Long files now take more memory: up to about 1 GiB (256 MiB in 32-bit builds), or what the longest file needs alone. The other directions are unchanged, because there one file already uses all threads.
 
