@@ -108,6 +108,31 @@ namespace takc_cli {
             size_t audio_start = 0;
         };
 
+        // Where the audio ends when the metadata does not say it: finds the last frame as --seek finds a frame, and
+        // decodes only from there. Returns `file_end` when there is no intact last frame.
+        uint64_t find_audio_end(std::istream &is, uint64_t audio_start, uint64_t file_end, StreamInfo info) {
+            SeekIndex::SeekTarget last{};
+            BufferedTakReader reader(is);
+            if (info.samples <= 0 ||
+                !SeekIndex{}.resolve_sample(is, audio_start, file_end - audio_start, info,
+                                            static_cast<uint64_t>(info.samples) - 1u, last) ||
+                !reader.seek_and_reset(last.abs_offset, file_end - last.abs_offset)) {
+                return file_end;
+            }
+            Decoder decoder;
+            try {
+                do {
+                    reader.ensure();
+                    size_t const consumed = decoder.decode_frame_in_place(reader.available(), info);
+                    if (consumed == 0 || consumed > reader.available().size()) return file_end;
+                    reader.consume(consumed);
+                } while ((info.flags & constants::FRAME_FLAG_IS_LAST) == 0);
+            } catch (const std::exception &) {
+                return file_end;
+            }
+            return last.abs_offset + reader.total_consumed();
+        }
+
         // The metadata blocks we read end with a 3-byte big-endian CRC-24 over the
         // rest of the block payload.
         static bool has_valid_block_crc(const uint8_t *payload, size_t payload_size) {
@@ -600,7 +625,7 @@ namespace takc_cli {
     // in lockstep in O(frame) memory to restore bit-exact lossless PCM.
     int do_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
                   bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
-                  const std::string &seek_spec, int threads, const std::atomic<bool> *cancel) {
+                  const std::string &seek_spec, int threads, std::string *warning, const std::atomic<bool> *cancel) {
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (!test_only && output_file == "-");
         bool const has_seek = !seek_spec.empty();
@@ -1362,6 +1387,21 @@ namespace takc_cli {
                     return 1; // the guard removes the temporary sibling file
                 }
                 guard.keep();
+            }
+        }
+
+        // From a pipe, the tags of a .tak file are not read in any case.
+        uint64_t audio_end = md.audio_start + (has_seek ? audio_len : main_reader.total_consumed());
+        if (has_seek && !md.has_audio_size) {
+            audio_end = find_audio_end(in_file, md.audio_start, audio_end, md.stream_info);
+        }
+        if (!from_stdin && takenc::ApeTagReader::is_cut_off(in_file, audio_end)) {
+            std::string const text =
+                "Warning: the file ends within its tag block, so its tags and pictures cannot be read";
+            if (warning != nullptr) {
+                *warning = text;
+            } else {
+                std::cerr << text << " (" << input_file << ").\n";
             }
         }
 

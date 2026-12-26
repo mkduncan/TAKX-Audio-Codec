@@ -422,6 +422,9 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-26 | `9bb79e1` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51887371130](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51887371130)) | `2/2` PASS | Ctrl+C with a two-hour source, program of `370110a`: waits until the file is decoded, longer with four files in the folder |
 | 2026-12-26 | `ae45e13` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51890654115](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51890654115)) | FAIL, `2/3` | Peak memory and Ctrl+C against `370110a`: see `E-Folder-2140`. The third job looked for the old names of two checks |
 | 2026-12-26 | `ff7e19a` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51893261907](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51893261907)) | PASS | That job again: the two new checks for decoding fail with the program of `370110a`, all others pass |
+| 2026-12-26 | `24db602` (`PR #111`) | `Build & Test` ([51983912782](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51983912782)) | `3/3` PASS | Quick checks |
+| 2026-12-26 | `6dc9736` (not merged) | `Folder Verify Measurement` ([51985768484](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51985768484)) | CANCELLED | Both jobs reached their time limit, because making the input took too long |
+| 2026-12-26 | `65ee20b` (not merged) | `Folder Verify Measurement` ([51989757307](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51989757307)) | `4/4` PASS | `--verify` with several files at once against `8c57172`: below the target of `2.0x`, see `E-Verify-2150` |
 
 ---
 

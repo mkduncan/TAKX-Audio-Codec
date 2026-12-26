@@ -7,6 +7,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Changed behaviour
+- **`takc` warns about a `.tak` file that ends within its tag block (`src/cli/takc_compat_decode.cpp`, `src/tak_compat/ape_tag.cpp`):** the tags and pictures of such a file cannot be read, although its audio is complete. Until now it was decoded, tested, and converted without a word about them. `-d`, `-t`, `--verify`, and conversions, also of a folder or with `--seek`, now write one warning with the name of the file to `stderr`. The exit code is still `0`. To get the tags back, take the file from a backup. A `.tak` stream from a pipe gives no warning; its tags were never read.
+
 ### Changed
 - **A folder is converted to `.flac` in about half the time (`src/cli/takc_folder.cpp`):** `takc -d -f=flac <folder>` now works on several files at the same time, as many as `-tn` allows. On machines with four threads this was 2.0 to 2.8 times as fast as one after another. The files, the messages and their order, and the record in the output folder are the same as with `-tn1`, which still converts one file after another. Long files now take more memory: up to about 1 GiB (256 MiB in 32-bit builds), or what the longest file needs alone. The other directions are unchanged, because there one file already uses all threads.
 
