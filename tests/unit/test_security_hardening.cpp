@@ -1208,7 +1208,7 @@ TEST_CASE("folder_memory_estimate_uses_the_wider_samples") {
     silence.channels = 2u;
     silence.sample_rate = 44100u;
     silence.num_frames = 300001u;
-    silence.wav_pcm.assign(300001u * 4u, uint8_t{0});
+    silence.wav_pcm.assign(size_t{300001} * 4u, uint8_t{0});
     std::ostringstream os(std::ios::binary);
     takio::detail::write_flac_stream(os, silence, 2, {});
     std::string const flac = os.str();
