@@ -372,7 +372,7 @@ namespace takc_cli {
             // Empty when takc 2.14.0 or older recorded the output.
             std::string dst_name; // path below the output folder, with '/', spelled as on the disk
             std::string src_name; // the same below the input folder
-            std::string src_hash; // see whole_file_hash()
+            std::string src_hash; // see source_hash()
         };
 
         // MD5 over up to sixteen 64 KiB pieces spread evenly over the file (all of a file of at
@@ -402,19 +402,22 @@ namespace takc_cli {
 
         // MD5 of a whole file. Of an output, it is taken when the file is written, and again before it is moved or
         // deleted, or when the time of a .flac or .wav output is no longer the recorded one: it tells a copied file
-        // from an edited one, wherever the edit is. Of a source, it tells a moved file from another one. Empty when the
-        // file cannot be read, or when the run is interrupted.
-        std::string whole_file_hash(const std::filesystem::path &path) {
-            std::ifstream ifs(path, std::ios::binary);
-            if (!ifs) return {};
+        // from an edited one, wherever the edit is. Of a source and its correction file, it tells a moved file from
+        // another one. Empty when a file cannot be read, or when the run is interrupted.
+        std::string whole_file_hash(const std::filesystem::path &path, const std::filesystem::path &correction = {}) {
             takenc::MD5 md5;
             std::vector<char> buf(1u << 20);
-            while (ifs) {
-                if (g_folder_interrupted.load(std::memory_order_relaxed)) return {};
-                ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-                md5.update(reinterpret_cast<const uint8_t *>(buf.data()), static_cast<size_t>(ifs.gcount()));
+            for (const auto *file : {&path, &correction}) {
+                if (file->empty()) continue;
+                std::ifstream ifs(*file, std::ios::binary);
+                if (!ifs) return {};
+                while (ifs) {
+                    if (g_folder_interrupted.load(std::memory_order_relaxed)) return {};
+                    ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                    md5.update(reinterpret_cast<const uint8_t *>(buf.data()), static_cast<size_t>(ifs.gcount()));
+                }
+                if (!ifs.eof()) return {};
             }
-            if (!ifs.eof()) return {};
             md5.finalize();
             return md5.to_string();
         }
@@ -883,6 +886,12 @@ namespace takc_cli {
             return "1:" + std::to_string(static_cast<uint64_t>(sz)) + ":" + std::to_string(ticks);
         }
 
+        // The content of a source together with that of its correction file, if e.sidecar_sig says that it has one.
+        std::string source_hash(const FolderEntry &e) {
+            return whole_file_hash(e.src_fs, e.sidecar_sig.starts_with("1:") ? path_from_utf8(e.src_utf8 + "c")
+                                                                             : std::filesystem::path());
+        }
+
         template <typename VisitFile>
         void scan_directory_tree(const std::filesystem::path &root, const std::filesystem::path *skip_dir_canon,
                                  std::vector<FolderFailure> &scan_failures, VisitFile &&visit_file) {
@@ -998,6 +1007,8 @@ namespace takc_cli {
             size_t prunable_before = 0; // see is_prunable(); before this run converted anything
             std::optional<std::unordered_map<std::string, std::string>> recorded_files; // file identity -> key
             std::unordered_map<std::string, uint64_t> would_move; // --dry-run: key of a new output -> its size
+            // The sources that could not be converted: size -> sample_source_hash(), and name.
+            std::unordered_multimap<uint64_t, std::pair<std::string, std::string>> failed;
             std::unordered_map<std::string, std::string> outputs; // of this run: file identity -> source
             // --dry-run, for outputs that do not exist yet: identity of the source -> source, and the extensions
             // of the sources in each folder.
@@ -1469,8 +1480,8 @@ namespace takc_cli {
             std::string error;         // why it failed
             std::string messages;      // for stderr
             std::string source_sample; // see sample_source_hash()
-            std::string source_hash;   // see whole_file_hash()
-            std::string hash;          // the same of the converted file
+            std::string source_hash;   // see source_hash()
+            std::string hash;          // whole_file_hash() of the converted file
             uint64_t size = 0;
         };
 
@@ -1483,7 +1494,7 @@ namespace takc_cli {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             try {
                 out.source_sample = sample_source_hash(e.src_fs, e.src_size);
-                out.source_hash = whole_file_hash(e.src_fs);
+                out.source_hash = source_hash(e);
                 if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages)
                                : encode_folder_file(opts, e, tmp_dest, progress))) {
                     return out;
@@ -1639,12 +1650,12 @@ namespace takc_cli {
                 }
                 long long mtime = 0;
                 if (!read_mtime_ticks(e.src_fs, mtime)) continue;
-                std::string const sidecar_sig = compute_sidecar_sig(e, run.opts);
-                std::string const hash = whole_file_hash(e.src_fs);
+                e.sidecar_sig = compute_sidecar_sig(e, run.opts);
+                std::string const hash = source_hash(e);
                 std::vector<std::string> same;
                 for (auto it = first; it != last; ++it) {
                     const SourceState &st = run.state.at(it->second);
-                    if (st.src_hash == hash && st.sidecar_sig == sidecar_sig &&
+                    if (st.src_hash == hash && st.sidecar_sig == e.sidecar_sig &&
                         extension(path_from_utf8(st.src_name)) == extension(e.src_fs)) {
                         same.push_back(it->second);
                     }
@@ -1737,6 +1748,14 @@ namespace takc_cli {
                     return;
                 }
                 if (!gone) continue;
+                // A renamed source that could not be converted has no other output. One that cannot be read may be any.
+                auto const [first, last] = run.failed.equal_range(st.src_size);
+                auto const same = std::find_if(first, last, [&st](const auto &source) {
+                    return source.second.first.empty() || source.second.first == st.sample_hash;
+                });
+                if (reason.empty() && same != last) {
+                    reason = "its source may be '" + same->second.second + "', which could not be converted";
+                }
                 if (reason.empty() && !doubt.empty()) {
                     reason = "the folder '" + doubt + "' of its source is empty, as when a drive is missing";
                 }
@@ -1933,6 +1952,9 @@ namespace takc_cli {
         auto const fail = [&](const FolderEntry &e, const std::string &msg) {
             progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
             failures.push_back({e.rel_utf8, msg});
+            if (can_prune) {
+                run.failed.emplace(e.src_size, std::pair(sample_source_hash(e.src_fs, e.src_size), e.rel_utf8));
+            }
             report_progress();
         };
 
@@ -1977,8 +1999,13 @@ namespace takc_cli {
                 st.dst_hash = file.hash;
                 st.dst_name = e.dst_name;
                 st.src_name = e.src_name;
-                st.src_hash = file.source_hash;
                 test_point("begin");
+                // Not when the source changed meanwhile: the output may be from before or after that.
+                long long mtime = 0;
+                if (read_mtime_ticks(e.src_fs, mtime) && mtime == e.src_mtime_ticks &&
+                    compute_sidecar_sig(e, opts) == e.sidecar_sig) {
+                    st.src_hash = file.source_hash;
+                }
                 append_to_folder_record(run.record_path, run.record_usable, state_content_line(st));
             }
             test_point("commit");

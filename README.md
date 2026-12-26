@@ -362,11 +362,12 @@ What the words mean:
 - **Written by `takc`:** the output is recorded in `.takc_state.tsv`, by version 2.15.0 or later, as made from this input folder. Everything else in the output folder is never touched.
 - **Gone:** the whole input folder could be read, and nothing in it has the recorded name of the source, neither in its listing nor right before the output is deleted. A file that exists but cannot be opened is not gone.
 - **Unchanged:** the output is a file with the recorded size and the recorded MD5 of all its bytes. `takc` reads it right before it moves or deletes it.
-- **Moved:** the source is gone, and a source without an output has the same file extension and the same content (size and MD5 of all bytes) and correction file. The options must be the same as well, or the file is converted again.
+- **Moved:** the source is gone, and a source without an output has the same file extension and the same content (size and MD5 of all bytes, those of a correction file included). The options must be the same as well, or the file is converted again.
 
 `--prune` leaves an output where it is, and names the reason, when:
 
 - it was changed, or is read-only;
+- its source may only have a new name: one with the same content, or with the same size and an unreadable content, could not be converted in this run;
 - it was recorded by an older version. Delete such an output yourself. `-overwrite` converts and records the others anew;
 - it is a link, or a link leads to it from the output folder;
 - it is also a file of the input folder, or the output of a source that exists;
@@ -473,7 +474,7 @@ cc -std=c11 -Wall -Wextra "$sdk/examples/takx_to_wav.c" \
 
 ## Verification
 
-Run every registered local CTest target (all 22 targets when `ffmpeg` and `TAKX_BUILD_EXAMPLES=ON` are present):
+Run every registered local CTest target (some need `ffmpeg` or `TAKX_BUILD_EXAMPLES=ON`):
 
 ```sh
 ctest --test-dir build -C Release --output-on-failure

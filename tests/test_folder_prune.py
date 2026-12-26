@@ -706,6 +706,44 @@ def main() -> int:
             "an output is moved only when the correction file moved too",
             f"rc={r.returncode}, {r.stdout[-300:]!r}, {r.stderr[:200]!r}",
         )
+        correction = src / "c.takxc"
+        times = correction.stat()
+        data = bytearray(correction.read_bytes())
+        data[len(data) // 2] ^= 0x55
+        (src / "c.takx").rename(src / "new_c.takx")
+        correction.unlink()
+        correction = src / "new_c.takxc"
+        correction.write_bytes(data)
+        os.utime(correction, ns=(times.st_atime_ns, times.st_mtime_ns))
+        r = run(*decode, "--prune", src, out)
+        check(
+            r.returncode == 1 and "new_c.flac" not in tree(out) and tree(out)["c.flac"] == old["c.flac"] and prune_summary(r.stdout) == (0, 0, 1) and "Error [new_c.takx]" in r.stderr,
+            "nor when other bytes are in a correction file of the same size and time: that source fails, and the output of its old name is kept",
+            f"rc={r.returncode}, {r.stdout[-300:]!r}, {r.stderr[:200]!r}",
+        )
+
+        src, out = small({"a.wav": pcm(), "b.wav": pcm(), "c.wav": pcm(), "e.wav": pcm()})
+        (src / "a.wav").rename(src / "d.wav")
+        (src / "b.wav").unlink()
+        (out / "d.takx").write_bytes(b"not from takc")
+        whole = tree(out)
+        for options in (["--dry-run"], []):
+            r = run(*encode, "--prune", *options, src, out)
+            left = dict(whole) if options else {n: d for n, d in whole.items() if n != "b.takx"}
+            check(r.returncode == 1 and prune_summary(r.stdout) == (0, 1, 1) and tree(out) == left, f"a renamed source whose new output name is taken fails, and its old output is kept {options}", f"rc={r.returncode}, {r.stdout[-300:]!r}, {sorted(tree(out))}")
+
+        src, out = small({"a.wav": pcm(), "b.wav": pcm(), "c.wav": pcm(), "d.wav": pcm()})
+        (src / "a.wav").rename(src / "e.wav")
+        (src / "b.wav").unlink()
+        if forbid(src / "e.wav"):
+            whole = tree(out)
+            r = run(*encode, "--prune", src, out)
+            allow(src / "e.wav")
+            check(r.returncode == 1 and prune_summary(r.stdout) == (0, 0, 2) and tree(out) == whole, "a new source that cannot be read may be any that is gone: outputs of sources of its size are kept", f"rc={r.returncode}, {r.stdout[-300:]!r}, {sorted(tree(out))}")
+            r = run(*encode, "--prune", src, out)
+            check(r.returncode == 0 and prune_summary(r.stdout) == (1, 1, 0) and set(tree(out)) == {"c.takx", "d.takx", "e.takx"}, "once it can be read, its output is moved, and the other one deleted", f"rc={r.returncode}, {r.stdout[-300:]!r}, {sorted(tree(out))}")
+        else:
+            print("  [SKIP] this user can read every file")
 
         src, out = small({"a.wav": pcm()})
         whole = tree(out)
@@ -715,13 +753,13 @@ def main() -> int:
 
         print("\n=== Changes during the run ===")
 
-        def meanwhile(src: Path, out: Path, change: object) -> subprocess.CompletedProcess[str]:
-            """Runs `change` right before takc looks at the first output that it is about to delete."""
+        def meanwhile(src: Path, out: Path, change: object, point: str = "delete") -> subprocess.CompletedProcess[str]:
+            """Runs `change` when takc reaches `point`: by default, right before it looks at the first output to delete."""
             go = tmp / "go"
             reached = tmp / "go.reached"
             for f in (go, reached):
                 f.unlink(missing_ok=True)
-            env = {**os.environ, "TAKC_TEST_STOP": f"wait:delete:{go}"}
+            env = {**os.environ, "TAKC_TEST_STOP": f"wait:{point}:{go}"}
             with subprocess.Popen([takc, *encode, "--prune", str(src), str(out)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env) as proc:
                 limit = time.monotonic() + 60
                 while not reached.exists() and proc.poll() is None and time.monotonic() < limit:
@@ -731,6 +769,18 @@ def main() -> int:
                 go.write_bytes(b"")
                 stdout, stderr = proc.communicate(timeout=60)
             return subprocess.CompletedProcess([], proc.returncode, stdout, stderr)
+
+        src, out = small({"1.wav": pcm(), "2.wav": pcm()})
+        full = record_lines(out)
+        for i in (1, 2):
+            write_source(src / f"{i}.wav", pcm())
+        r = meanwhile(src, out, lambda: write_source(src / "1.wav", pcm()), "begin")
+        lines = record_lines(out)
+        check(
+            r.returncode == 0 and len(full) == 4 and len(lines) == 3 and sorted(len(line) for line in lines) == [9, 9, 12],
+            "a source that changes while it is converted is recorded without checksums",
+            f"rc={r.returncode}, {lines}",
+        )
 
         files = {"A/1.wav": pcm(), "A/2.wav": pcm(), "B/3.wav": pcm(), "B/4.wav": pcm()}
         for label, change, code, left in (
