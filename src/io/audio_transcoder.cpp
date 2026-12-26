@@ -818,14 +818,20 @@ namespace takio {
             return md5.digest();
         };
         auto const expected = pcm_md5(dec);
+        size_t const expected_bytes = dec.wav_pcm.size();
         dec.wav_pcm = std::vector<uint8_t>();
         auto const bytes = slurp_file_or_stdin(path);
-        DecodedAudio const back = (fmt == AudioFormat::Flac) ? decode_flac_bytes(bytes.data(), bytes.size(), cancel)
-                                                             : read_wav_bytes_any(bytes.data(), bytes.size());
+        DecodedAudio const back = (fmt == AudioFormat::Flac)
+                                      ? decode_flac_bytes(bytes.data(), bytes.size(), cancel, expected_bytes)
+                                      : read_wav_bytes_any(bytes.data(), bytes.size());
         if (back.kind != dec.kind || back.channels != dec.channels || back.sample_rate != dec.sample_rate ||
             back.num_frames != dec.num_frames || pcm_md5(back) != expected) {
             throw std::runtime_error("the written file does not decode to the same audio");
         }
+    }
+
+    uint64_t widest_pcm_bytes(uint64_t values, int source_bits, int target_pcm_bits) noexcept {
+        return values * static_cast<uint64_t>((std::max(source_bits, target_pcm_bits) + 7) / 8);
     }
 
     void encode_wav_to_foreign(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,

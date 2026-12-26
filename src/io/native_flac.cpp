@@ -523,7 +523,8 @@ namespace takio::detail {
         if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");
     }
 
-    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel) {
+    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel,
+                                   size_t expected_bytes) {
         takx::ByteReader mr(data, size);
         // Skip optional prepended ID3v2 header present in some wild FLAC files.
         if (mr.has(10u) && mr.match_bytes("ID3", 3u)) {
@@ -615,9 +616,10 @@ namespace takio::detail {
         if (si_total_samples > 0ULL) {
             constexpr uint64_t kMaxInitialReserve = 64ULL * 1024ULL * 1024ULL;
             uint64_t const frame_bytes = static_cast<uint64_t>(si_ch) * static_cast<uint64_t>(wav_bytes);
-            uint64_t const input_cap = (static_cast<uint64_t>(size) <= kMaxInitialReserve / 16ULL)
-                                           ? (static_cast<uint64_t>(size) * 16ULL)
-                                           : kMaxInitialReserve;
+            uint64_t const input_cap =
+                std::max<uint64_t>(expected_bytes, (static_cast<uint64_t>(size) <= kMaxInitialReserve / 16ULL)
+                                                       ? (static_cast<uint64_t>(size) * 16ULL)
+                                                       : kMaxInitialReserve);
             uint64_t const wanted =
                 (si_total_samples <= input_cap / frame_bytes) ? (si_total_samples * frame_bytes) : input_cap;
             out.wav_pcm.reserve(static_cast<size_t>(wanted));

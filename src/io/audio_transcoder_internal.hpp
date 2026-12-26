@@ -253,8 +253,9 @@ namespace takio::detail {
     };
     bool parse_flac_picture_block(std::span<const uint8_t> block, FlacPicture &out) noexcept;
     bool base64_decode(std::string_view text, std::vector<uint8_t> &out);
-    // Both throw soon after `cancel` becomes true.
-    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel = nullptr);
+    // Both throw soon after `cancel` becomes true. `expected_bytes`: the size of the audio, when it is known.
+    DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel = nullptr,
+                                   size_t expected_bytes = 0);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel = nullptr);
 

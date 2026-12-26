@@ -948,6 +948,11 @@ namespace takc_cli {
         std::string find_unsupported_source(const FolderConvertOptions &opts, const FolderEntry &e, FolderDecision &d) {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             bool const wants_tags = opts.decode_to == takio::AudioFormat::Wav && opts.topts.copy_tags;
+            // A source that is larger than its audio holds other chunks of a .wav file, which are in memory too.
+            auto const set_pcm_bytes = [&](uint64_t samples, uint64_t channels, int bits) {
+                d.pcm_bytes =
+                    std::max(takio::widest_pcm_bytes(samples * channels, bits, opts.topts.target_pcm_bits), e.src_size);
+            };
             if (opts.require_correction && e.sidecar_sig == "none") {
                 return "-c requires the correction file '" + e.src_utf8 + "c', which does not exist";
             }
@@ -959,7 +964,8 @@ namespace takc_cli {
             }
             if (decoding ? !is_takx_source(e) : e.in_fmt != takio::AudioFormat::Takx) {
                 if (decoding) {
-                    d.pcm_bytes = check_tak_header(e.src_utf8);
+                    auto const si = check_tak_header(e.src_utf8);
+                    set_pcm_bytes(static_cast<uint64_t>(si.samples), static_cast<uint64_t>(si.channels), si.bps);
                     d.drops_tags = wants_tags && !extract_tak_ape_tags(e.src_utf8).empty();
                 } else if (e.in_fmt != takio::AudioFormat::Tak && opts.cfg.require_exact_file &&
                            !reads_wav_directly(opts, e)) {
@@ -975,7 +981,7 @@ namespace takc_cli {
             bool const keeps_samples = opts.topts.target_pcm_bits == 0;
             if (decoding) {
                 d.drops_tags = wants_tags && !info.tags.empty();
-                d.pcm_bytes = info.total_samples * info.channels * (info.bits_per_sample / 8u);
+                set_pcm_bytes(info.total_samples, info.channels, info.bits_per_sample);
                 if (opts.decode_to == takio::AudioFormat::Flac && is_float && keeps_samples) {
                     return "FLAC cannot hold floating-point samples; use -f=wav, or --pcm-bits=24 to convert them";
                 }
@@ -1209,10 +1215,12 @@ namespace takc_cli {
                                 std::string &warning) {
             bool const is_takx = is_takx_source(e);
             auto const decode_to_wav = [&](const std::string &wav_path) {
-                int const rc = is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
-                                                        opts.require_correction, opts.cfg.threads, {}, false, &warning)
-                                       : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
-                                                   opts.require_correction, {}, opts.cfg.threads);
+                int const rc = is_takx
+                                   ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
+                                                    opts.require_correction, opts.cfg.threads, {}, false, &warning,
+                                                    &g_folder_interrupted)
+                                   : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
+                                               opts.require_correction, {}, opts.cfg.threads, &g_folder_interrupted);
                 if (!warning.empty()) warning += " (" + e.rel_utf8 + ").";
                 if (rc != 0) throw std::runtime_error("decode failed");
             };

@@ -9,6 +9,7 @@ reference `flac` program is installed, it checks every FLAC file too.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import os
 import random
@@ -574,9 +575,47 @@ def main() -> int:
             stderr = proc.communicate(timeout=60)[1]
             stopped = time.perf_counter() - began
             check(
-                proc.returncode == 1 and stopped < whole_run / 3 and not failed_names(stderr) and not list(out.glob("*.flac")),
+                proc.returncode == 1 and stopped < whole_run / 3 and stderr.count("\n") == 1 and not list(out.glob("*.flac")),
                 f"-tn{threads}: the run stops within a file, and that is no failure",
                 f"rc={proc.returncode}, stopped after {stopped:.2f} s of {whole_run:.2f} s, stderr={stderr[:300]!r}",
+            )
+
+        # To .wav there is only the decoding, which is the first step to .flac too. Its temporary file shows how far it got.
+        (work / "slow_tak").mkdir()
+        r = run("-e", "-tak", "-p0", "-q", tmp / "slow.wav", work / "slow_tak" / "0.tak")
+        check(r.returncode == 0, "made a longer .tak file", r.stderr[:200])
+        full = (tmp / "slow.wav").stat().st_size
+        for src in (slow_src, work / "slow_tak"):
+            reached = []
+            clean = True
+            for attempt in range(3):  # a busy machine may send the signal late
+                out = work / f"{src.name}_wav{attempt}"
+                proc = subprocess.Popen(
+                    [takc, "-d", "-f=wav", "-tn1", str(src), str(out)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    env=env,
+                    creationflags=flags,
+                )
+                size = -1
+                while proc.poll() is None:
+                    waiting = size < 0
+                    for f in out.glob("*"):
+                        with contextlib.suppress(OSError):
+                            size = max(size, f.stat().st_size)
+                    if waiting and size >= 0:
+                        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+                    time.sleep(0.002)
+                stderr = proc.communicate(timeout=60)[1]
+                reached.append(size / full)
+                clean = clean and proc.returncode == 1 and stderr.count("\n") == 1 and not list(out.glob("*.wav"))
+            check(
+                clean and min(reached) < 0.5,
+                f"{src.name}: the run stops within the decoding of a file, and that is no failure",
+                f"rc={proc.returncode}, reached {reached}, stderr={stderr[:300]!r}",
             )
 
         print("\n=== 8. Data after the end of a .takx stream ===")
