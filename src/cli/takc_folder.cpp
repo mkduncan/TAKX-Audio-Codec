@@ -1320,10 +1320,12 @@ namespace takc_cli {
                 if (opts.topts.copy_tags) {
                     merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(e.src_utf8));
                 }
+                std::string warning;
                 if (do_decode(e.src_utf8, temp_in.path, false, true, true, opts.no_correction, {},
-                              opts.require_correction, {}, eff_cfg.threads) != 0) {
+                              opts.require_correction, {}, eff_cfg.threads, &warning) != 0) {
                     throw std::runtime_error("failed to decode source .tak stream");
                 }
+                if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
                 if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
                 if (opts.topts.target_pcm_bits != 0) {
                     bool conv_orig = false;
@@ -1409,17 +1411,17 @@ namespace takc_cli {
 
         // The other direction: a .tak or .takx file to .flac or .wav. The checksums of the source are verified, and
         // a new .flac file is decoded and compared.
-        // `warning` receives a line about ignored parts of the source.
+        // `warning` receives a line about parts of the source that are ignored or missing.
         bool decode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest,
                                 std::string &warning) {
             bool const is_takx = is_takx_source(e);
             auto const decode_to_wav = [&](const std::string &wav_path) {
-                int const rc = is_takx
-                                   ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
-                                                    opts.require_correction, opts.cfg.threads, {}, false, &warning,
-                                                    &g_folder_interrupted)
-                                   : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
-                                               opts.require_correction, {}, opts.cfg.threads, &g_folder_interrupted);
+                int const rc =
+                    is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
+                                             opts.require_correction, opts.cfg.threads, {}, false, &warning,
+                                             &g_folder_interrupted)
+                            : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
+                                        opts.require_correction, {}, opts.cfg.threads, &warning, &g_folder_interrupted);
                 if (!warning.empty()) warning += " (" + e.rel_utf8 + ").";
                 if (rc != 0) throw std::runtime_error("decode failed");
             };
@@ -2293,10 +2295,12 @@ namespace takc_cli {
                         progress.report_error(trailing_bytes_warning(ignored) + " (" + e.rel_utf8 + ").");
                     }
                 } else {
+                    std::string warning;
                     if (do_decode(e.src_utf8, {}, /*test_only=*/true, /*check_md5=*/true, /*quiet=*/true,
-                                  opts.no_correction, {}, opts.require_correction, {}, opts.threads) != 0) {
+                                  opts.no_correction, {}, opts.require_correction, {}, opts.threads, &warning) != 0) {
                         throw std::runtime_error("TAK verification failed");
                     }
+                    if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
                 }
                 ++verified;
                 bytes_verified += e.src_size;

@@ -35,5 +35,7 @@ namespace takenc {
     class ApeTagReader {
       public:
         static ApeTag read_from_stream(std::istream &is);
+        // Whether the stream ends within the tag block that starts at `offset`. False when no tag block starts there.
+        static bool is_cut_off(std::istream &is, uint64_t offset);
     };
 } // namespace takenc

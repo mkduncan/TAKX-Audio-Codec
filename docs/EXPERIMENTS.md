@@ -961,3 +961,21 @@ At first the limit counted only the samples of the source, although `--pcm-bits`
 | 3 `.tak` files of 150 MiB, 8 to 24 bits | 1,656 MiB | 613 MiB |
 | 1 `.takx` file of 135 MiB | 339 MiB | 278 MiB |
 | 4 `.takx` files of 127 MiB, which fill the limit | 968 MiB | 966 MiB |
+
+---
+
+## E-Verify-2150 — `--verify` on a Folder with Several Files at the Same Time — Negative Result
+
+**Hypothesis.** `takc --verify <folder>` checks 40 files of half a minute at least `2.0x` as fast on a four-thread CI runner when it works on several files at once, with the threads of `-tn` shared between them as in a conversion to `.flac` (`E-Folder-2140`).
+
+**Method.** The change (`65ee20b`, not kept in the repository) against `8c57172`, which checks one file after another and gives each file all threads. Four runners, run [`51989757307`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51989757307); interleaved, median of five rounds after one to warm up, with the range in brackets. Neither program was given `-tn`, except where the table says so. Exit code and text were equal in every round, also with a damaged file and `-tn1`, `-tn2`, `-tn4`, and `-tn9`.
+
+| 40 half-minute files | AMD EPYC 7763 | AMD EPYC 7763 | AMD EPYC 9V74 | Intel Xeon 6973P-C |
+| :--- | :--- | :--- | :--- | :--- |
+| `.takx`, `-p2` | `1.03x` (`1.03x`–`1.04x`) | `1.03x` (`0.96x`–`1.04x`) | `1.06x` (`1.06x`–`1.06x`) | `1.04x` (`0.93x`–`1.14x`) |
+| `.takx`, `-p2`, both with `-tn2` | `0.96x` (`0.95x`–`0.98x`) | `0.96x` (`0.93x`–`0.99x`) | `0.98x` (`0.97x`–`0.99x`) | `0.95x` (`0.93x`–`0.96x`) |
+| `.takx`, `-p0` | `1.08x` (`1.01x`–`1.12x`) | `1.09x` (`1.07x`–`1.10x`) | `1.15x` (`1.14x`–`1.15x`) | `1.16x` (`1.14x`–`1.16x`) |
+| `.tak` with a stored MD5, `-p2` | `1.56x` (`1.53x`–`1.56x`) | `1.57x` (`1.55x`–`1.59x`) | `1.58x` (`1.52x`–`1.62x`) | `1.50x` (`1.33x`–`1.51x`) |
+| `.takx`, `-p0`, one of them half an hour long | `0.54x` (`0.53x`–`0.54x`) | `0.54x` (`0.54x`–`0.55x`) | `0.54x` (`0.54x`–`0.55x`) | `0.55x` (`0.55x`–`0.56x`) |
+
+**Conclusion (Rejected for `2.15.0`).** Every row is below the target. Checking is only decoding, and the decoder already works on several frames at once: on these runners `8c57172` checks the files of the first row 2.3 to 2.6 times as fast with `-tn4` as with `-tn1`. `.tak` files gain more, but not enough. A long file among short ones takes almost twice as long, because it keeps only its share of the threads after the others are done. The change is not merged.

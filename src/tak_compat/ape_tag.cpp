@@ -3,6 +3,7 @@
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/core/ape_tag.cpp
 #include "tak_encoder/ape_tag.hpp"
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -145,5 +146,23 @@ namespace takenc {
         }
 
         return tag;
+    }
+
+    bool ApeTagReader::is_cut_off(std::istream &is, uint64_t offset) {
+        is.clear();
+        is.seekg(0, std::ios::end);
+        std::streamoff const size = is.tellg();
+        if (size <= 0 || offset >= static_cast<uint64_t>(size)) return false;
+        uint64_t const left = static_cast<uint64_t>(size) - offset;
+
+        uint8_t head[32];
+        size_t const have = static_cast<size_t>(std::min<uint64_t>(left, sizeof(head)));
+        is.seekg(static_cast<std::streamoff>(offset));
+        is.read(reinterpret_cast<char *>(head), static_cast<std::streamsize>(have));
+        if (!is || std::memcmp(head, "APETAGEX", std::min<size_t>(have, 8u)) != 0) return false;
+        if (have < sizeof(head)) return true;
+        // Without bit 29 it is the footer of an empty tag, which has no more than that. A header does not count itself.
+        bool const is_header = (read_le32(head + 20) & 0x20000000u) != 0u;
+        return is_header && left - sizeof(head) < read_le32(head + 12);
     }
 } // namespace takenc

@@ -308,11 +308,12 @@ namespace takc_cli {
     // --- takc_compat_decode.cpp ---
     int do_file_info(const std::string &input_file, bool no_correction = false,
                      const std::string &explicit_corr_file = {});
-    // Fails without a message soon after `cancel` becomes true.
+    // `warning` receives what is otherwise written to stderr about a cut-off tag block. Fails without a message soon
+    // after `cancel` becomes true.
     int do_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
                   bool quiet = false, bool no_correction = false, const std::string &explicit_corr_file = {},
                   bool require_correction = false, const std::string &seek_spec = {}, int threads = 0,
-                  const std::atomic<bool> *cancel = nullptr);
+                  std::string *warning = nullptr, const std::atomic<bool> *cancel = nullptr);
     std::map<std::string, std::string> extract_tak_ape_tags(const std::string &tak_path);
     bool tak_file_has_wave_meta(const std::string &tak_path);
     // Throws when the metadata in front of the audio is damaged.
