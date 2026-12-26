@@ -1496,7 +1496,10 @@ namespace takc_cli {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             try {
                 out.source_sample = sample_source_hash(e.src_fs, e.src_size);
-                out.source_hash = source_hash(e);
+                // Beside the conversion, which leaves threads idle at times, or after it when only one may be used.
+                std::future<std::string> source = std::async(
+                    opts.cfg.threads == 1 ? std::launch::deferred : std::launch::async | std::launch::deferred,
+                    source_hash, std::cref(e));
                 if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages)
                                : encode_folder_file(opts, e, tmp_dest, progress))) {
                     return out;
@@ -1506,6 +1509,7 @@ namespace takc_cli {
                 if (ec || size == 0u) throw std::runtime_error("encoded output file is empty");
                 out.size = static_cast<uint64_t>(size);
                 out.hash = whole_file_hash(path_from_utf8(tmp_dest));
+                out.source_hash = source.get();
                 out.complete = true;
             } catch (const std::exception &ex) {
                 if (!g_folder_interrupted.load(std::memory_order_relaxed)) out.error = ex.what();
