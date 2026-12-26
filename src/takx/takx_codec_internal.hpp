@@ -9,8 +9,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -113,6 +115,15 @@ namespace takx::codec_detail {
     TakxStreamInfo parse_header(const std::array<uint8_t, kHeaderSize> &h);
     void write_chunk(std::ostream &os, uint8_t type, std::span<const uint8_t> payload, uint64_t &bytes_written);
     void parse_footer_bytes(const std::array<uint8_t, kFooterSize> &f, TakxStreamInfo &info);
+
+    // Reads `n` bytes at an absolute offset; false when they cannot be read.
+    using ReadAt = std::function<bool(uint64_t offset, uint8_t *dst, size_t n)>;
+    ReadAt read_at_from(std::istream &is);
+
+    // Offset of the footer that ends the stream starting at byte 0, which is where sequential decoding stops. Other
+    // data may follow it. The last footer of the file is taken when the seek table before it describes the whole file;
+    // otherwise the chunks are followed from the start. nullopt: they lead to no valid footer (damaged or truncated).
+    std::optional<uint64_t> find_stream_footer(const ReadAt &read_at, uint64_t file_size);
     std::vector<uint8_t> serialize_seek_table_payload(const std::vector<SeekEntry> &entries);
     void parse_seek_table_payload(std::span<const uint8_t> payload, std::vector<SeekEntry> &entries);
     std::vector<uint8_t> serialize_tags_payload(const std::map<std::string, std::string> &tags);

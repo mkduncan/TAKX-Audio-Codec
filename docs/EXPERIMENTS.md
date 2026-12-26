@@ -907,3 +907,36 @@ Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polis
     - v2: `p0`..`p3` `+0` B, `p4` `43,263,027 -> 43,127,550` B (`-135,477` B, `0` grown; `08` `2,215,990` B / `-2,464` B vs `compat_p4m` WIN; `07` `1,223,416` B / `+3,268` B vs `mac_c5000`, `+872` B vs `mac_c4000` STILL LOST), `p4m` `43,084,695 -> 43,059,488` B (`-25,207` B; `07` `1,219,366` B / `-782` B / `-0.0641%` vs `mac_c5000`; `13` `+22` B grew; `0` inversions).
 
 **Conclusion (Rejected).** Without modifying base `fit_huber_cascade` / `short_max_ord=64` / `no_pf` (which PR #63 already showed drops `-p4` speed to `0.8972x`–`0.9040x` and grows tracks `11`/`16`), post-winner Huber polish closes track `08` `-p4` (`-1,439` B in Round 1 to `-2,464` B in Round 2). Only Round 1 (`f66c67d`) was timed (`0.9506x` `-p4` encode speed on `AMD EPYC 7763`, run [`50726268012`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50726268012)); Round 2 (`f144d9e`) was not timed because its `bench.yml` run (`50733212671`) already missed track `07` `-p4` and grew `13_p4m`. Track `07` `-p4` remained `+2,550` B (R1) to `+3,268` B (R2) above `mac_c5000` (`1,220,148` B) and `13_p4m` grew (`+22` B R2 / `+73` B R1). Codec changes were not merged; PR #80 closed unmerged.
+
+---
+
+## E-Folder-2140 — Several Files of a Folder at the Same Time — Negative Result
+
+**Hypothesis.** A folder conversion that works on several files at once, with the threads of `-tn` shared between them, converts 40 files of half a minute at least `2.5x` as fast on a four-thread CI runner as one file after another, with every output byte equal.
+
+**Method.** First the ceiling, without any program change: four processes with `-tn1`, ten files each, against one process with all threads. Then the change itself for the one direction whose ceiling was above `2.5x`: `.takx`/`.tak` to `.flac`, where one thread writes the file. All ratios are medians of interleaved rounds on one machine, with the range in brackets.
+
+**Ceiling.**
+
+| Direction | Ratio | CPU, run |
+| :--- | :--- | :--- |
+| `.wav` to `.takx`, `-p0` | `0.91x` (`0.90x`–`0.92x`) | Intel Xeon 6975P-C, [`51818701290`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51818701290) |
+| `.wav` to `.takx`, `-p2` | `0.98x` | Intel Xeon 6975P-C, [`51812890576`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51812890576) |
+| `.flac` to `.takx`, `-p0` | `1.60x` (`1.59x`–`1.61x`) | Intel Xeon 6975P-C, [`51818701290`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51818701290) |
+| `.flac` to `.takx`, `-p2` | `1.02x` (one round) | Intel Xeon 6975P-C, [`51818701290`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51818701290) |
+| `.wav` to `.tak`, `-p0` | `1.04x` (`1.03x`–`1.04x`) | Intel Xeon 6975P-C, [`51818701290`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51818701290) |
+| `.takx` to `.wav` | `1.37x` (`1.35x`–`1.38x`) | AMD EPYC 9V45, [`51823762274`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274) |
+| `.tak` to `.wav` | `1.75x` (`1.71x`–`1.79x`) | AMD EPYC 9V45, [`51823762274`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274) |
+| `.takx` to `.flac` | `2.75x` (`2.70x`–`2.78x`) | AMD EPYC 9V45, [`51823762274`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274) |
+| `.tak` to `.flac` | `2.78x` (`2.76x`–`2.78x`) | AMD EPYC 9V45, [`51823762274`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51823762274) |
+
+**The change (`c9efd79`, `PR #108`, against `52b8516`, run [`51835432775`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51835432775)).** Every output byte was equal.
+
+| CPU | `.takx` to `.flac` | `.tak` to `.flac` |
+| :--- | :--- | :--- |
+| Intel Xeon 6975P-C | `2.46x` (`2.45x`–`2.47x`) | `2.53x` (`2.53x`–`2.55x`) |
+| Intel Xeon Platinum 8573C | `2.34x` (`2.34x`–`2.35x`) | not measured (time limit) |
+| AMD EPYC 7763 | `2.05x` (`2.04x`–`2.05x`) | `2.10x` (`2.10x`–`2.11x`) |
+| AMD EPYC 7763 | `2.04x` (`2.04x`–`2.05x`) | `2.10x` (`2.10x`–`2.11x`) |
+
+**Conclusion (Rejected for `2.14.0`).** Encoding cannot gain, because one file already keeps all threads busy. Decoding to `.flac` is two to two and a half times as fast; `.takx` missed the target on all four machines, `.tak` on two of three. The runners have two cores with two threads each, so a factor of 2.0 to 2.5 is close to what they can give; there is no figure for machines with more cores. The change is not part of `2.14.0`; its tests compare exit code, files, record, and messages of `-tn1`, `-tn2`, `-tn4`, and `-tn9`.

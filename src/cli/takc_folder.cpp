@@ -1136,10 +1136,12 @@ namespace takc_cli {
                 if (opts.topts.copy_tags) {
                     merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
                 }
+                std::string warning;
                 if (do_takx_decode(e.src_utf8, temp_in.path, false, true, opts.no_correction, {},
-                                   opts.require_correction, eff_cfg.threads, {}) != 0) {
+                                   opts.require_correction, eff_cfg.threads, {}, false, &warning) != 0) {
                     throw std::runtime_error("failed to decode source .takx stream");
                 }
+                if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
                 if (opts.no_correction && xinfo.is_lossy) is_orig_wav = false;
                 if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
                 if (opts.topts.target_pcm_bits != 0 ||
@@ -1202,13 +1204,16 @@ namespace takc_cli {
 
         // The other direction: a .tak or .takx file to .flac or .wav. The checksums of the source are verified, and
         // a new .flac file is decoded and compared.
-        bool decode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest) {
+        // `warning` receives a line about ignored parts of the source.
+        bool decode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest,
+                                std::string &warning) {
             bool const is_takx = is_takx_source(e);
             auto const decode_to_wav = [&](const std::string &wav_path) {
                 int const rc = is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
-                                                        opts.require_correction, opts.cfg.threads, {})
+                                                        opts.require_correction, opts.cfg.threads, {}, false, &warning)
                                        : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
                                                    opts.require_correction, {}, opts.cfg.threads);
+                if (!warning.empty()) warning += " (" + e.rel_utf8 + ").";
                 if (rc != 0) throw std::runtime_error("decode failed");
             };
             if (opts.decode_to == takio::AudioFormat::Wav && opts.topts.target_pcm_bits == 0) {
@@ -1265,7 +1270,7 @@ namespace takc_cli {
         struct ConvertedFile {
             bool complete = false;     // false: failed or interrupted
             std::string error;         // why it failed
-            std::string messages;      // for stderr, when several files are converted at the same time
+            std::string messages;      // for stderr
             std::string source_sample; // see sample_source_hash()
             std::string hash;          // see whole_file_hash(); only when decoding
             uint64_t size = 0;
@@ -1280,7 +1285,7 @@ namespace takc_cli {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             try {
                 out.source_sample = sample_source_hash(e.src_fs, e.src_size);
-                if (!(decoding ? decode_folder_file(opts, e, tmp_dest)
+                if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages)
                                : encode_folder_file(opts, e, tmp_dest, progress))) {
                     return out;
                 }
@@ -1578,6 +1583,7 @@ namespace takc_cli {
                         g_collected_messages = &messages;
                         ConvertedFile file = convert_folder_file(file_opts, e, tmp_dest, progress);
                         g_collected_messages = nullptr;
+                        messages += file.messages;
                         if (messages.ends_with('\n')) messages.pop_back();
                         file.messages = std::move(messages);
                         return file;
@@ -1702,7 +1708,10 @@ namespace takc_cli {
                     vopts.threads = opts.threads;
                     vopts.ignore_correction = opts.no_correction;
                     vopts.require_correction = opts.require_correction;
-                    takx::TakxCodec::decode_file(e.src_utf8, {}, vopts);
+                    uint64_t const ignored = takx::TakxCodec::decode_file(e.src_utf8, {}, vopts).info.trailing_bytes;
+                    if (ignored > 0u) {
+                        progress.report_error(trailing_bytes_warning(ignored) + " (" + e.rel_utf8 + ").");
+                    }
                 } else {
                     if (do_decode(e.src_utf8, {}, /*test_only=*/true, /*check_md5=*/true, /*quiet=*/true,
                                   opts.no_correction, {}, opts.require_correction, {}, opts.threads) != 0) {

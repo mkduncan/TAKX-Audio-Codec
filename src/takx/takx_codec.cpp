@@ -374,6 +374,97 @@ namespace takx {
             std::memcpy(info.md5.data(), f.data() + 25u, 16u);
         }
 
+        ReadAt read_at_from(std::istream &is) {
+            return [&is](uint64_t offset, uint8_t *dst, size_t n) {
+                is.clear();
+                is.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+                return read_exact(is, dst, n);
+            };
+        }
+
+        static bool read_footer_at(const ReadAt &read_at, uint64_t offset, TakxStreamInfo &footer) {
+            std::array<uint8_t, kFooterSize> f{};
+            if (!read_at(offset, f.data(), f.size())) return false;
+            try {
+                parse_footer_bytes(f, footer);
+            } catch (const std::exception &) {
+                return false;
+            }
+            return true;
+        }
+
+        // Whether the audio frame of `entry` starts at its offset and ends at `end`.
+        static bool frame_fits(const ReadAt &read_at, const SeekEntry &entry, uint64_t end) {
+            std::array<uint8_t, 21> h{}; // chunk type, payload length, start sample, sample count
+            return entry.file_offset < end && read_at(entry.file_offset, h.data(), h.size()) &&
+                   h[0] == kChunkAudioFrame && read_u64(h.data() + 1u) == end - entry.file_offset - 13ULL &&
+                   read_u64(h.data() + 9u) == entry.start_sample && read_u32(h.data() + 17u) == entry.n_samples;
+        }
+
+        // Whether the footer at `footer_at` belongs to a stream that fills the file from byte 0. Its seek table must
+        // end right before it and list every frame, and the first and the last frame must be where the table says.
+        static bool seek_table_covers_file(const ReadAt &read_at, const TakxStreamInfo &footer, uint64_t footer_at) {
+            uint64_t const table_at = footer.seek_table_offset;
+            if (table_at < kHeaderSize || table_at > footer_at || footer_at - table_at < 13ULL) return false;
+            uint64_t const plen = footer_at - table_at - 13ULL;
+            std::array<uint8_t, 9> h{};
+            if (plen > kMaxFrameChunkBytes || !read_at(table_at, h.data(), h.size()) || h[0] != kChunkSeekTable ||
+                read_u64(h.data() + 1u) != plen) {
+                return false;
+            }
+            std::vector<uint8_t> payload(static_cast<size_t>(plen) + 4u);
+            if (!read_at(table_at + 9ULL, payload.data(), payload.size())) return false;
+            uint32_t const crc = read_u32(payload.data() + plen);
+            payload.resize(static_cast<size_t>(plen));
+            if (detail::crc32_chunk(kChunkSeekTable, plen, payload.data()) != crc) return false;
+
+            std::vector<SeekEntry> table;
+            try {
+                parse_seek_table_payload(payload, table);
+            } catch (const std::exception &) {
+                return false;
+            }
+            if (table.empty() || table.size() != footer.total_frames ||
+                table.back().start_sample + table.back().n_samples != footer.total_samples) {
+                return false;
+            }
+
+            uint64_t pos = kHeaderSize;
+            while (pos < table.front().file_offset) {
+                if (!read_at(pos, h.data(), h.size()) || (h[0] != kChunkWaveMeta && h[0] != kChunkTags)) return false;
+                uint64_t const skip = read_u64(h.data() + 1u);
+                if (skip > kMaxMetaChunkBytes) return false;
+                pos += 13ULL + skip;
+            }
+            return pos == table.front().file_offset &&
+                   frame_fits(read_at, table.front(), table.size() > 1u ? table[1].file_offset : table_at) &&
+                   frame_fits(read_at, table.back(), table_at);
+        }
+
+        std::optional<uint64_t> find_stream_footer(const ReadAt &read_at, uint64_t file_size) {
+            if (file_size < kHeaderSize + kFooterSize) return std::nullopt;
+            uint64_t const last = file_size - kFooterSize;
+            TakxStreamInfo footer;
+            if (read_footer_at(read_at, last, footer) && seek_table_covers_file(read_at, footer, last)) return last;
+
+            uint64_t pos = kHeaderSize;
+            while (pos <= last) {
+                std::array<uint8_t, 9> h{};
+                if (!read_at(pos, h.data(), h.size())) return std::nullopt;
+                if (h[0] == kChunkFooter) {
+                    return read_footer_at(read_at, pos, footer) ? std::optional<uint64_t>(pos) : std::nullopt;
+                }
+                uint64_t const plen = read_u64(h.data() + 1u);
+                if ((h[0] != kChunkWaveMeta && h[0] != kChunkSeekTable && h[0] != kChunkTags &&
+                     h[0] != kChunkAudioFrame) ||
+                    plen > kMaxMetaChunkBytes) {
+                    return std::nullopt;
+                }
+                pos += 13ULL + plen;
+            }
+            return std::nullopt;
+        }
+
         std::vector<uint8_t> serialize_seek_table_payload(const std::vector<SeekEntry> &entries) {
             if (entries.size() > static_cast<size_t>(kMaxSeekTableEntries)) {
                 throw std::runtime_error("TAK-X: seek table exceeds 11,184,808 entry limit");
@@ -1344,10 +1435,15 @@ namespace takx {
             takx_in.seekg(0, std::ios::end);
             std::streamoff const fsize = takx_in.tellg();
             if (fsize >= static_cast<std::streamoff>(kHeaderSize + kFooterSize)) {
-                takx_in.seekg(fsize - static_cast<std::streamoff>(kFooterSize), std::ios::beg);
+                uint64_t const last = static_cast<uint64_t>(fsize) - kFooterSize;
+                uint64_t const footer_at =
+                    find_stream_footer(read_at_from(takx_in), static_cast<uint64_t>(fsize)).value_or(last);
+                takx_in.clear();
+                takx_in.seekg(static_cast<std::streamoff>(footer_at), std::ios::beg);
                 std::array<uint8_t, kFooterSize> f{};
                 if (read_exact(takx_in, f.data(), f.size())) {
                     parse_footer_bytes(f, info);
+                    info.trailing_bytes = last - footer_at;
                     if (info.has_seek_table && info.seek_table_offset >= kHeaderSize &&
                         static_cast<uint64_t>(fsize) >= 13ULL &&
                         info.seek_table_offset < static_cast<uint64_t>(fsize) - 13ULL) {

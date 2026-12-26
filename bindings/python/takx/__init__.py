@@ -198,6 +198,9 @@ def _configure_lib(lib: ctypes.CDLL) -> ctypes.CDLL:
     lib.takx_encoder_destroy.argtypes = [ctypes.c_void_p]
     lib.takx_encoder_destroy.restype = None
 
+    if hasattr(lib, "takx_decoder_get_trailing_bytes"):
+        lib.takx_decoder_get_trailing_bytes.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)]
+        lib.takx_decoder_get_trailing_bytes.restype = ctypes.c_int
     if hasattr(lib, "takx_rewrite_tags"):
         lib.takx_rewrite_tags.argtypes = [
             ctypes.POINTER(_DecoderCallbacks),
@@ -366,6 +369,13 @@ class Decoder:
         )
 
     @property
+    def trailing_bytes(self) -> int:
+        """Bytes after the end of the stream, which decoding ignores (seekable input, C API >= 1.2.0)."""
+        n = ctypes.c_uint64()
+        _check(self._lib, self._lib.takx_decoder_get_trailing_bytes(self._handle, ctypes.byref(n)))
+        return int(n.value)
+
+    @property
     def tags(self) -> dict[str, str]:
         out: dict[str, str] = {}
         count = int(self._lib.takx_decoder_get_tag_count(self._handle))
@@ -525,6 +535,15 @@ def rewrite_tags(
     lib = load_library(library_path)
     if not hasattr(lib, "takx_rewrite_tags"):
         raise RuntimeError("Loaded libtakx does not export takx_rewrite_tags (requires C API >= 1.1.0)")
+    if hasattr(lib, "takx_decoder_get_trailing_bytes"):
+        trailing = 0
+        try:
+            with Decoder(Path(src_path), library_path=library_path) as dec:
+                trailing = dec.trailing_bytes
+        except TakxError:
+            pass  # takx_rewrite_tags reports what is wrong with the stream
+        if trailing:
+            raise TakxError(-3, f"{trailing} byte(s) follow the end of the stream and would be lost")
     encoded = [(k.encode("utf-8"), v.encode("utf-8")) for k, v in tags.items()]
     arr_t = _TagEntry * len(encoded)
     arr = arr_t(*(_TagEntry(k, v) for k, v in encoded))
