@@ -600,7 +600,7 @@ namespace takc_cli {
     // in lockstep in O(frame) memory to restore bit-exact lossless PCM.
     int do_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
                   bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
-                  const std::string &seek_spec, int threads, const std::atomic<bool> *cancel) {
+                  const std::string &seek_spec, int threads, std::string *warning, const std::atomic<bool> *cancel) {
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (!test_only && output_file == "-");
         bool const has_seek = !seek_spec.empty();
@@ -1362,6 +1362,18 @@ namespace takc_cli {
                     return 1; // the guard removes the temporary sibling file
                 }
                 guard.keep();
+            }
+        }
+
+        // From a pipe, the tags of a .tak file are not read in any case.
+        if (!from_stdin && takenc::ApeTagReader::is_cut_off(
+                               in_file, md.audio_start + (has_seek ? audio_len : main_reader.total_consumed()))) {
+            std::string const text =
+                "Warning: the file ends within its tag block, so its tags and pictures cannot be read";
+            if (warning != nullptr) {
+                *warning = text;
+            } else {
+                std::cerr << text << " (" << input_file << ").\n";
             }
         }
 

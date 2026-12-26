@@ -750,6 +750,51 @@ def main() -> int:
             for what, one, several in zip(("exit code", "files", "record", "messages"), results[1], results[threads]):
                 check(one == several, f"-tn{threads}: the same {what} as with -tn1", f"{one!r}\n{several!r}"[:900])
 
+        print("\n=== 10. A .tak file that ends within its tag block ===")
+        cuts = work / "cuts"
+        cuts.mkdir()
+        write_wav_16s(tmp / "cut.wav", make_pcm16_stereo(3000, 5))
+        for name, args in (("tagged", ["-tt", "TITLE=Kept"]), ("bare", [])):
+            r = run("-e", "-tak", "-p0", *args, "-q", tmp / "cut.wav", cuts / f"{name}.tak")
+            check(r.returncode == 0, f"made {name}.tak", r.stderr[:200])
+        whole = (cuts / "tagged.tak").read_bytes()
+        audio_end = whole.index(b"APETAGEX")
+        check(len(whole) - audio_end > 64 and whole[:audio_end] == (cuts / "bare.tak").read_bytes(), "the tag block follows the audio")
+        for end in range(audio_end + 1, len(whole)):
+            (cuts / f"cut{end - audio_end:03d}.tak").write_bytes(whole[:end])
+        cut_names = {p.name for p in cuts.glob("cut*.tak")}
+        # Not cut off: an ID3v1 tag behind the block, the footer of an empty tag without a header, and other data.
+        (cuts / "id3v1.tak").write_bytes(whole + b"TAG" + bytes(125))
+        (cuts / "empty.tak").write_bytes(whole[:audio_end] + struct.pack("<8s4I8x", b"APETAGEX", 2000, 32, 0, 0))
+        (cuts / "other.tak").write_bytes(whole[:audio_end] + b"some junk")
+        sources = len(list(cuts.iterdir()))
+
+        def warned_files(stderr: str) -> list[str]:
+            return sorted(m[1] for line in stderr.splitlines() if (m := re.fullmatch(r"Warning: .*tag block.*\((?:.*[/\\])?([^/\\]+\.tak)\)\.", line)))
+
+        r = run("--verify", cuts)
+        check(
+            r.returncode == 0 and len(cut_names) == len(whole) - audio_end - 1 and warned_files(r.stderr) == sorted(cut_names),
+            f"--verify: one warning for each of {len(cut_names)} cuts and none for a whole block",
+            f"rc={r.returncode}, stderr={r.stderr[:300]!r}",
+        )
+        for way, args in (("to .flac", ["-d", "-f=flac"]), ("to .wav", ["-d"]), ("to .takx", ["-e", "-x", "-p0"])):
+            r = convert(way, (sources, sources, 0, 0), *args, cuts, work / f"cuts {way[3:]}")
+            check(warned_files(r.stderr) == sorted(cut_names), f"{way}: one warning for each cut", r.stderr[:300])
+        wrong = []
+        for src in sorted(cuts.iterdir()):
+            want = [src.name] if src.name in cut_names else []
+            for args in (["-t", src], ["-d", "-overwrite", src, tmp / "cut_out.wav"]):
+                r = run("-q", *args)
+                if r.returncode != 0 or warned_files(r.stderr) != want or r.stderr.count("\n") != len(want):
+                    wrong.append(f"{args[0]} {src.name}: rc={r.returncode}, {r.stderr!r}")
+        check(not wrong, f"-t and -d: the same for each of {sources} files", str(wrong[:3]))
+        for args in (["-d", "-f=flac"], ["-d", "-f=flac", "--seek=100:200"], ["-e", "-x"], ["--verify"]):
+            for name, want in (("cut040.tak", ["cut040.tak"]), ("tagged.tak", [])):
+                out = [] if args == ["--verify"] else ["-overwrite", cuts / name, tmp / ("cut_out" + (".takx" if "-x" in args else ".flac"))]
+                r = run(*args, "-q", *(out or [cuts / name]))
+                check(r.returncode == 0 and warned_files(r.stderr) == want, f"{' '.join(args)} {name}", f"rc={r.returncode}, stderr={r.stderr[:300]!r}")
+
         leftovers = [p.name for p in scratch.iterdir()]
         check(not leftovers, "no temporary file is left behind", str(leftovers[:5]))
 
