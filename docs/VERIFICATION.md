@@ -419,6 +419,9 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-26 | `1212b79` (`v2.14.0`) | `Release` ([51878641896](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51878641896)) | PASS | Dry run; `10,000/10,000` generated inputs equal on x64 and ARM64 |
 | 2026-12-26 | `353d125` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51881289913](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51881289913)) | FAIL | Mistake in the measuring script, which counted the record file as a source. It showed that Ctrl+C waits for the files in progress |
 | 2026-12-26 | `b6972eb` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51885111010](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51885111010)) | `3/3` PASS | Speed and memory against `v2.14.0`: see `E-Folder-2140`. The new interruption test fails with the programs of `v2.14.0` and `f7b4958` |
+| 2026-12-26 | `9bb79e1` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51887371130](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51887371130)) | `2/2` PASS | Ctrl+C with a two-hour source, program of `370110a`: waits until the file is decoded, longer with four files in the folder |
+| 2026-12-26 | `ae45e13` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51890654115](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51890654115)) | FAIL, `2/3` | Peak memory and Ctrl+C against `370110a`: see `E-Folder-2140`. The third job looked for the old names of two checks |
+| 2026-12-26 | `ff7e19a` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51893261907](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51893261907)) | PASS | That job again: the two new checks for decoding fail with the program of `370110a`, all others pass |
 
 ---
 

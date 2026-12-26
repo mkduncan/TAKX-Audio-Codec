@@ -952,3 +952,12 @@ Added a strictly byte-gated, post-winner `-p4m`-only Huber-NLMS coordinate polis
 | the same, peak memory | 211 MiB before, 792 MiB after | 211 MiB before, 808 MiB after |
 
 The peak is about twice the decoded audio in memory, which the program limits to 512 MiB at a time. For the short files it was at most 132 MiB, the least that this measurement can show.
+
+At first the limit counted only the samples of the source, although `--pcm-bits` can make them wider. Peak memory before (`370110a`) and after (`c5fe2f2`) that was corrected, run [`51890654115`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51890654115), every output byte equal:
+
+| `-d -f=flac -tn4` | Before | After |
+| :--- | :--- | :--- |
+| 3 `.takx` files of 150 MiB, 8 to 24 bits | 1,658 MiB | 611 MiB |
+| 3 `.tak` files of 150 MiB, 8 to 24 bits | 1,656 MiB | 613 MiB |
+| 1 `.takx` file of 135 MiB | 339 MiB | 278 MiB |
+| 4 `.takx` files of 127 MiB, which fill the limit | 968 MiB | 966 MiB |
