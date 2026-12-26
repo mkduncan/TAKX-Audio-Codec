@@ -417,6 +417,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-26 | `1212b79` (`v2.14.0`) | `Scheduled libFuzzer Fuzzing` ([51874947784](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51874947784)) | `15/15` PASS | Released commit, all six targets at release depth |
 | 2026-12-26 | `1212b79` (`v2.14.0`) | `Public Corpus Timing Ratio` ([51874950130](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51874950130)) | PASS | Against `v2.13.0`, all presets, AMD EPYC 9V45: encode `0.999x`-`1.011x`, decode `0.996x`-`1.025x` |
 | 2026-12-26 | `1212b79` (`v2.14.0`) | `Release` ([51878641896](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51878641896)) | PASS | Dry run; `10,000/10,000` generated inputs equal on x64 and ARM64 |
+| 2026-12-26 | `353d125` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51881289913](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51881289913)) | FAIL | Mistake in the measuring script, which counted the record file as a source. It showed that Ctrl+C waits for the files in progress |
+| 2026-12-26 | `b6972eb` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51885111010](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51885111010)) | `3/3` PASS | Speed and memory against `v2.14.0`: see `E-Folder-2140`. The new interruption test fails with the programs of `v2.14.0` and `f7b4958` |
 
 ---
 
