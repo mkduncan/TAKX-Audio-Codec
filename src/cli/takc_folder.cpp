@@ -1234,6 +1234,7 @@ namespace takc_cli {
             takio::TranscodeOptions topts = opts.topts;
             topts.copy_tags = true; // --no-tags is about the tags of the source, which `tags` then lacks
             topts.verify_output = true;
+            topts.cancel = &g_folder_interrupted;
             takio::encode_wav_to_foreign(temp_wav.path, tmp_dest, opts.decode_to, topts, tags);
             return true;
         }
@@ -1296,7 +1297,7 @@ namespace takc_cli {
                 if (decoding) out.hash = whole_file_hash(path_from_utf8(tmp_dest));
                 out.complete = true;
             } catch (const std::exception &ex) {
-                out.error = ex.what();
+                if (!g_folder_interrupted.load(std::memory_order_relaxed)) out.error = ex.what();
             }
             return out;
         }

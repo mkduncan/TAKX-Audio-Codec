@@ -809,7 +809,8 @@ namespace takio {
 
     // Decodes the file that was just written and throws unless it holds the audio of `dec`. Hashes and frees that audio
     // first, so that two decoded copies are never in memory together.
-    static void verify_written_audio(const std::string &path, AudioFormat fmt, DecodedAudio &dec) {
+    static void verify_written_audio(const std::string &path, AudioFormat fmt, DecodedAudio &dec,
+                                     const std::atomic<bool> *cancel) {
         auto const pcm_md5 = [](const DecodedAudio &a) {
             takx::Md5 md5;
             if (!a.wav_pcm.empty()) md5.update(a.wav_pcm.data(), a.wav_pcm.size());
@@ -819,7 +820,7 @@ namespace takio {
         auto const expected = pcm_md5(dec);
         dec.wav_pcm = std::vector<uint8_t>();
         auto const bytes = slurp_file_or_stdin(path);
-        DecodedAudio const back = (fmt == AudioFormat::Flac) ? decode_flac_bytes(bytes.data(), bytes.size())
+        DecodedAudio const back = (fmt == AudioFormat::Flac) ? decode_flac_bytes(bytes.data(), bytes.size(), cancel)
                                                              : read_wav_bytes_any(bytes.data(), bytes.size());
         if (back.kind != dec.kind || back.channels != dec.channels || back.sample_rate != dec.sample_rate ||
             back.num_frames != dec.num_frames || pcm_md5(back) != expected) {
@@ -903,7 +904,7 @@ namespace takio {
                     break;
                 case AudioFormat::Flac:
                     write_flac_stream(os, dec, opts.preset,
-                                      opts.copy_tags ? tags : std::map<std::string, std::string>{});
+                                      opts.copy_tags ? tags : std::map<std::string, std::string>{}, opts.cancel);
                     break;
                 default:
                     throw std::runtime_error("Internal error: unhandled native output format");
@@ -939,7 +940,7 @@ namespace takio {
                     if (!ofs) throw std::runtime_error("Failed writing output audio file: " + output_path);
                 }
                 if (opts.verify_output && (out_fmt == AudioFormat::Flac || out_fmt == AudioFormat::Wav)) {
-                    verify_written_audio(tmp_path, out_fmt, dec);
+                    verify_written_audio(tmp_path, out_fmt, dec, opts.cancel);
                 }
                 std::error_code ec;
                 std::filesystem::rename(tmp_path, output_path, ec);

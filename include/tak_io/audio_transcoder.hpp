@@ -3,6 +3,7 @@
 #ifndef TAK_IO_AUDIO_TRANSCODER_HPP
 #define TAK_IO_AUDIO_TRANSCODER_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <iosfwd>
 #include <map>
@@ -71,6 +72,7 @@ namespace takio {
         bool target_is_lossy_tak = false;
         bool verify_output = false; // built-in .flac and .wav writers: decode the file and compare the audio
         std::vector<std::string> *warnings = nullptr;
+        const std::atomic<bool> *cancel = nullptr; // built-in .flac writer: throws soon after this becomes true
     };
 
     struct TempWavGuard {

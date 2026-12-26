@@ -545,6 +545,40 @@ def main() -> int:
         check(r.returncode == 0 and parse_summary(r.stdout)[1] == len(done), "and decodes", r.stderr[:200])
         convert("the next run does the rest", (16, 16 - len(done), len(done), 0), "-d", "-f=flac", long_src, long_out)
 
+        slow_src = work / "slow"
+        slow_src.mkdir()
+        write_wav_16s(tmp / "slow.wav", long_pcm * 3)
+        check(run("-e", "-x", "-p0", "-q", tmp / "slow.wav", slow_src / "0.takx").returncode == 0, "made a longer file")
+        shutil.copyfile(slow_src / "0.takx", slow_src / "1.takx")
+        for threads in (1, 2):
+            args = [takc, "-d", "-f=flac", f"-tn{threads}", str(slow_src)]
+            began = time.perf_counter()
+            subprocess.run([*args, str(work / f"slow_all{threads}")], stdin=subprocess.DEVNULL, capture_output=True, env=env, check=True)
+            whole_run = time.perf_counter() - began
+            out = work / f"slow_out{threads}"
+            proc = subprocess.Popen(
+                [*args, str(out)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                creationflags=flags,
+            )
+            deadline = time.time() + 60
+            while time.time() < deadline and proc.poll() is None and not (out.is_dir() and any(out.iterdir())):
+                time.sleep(0.01)
+            proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+            began = time.perf_counter()
+            stderr = proc.communicate(timeout=60)[1]
+            stopped = time.perf_counter() - began
+            check(
+                proc.returncode == 1 and stopped < whole_run / 3 and not failed_names(stderr) and not list(out.glob("*.flac")),
+                f"-tn{threads}: the run stops within a file, and that is no failure",
+                f"rc={proc.returncode}, stopped after {stopped:.2f} s of {whole_run:.2f} s, stderr={stderr[:300]!r}",
+            )
+
         print("\n=== 8. Data after the end of a .takx stream ===")
         tails = work / "tails"
         tails.mkdir()
