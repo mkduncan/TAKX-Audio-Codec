@@ -979,3 +979,24 @@ At first the limit counted only the samples of the source, although `--pcm-bits`
 | `.takx`, `-p0`, one of them half an hour long | `0.54x` (`0.53x`–`0.54x`) | `0.54x` (`0.54x`–`0.55x`) | `0.54x` (`0.54x`–`0.55x`) | `0.55x` (`0.55x`–`0.56x`) |
 
 **Conclusion (Rejected for `2.15.0`).** Every row is below the target. Checking is only decoding, and the decoder already works on several frames at once: on these runners `8c57172` checks the files of the first row 2.3 to 2.6 times as fast with `-tn4` as with `-tn1`. `.tak` files gain more, but not enough. A long file among short ones takes almost twice as long, because it keeps only its share of the threads after the others are done. The change is not merged.
+
+---
+
+## E-Record-2150 — What the Checksums in the Record of a Folder Conversion Cost
+
+**Question.** With `--prune`, `takc` recognises a moved source by the MD5 of its bytes, and an unchanged output by the same. Both are taken when a file is converted, also without `--prune`, because later the source may be gone. How much longer does a conversion take?
+
+**Method.** The time of a folder conversion against `182b18d`, which takes no checksums of `.takx` and `.tak` outputs and none of sources. Twenty files of two minutes each, six with `-p1`; four-thread runners, default threads. Interleaved, median of five rounds after one to warm up, with the range in brackets. `7bf456c` hashes the source before the conversion, `075e798` beside it. Run [`52012853029`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52012853029); all four jobs reached their time limit, because `-p0` to `.tak` took much longer than expected, so only the first has the lower three rows.
+
+| Time against `182b18d` | CPU | Hashed before | Hashed beside |
+| :--- | :--- | :--- | :--- |
+| `.wav` to `.takx`, `-p0` | AMD EPYC 9V45 | `1.178` (`1.175`–`1.179`) | `1.094` (`1.092`–`1.104`) |
+| | Intel Xeon Platinum 8573C | `1.142` (`1.134`–`1.150`) | `1.078` (`1.069`–`1.079`) |
+| | Intel Xeon 6973P-C | `1.130` (`1.119`–`1.182`) | `1.075` (`1.040`–`1.114`) |
+| | Intel Xeon 6973P-C | `1.137` (`1.127`–`1.138`) | `1.070` (`1.064`–`1.082`) |
+| `.wav` to `.takx`, `-p1` | all four | `0.989` to `0.997` | `0.980` to `0.987` |
+| `.wav` to `.tak`, `-p0` | AMD EPYC 9V45 | `1.007` (`0.956`–`1.013`) | `1.004` (`0.946`–`1.008`) |
+| `.takx` to `.flac` | AMD EPYC 9V45 | `0.989` (`0.980`–`0.991`) | `0.982` (`0.969`–`0.984`) |
+| `.takx` to `.wav` | AMD EPYC 9V45 | `1.169` (`1.168`–`1.195`) | `1.048` (`1.040`–`1.088`) |
+
+**Conclusion (Adopted: beside the conversion).** The two fastest directions take 5% to 9% longer; the others show no cost. A second run, which converts nothing, takes as long as before. Not measured: `-p2` and higher, where a conversion takes longer still, and `.tak` files as sources.
