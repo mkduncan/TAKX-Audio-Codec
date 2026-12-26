@@ -795,6 +795,29 @@ def main() -> int:
                 r = run(*args, "-q", *(out or [cuts / name]))
                 check(r.returncode == 0 and warned_files(r.stderr) == want, f"{' '.join(args)} {name}", f"rc={r.returncode}, stderr={r.stderr[:300]!r}")
 
+        # A stream from a pipe does not say where its last frame is, and --seek does not decode up to there.
+        rng = random.Random(15)
+        pictures = [build_picture_block(3, "image/png", "", 2, 2, 24, 0, rng.randbytes(600_000))]
+        write_flac_with_blocks(tmp / "piped.flac", rng.randbytes(4 * 120_000), [("TITLE", "Kept")], [], pictures)
+        piped = subprocess.run([takc, "-e", "-tak", "-p0", "-q", str(tmp / "piped.flac"), "-"], stdin=subprocess.DEVNULL, capture_output=True, env=env).stdout
+        audio_end = piped.rindex(b"APETAGEX", 0, len(piped) - 32)
+        check(audio_end > 256 * 1024 and len(piped) - audio_end > 600_000, "made a .tak stream with 11 frames and a long tag block", f"{audio_end}, {len(piped)}")
+        ends = {"whole": len(piped), "no_tags": audio_end, "cut_1": audio_end + 1, "cut_40": audio_end + 40, "cut_picture": audio_end + 300_000, "cut_last": len(piped) - 33}
+        wrong = []
+        for name, end in ends.items():
+            src = tmp / f"piped_{name}.tak"
+            src.write_bytes(piped[:end])
+            for args in (["-t"], ["-t", "--seek=100:200"], ["-t", "--seek=60000:60100"], ["-t", "--seek=119900"], ["-d", "-f=flac", "--seek=100:200"]):
+                r = run(*args, "-q", "-overwrite", src, *([tmp / "piped_out.flac"] if "-d" in args else []))
+                if r.returncode != 0 or warned_files(r.stderr) != ([src.name] if name.startswith("cut") else []):
+                    wrong.append(f"{' '.join(args)} {src.name}: rc={r.returncode}, {r.stderr[:200]!r}")
+        check(not wrong, f"a stream from a pipe, whole or cut off, with and without --seek ({len(ends)} files, 5 ways)", str(wrong[:12]))
+        broken = bytearray(piped[: audio_end + 40])
+        broken[audio_end - 5000] ^= 0xFF
+        (tmp / "piped_broken.tak").write_bytes(broken)
+        r = run("-t", "--seek=100:200", "-q", tmp / "piped_broken.tak")
+        check(r.returncode == 0 and r.stderr == "", "--seek says nothing about tags behind a damaged last frame", f"rc={r.returncode}, stderr={r.stderr[:300]!r}")
+
         leftovers = [p.name for p in scratch.iterdir()]
         check(not leftovers, "no temporary file is left behind", str(leftovers[:5]))
 
