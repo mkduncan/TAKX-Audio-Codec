@@ -108,6 +108,22 @@ namespace takio {
     //   - Foreign containers are buffered in memory during native transcode;
     //     no cross-release binary ABI stability is guaranteed for this static library.
 
+    struct AudioStreamHeader {
+        bool valid = false;
+        uint32_t sample_rate = 0;
+        uint16_t channels = 0;
+        uint16_t bits_per_sample = 0;
+        bool is_float = false;
+    };
+
+    // Verifies a FLAC file through the built-in RFC 9639 reader (frame CRCs and STREAMINFO MD5).
+    // Throws std::runtime_error on I/O error, checksum failure, malformed stream, or cancellation.
+    void verify_flac_file(const std::string &input_path, const std::atomic<bool> *cancel = nullptr);
+
+    // Reads basic stream parameters from the header of a natively supported audio container without decoding audio.
+    // Returns false if the format is not natively inspectable or the header cannot be read.
+    bool probe_native_header(const std::string &input_path, AudioFormat fmt, AudioStreamHeader &out);
+
     // Converts any foreign lossless/lossy input file (or stdin '-') into a canonical
     // RIFF/RF64 WAV file suitable for TAK 2.3.3 or TAK-X encoding, and extracts tags.
     // Throws std::runtime_error on invalid input, unsupported codec, or I/O error.

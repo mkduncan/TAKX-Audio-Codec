@@ -698,6 +698,8 @@ namespace takio {
                 try {
                     dec = decode_native_bytes(fmt, slurp_file_or_stdin(input_path), opts);
                     have_format = true;
+                } catch (const FlacIntegrityError &) {
+                    throw;
                 } catch (const std::exception &) {
                     if (!may_fall_back_to_ffmpeg(fmt, opts)) throw;
                 }
@@ -755,13 +757,17 @@ namespace takio {
             if (!have_preloaded) {
                 preloaded = slurp_file_or_stdin(input_path);
             }
-            // Check if a misnamed .wav/.flac is actually a Tier-2 format (e.g. MP3-in-WAV)
+            // Check if a misnamed .wav/.flac is actually a Tier-2 format (e.g. MP3-in-WAV).
+            // A .flac stream that failed its own checksums or frame integrity is never handed to FFmpeg.
             DecodedAudio dec;
             bool fallback_ffmpeg = false;
             if (input_path != "-" && may_fall_back_to_ffmpeg(in_fmt, opts)) {
                 try {
                     dec = decode_native_bytes(in_fmt, preloaded, opts);
+                } catch (const FlacIntegrityError &) {
+                    throw;
                 } catch (const std::exception &) {
+                    if (opts.cancel != nullptr && opts.cancel->load(std::memory_order_relaxed)) throw;
                     fallback_ffmpeg = true;
                 }
             } else {
@@ -832,6 +838,41 @@ namespace takio {
 
     uint64_t widest_pcm_bytes(uint64_t values, int source_bits, int target_pcm_bits) noexcept {
         return values * static_cast<uint64_t>((std::max(source_bits, target_pcm_bits) + 7) / 8);
+    }
+
+    void verify_flac_file(const std::string &input_path, const std::atomic<bool> *cancel) {
+        if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
+            throw std::runtime_error("interrupted");
+        }
+        std::ifstream ifs(path_from_utf8(input_path), std::ios::binary);
+        if (!ifs) throw std::runtime_error("Cannot open input audio file: " + input_path);
+        std::vector<uint8_t> bytes;
+        std::error_code ec;
+        uintmax_t const fsize = std::filesystem::file_size(path_from_utf8(input_path), ec);
+        if (!ec && fsize > 0u && fsize <= static_cast<uintmax_t>(std::numeric_limits<size_t>::max())) {
+            bytes.reserve(static_cast<size_t>(fsize));
+        }
+        std::vector<uint8_t> chunk(1u << 20);
+        while (ifs) {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
+                throw std::runtime_error("interrupted");
+            }
+            ifs.read(reinterpret_cast<char *>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+            auto const got = static_cast<size_t>(ifs.gcount());
+            if (got > 0u) bytes.insert(bytes.end(), chunk.data(), chunk.data() + got);
+        }
+        if (!ifs.eof()) throw std::runtime_error("Failed reading input audio file: " + input_path);
+        (void)decode_flac_bytes(bytes.data(), bytes.size(), cancel);
+    }
+
+    bool probe_native_header(const std::string &input_path, AudioFormat fmt, AudioStreamHeader &out) {
+        out = AudioStreamHeader{};
+        if (fmt == AudioFormat::Flac) return probe_flac_header(input_path, out);
+        if (fmt == AudioFormat::Wav || fmt == AudioFormat::Rf64 || fmt == AudioFormat::Wave64 ||
+            fmt == AudioFormat::Aiff || fmt == AudioFormat::Caf || fmt == AudioFormat::Au) {
+            return probe_pcm_container_header(input_path, fmt, out);
+        }
+        return false;
     }
 
     void encode_wav_to_foreign(const std::string &wav_in_path, const std::string &output_path, AudioFormat out_fmt,

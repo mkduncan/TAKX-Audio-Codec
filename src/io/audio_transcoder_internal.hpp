@@ -38,6 +38,20 @@ namespace takio::detail {
     // =====================================================================
     // Endian & String Helpers
     // =====================================================================
+    inline std::filesystem::path path_from_utf8(const std::string &utf8) {
+#if defined(__cpp_char8_t)
+        return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t *>(utf8.data()), utf8.size()));
+#else
+        return std::filesystem::u8path(utf8);
+#endif
+    }
+
+    // Thrown when a FLAC stream fails its own checksums or RFC 9639 frame integrity; auto mode must not hand it to
+    // FFmpeg.
+    struct FlacIntegrityError : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+
     // Tags that carry a whole FLAC metadata block as base64, not text.
     inline bool is_binary_block_tag(const std::string &lower_key) noexcept {
         return lower_key == "metadata_block_picture" || lower_key == "metadata_block_cuesheet";
@@ -238,6 +252,7 @@ namespace takio::detail {
     void write_au_stream(std::ostream &os, const DecodedAudio &a, const std::string &out_codec);
     DecodedAudio decode_raw_bytes(const uint8_t *data, size_t size, const RawAudioSpec &spec);
     void write_raw_stream(std::ostream &os, const DecodedAudio &a, const RawAudioSpec &spec, AudioFormat fmt);
+    bool probe_pcm_container_header(const std::string &path, AudioFormat fmt, AudioStreamHeader &out);
 
     // --- native_qoa.cpp ---
     DecodedAudio decode_qoa_bytes(const uint8_t *data, size_t size);
@@ -256,6 +271,7 @@ namespace takio::detail {
     // Both throw soon after `cancel` becomes true. `expected_bytes`: the size of the audio, when it is known.
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel = nullptr,
                                    size_t expected_bytes = 0);
+    bool probe_flac_header(const std::string &path, AudioStreamHeader &out);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel = nullptr);
 

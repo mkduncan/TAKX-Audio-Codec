@@ -233,6 +233,21 @@ namespace takc_cli {
                 }
             }
 
+            void report_output(const std::string &line) {
+                if (!enabled_) {
+                    std::cout << line << "\n";
+                    std::cout.flush();
+                    return;
+                }
+                std::lock_guard<std::mutex> const lk(mu_);
+                clear_locked();
+                std::cout << line << "\n";
+                std::cout.flush();
+                if (!finished_) {
+                    emit_locked();
+                }
+            }
+
             bool prompt_overwrite(const std::string &dest_utf8, const std::string &what_it_is) {
                 std::lock_guard<std::mutex> const lk(mu_);
                 if (enabled_) {
@@ -1984,9 +1999,34 @@ namespace takc_cli {
             // Another file of this run may have got this name since the decision, when names that differ are the same
             // to the file system.
             std::error_code ec_exists;
-            if (std::filesystem::exists(e.dest_fs, ec_exists)) {
+            bool const dest_exists = std::filesystem::exists(e.dest_fs, ec_exists);
+            if (dest_exists) {
                 if (std::string const other = find_same_output(run, e, true); !other.empty()) {
                     throw std::runtime_error(same_output_message(e, other));
+                }
+            }
+            // Never replace an existing output when the source still has its recorded size, modification time, and
+            // correction file but a different MD5 (silent rot), unless -overwrite was requested.
+            if (!opts.cfg.overwrite && dest_exists) {
+                if (auto const prev_it = run.state.find(e.rel_dest_key); prev_it != run.state.end()) {
+                    const SourceState &known = prev_it->second;
+                    if (!known.src_hash.empty() && known.src_rel_key == e.rel_src_key && e.have_src_mtime &&
+                        e.sidecar_sig != "err" && known.src_size == e.src_size &&
+                        known.src_mtime_ticks == e.src_mtime_ticks && known.sidecar_sig == e.sidecar_sig &&
+                        file.source_hash != known.src_hash) {
+                        std::error_code cur_sz_ec;
+                        uintmax_t const cur_sz = std::filesystem::file_size(e.src_fs, cur_sz_ec);
+                        long long cur_mtime = 0;
+                        bool const still_same_meta = !cur_sz_ec && static_cast<uint64_t>(cur_sz) == e.src_size &&
+                                                     read_mtime_ticks(e.src_fs, cur_mtime) &&
+                                                     cur_mtime == e.src_mtime_ticks &&
+                                                     compute_sidecar_sig(e, opts) == e.sidecar_sig;
+                        if (still_same_meta) {
+                            throw std::runtime_error(
+                                "source content changed while its size and modification time are unchanged (the file "
+                                "may be damaged); kept existing output; pass -overwrite to replace it");
+                        }
+                    }
                 }
             }
             bool const direction_changed = source_was_made_from_destination(run, e);
@@ -2327,6 +2367,737 @@ namespace takc_cli {
                   << "Failures: " << failures.size() << "\n";
 
         return (failures.empty() && !interrupted) ? 0 : 1;
+    }
+
+    namespace {
+
+        std::string quote_for_shell(const std::string &arg) {
+#ifdef _WIN32
+            std::string out = "\"";
+            size_t backslashes = 0u;
+            for (char const c : arg) {
+                if (c == '\\') {
+                    ++backslashes;
+                } else if (c == '"') {
+                    out.append(backslashes * size_t{2} + 1u, '\\');
+                    out.push_back('"');
+                    backslashes = 0u;
+                } else {
+                    if (backslashes > 0u) {
+                        out.append(backslashes, '\\');
+                        backslashes = 0u;
+                    }
+                    out.push_back(c);
+                }
+            }
+            if (backslashes > 0u) out.append(backslashes * size_t{2}, '\\');
+            out.push_back('"');
+            return out;
+#else
+            std::string out = "'";
+            for (char const c : arg) {
+                if (c == '\'') {
+                    out.append("'\\''");
+                } else {
+                    out.push_back(c);
+                }
+            }
+            out.push_back('\'');
+            return out;
+#endif
+        }
+
+        std::string lower_extension(const std::filesystem::path &p) {
+            std::string ext = utf8_from_path(p.extension());
+            for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return ext;
+        }
+
+        std::string compute_source_sidecar_sig(const std::string &src_utf8, takio::AudioFormat fmt,
+                                               bool no_correction) {
+            if (no_correction || (fmt != takio::AudioFormat::Takx && fmt != takio::AudioFormat::Tak)) {
+                return "0";
+            }
+            std::filesystem::path const sidecar_fs = path_from_utf8(src_utf8 + "c");
+            std::error_code ec;
+            bool const ex = std::filesystem::exists(sidecar_fs, ec);
+            if (ec) return "err";
+            if (!ex) return "none";
+            bool const is_file = std::filesystem::is_regular_file(sidecar_fs, ec);
+            if (ec) return "err";
+            if (!is_file) return "none";
+            std::error_code sz_ec;
+            uintmax_t const sz = std::filesystem::file_size(sidecar_fs, sz_ec);
+            if (sz_ec) return "err";
+            long long ticks = 0;
+            if (!read_mtime_ticks(sidecar_fs, ticks)) return "err";
+            return "1:" + std::to_string(static_cast<uint64_t>(sz)) + ":" + std::to_string(ticks);
+        }
+
+        std::string format_stream_desc(const takio::AudioStreamHeader &h) {
+            return std::to_string(h.bits_per_sample) + (h.is_float ? "-bit float " : "-bit ") +
+                   std::to_string(h.sample_rate) + " Hz " + std::to_string(h.channels) + " ch";
+        }
+
+        bool probe_any_audio_header(const std::string &path_utf8, takio::AudioFormat fmt,
+                                    takio::AudioStreamHeader &hdr_out, bool &is_lossy_takx_out) {
+            hdr_out = takio::AudioStreamHeader{};
+            is_lossy_takx_out = false;
+            try {
+                if (fmt == takio::AudioFormat::Takx) {
+                    takx::TakxStreamInfo const info = takx::TakxCodec::inspect_file(path_utf8);
+                    is_lossy_takx_out = info.is_lossy;
+                    hdr_out.valid = true;
+                    hdr_out.sample_rate = info.sample_rate;
+                    hdr_out.channels = info.channels;
+                    hdr_out.bits_per_sample = info.bits_per_sample;
+                    hdr_out.is_float =
+                        (info.format == takx::SampleFormat::Float32 || info.format == takx::SampleFormat::Float64);
+                    return true;
+                }
+                if (fmt == takio::AudioFormat::Tak) {
+                    takdecomp::StreamInfo const si = check_tak_header(path_utf8);
+                    hdr_out.valid = true;
+                    hdr_out.sample_rate = static_cast<uint32_t>(si.sample_rate);
+                    hdr_out.channels = static_cast<uint16_t>(si.channels);
+                    hdr_out.bits_per_sample = static_cast<uint16_t>(si.bps);
+                    hdr_out.is_float = false;
+                    return true;
+                }
+                return takio::probe_native_header(path_utf8, fmt, hdr_out);
+            } catch (const std::exception &) {
+                hdr_out = takio::AudioStreamHeader{};
+                return false;
+            }
+        }
+
+        bool is_restorable_pcm_or_flac_format(takio::AudioFormat fmt) noexcept {
+            switch (fmt) {
+            case takio::AudioFormat::Wav:
+            case takio::AudioFormat::Flac:
+            case takio::AudioFormat::Aiff:
+            case takio::AudioFormat::Caf:
+            case takio::AudioFormat::Au:
+            case takio::AudioFormat::Wave64:
+            case takio::AudioFormat::Rf64:
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        struct CopyVerdict {
+            bool interrupted = false;
+            bool copy_damaged = false;
+            std::string note;
+            std::string restore_cmd;
+        };
+
+        CopyVerdict inspect_copy_for_damaged_source(const std::filesystem::path &out_root, const std::string &dst_key,
+                                                    const SourceState &st, const std::filesystem::path &src_fs,
+                                                    const std::string &src_utf8, takio::AudioFormat src_fmt) {
+            CopyVerdict v;
+            std::string const dst_rel = st.dst_name.empty() ? dst_key : st.dst_name;
+            std::filesystem::path const dst_fs = out_root / path_from_utf8(dst_rel);
+            std::string const dst_utf8 = utf8_from_path(dst_fs);
+            takio::AudioFormat const dst_fmt = takio::detect_format_from_path(dst_utf8);
+
+            if (st.dst_hash.empty()) {
+                v.copy_damaged = true;
+                v.note = "copy MD5 is not in the record";
+                return v;
+            }
+
+            std::error_code ec;
+            auto const dst_status = std::filesystem::symlink_status(dst_fs, ec);
+            if (ec || dst_status.type() != std::filesystem::file_type::regular) {
+                v.copy_damaged = true;
+                v.note = "copy is missing";
+                return v;
+            }
+            uintmax_t const dst_sz = std::filesystem::file_size(dst_fs, ec);
+            if (ec || static_cast<uint64_t>(dst_sz) != st.dst_size) {
+                v.copy_damaged = true;
+                v.note = "copy no longer matches its recorded size or MD5";
+                return v;
+            }
+            std::string const actual_dst_hash = whole_file_hash(dst_fs);
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                v.interrupted = true;
+                return v;
+            }
+            if (actual_dst_hash != st.dst_hash) {
+                v.copy_damaged = true;
+                v.note = "copy no longer matches its recorded MD5";
+                return v;
+            }
+
+            takio::AudioStreamHeader dst_hdr;
+            bool dst_lossy_takx = false;
+            if (!probe_any_audio_header(dst_utf8, dst_fmt, dst_hdr, dst_lossy_takx)) {
+                v.copy_damaged = true;
+                v.note = "copy header cannot be read";
+                return v;
+            }
+            if (dst_lossy_takx) {
+                v.note = "copy is a lossy .takx and does not hold the lossless audio";
+                return v;
+            }
+
+            takio::AudioStreamHeader src_hdr;
+            bool src_lossy_takx = false;
+            bool const have_src_hdr = probe_any_audio_header(src_utf8, src_fmt, src_hdr, src_lossy_takx);
+            if (src_fmt == takio::AudioFormat::Takx && src_lossy_takx && st.sidecar_sig == "0") {
+                std::error_code corr_ec;
+                if (std::filesystem::is_regular_file(path_from_utf8(src_utf8 + "c"), corr_ec) && !corr_ec) {
+                    v.note = "copy was decoded with -noc (without the correction file) and does not hold the lossless "
+                             "audio";
+                    return v;
+                }
+            }
+            if (have_src_hdr &&
+                (src_hdr.sample_rate != dst_hdr.sample_rate || src_hdr.channels != dst_hdr.channels ||
+                 src_hdr.bits_per_sample != dst_hdr.bits_per_sample || src_hdr.is_float != dst_hdr.is_float)) {
+                v.note = "copy has a different audio format (" + format_stream_desc(dst_hdr) + " vs " +
+                         format_stream_desc(src_hdr) + ")";
+                return v;
+            }
+
+            std::string const q_copy = quote_for_shell(utf8_from_path(dst_fs.lexically_normal().make_preferred()));
+            std::string const q_orig = quote_for_shell(utf8_from_path(src_fs.lexically_normal().make_preferred()));
+            bool const has_corr = st.sidecar_sig.starts_with("1:");
+            bool const copy_is_tak_or_takx =
+                (dst_fmt == takio::AudioFormat::Tak || dst_fmt == takio::AudioFormat::Takx);
+
+            if (has_corr) {
+                if (copy_is_tak_or_takx) {
+                    std::filesystem::path flac_out = src_fs;
+                    flac_out.replace_extension(".flac");
+                    std::string const q_flac =
+                        quote_for_shell(utf8_from_path(flac_out.lexically_normal().make_preferred()));
+                    v.note = "copy still holds the audio; source has a correction file, decode the copy to .flac";
+                    v.restore_cmd = "takc -d -f=flac " + q_copy + " " + q_flac;
+                } else if (dst_fmt == takio::AudioFormat::Flac) {
+                    v.note = "copy still holds the audio; source has a correction file, keep the .flac copy rather "
+                             "than overwriting in place";
+                } else {
+                    v.note = "copy still holds the audio; source has a correction file, decode or keep the .wav copy "
+                             "rather than overwriting in place (tags are not in a .wav copy)";
+                }
+                return v;
+            }
+
+            if (is_restorable_pcm_or_flac_format(src_fmt) && copy_is_tak_or_takx) {
+                v.note = "copy still holds the audio";
+                v.restore_cmd = "takc -d -overwrite " + q_copy + " " + q_orig;
+                return v;
+            }
+            if (src_fmt == takio::AudioFormat::Takx &&
+                (dst_fmt == takio::AudioFormat::Flac || dst_fmt == takio::AudioFormat::Wav ||
+                 dst_fmt == takio::AudioFormat::Tak)) {
+                v.note = (dst_fmt == takio::AudioFormat::Wav)
+                             ? "copy still holds the audio (tags are not in a .wav copy)"
+                             : "copy still holds the audio";
+                v.restore_cmd = "takc -e -x -overwrite " + q_copy + " " + q_orig;
+                return v;
+            }
+            if (src_fmt == takio::AudioFormat::Tak &&
+                (dst_fmt == takio::AudioFormat::Flac || dst_fmt == takio::AudioFormat::Wav ||
+                 dst_fmt == takio::AudioFormat::Takx)) {
+                v.note = (dst_fmt == takio::AudioFormat::Wav)
+                             ? "copy still holds the audio (tags are not in a .wav copy)"
+                             : "copy still holds the audio";
+                v.restore_cmd = "takc -e -tak -overwrite " + q_copy + " " + q_orig;
+                return v;
+            }
+            if (copy_is_tak_or_takx) {
+                std::filesystem::path flac_out = src_fs;
+                flac_out.replace_extension(".flac");
+                std::string const q_flac =
+                    quote_for_shell(utf8_from_path(flac_out.lexically_normal().make_preferred()));
+                v.note = "copy still holds the audio; original format cannot be written again, decode the copy to "
+                         ".flac";
+                v.restore_cmd = "takc -d -f=flac " + q_copy + " " + q_flac;
+                return v;
+            }
+            v.note = "copy still holds the audio; original format cannot be written again";
+            return v;
+        }
+
+        // Runs the built-in whole-file integrity check for .flac, .tak, or .takx.
+        // Returns true if the format's own checks pass, false if they fail (with `fail_reason` set).
+        bool verify_source_own_checks(const std::string &src_utf8, takio::AudioFormat src_fmt, const SourceState &st,
+                                      int threads, std::string &fail_reason) {
+            fail_reason.clear();
+            bool const no_corr = (st.sidecar_sig == "0");
+            bool const req_corr = st.sidecar_sig.starts_with("1:");
+            try {
+                if (src_fmt == takio::AudioFormat::Flac) {
+                    takio::verify_flac_file(src_utf8, &g_folder_interrupted);
+                    return true;
+                }
+                if (src_fmt == takio::AudioFormat::Takx) {
+                    takx::TakxDecodeOptions vopts;
+                    vopts.verify_only = true;
+                    vopts.verify_md5 = true;
+                    vopts.threads = threads;
+                    vopts.ignore_correction = no_corr;
+                    vopts.require_correction = req_corr;
+                    vopts.progress = [](uint64_t, uint64_t) {
+                        if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                            throw std::runtime_error("interrupted");
+                        }
+                    };
+                    (void)takx::TakxCodec::decode_file(src_utf8, {}, vopts);
+                    return true;
+                }
+                if (src_fmt == takio::AudioFormat::Tak) {
+                    std::string captured_err;
+                    std::string warning;
+                    int rc = 0;
+                    {
+                        StderrCollector const collector;
+                        g_collected_messages = &captured_err;
+                        rc = do_decode(src_utf8, {}, /*test_only=*/true, /*check_md5=*/true, /*quiet=*/true, no_corr,
+                                       {}, req_corr, {}, threads, &warning, &g_folder_interrupted);
+                        g_collected_messages = nullptr;
+                    }
+                    if (rc != 0) {
+                        fail_reason = "TAK check failed";
+                        return false;
+                    }
+                    return true;
+                }
+            } catch (const std::exception &ex) {
+                fail_reason = ex.what();
+                return false;
+            }
+            return false;
+        }
+
+    } // namespace
+
+    int do_folder_verify_source(const FolderVerifyOptions &opts) {
+        std::filesystem::path const out_root = path_from_utf8(opts.input_dir);
+        std::error_code ec;
+        if (!std::filesystem::exists(out_root, ec) || !std::filesystem::is_directory(out_root, ec)) {
+            std::cerr << "Error: library folder '" << opts.input_dir << "' does not exist or is not a directory.\n";
+            return 1;
+        }
+        std::filesystem::path const in_root = path_from_utf8(opts.source_dir);
+        if (!std::filesystem::exists(in_root, ec) || !std::filesystem::is_directory(in_root, ec)) {
+            std::cerr << "Error: source folder '" << opts.source_dir << "' does not exist or is not a directory.\n";
+            return 1;
+        }
+
+        std::filesystem::path const in_canon = std::filesystem::weakly_canonical(in_root, ec);
+        std::filesystem::path const in_base = ec ? in_root.lexically_normal() : in_canon;
+        ec.clear();
+        std::filesystem::path const out_canon = std::filesystem::weakly_canonical(out_root, ec);
+        std::filesystem::path const out_base = ec ? out_root.lexically_normal() : out_canon;
+        ec.clear();
+
+        std::string const in_ident = file_identity(in_root);
+        bool const in_place = (out_base == in_base) || (!in_ident.empty() && file_identity(out_root) == in_ident);
+        bool const out_nested_in_in = (out_base != in_base) && is_path_within(out_base, in_base);
+
+        std::filesystem::path const record_path = out_root / ".takc_state.tsv";
+        FolderRecord record = load_folder_record(record_path);
+        if (!record.usable || record.damaged) {
+            std::cerr << "Error: no usable record found at '" << utf8_from_path(record_path)
+                      << "' (missing, damaged, or written by another version of takc).\n";
+            return 1;
+        }
+        // Recover outputs that an interrupted run renamed without writing the final entry line.
+        for (auto &[key, st] : record.begun) {
+            std::filesystem::path const file = out_root / path_from_utf8(st.dst_name);
+            if (std::filesystem::symlink_status(file, ec).type() == std::filesystem::file_type::regular &&
+                std::filesystem::file_size(file, ec) == st.dst_size && whole_file_hash(file) == st.dst_hash) {
+                record.outputs[key] = std::move(st);
+            }
+        }
+        if (record.outputs.empty()) {
+            std::cerr << "Error: record '" << utf8_from_path(record_path) << "' contains no recorded conversions.\n";
+            return 1;
+        }
+
+        struct DiskFile {
+            std::filesystem::path path;
+            std::string utf8;
+            std::string rel_name;
+            std::string rel_key;
+            takio::AudioFormat fmt = takio::AudioFormat::Unknown;
+            uint64_t size = 0;
+        };
+
+        std::vector<DiskFile> disk_files;
+        std::unordered_set<std::string> disk_file_keys;
+        std::vector<FolderFailure> scan_failures;
+        scan_directory_tree(in_root, out_nested_in_in ? &out_base : nullptr, scan_failures,
+                            [&](const std::filesystem::path &cur) {
+                                std::string const fname = utf8_from_path(cur.filename());
+                                if (is_temp_artifact_name(fname)) return;
+                                std::filesystem::path const rel = cur.lexically_relative(in_root);
+                                std::string const rel_key = normalize_collision_key(rel);
+                                disk_file_keys.insert(rel_key);
+
+                                std::string const cur_utf8 = utf8_from_path(cur);
+                                takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
+                                std::error_code sz_ec;
+                                uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
+                                DiskFile df;
+                                df.path = cur;
+                                df.utf8 = cur_utf8;
+                                df.rel_name = recorded_name(rel);
+                                df.rel_key = rel_key;
+                                df.fmt = fmt;
+                                df.size = sz_ec ? 0u : static_cast<uint64_t>(sz);
+                                disk_files.push_back(std::move(df));
+                            });
+        std::sort(disk_files.begin(), disk_files.end(),
+                  [](const DiskFile &a, const DiskFile &b) { return a.rel_name < b.rel_name; });
+
+        struct RecordedSource {
+            std::string dst_key;
+            SourceState st;
+            std::string src_rel; // relative path with '/'
+        };
+
+        std::string const root_id = input_root_id(in_base);
+        std::vector<RecordedSource> selected;
+        for (const auto &[dst_key, st] : record.outputs) {
+            if (st.root_id == root_id) {
+                selected.push_back({dst_key, st, st.src_name.empty() ? st.src_rel_key : st.src_name});
+            }
+        }
+
+        bool moved_root_fallback = false;
+        if (selected.empty()) {
+            // The source folder was moved: use the lines whose source exists in `in_root`.
+            std::unordered_map<std::string, RecordedSource> by_src;
+            std::vector<std::string> keys;
+            keys.reserve(record.outputs.size());
+            for (const auto &[k, v] : record.outputs) {
+                (void)v;
+                keys.push_back(k);
+            }
+            std::sort(keys.begin(), keys.end());
+            for (const auto &dst_key : keys) {
+                const SourceState &st = record.outputs.at(dst_key);
+                std::string const src_rel = st.src_name.empty() ? st.src_rel_key : st.src_name;
+                std::filesystem::path const src_fs = in_root / path_from_utf8(src_rel);
+                if (!disk_file_keys.contains(st.src_rel_key) && is_missing(src_fs)) continue;
+                auto const it = by_src.find(st.src_rel_key);
+                if (it == by_src.end()) {
+                    by_src.emplace(st.src_rel_key, RecordedSource{dst_key, st, src_rel});
+                } else {
+                    std::error_code sz_ec;
+                    uintmax_t const cur_sz = std::filesystem::file_size(src_fs, sz_ec);
+                    if (!sz_ec && static_cast<uint64_t>(cur_sz) == st.src_size && !st.sample_hash.empty() &&
+                        sample_source_hash(src_fs, st.src_size) == st.sample_hash) {
+                        it->second = RecordedSource{dst_key, st, src_rel};
+                    }
+                }
+            }
+            if (by_src.empty()) {
+                std::cerr << "Error: no recorded source in '" << opts.input_dir << "' matches '" << opts.source_dir
+                          << "'.\n";
+                return 1;
+            }
+            moved_root_fallback = true;
+            selected.reserve(by_src.size());
+            for (auto &[k, v] : by_src) {
+                (void)k;
+                selected.push_back(std::move(v));
+            }
+        }
+
+        std::sort(selected.begin(), selected.end(),
+                  [](const RecordedSource &a, const RecordedSource &b) { return a.src_rel < b.src_rel; });
+
+        // Infer conversion direction from recorded outputs so "new" files only count supported audio sources,
+        // and so the -overwrite hint matches the library's direction.
+        size_t n_out_flac = 0u;
+        size_t n_out_wav = 0u;
+        size_t n_out_tak = 0u;
+        size_t n_out_takx = 0u;
+        for (const auto &rec : selected) {
+            takio::AudioFormat const dfmt =
+                takio::detect_format_from_path(rec.st.dst_name.empty() ? rec.dst_key : rec.st.dst_name);
+            if (dfmt == takio::AudioFormat::Flac)
+                ++n_out_flac;
+            else if (dfmt == takio::AudioFormat::Wav)
+                ++n_out_wav;
+            else if (dfmt == takio::AudioFormat::Tak)
+                ++n_out_tak;
+            else if (dfmt == takio::AudioFormat::Takx)
+                ++n_out_takx;
+        }
+        bool const is_decode_dir = (n_out_flac + n_out_wav == selected.size());
+        bool const encode_to_tak = !is_decode_dir && n_out_tak > 0u && n_out_takx == 0u;
+
+        std::unordered_set<std::string> recorded_src_keys;
+        recorded_src_keys.reserve(selected.size());
+        for (const auto &rec : selected) recorded_src_keys.insert(rec.st.src_rel_key);
+
+        InterruptGuard const sig_guard;
+
+        if (moved_root_fallback) {
+            std::cout << "Note: the record names another path for the source folder; checking the " << selected.size()
+                      << " recorded source(s) found here.\n";
+        }
+
+        FolderProgressReporter progress("verify", selected.size(), !opts.quiet && is_stdout_tty());
+
+        size_t unchanged = 0u;
+        size_t changed = 0u;
+        size_t damaged = 0u;
+        size_t moved = 0u;
+        size_t gone = 0u;
+        size_t new_files = 0u;
+        size_t not_recorded = 0u;
+        size_t processed = 0u;
+        bool interrupted = false;
+        bool any_copy_damaged = false;
+
+        std::vector<size_t> missing_indices;
+        for (size_t idx = 0u; idx < selected.size(); ++idx) {
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
+            const RecordedSource &rec = selected[idx];
+            const SourceState &st = rec.st;
+            std::string const display_src = shown_name(rec.src_rel);
+            progress.set_current(display_src);
+
+            std::filesystem::path const src_fs = in_root / path_from_utf8(rec.src_rel);
+            bool const missing = !disk_file_keys.contains(st.src_rel_key) && is_missing(src_fs);
+
+            if (st.src_hash.empty()) {
+                if (missing) {
+                    ++gone;
+                    progress.report_output("Gone: " + display_src);
+                } else {
+                    ++not_recorded;
+                }
+                ++processed;
+                progress.advance(processed, damaged);
+                continue;
+            }
+
+            if (missing) {
+                missing_indices.push_back(idx);
+                ++processed;
+                progress.advance(processed, damaged);
+                continue;
+            }
+
+            test_point("verify_source");
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
+
+            std::string const src_utf8 = utf8_from_path(src_fs);
+            takio::AudioFormat const src_fmt = takio::detect_format_from_path(src_utf8);
+            bool const no_corr = (st.sidecar_sig == "0");
+            std::string const cur_sidecar_sig = compute_source_sidecar_sig(src_utf8, src_fmt, no_corr);
+            std::filesystem::path const corr_fs =
+                cur_sidecar_sig.starts_with("1:") ? path_from_utf8(src_utf8 + "c") : std::filesystem::path();
+
+            std::string const cur_hash = whole_file_hash(src_fs, corr_fs);
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
+
+            auto const report_damaged = [&](const std::string &why) {
+                CopyVerdict const cv =
+                    inspect_copy_for_damaged_source(out_root, rec.dst_key, st, src_fs, src_utf8, src_fmt);
+                if (cv.interrupted || g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                    return;
+                }
+                if (cv.copy_damaged) any_copy_damaged = true;
+                ++damaged;
+                progress.report_output("Damaged: " + display_src + " (" + why + "; " + cv.note + ")");
+                if (!cv.restore_cmd.empty()) {
+                    progress.report_output("  Restore: " + cv.restore_cmd);
+                }
+            };
+
+            if (cur_hash.empty()) {
+                report_damaged("cannot be read");
+                if (interrupted) break;
+                ++processed;
+                progress.advance(processed, damaged);
+                continue;
+            }
+
+            if (cur_hash == st.src_hash) {
+                ++unchanged;
+                ++processed;
+                progress.advance(processed, damaged);
+                continue;
+            }
+
+            // MD5 differs from the record.
+            bool const has_own_checks = (src_fmt == takio::AudioFormat::Flac || src_fmt == takio::AudioFormat::Tak ||
+                                         src_fmt == takio::AudioFormat::Takx);
+            if (has_own_checks) {
+                std::string check_err;
+                bool const intact = verify_source_own_checks(src_utf8, src_fmt, st, opts.threads, check_err);
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                    break;
+                }
+                if (intact) {
+                    ++changed;
+                    progress.report_output("Changed: " + display_src + " (changed, its audio is intact)");
+                } else {
+                    report_damaged(check_err.empty() ? "format check failed" : check_err);
+                    if (interrupted) break;
+                }
+            } else {
+                std::error_code sz_ec;
+                uintmax_t const cur_sz = std::filesystem::file_size(src_fs, sz_ec);
+                long long cur_mtime = 0;
+                bool const have_mtime = read_mtime_ticks(src_fs, cur_mtime);
+                bool const same_meta = !sz_ec && static_cast<uint64_t>(cur_sz) == st.src_size && have_mtime &&
+                                       cur_mtime == st.src_mtime_ticks && cur_sidecar_sig == st.sidecar_sig;
+                if (same_meta) {
+                    report_damaged("content changed without a new date or size");
+                    if (interrupted) break;
+                } else {
+                    ++changed;
+                    progress.report_output("Changed: " + display_src +
+                                           " (changed since the conversion; convert it again)");
+                }
+            }
+
+            ++processed;
+            progress.advance(processed, damaged);
+        }
+
+        // Match missing recorded sources against unrecorded audio files by size and MD5.
+        if (!interrupted) {
+            std::unordered_multimap<uint64_t, size_t> missing_by_size;
+            for (size_t const midx : missing_indices) {
+                missing_by_size.emplace(selected[midx].st.src_size, midx);
+            }
+            std::unordered_set<size_t> matched_missing;
+            std::vector<std::pair<std::string, std::string>> moved_pairs;
+
+            for (const auto &df : disk_files) {
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                    break;
+                }
+                if (recorded_src_keys.contains(df.rel_key)) continue;
+                if (in_place && record.outputs.contains(df.rel_key)) continue;
+
+                bool const supported_src =
+                    is_decode_dir
+                        ? (df.fmt == takio::AudioFormat::Tak || df.fmt == takio::AudioFormat::Takx)
+                        : (df.fmt != takio::AudioFormat::Unknown && df.fmt != takio::AudioFormat::Raw &&
+                           !(encode_to_tak ? df.fmt == takio::AudioFormat::Tak : df.fmt == takio::AudioFormat::Takx));
+                if (!supported_src) continue;
+
+                auto const [first, last] = missing_by_size.equal_range(df.size);
+                if (first == last) {
+                    ++new_files;
+                    continue;
+                }
+
+                std::string const df_ext = lower_extension(df.path);
+                std::string const df_sidecar = compute_source_sidecar_sig(df.utf8, df.fmt, /*no_correction=*/false);
+                bool const df_has_corr = df_sidecar.starts_with("1:");
+                std::string hash_plain;
+                std::string hash_with_corr;
+                bool computed_plain = false;
+                bool computed_corr = false;
+
+                std::vector<size_t> candidates;
+                for (auto it = first; it != last; ++it) {
+                    size_t const midx = it->second;
+                    const RecordedSource &mrec = selected[midx];
+                    if (lower_extension(path_from_utf8(mrec.src_rel)) != df_ext) continue;
+                    bool const want_corr = mrec.st.sidecar_sig.starts_with("1:");
+                    if (want_corr != df_has_corr) continue;
+                    std::string const &h = [&]() -> const std::string & {
+                        if (want_corr) {
+                            if (!computed_corr) {
+                                hash_with_corr = whole_file_hash(df.path, path_from_utf8(df.utf8 + "c"));
+                                computed_corr = true;
+                            }
+                            return hash_with_corr;
+                        }
+                        if (!computed_plain) {
+                            hash_plain = whole_file_hash(df.path);
+                            computed_plain = true;
+                        }
+                        return hash_plain;
+                    }();
+                    if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                        interrupted = true;
+                        break;
+                    }
+                    if (!h.empty() && h == mrec.st.src_hash) candidates.push_back(midx);
+                }
+                if (interrupted) break;
+
+                if (candidates.empty()) {
+                    ++new_files;
+                    continue;
+                }
+                std::sort(candidates.begin(), candidates.end());
+                size_t const chosen = candidates.front();
+                for (auto it = first; it != last; ++it) {
+                    if (it->second == chosen) {
+                        missing_by_size.erase(it);
+                        break;
+                    }
+                }
+                matched_missing.insert(chosen);
+                moved_pairs.emplace_back(shown_name(selected[chosen].src_rel), shown_name(df.rel_name));
+            }
+
+            if (!interrupted) {
+                std::sort(moved_pairs.begin(), moved_pairs.end());
+                for (const auto &[old_s, new_s] : moved_pairs) {
+                    ++moved;
+                    progress.report_output("Moved: " + old_s + " -> " + new_s);
+                }
+                for (size_t const midx : missing_indices) {
+                    if (matched_missing.contains(midx)) continue;
+                    ++gone;
+                    progress.report_output("Gone: " + shown_name(selected[midx].src_rel));
+                }
+            }
+        }
+
+        progress.finish(processed, damaged);
+
+        if (interrupted) {
+            std::cerr << "Interrupted: stopped before completing remaining files.\n";
+        }
+
+        size_t const checked_recorded = unchanged + changed + damaged + moved + gone;
+        std::cout << "Sources: " << checked_recorded << " recorded (" << unchanged << " unchanged, " << changed
+                  << " changed, " << damaged << " damaged, " << moved << " moved, " << gone << " gone), " << new_files
+                  << " new, " << not_recorded << " not recorded\n";
+        if (not_recorded > 0u) {
+            std::string const q_src = quote_for_shell(utf8_from_path(in_root.lexically_normal().make_preferred()));
+            std::string const q_dst = quote_for_shell(utf8_from_path(out_root.lexically_normal().make_preferred()));
+            std::string const mode_flags = is_decode_dir ? (n_out_flac >= n_out_wav ? "-d -f=flac" : "-d -f=wav")
+                                                         : (encode_to_tak ? "-e -tak" : "-e -x");
+            std::cout << "Note: " << not_recorded << " file(s) have no source MD5 in the record. To record them, run:\n"
+                      << "  takc " << mode_flags << " -overwrite " << q_src << " " << q_dst << "\n"
+                      << "  (this converts every file again and trusts the originals as they are now).\n";
+        }
+
+        return (damaged == 0u && !any_copy_damaged && scan_failures.empty() && !interrupted) ? 0 : 1;
     }
 
 } // namespace takc_cli

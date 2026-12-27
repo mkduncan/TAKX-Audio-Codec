@@ -1371,4 +1371,237 @@ namespace takio::detail {
             os.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
     }
 
+    bool probe_pcm_container_header(const std::string &path, AudioFormat fmt, AudioStreamHeader &out) {
+        out = AudioStreamHeader{};
+        std::ifstream ifs(path_from_utf8(path), std::ios::binary);
+        if (!ifs) return false;
+
+        if (fmt == AudioFormat::Wav || fmt == AudioFormat::Rf64) {
+            uint8_t hdr[12]{};
+            ifs.read(reinterpret_cast<char *>(hdr), 12);
+            if (ifs.gcount() != 12) return false;
+            if ((std::memcmp(hdr, "RIFF", 4) != 0 && std::memcmp(hdr, "RF64", 4) != 0) ||
+                std::memcmp(hdr + 8u, "WAVE", 4) != 0) {
+                return false;
+            }
+            for (int iter = 0; iter < 256; ++iter) {
+                uint8_t chdr[8]{};
+                ifs.read(reinterpret_cast<char *>(chdr), 8);
+                if (ifs.gcount() != 8) return false;
+                uint32_t const csz = rd_le32(chdr + 4u);
+                if (std::memcmp(chdr, "fmt ", 4) == 0) {
+                    if (csz < 16u) return false;
+                    uint8_t fbuf[40]{};
+                    size_t const want = std::min<size_t>(csz, sizeof(fbuf));
+                    ifs.read(reinterpret_cast<char *>(fbuf), static_cast<std::streamsize>(want));
+                    if (static_cast<size_t>(ifs.gcount()) < 16u) return false;
+                    uint16_t ftag = rd_le16(fbuf);
+                    uint16_t const ch = rd_le16(fbuf + 2u);
+                    uint32_t const sr = rd_le32(fbuf + 4u);
+                    uint16_t const bps = rd_le16(fbuf + 14u);
+                    if (ftag == 0xFFFEu) {
+                        if (want < 40u || static_cast<size_t>(ifs.gcount()) < 40u) return false;
+                        ftag = rd_le16(fbuf + 24u);
+                    }
+                    if ((ftag != 1u && ftag != 3u) || ch == 0u || ch > 32u || sr == 0u) return false;
+                    bool const is_flt = (ftag == 3u);
+                    if (is_flt ? (bps != 32u && bps != 64u) : (bps != 8u && bps != 16u && bps != 24u && bps != 32u)) {
+                        return false;
+                    }
+                    out.valid = true;
+                    out.sample_rate = sr;
+                    out.channels = ch;
+                    out.bits_per_sample = bps;
+                    out.is_float = is_flt;
+                    return true;
+                }
+                uint64_t const skip = static_cast<uint64_t>(csz) + static_cast<uint64_t>(csz & 1u);
+                ifs.seekg(static_cast<std::streamoff>(skip), std::ios::cur);
+                if (!ifs) return false;
+            }
+            return false;
+        }
+
+        if (fmt == AudioFormat::Wave64) {
+            uint8_t hdr[40]{};
+            ifs.read(reinterpret_cast<char *>(hdr), 40);
+            if (ifs.gcount() != 40 || std::memcmp(hdr, kW64GuidRiff, 16) != 0 ||
+                std::memcmp(hdr + 24u, kW64GuidWave, 16) != 0) {
+                return false;
+            }
+            for (int iter = 0; iter < 256; ++iter) {
+                std::streampos const chunk_pos = ifs.tellg();
+                uint8_t chdr[24]{};
+                ifs.read(reinterpret_cast<char *>(chdr), 24);
+                if (ifs.gcount() != 24) return false;
+                uint64_t const csz = rd_le64(chdr + 16u);
+                if (csz < 24ULL) return false;
+                uint64_t const body = csz - 24ULL;
+                if (std::memcmp(chdr, kW64GuidFmt, 16) == 0) {
+                    if (body < 16ULL) return false;
+                    uint8_t fbuf[40]{};
+                    size_t const want = static_cast<size_t>(std::min<uint64_t>(body, sizeof(fbuf)));
+                    ifs.read(reinterpret_cast<char *>(fbuf), static_cast<std::streamsize>(want));
+                    if (static_cast<size_t>(ifs.gcount()) < 16u) return false;
+                    uint16_t ftag = rd_le16(fbuf);
+                    uint16_t const ch = rd_le16(fbuf + 2u);
+                    uint32_t const sr = rd_le32(fbuf + 4u);
+                    uint16_t const bps = rd_le16(fbuf + 14u);
+                    if (ftag == 0xFFFEu) {
+                        if (want < 40u || static_cast<size_t>(ifs.gcount()) < 40u) return false;
+                        ftag = rd_le16(fbuf + 24u);
+                    }
+                    if ((ftag != 1u && ftag != 3u) || ch == 0u || ch > 32u || sr == 0u) return false;
+                    bool const is_flt = (ftag == 3u);
+                    if (is_flt ? (bps != 32u && bps != 64u) : (bps != 8u && bps != 16u && bps != 24u && bps != 32u)) {
+                        return false;
+                    }
+                    out.valid = true;
+                    out.sample_rate = sr;
+                    out.channels = ch;
+                    out.bits_per_sample = bps;
+                    out.is_float = is_flt;
+                    return true;
+                }
+                uint64_t const pad = (8ULL - (csz & 7ULL)) & 7ULL;
+                std::streamoff const chunk_off = static_cast<std::streamoff>(chunk_pos);
+                if (chunk_off < 0 || csz > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max()) - pad ||
+                    static_cast<uint64_t>(chunk_off) >
+                        static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max()) - (csz + pad)) {
+                    return false;
+                }
+                ifs.seekg(chunk_off + static_cast<std::streamoff>(csz + pad), std::ios::beg);
+                if (!ifs) return false;
+            }
+            return false;
+        }
+
+        if (fmt == AudioFormat::Aiff) {
+            uint8_t hdr[12]{};
+            ifs.read(reinterpret_cast<char *>(hdr), 12);
+            if (ifs.gcount() != 12 || std::memcmp(hdr, "FORM", 4) != 0) return false;
+            bool const is_aifc = (std::memcmp(hdr + 8u, "AIFC", 4) == 0);
+            if (!is_aifc && std::memcmp(hdr + 8u, "AIFF", 4) != 0) return false;
+            for (int iter = 0; iter < 256; ++iter) {
+                uint8_t chdr[8]{};
+                ifs.read(reinterpret_cast<char *>(chdr), 8);
+                if (ifs.gcount() != 8) return false;
+                uint32_t const csz = rd_be32(chdr + 4u);
+                if (std::memcmp(chdr, "COMM", 4) == 0) {
+                    if (csz < 18u) return false;
+                    uint8_t body[22]{};
+                    size_t const want = std::min<size_t>(csz, sizeof(body));
+                    ifs.read(reinterpret_cast<char *>(body), static_cast<std::streamsize>(want));
+                    if (static_cast<size_t>(ifs.gcount()) < 18u) return false;
+                    uint16_t const ch = rd_be16(body);
+                    uint16_t const bps = rd_be16(body + 6u);
+                    double const fs = decode_apple_ext80(body + 8u);
+                    if (ch == 0u || ch > 32u || fs < 1.0 || fs > 768000.0) return false;
+                    uint32_t const sr = static_cast<uint32_t>(std::llround(fs));
+                    std::string comp = "none";
+                    if (is_aifc && want >= 22u && static_cast<size_t>(ifs.gcount()) >= 22u) {
+                        comp = to_lower_ascii(std::string(reinterpret_cast<const char *>(body + 18u), 4u));
+                    }
+                    if (comp == "fl32" || comp == "fl64") {
+                        out.valid = true;
+                        out.sample_rate = sr;
+                        out.channels = ch;
+                        out.bits_per_sample = (comp == "fl64") ? 64u : 32u;
+                        out.is_float = true;
+                        return true;
+                    }
+                    if (comp != "none" && comp != "sowt" && comp != "twos") return false;
+                    if (bps != 8u && bps != 16u && bps != 24u && bps != 32u) return false;
+                    out.valid = true;
+                    out.sample_rate = sr;
+                    out.channels = ch;
+                    out.bits_per_sample = bps;
+                    out.is_float = false;
+                    return true;
+                }
+                uint64_t const skip = static_cast<uint64_t>(csz) + static_cast<uint64_t>(csz & 1u);
+                ifs.seekg(static_cast<std::streamoff>(skip), std::ios::cur);
+                if (!ifs) return false;
+            }
+            return false;
+        }
+
+        if (fmt == AudioFormat::Caf) {
+            uint8_t hdr[8]{};
+            ifs.read(reinterpret_cast<char *>(hdr), 8);
+            if (ifs.gcount() != 8 || std::memcmp(hdr, "caff", 4) != 0 || rd_be16(hdr + 4u) != 1u) return false;
+            for (int iter = 0; iter < 256; ++iter) {
+                uint8_t chdr[12]{};
+                ifs.read(reinterpret_cast<char *>(chdr), 12);
+                if (ifs.gcount() != 12) return false;
+                int64_t const csz = static_cast<int64_t>(rd_be64(chdr + 4u));
+                if (std::memcmp(chdr, "desc", 4) == 0) {
+                    if (csz >= 0 && csz < 32) return false;
+                    uint8_t body[32]{};
+                    ifs.read(reinterpret_cast<char *>(body), 32);
+                    if (ifs.gcount() != 32) return false;
+                    double const fs = std::bit_cast<double>(rd_be64(body));
+                    if (fs < 1.0 || fs > 768000.0) return false;
+                    if (std::memcmp(body + 8u, "lpcm", 4) != 0) return false;
+                    uint32_t const flags = rd_be32(body + 12u);
+                    uint32_t const ch = rd_be32(body + 24u);
+                    uint32_t const bpc = rd_be32(body + 28u);
+                    bool const is_flt = (flags & 1u) != 0u;
+                    if (ch == 0u || ch > 32u) return false;
+                    if (is_flt ? (bpc != 32u && bpc != 64u) : (bpc != 8u && bpc != 16u && bpc != 24u && bpc != 32u)) {
+                        return false;
+                    }
+                    out.valid = true;
+                    out.sample_rate = static_cast<uint32_t>(std::llround(fs));
+                    out.channels = static_cast<uint16_t>(ch);
+                    out.bits_per_sample = static_cast<uint16_t>(bpc);
+                    out.is_float = is_flt;
+                    return true;
+                }
+                if (csz < 0) return false;
+                ifs.seekg(static_cast<std::streamoff>(csz), std::ios::cur);
+                if (!ifs) return false;
+            }
+            return false;
+        }
+
+        if (fmt == AudioFormat::Au) {
+            uint8_t hdr[24]{};
+            ifs.read(reinterpret_cast<char *>(hdr), 24);
+            if (ifs.gcount() != 24 || std::memcmp(hdr, ".snd", 4) != 0) return false;
+            uint32_t const doff = rd_be32(hdr + 4u);
+            uint32_t const enc = rd_be32(hdr + 12u);
+            uint32_t const sr = rd_be32(hdr + 16u);
+            uint32_t const ch = rd_be32(hdr + 20u);
+            if (doff < 24u || sr == 0u || ch == 0u || ch > 32u) return false;
+            uint16_t bps = 0u;
+            bool is_flt = false;
+            if (enc == 2u) {
+                bps = 8u;
+            } else if (enc == 3u) {
+                bps = 16u;
+            } else if (enc == 4u) {
+                bps = 24u;
+            } else if (enc == 5u) {
+                bps = 32u;
+            } else if (enc == 6u) {
+                bps = 32u;
+                is_flt = true;
+            } else if (enc == 7u) {
+                bps = 64u;
+                is_flt = true;
+            } else {
+                return false;
+            }
+            out.valid = true;
+            out.sample_rate = sr;
+            out.channels = static_cast<uint16_t>(ch);
+            out.bits_per_sample = bps;
+            out.is_float = is_flt;
+            return true;
+        }
+
+        return false;
+    }
+
 } // namespace takio::detail

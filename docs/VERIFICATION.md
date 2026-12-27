@@ -446,6 +446,14 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Public Corpus Timing Ratio` ([52057348189](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52057348189)) | PASS | Against `v2.14.0`, all presets but `-p2e`, AMD EPYC 9V45: encoding `0.992x` to `1.005x`, decoding `0.998x` to `1.015x`, sizes identical |
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52060200055](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52060200055)) | PASS | Dry run; nothing published |
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52062393238](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393238)) | PASS | Published 05:44:48 UTC; the digests of all files match `SHA256SUMS` |
+| 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Public Corpus Benchmark` ([52062393229](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393229)) | `7/7` PASS | Tag `v2.15.0` corpus & byte checks |
+| 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Timing Ratio` ([52062393262](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393262)), `Competitor Timing` ([52062393265](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393265)) | `1/1`, `1/1` PASS | Tag `v2.15.0` timing |
+| 2026-12-27 | `b06d2f4` (`PR #114`) | `Build & Test` ([52064635061](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52064635061)) | `14/17` (`2` skipped, `1` FAIL) | FAIL (`Published Release Notes Check`): release run row lacked commit SHA |
+| 2026-12-27 | `c728a50` (`PR #114`) | `Build & Test` ([52065203148](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065203148)) | `15/17` PASS | Docs-only PR #114 (`2` skipped) |
+| 2026-12-27 | `c728a50` (`PR #114`) | `Ref Compat` ([52065203118](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065203118)), `CodeQL` ([52065203117](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065203117)) | `4/5`, `1/2` PASS | Docs-only PR #114 |
+| 2026-12-27 | `7ffe9ec` (`main`) | `Build & Test` ([52065477319](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477319)), `Corpus` ([52065477316](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477316)) | `17/17`, `7/7` PASS | Merge of PR #114 |
+| 2026-12-27 | `7ffe9ec` (`main`) | `Ref Compat` ([52065477336](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477336)), `CodeQL` ([52065477344](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477344)) | `5/5`, `2/2` PASS | Merge of PR #114 |
+| 2026-12-27 | `7ffe9ec` (`main`) | `Scheduled libFuzzer Fuzzing` ([52097173295](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52097173295)) | `15/15` PASS | Scheduled release-depth fuzzing; 0 crashes |
 
 ---
 
