@@ -445,7 +445,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52056882048](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52056882048)) | FAIL | Dry run, refused: no timing run on this commit yet |
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Public Corpus Timing Ratio` ([52057348189](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52057348189)) | PASS | Against `v2.14.0`, all presets but `-p2e`, AMD EPYC 9V45: encoding `0.992x` to `1.005x`, decoding `0.998x` to `1.015x`, sizes identical |
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52060200055](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52060200055)) | PASS | Dry run; nothing published |
-| 2026-12-27 | `v2.15.0` | `Release` ([52062393238](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393238)) | PASS | Published 05:44:48 UTC; the digests of all files match `SHA256SUMS` |
+| 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52062393238](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393238)) | PASS | Published 05:44:48 UTC; the digests of all files match `SHA256SUMS` |
 
 ---
 
