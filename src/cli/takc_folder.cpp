@@ -2010,8 +2010,10 @@ namespace takc_cli {
             if (!opts.cfg.overwrite && dest_exists) {
                 if (auto const prev_it = run.state.find(e.rel_dest_key); prev_it != run.state.end()) {
                     const SourceState &known = prev_it->second;
-                    if (known.root_id == run.root_id && !known.src_hash.empty() && known.src_rel_key == e.rel_src_key &&
-                        e.have_src_mtime && e.sidecar_sig != "err" && known.src_size == e.src_size &&
+                    if ((known.root_id == run.root_id ||
+                         (!known.sample_hash.empty() && file.source_sample == known.sample_hash)) &&
+                        !known.src_hash.empty() && known.src_rel_key == e.rel_src_key && e.have_src_mtime &&
+                        e.sidecar_sig != "err" && known.src_size == e.src_size &&
                         known.src_mtime_ticks == e.src_mtime_ticks && known.sidecar_sig == e.sidecar_sig &&
                         file.source_hash != known.src_hash) {
                         std::error_code cur_sz_ec;
@@ -3031,7 +3033,7 @@ namespace takc_cli {
                     const RecordedSource &mrec = selected[midx];
                     if (lower_extension(path_from_utf8(mrec.src_rel)) != df_ext) continue;
                     bool const want_corr = mrec.st.sidecar_sig.starts_with("1:");
-                    if (want_corr != df_has_corr) continue;
+                    if (want_corr && !df_has_corr) continue;
                     std::string const &h = [&]() -> const std::string & {
                         if (want_corr) {
                             if (!computed_corr) {

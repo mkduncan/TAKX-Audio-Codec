@@ -424,6 +424,39 @@ def main() -> int:
             f"rc={r_ov.returncode}, sum={parse_summary(r_ov.stdout)[:4]}",
         )
 
+        # 1b2. Silent rot after the source folder itself was moved/renamed (>1 MiB WAV, byte flipped outside the
+        # 16x64 KiB sample windows so sample_hash still establishes source lineage across the moved root).
+        mv_rot_src1 = work / "mv_rot_src1"
+        mv_rot_src2 = work / "mv_rot_src2"
+        mv_rot_lib = work / "mv_rot_lib"
+        mv_rot_src1.mkdir()
+        big_pcm = make_pcm16_stereo(655360, 19)  # 2,621,440 bytes PCM (~2.5 MiB)
+        write_wav_16s(mv_rot_src1 / "big.wav", big_pcm)
+        r_big0 = run("-e", "-x", "-p0", "-q", mv_rot_src1, mv_rot_lib)
+        check(r_big0.returncode == 0, "baseline 2.5 MiB .wav converts cleanly")
+        good_big_out = (mv_rot_lib / "big.takx").read_bytes()
+        mv_rot_src1.rename(mv_rot_src2)
+        # Offset 100,000 sits strictly between sample piece 0 [0, 65536) and piece 1 [170396, 235932).
+        flip_byte_in_file(mv_rot_src2 / "big.wav", 100000, keep_mtime=True)
+        r_big_rot = run("-e", "-x", "-p1", "-q", mv_rot_src2, mv_rot_lib)
+        check(
+            r_big_rot.returncode == 1
+            and parse_summary(r_big_rot.stdout)[:4] == (1, 0, 0, 1)
+            and "big.wav" in r_big_rot.stderr
+            and (mv_rot_lib / "big.takx").read_bytes() == good_big_out
+            and decode_to_pcm_md5(takc, mv_rot_lib / "big.takx", tmp_chk, "big_kept")
+            == hashlib.md5(big_pcm).hexdigest(),
+            "moved source folder still refuses silently rotted .wav outside sampled regions",
+            f"rc={r_big_rot.returncode}, err={r_big_rot.stderr.strip()[:200]!r}",
+        )
+        r_big_ov = run("-e", "-x", "-p1", "-overwrite", "-q", mv_rot_src2, mv_rot_lib)
+        check(
+            r_big_ov.returncode == 0
+            and decode_to_pcm_md5(takc, mv_rot_lib / "big.takx", tmp_chk, "big_ov") != hashlib.md5(big_pcm).hexdigest(),
+            "-overwrite replaces moved silently rotted .wav when requested",
+            f"rc={r_big_ov.returncode}",
+        )
+
         # 1c. Guard: damaged .tak and .takx sources keep their good outputs on re-conversion.
         d1_tak_src = work / "d1_tak_src"
         d1_tak_out = work / "d1_tak_out"
@@ -758,6 +791,28 @@ def main() -> int:
                     all("tags are not in a .wav copy" in rrep.damaged[k] for k in non_hyb_dmg),
                     "reverse direction (.wav library) warns that tags are not in a .wav copy",
                 )
+
+        # 3b. Hybrid .takx/.takxc decoded with -noc, then both files renamed together -> reported as moved, not gone+new.
+        noc_src = work / "noc_src"
+        noc_lib = work / "noc_lib"
+        noc_src.mkdir()
+        noc_w = tmp_chk / "noc_in.wav"
+        write_wav_16s(noc_w, make_pcm16_stereo(4096, 290))
+        assert run("-e", "-x", "-p0", "-lossy=10", "-c", "-q", noc_w, noc_src / "orig.takx").returncode == 0
+        assert (noc_src / "orig.takxc").is_file()
+        assert run("-d", "-noc", "-f=flac", "-q", noc_src, noc_lib).returncode == 0
+        (noc_src / "orig.takx").rename(noc_src / "renamed.takx")
+        (noc_src / "orig.takxc").rename(noc_src / "renamed.takxc")
+        r_noc_mv = run("--verify", "--source", noc_src, noc_lib)
+        noc_rep = parse_verify_source_output(r_noc_mv.stdout)
+        check(
+            r_noc_mv.returncode == 0
+            and noc_rep.moved == {"orig.takx": "renamed.takx"}
+            and not noc_rep.gone
+            and noc_rep.summary.get("new", 0) == 0,
+            "-noc hybrid .takx/.takxc pair renamed together is matched as moved",
+            f"rc={r_noc_mv.returncode}, moved={noc_rep.moved}, gone={noc_rep.gone}, sum={noc_rep.summary}",
+        )
 
         # =====================================================================
         print("\n=== 4. Shell execution of printed restore commands (special chars & Japanese) ===")
