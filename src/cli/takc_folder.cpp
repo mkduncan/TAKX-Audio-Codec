@@ -2010,8 +2010,8 @@ namespace takc_cli {
             if (!opts.cfg.overwrite && dest_exists) {
                 if (auto const prev_it = run.state.find(e.rel_dest_key); prev_it != run.state.end()) {
                     const SourceState &known = prev_it->second;
-                    if (!known.src_hash.empty() && known.src_rel_key == e.rel_src_key && e.have_src_mtime &&
-                        e.sidecar_sig != "err" && known.src_size == e.src_size &&
+                    if (known.root_id == run.root_id && !known.src_hash.empty() && known.src_rel_key == e.rel_src_key &&
+                        e.have_src_mtime && e.sidecar_sig != "err" && known.src_size == e.src_size &&
                         known.src_mtime_ticks == e.src_mtime_ticks && known.sidecar_sig == e.sidecar_sig &&
                         file.source_hash != known.src_hash) {
                         std::error_code cur_sz_ec;
@@ -2596,7 +2596,7 @@ namespace takc_cli {
                 (dst_fmt == takio::AudioFormat::Flac || dst_fmt == takio::AudioFormat::Wav ||
                  dst_fmt == takio::AudioFormat::Tak)) {
                 v.note = (dst_fmt == takio::AudioFormat::Wav)
-                             ? "copy still holds the audio (tags are not in a .wav copy)"
+                             ? "copy still holds the audio; tags are not in a .wav copy"
                              : "copy still holds the audio";
                 v.restore_cmd = "takc -e -x -overwrite " + q_copy + " " + q_orig;
                 return v;
@@ -2605,7 +2605,7 @@ namespace takc_cli {
                 (dst_fmt == takio::AudioFormat::Flac || dst_fmt == takio::AudioFormat::Wav ||
                  dst_fmt == takio::AudioFormat::Takx)) {
                 v.note = (dst_fmt == takio::AudioFormat::Wav)
-                             ? "copy still holds the audio (tags are not in a .wav copy)"
+                             ? "copy still holds the audio; tags are not in a .wav copy"
                              : "copy still holds the audio";
                 v.restore_cmd = "takc -e -tak -overwrite " + q_copy + " " + q_orig;
                 return v;

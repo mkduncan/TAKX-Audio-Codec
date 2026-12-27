@@ -862,7 +862,8 @@ namespace takio {
             if (got > 0u) bytes.insert(bytes.end(), chunk.data(), chunk.data() + got);
         }
         if (!ifs.eof()) throw std::runtime_error("Failed reading input audio file: " + input_path);
-        (void)decode_flac_bytes(bytes.data(), bytes.size(), cancel);
+        DecodedAudio const dec = decode_flac_bytes(bytes.data(), bytes.size(), cancel);
+        if (dec.num_frames == 0u) throw std::runtime_error("FLAC stream contains no audio frames");
     }
 
     bool probe_native_header(const std::string &input_path, AudioFormat fmt, AudioStreamHeader &out) {

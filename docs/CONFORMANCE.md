@@ -48,7 +48,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| V2160-01 | A folder conversion never copies damage over a good file: `.flac` checksum/integrity errors never fall back to FFmpeg in `auto` mode (single-file and folder), and `commit` keeps existing outputs when a source silently rotted without a new date/size (`src/io/native_flac.cpp`, `src/io/audio_transcoder.cpp`, `src/cli/takc_folder.cpp`) | `implemented` | `release/v2.16.0` | `folder_source_suite` section 1 (`tests/test_folder_source.py`) | Pending CI verification and 2.15.0 failure proof run |
+| V2160-01 | A folder conversion never copies damage over a good file: `.flac` checksum/integrity errors never fall back to FFmpeg in `auto` mode (single-file and folder), and `commit` keeps existing outputs when a source silently rotted without a new date/size (`src/io/native_flac.cpp`, `src/io/audio_transcoder.cpp`, `src/cli/takc_folder.cpp`) | `implemented` | `release/v2.16.0` | `folder_source_suite` section 1 (`tests/test_folder_source.py`); 2.15.0 failure proof on PR #116 `581ffb2` (`52180419371` FAIL on Linux & Windows: `PASS=9, FAIL=4`) | Pending full CI pass on `release/v2.16.0` |
 | V2160-02 | `takc --verify --source <music> <library>` checks recorded originals in either direction against `.takc_state.tsv`, distinguishes retagged vs damaged files via format checks, verifies copies, and prints shell-quoted restore commands (`src/cli/takc_folder.cpp`, `src/cli/takc.cpp`, `src/io/`) | `implemented` | `release/v2.16.0` | `folder_source_suite` sections 2–5 (`tests/test_folder_source.py`) | Pending CI verification on all 7 builds and unpacked release archives |
 
 ---

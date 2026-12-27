@@ -454,6 +454,9 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-27 | `7ffe9ec` (`main`) | `Build & Test` ([52065477319](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477319)), `Corpus` ([52065477316](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477316)) | `17/17`, `7/7` PASS | Merge of PR #114 |
 | 2026-12-27 | `7ffe9ec` (`main`) | `Ref Compat` ([52065477336](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477336)), `CodeQL` ([52065477344](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52065477344)) | `5/5`, `2/2` PASS | Merge of PR #114 |
 | 2026-12-27 | `7ffe9ec` (`main`) | `Scheduled libFuzzer Fuzzing` ([52097173295](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52097173295)) | `15/15` PASS | Scheduled release-depth fuzzing; 0 crashes |
+| 2026-12-27 | `581ffb2` (`PR #116`, not merged) | `Build & Test` ([52180419371](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52180419371)) | `1/3` FAIL | 2.15.0 proof: Linux & Windows fail both Item 1 holes (`PASS=9, FAIL=4`) |
+| 2026-12-27 | `1928f5c` (`PR #115`, draft) | `Build & Test` ([52180378635](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52180378635)) | `0/1` FAIL | Quick checks: 2 clang-tidy string-concat warnings in `takc_folder.cpp` |
+| 2026-12-27 | `96380df` (`PR #115`, draft) | `Build & Test` ([52180883972](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52180883972)) | `1/3` FAIL | Quick checks: 29/32 CTest pass; fixed zero-frame FLAC test, root_id switch, parser regex |
 
 ---
 
@@ -551,6 +554,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/folder-follows-source` | `ea3dda7` | [#112](https://github.com/mkduncan/TAKX-Audio-Codec/pull/112) | Merged; it is part of 2.15.0. |
 | `release/v2.15.0` | `15dfc3e` | [#113](https://github.com/mkduncan/TAKX-Audio-Codec/pull/113) | Merged; it is 2.15.0. |
 | `measure/folder-prune-builds`, `measure/folder-record` | `bc8999e`, `e9e8e01` | none | Temporary workflows for the runs named above; deleted unmerged. |
+| `proof/item1-revert-2150` | `581ffb2` | [#116](https://github.com/mkduncan/TAKX-Audio-Codec/pull/116) (closed) | Never-merged 2.15.0 Item 1 proof PR (`Build & Test` `52180419371` FAIL on Linux & Windows: both Item 1 holes failed, `PASS=9, FAIL=4`); closed unmerged and deleted (commits at `refs/pull/116/head`). |
 
 ---
 

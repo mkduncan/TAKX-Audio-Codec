@@ -87,7 +87,7 @@ def parse_verify_source_output(stdout: str) -> ParsedReport:
         last_damaged = None
         if ln.startswith("Changed: "):
             rest = ln[len("Changed: ") :]
-            m = re.match(r"^(.*) \(([^()]*)\)$", rest)
+            m = re.match(r"^(.+?) \(([^()]*)\)$", rest)
             if not m:
                 continue
             rel = norm_rel(m.group(1))
@@ -98,7 +98,7 @@ def parse_verify_source_output(stdout: str) -> ParsedReport:
                 rep.changed_meta.add(rel)
         elif ln.startswith("Damaged: "):
             rest = ln[len("Damaged: ") :]
-            m = re.match(r"^(.*) \((.*)\)$", rest)
+            m = re.match(r"^(.+?) \((.*)\)$", rest)
             if not m:
                 continue
             rel = norm_rel(m.group(1))

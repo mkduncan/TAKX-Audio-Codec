@@ -766,9 +766,6 @@ namespace takio::detail {
             total_decoded += block_size;
         }
 
-        if (total_decoded == 0ULL && si_total_samples > 0ULL) {
-            throw FlacIntegrityError("FLAC stream contains no audio frames");
-        }
         md5.finalize();
         bool md5_nonzero = false;
         for (uint8_t b : si_md5) {
