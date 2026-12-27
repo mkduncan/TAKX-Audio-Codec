@@ -221,7 +221,6 @@ namespace takc_cli {
             } else if (hashes != nullptr && (hashes->want_source || hashes->want_output) &&
                        !(xcfg.lossy_quality >= 0 && xcfg.write_correction)) {
                 std::filesystem::path const in_path = path_from_utf8(input_file);
-                std::filesystem::path const out_path = path_from_utf8(output_file);
                 std::error_code sz_ec;
                 uintmax_t const raw_fsize = std::filesystem::file_size(in_path, sz_ec);
 

@@ -558,6 +558,7 @@ namespace takc_cli {
                     file_.close();
                 }
             } catch (...) {
+                io_error_ = true;
             }
         }
         HashingOutputStreambuf(const HashingOutputStreambuf &) = delete;
