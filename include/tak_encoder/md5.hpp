@@ -22,6 +22,10 @@ namespace takenc {
 
         [[nodiscard]] std::array<uint8_t, 16> digest() const;
 
+        static void transform_single_blocks(uint32_t state[4], const uint8_t *blocks, size_t n_blocks) noexcept;
+        static void transform_pair_blocks(uint32_t s0[4], const uint8_t *b0, uint32_t s1[4], const uint8_t *b1,
+                                          size_t n_blocks) noexcept;
+
       private:
         void transform(const uint8_t block[64]);
 

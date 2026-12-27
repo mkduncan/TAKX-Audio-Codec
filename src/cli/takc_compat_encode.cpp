@@ -278,12 +278,18 @@ namespace takc_cli {
             takenc::ProgressCallback const progress = progress_line->callback<int64_t>();
             if (!from_stdin && !to_stdout && hashes != nullptr && !eff_cfg.write_correction &&
                 (hashes->want_source || hashes->want_output)) {
+                std::optional<SharedDualMd5> dual_md5;
+                SharedDualMd5 *dual_ptr = nullptr;
+                if (hashes->want_source && hashes->want_output) {
+                    dual_md5.emplace();
+                    dual_ptr = &(*dual_md5);
+                }
                 std::optional<HashingInputStreambuf> hash_in_buf;
                 std::unique_ptr<std::istream> hash_in_stream;
                 std::ifstream plain_in;
                 std::istream *in_ptr = nullptr;
                 if (hashes->want_source) {
-                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample);
+                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, nullptr, dual_ptr);
                     if (!hash_in_buf->open(path_from_utf8(input_file)))
                         throw std::runtime_error("Could not open WAV file");
                     hash_in_stream = std::make_unique<std::istream>(&(*hash_in_buf));
@@ -301,7 +307,7 @@ namespace takc_cli {
                 std::optional<HashingOutputStreambuf> hash_out_buf;
                 {
                     if (hashes->want_output) {
-                        hash_out_buf.emplace();
+                        hash_out_buf.emplace(dual_ptr);
                         if (!hash_out_buf->open(path_from_utf8(write_dest))) {
                             throw std::runtime_error("Could not open TAK file for writing");
                         }

@@ -224,6 +224,13 @@ namespace takc_cli {
                 std::error_code sz_ec;
                 uintmax_t const raw_fsize = std::filesystem::file_size(in_path, sz_ec);
 
+                std::optional<SharedDualMd5> dual_md5;
+                SharedDualMd5 *dual_ptr = nullptr;
+                if (hashes->want_source && hashes->want_output) {
+                    dual_md5.emplace();
+                    dual_ptr = &(*dual_md5);
+                }
+
                 std::optional<HashingInputStreambuf> hash_in_buf;
                 std::unique_ptr<std::istream> hash_in_stream;
                 std::ifstream plain_ifs;
@@ -232,7 +239,7 @@ namespace takc_cli {
                 uint64_t fsize = 0;
 
                 if (hashes->want_source) {
-                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample);
+                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, nullptr, dual_ptr);
                     if (!hash_in_buf->open(in_path)) {
                         throw std::runtime_error("TAK-X: cannot open input WAV file: " + input_file);
                     }
@@ -268,7 +275,7 @@ namespace takc_cli {
                 {
                     std::filesystem::path const write_path = path_from_utf8(write_dest);
                     if (hashes->want_output) {
-                        HashingOutputStreambuf hash_out_buf;
+                        HashingOutputStreambuf hash_out_buf(dual_ptr);
                         if (!hash_out_buf.open(write_path)) {
                             throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + output_file);
                         }
@@ -508,6 +515,13 @@ namespace takc_cli {
             } else if (!test_only && seek_spec.empty() && hashes != nullptr &&
                        (hashes->want_source || hashes->want_output)) {
                 std::filesystem::path const in_path = path_from_utf8(input_file);
+                std::optional<SharedDualMd5> dual_md5;
+                SharedDualMd5 *dual_ptr = nullptr;
+                if (hashes->want_source && hashes->want_output) {
+                    dual_md5.emplace();
+                    dual_ptr = &(*dual_md5);
+                }
+
                 std::optional<HashingInputStreambuf> hash_in_buf;
                 std::unique_ptr<std::istream> hash_in_stream;
                 std::ifstream plain_ifs;
@@ -515,7 +529,7 @@ namespace takc_cli {
                 std::istream *in_ptr = nullptr;
 
                 if (hashes->want_source) {
-                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, cancel);
+                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, cancel, dual_ptr);
                     if (!hash_in_buf->open(in_path)) {
                         throw std::runtime_error("TAK-X: cannot open input file: " + input_file);
                     }
@@ -563,7 +577,7 @@ namespace takc_cli {
                 std::optional<HashingOutputStreambuf> hash_out_buf;
                 {
                     if (hashes->want_output) {
-                        hash_out_buf.emplace();
+                        hash_out_buf.emplace(dual_ptr);
                         if (!hash_out_buf->open(write_path)) {
                             throw std::runtime_error("TAK-X: cannot create output WAV file: " + output_file);
                         }

@@ -644,6 +644,13 @@ namespace takc_cli {
         }
 
         bool const use_hash_in = (!from_stdin && !has_seek && hashes != nullptr && hashes->want_source);
+        bool const use_hash_out = (!test_only && !to_stdout && hashes != nullptr && hashes->want_output);
+        std::optional<SharedDualMd5> dual_md5;
+        SharedDualMd5 *dual_ptr = nullptr;
+        if (use_hash_in && use_hash_out) {
+            dual_md5.emplace();
+            dual_ptr = &(*dual_md5);
+        }
         std::optional<HashingInputStreambuf> hash_in_buf;
         std::unique_ptr<std::istream> hash_in_stream;
         std::ifstream in_file;
@@ -654,7 +661,7 @@ namespace takc_cli {
             in_stream = &std::cin;
         } else if (use_hash_in) {
             std::filesystem::path const in_path = path_from_utf8(input_file);
-            hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, cancel);
+            hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, cancel, dual_ptr);
             if (!hash_in_buf->open(in_path)) {
                 std::cerr << "Failed to open input file.\n";
                 return 1;
@@ -878,7 +885,6 @@ namespace takc_cli {
         PartialOutputFile guard;
 
         bool const direct_out = (hashes != nullptr && hashes->direct_output);
-        bool const use_hash_out = (!test_only && !to_stdout && hashes != nullptr && hashes->want_output);
         std::optional<HashingOutputStreambuf> hash_out_buf;
         std::unique_ptr<std::ostream> hash_out_stream;
         std::ofstream file_os;
@@ -886,6 +892,7 @@ namespace takc_cli {
         std::string temp_path;
         std::ostream *out_os = nullptr;
         bool const use_stored_wave_hdr = md.has_wave_data && !has_seek;
+        uint64_t initial_wav_data_bytes = 0;
         if (!test_only) {
             if (to_stdout) {
                 out_os = &std::cout;
@@ -893,7 +900,7 @@ namespace takc_cli {
                 temp_path = direct_out ? output_file : make_sibling_temp_path(output_file);
                 if (!direct_out) guard.track(temp_path);
                 if (use_hash_out) {
-                    hash_out_buf.emplace();
+                    hash_out_buf.emplace(dual_ptr);
                     if (!hash_out_buf->open(path_from_utf8(temp_path))) {
                         std::cerr << "Failed to open output file.\n";
                         return 1;
@@ -918,10 +925,10 @@ namespace takc_cli {
             } else {
                 uint64_t const out_samples =
                     has_seek ? (seek_end - seek_start) : static_cast<uint64_t>(stream_info.samples);
-                const uint64_t expected = out_samples * static_cast<uint64_t>(stream_info.channels) *
-                                          static_cast<uint64_t>(stream_info.bps / 8);
+                initial_wav_data_bytes = out_samples * static_cast<uint64_t>(stream_info.channels) *
+                                         static_cast<uint64_t>(stream_info.bps / 8);
                 if (!write_wav_header(*out_os, stream_info.sample_rate, stream_info.channels, stream_info.bps,
-                                      static_cast<uint32_t>(stream_info.ch_layout), expected)) {
+                                      static_cast<uint32_t>(stream_info.ch_layout), initial_wav_data_bytes)) {
                     return 1;
                 }
             }
@@ -1345,7 +1352,7 @@ namespace takc_cli {
                     const char pad = 0;
                     out_os->write(&pad, 1);
                 }
-                if (!to_stdout) {
+                if (!to_stdout && data_bytes != initial_wav_data_bytes) {
                     out_os->seekp(0);
                     if (!write_wav_header(*out_os, stream_info.sample_rate, stream_info.channels, stream_info.bps,
                                           static_cast<uint32_t>(stream_info.ch_layout), data_bytes)) {

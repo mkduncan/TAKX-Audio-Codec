@@ -73,6 +73,7 @@ namespace takio {
         bool verify_output = false; // built-in .flac and .wav writers: decode the file and compare the audio
         std::vector<std::string> *warnings = nullptr;
         const std::atomic<bool> *cancel = nullptr; // built-in .flac writer: throws soon after this becomes true
+        std::string *output_md5_out = nullptr;     // populated with whole-file hex MD5 when verify_output reads it back
     };
 
     struct TempWavGuard {

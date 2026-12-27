@@ -1407,7 +1407,9 @@ namespace takc_cli {
             enc_cap.source_correction = hashes.source_correction;
             enc_cap.want_source = direct_source && hashes.want_source;
             enc_cap.want_sample = direct_source && hashes.want_sample;
-            enc_cap.want_output = hashes.want_output;
+            // TAK 2.3.3 seeks back to patch metadata headers at EOF, so hashing during encode would be discarded;
+            // verify_encoded() captures the final .tak digest sequentially right below.
+            enc_cap.want_output = hashes.want_output && opts.use_takx;
             enc_cap.direct_output = true;
 
             int enc_rc = 0;
@@ -1503,6 +1505,7 @@ namespace takc_cli {
             topts.copy_tags = true; // --no-tags is about the tags of the source, which `tags` then lacks
             topts.verify_output = true;
             topts.cancel = &g_folder_interrupted;
+            topts.output_md5_out = hashes.want_output ? &hashes.output_hash : nullptr;
             takio::encode_wav_to_foreign(temp_wav.path, tmp_dest, opts.decode_to, topts, tags);
             return true;
         }
