@@ -10,6 +10,7 @@
 #include <future>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 
 #ifdef _WIN32
@@ -79,6 +80,43 @@ namespace takc_cli {
             bool ctrl_installed_ = false;
 #endif
         };
+
+        // For tests. TAKC_TEST_STOP=kill:7 ends the program at the seventh of these points, as a crash would there, and
+        // interrupt:7 acts like Ctrl+C there; a name instead of the number means the first point of that name.
+        // wait:<point>:<path> creates <path>.reached there and waits until <path> exists.
+        void test_point(const char *name) {
+            static std::string const spec = []() {
+#ifdef _WIN32
+                char *buf = nullptr;
+                size_t len = 0;
+                std::string text = (_dupenv_s(&buf, &len, "TAKC_TEST_STOP") == 0 && buf != nullptr) ? buf : "";
+                std::free(buf);
+                return text;
+#else
+                const char *text = std::getenv("TAKC_TEST_STOP");
+                return std::string(text != nullptr ? text : "");
+#endif
+            }();
+            static size_t count = 0;
+            static bool done = false;
+            if (spec.empty() || done) return;
+            ++count;
+            size_t const colon = std::min(spec.find(':'), spec.size() - 1u);
+            size_t const end = std::min(spec.find(':', colon + 1u), spec.size());
+            std::string const where = spec.substr(colon + 1u, end - colon - 1u);
+            if (where != name && where != std::to_string(count)) return;
+            done = true;
+            if (spec.starts_with("kill:")) std::_Exit(99);
+            if (spec.starts_with("interrupt:")) handle_folder_signal(0);
+            if (spec.starts_with("wait:") && end < spec.size()) {
+                std::string const path = spec.substr(end + 1u);
+                std::ofstream(path_from_utf8(path + ".reached")).close();
+                std::error_code ec;
+                while (!std::filesystem::exists(path_from_utf8(path), ec)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            }
+        }
 
         // Whether someone can answer a question.
         bool stdin_is_terminal() noexcept {
@@ -327,9 +365,14 @@ namespace takc_cli {
             std::string src_rel_key; // source path below the input folder
             std::string root_id;     // hash of the input folder's absolute path
             std::string sample_hash; // see sample_source_hash()
-            // Only for .flac and .wav outputs, which people edit: they tell whether the file is still as takc wrote it.
+            // Tell whether the output is still as takc wrote it. The time is recorded only for .flac and .wav outputs,
+            // which people edit; 0 for others.
             long long dst_mtime_ticks = 0;
-            std::string dst_hash; // MD5 of the whole file
+            std::string dst_hash; // see whole_file_hash()
+            // Empty when takc 2.14.0 or older recorded the output.
+            std::string dst_name; // path below the output folder, with '/', spelled as on the disk
+            std::string src_name; // the same below the input folder
+            std::string src_hash; // see source_hash()
         };
 
         // MD5 over up to sixteen 64 KiB pieces spread evenly over the file (all of a file of at
@@ -357,19 +400,24 @@ namespace takc_cli {
             return md5.to_string();
         }
 
-        // MD5 of all of a .flac or .wav output, taken when it is written, and again when its time is no longer the
-        // recorded one: it tells a copied file from an edited one, wherever the edit is. Empty when the file cannot be
-        // read.
-        std::string whole_file_hash(const std::filesystem::path &path) {
-            std::ifstream ifs(path, std::ios::binary);
-            if (!ifs) return {};
+        // MD5 of a whole file. Of an output, it is taken when the file is written, and again before it is moved or
+        // deleted, or when the time of a .flac or .wav output is no longer the recorded one: it tells a copied file
+        // from an edited one, wherever the edit is. Of a source and its correction file, it tells a moved file from
+        // another one. Empty when a file cannot be read, or when the run is interrupted.
+        std::string whole_file_hash(const std::filesystem::path &path, const std::filesystem::path &correction = {}) {
             takenc::MD5 md5;
             std::vector<char> buf(1u << 20);
-            while (ifs) {
-                ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-                md5.update(reinterpret_cast<const uint8_t *>(buf.data()), static_cast<size_t>(ifs.gcount()));
+            for (const auto *file : {&path, &correction}) {
+                if (file->empty()) continue;
+                std::ifstream ifs(*file, std::ios::binary);
+                if (!ifs) return {};
+                while (ifs) {
+                    if (g_folder_interrupted.load(std::memory_order_relaxed)) return {};
+                    ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                    md5.update(reinterpret_cast<const uint8_t *>(buf.data()), static_cast<size_t>(ifs.gcount()));
+                }
+                if (!ifs.eof()) return {};
             }
-            if (!ifs.eof()) return {};
             md5.finalize();
             return md5.to_string();
         }
@@ -496,15 +544,68 @@ namespace takc_cli {
             return "TAKC_FOLDER_STATE 5 " + std::to_string(Period::num) + " " + std::to_string(Period::den);
         }
 
+        // The record is a log: a later line about an output replaces an earlier one. This line says that the output is
+        // there. takc 2.13.0 and later read it.
         std::string state_entry_line(const std::string &key, const SourceState &st) {
             return hex_encode_utf8(key) + '\t' + std::to_string(st.src_size) + '\t' +
                    std::to_string(st.src_mtime_ticks) + '\t' + std::to_string(st.dst_size) + '\t' + st.cfg_hash + '\t' +
                    st.sidecar_sig + '\t' + hex_encode_utf8(st.src_rel_key) + '\t' + st.root_id + '\t' + st.sample_hash +
-                   (st.dst_hash.empty() ? std::string()
-                                        : '\t' + std::to_string(st.dst_mtime_ticks) + '\t' + st.dst_hash);
+                   (st.dst_mtime_ticks == 0 ? std::string()
+                                            : '\t' + std::to_string(st.dst_mtime_ticks) + '\t' + st.dst_hash) +
+                   '\n';
         }
 
-        bool parse_state_entry(const std::string &line, std::string &key, SourceState &st) {
+        // This line comes before that one, and before the output gets its name: after an interruption between the two,
+        // the file is recognised by its content. takc 2.14.0 and older skip it. Empty when the content is not known.
+        std::string state_content_line(const SourceState &st) {
+            if (st.src_hash.empty() || st.dst_hash.empty()) return {};
+            return hex_encode_utf8(st.dst_name) + '\t' + hex_encode_utf8(st.src_name) + '\t' +
+                   std::to_string(st.src_size) + '\t' + std::to_string(st.src_mtime_ticks) + '\t' +
+                   std::to_string(st.dst_size) + '\t' + st.cfg_hash + '\t' + st.sidecar_sig + '\t' + st.root_id + '\t' +
+                   st.sample_hash + '\t' + std::to_string(st.dst_mtime_ticks) + '\t' + st.dst_hash + '\t' +
+                   st.src_hash + '\n';
+        }
+
+        // The output is no longer there. takc 2.14.0 and older skip this line too.
+        std::string state_removal_line(const std::string &key) {
+            return hex_encode_utf8(key) + "\tremoved\n";
+        }
+
+        std::string normalize_collision_key(const std::filesystem::path &p) {
+            std::string s = utf8_from_path(p.lexically_normal());
+#ifdef _WIN32
+            for (char &c : s) {
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (c == '\\') c = '/';
+            }
+#endif
+            return s;
+        }
+
+        std::string recorded_name(const std::filesystem::path &relative) {
+            std::string s = utf8_from_path(relative);
+#ifdef _WIN32
+            std::replace(s.begin(), s.end(), '\\', '/');
+#endif
+            return s;
+        }
+
+        // Whether a recorded name is one below a folder.
+        bool is_inner_name(const std::string &name) {
+            std::filesystem::path const p = path_from_utf8(name);
+            return !p.empty() && !p.has_root_path() && p.has_filename() && p == p.lexically_normal() &&
+                   *p.begin() != "..";
+        }
+
+        struct FolderRecord {
+            std::unordered_map<std::string, SourceState> outputs; // by the key of the output below the output folder
+            std::unordered_map<std::string, SourceState> begun;   // with a content line only
+            bool interrupted = false;                             // it has lines that only an interrupted run leaves
+            bool usable = false;  // there is a record, and it starts with the header that takc writes
+            bool damaged = false; // there is one, and something in it cannot be read
+        };
+
+        bool parse_state_line(const std::string &line, FolderRecord &record) {
             std::vector<std::string> f;
             for (size_t start = 0u;;) {
                 size_t const tab = line.find('\t', start);
@@ -512,11 +613,41 @@ namespace takc_cli {
                 if (tab == std::string::npos) break;
                 start = tab + 1u;
             }
-            if ((f.size() != 9u && f.size() != 11u) || !hex_decode_utf8(f[0], key) ||
-                !hex_decode_utf8(f[6], st.src_rel_key)) {
-                return false;
+            std::string key;
+            SourceState st;
+            if (f.size() == 2u) {
+                if (f[1] != "removed" || !hex_decode_utf8(f[0], key)) return false;
+                record.outputs.erase(key);
+                record.begun.erase(key);
+                record.interrupted = true;
+                return true;
             }
             try {
+                if (f.size() == 12u) {
+                    if (!hex_decode_utf8(f[0], st.dst_name) || !hex_decode_utf8(f[1], st.src_name) ||
+                        !is_inner_name(st.dst_name) || !is_inner_name(st.src_name) || f[10].size() != 32u ||
+                        f[11].size() != 32u) {
+                        return false;
+                    }
+                    st.src_size = std::stoull(f[2]);
+                    st.src_mtime_ticks = std::stoll(f[3]);
+                    st.dst_size = std::stoull(f[4]);
+                    st.cfg_hash = f[5];
+                    st.sidecar_sig = f[6];
+                    st.root_id = f[7];
+                    st.sample_hash = f[8];
+                    st.dst_mtime_ticks = std::stoll(f[9]);
+                    st.dst_hash = f[10];
+                    st.src_hash = f[11];
+                    st.src_rel_key = normalize_collision_key(path_from_utf8(st.src_name));
+                    key = normalize_collision_key(path_from_utf8(st.dst_name));
+                    record.begun[std::move(key)] = std::move(st);
+                    return true;
+                }
+                if ((f.size() != 9u && f.size() != 11u) || !hex_decode_utf8(f[0], key) ||
+                    !hex_decode_utf8(f[6], st.src_rel_key)) {
+                    return false;
+                }
                 st.src_size = std::stoull(f[1]);
                 st.src_mtime_ticks = std::stoll(f[2]);
                 st.dst_size = std::stoull(f[3]);
@@ -529,69 +660,84 @@ namespace takc_cli {
             st.root_id = f[7];
             st.sample_hash = f[8];
             if (f.size() == 11u) st.dst_hash = f[10];
-            return !st.cfg_hash.empty() && !st.sidecar_sig.empty() && !st.src_rel_key.empty() && !st.root_id.empty() &&
-                   !st.sample_hash.empty();
+            if (st.cfg_hash.empty() || st.sidecar_sig.empty() || st.src_rel_key.empty() || st.root_id.empty() ||
+                st.sample_hash.empty()) {
+                return false;
+            }
+            // The content line in front of this one is about the same file, unless takc 2.14.0 or older wrote this one.
+            if (auto const content = record.begun.find(key); content != record.begun.end()) {
+                if (state_entry_line(key, content->second) == line + '\n') st = std::move(content->second);
+                record.begun.erase(content);
+            }
+            record.outputs[std::move(key)] = std::move(st);
+            return true;
         }
 
-        std::unordered_map<std::string, SourceState> load_folder_state(const std::filesystem::path &state_path,
-                                                                       bool &header_ok_out) {
-            header_ok_out = false;
-            std::unordered_map<std::string, SourceState> map;
-            std::ifstream ifs(state_path, std::ios::binary);
-            if (!ifs) return map;
+        FolderRecord load_folder_record(const std::filesystem::path &path) {
+            FolderRecord record;
+            std::error_code ec;
+            if (std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found)
+                return record;
+            std::ifstream ifs(path, std::ios::binary);
             std::string line;
-            if (!std::getline(ifs, line)) return map;
+            record.damaged = true;
+            if (!ifs || !std::getline(ifs, line)) return record;
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line != state_header_line()) return map;
-            header_ok_out = true;
+            if (line != state_header_line()) return record;
+            record.usable = true;
+            record.damaged = ifs.eof(); // takc ends every line with a line break
             while (std::getline(ifs, line)) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.empty()) continue;
-                std::string key;
-                SourceState st;
-                if (parse_state_entry(line, key, st)) map[std::move(key)] = std::move(st);
+                if (ifs.eof() || (!line.empty() && !parse_state_line(line, record))) record.damaged = true;
             }
-            return map;
+            if (ifs.bad()) record.damaged = true;
+            record.interrupted = record.interrupted || !record.begun.empty();
+            return record;
         }
 
-        void append_folder_state_entry(const std::filesystem::path &state_path, bool &header_written,
-                                       const std::string &key, const SourceState &st) {
-            std::ios_base::openmode mode = std::ios::binary | (header_written ? std::ios::app : std::ios::trunc);
-            std::ofstream ofs(state_path, mode);
-            if (!ofs) return;
+        bool append_to_folder_record(const std::filesystem::path &path, bool &header_written,
+                                     const std::string &lines) {
+            std::ios_base::openmode const mode = std::ios::binary | (header_written ? std::ios::app : std::ios::trunc);
+            std::ofstream ofs(path, mode);
+            if (!ofs) return false;
             if (!header_written) {
                 ofs << state_header_line() << '\n';
                 header_written = true;
             }
-            ofs << state_entry_line(key, st) << '\n';
+            ofs << lines;
             ofs.flush();
+            return static_cast<bool>(ofs);
         }
 
-        void write_folder_state_atomic(const std::filesystem::path &state_path,
-                                       const std::unordered_map<std::string, SourceState> &state_map) {
+        void write_folder_record(const std::filesystem::path &path,
+                                 const std::unordered_map<std::string, SourceState> &outputs) {
             std::vector<std::string> keys;
-            keys.reserve(state_map.size());
-            for (const auto &[k, v] : state_map) {
+            keys.reserve(outputs.size());
+            for (const auto &[k, v] : outputs) {
                 (void)v;
                 keys.push_back(k);
             }
             std::sort(keys.begin(), keys.end());
-            std::string const state_utf8 = utf8_from_path(state_path);
-            std::string const tmp_state = make_sibling_temp_path(state_utf8);
+            std::string const path_utf8 = utf8_from_path(path);
+            std::string const tmp_path = make_sibling_temp_path(path_utf8);
             PartialOutputFile tmp_guard;
-            tmp_guard.track(tmp_state);
+            tmp_guard.track(tmp_path);
+            test_point("rewrite");
             {
-                std::ofstream ofs(path_from_utf8(tmp_state), std::ios::binary | std::ios::trunc);
+                std::ofstream ofs(path_from_utf8(tmp_path), std::ios::binary | std::ios::trunc);
                 if (!ofs) return;
                 ofs << state_header_line() << '\n';
                 for (const auto &k : keys) {
-                    ofs << state_entry_line(k, state_map.at(k)) << '\n';
+                    const SourceState &st = outputs.at(k);
+                    ofs << state_content_line(st) << state_entry_line(k, st);
                 }
                 ofs.flush();
                 if (!ofs) return;
             }
-            atomic_replace_file(tmp_state, state_utf8);
+            test_point("rewritten");
+            atomic_replace_file(tmp_path, path_utf8);
             tmp_guard.keep();
+            test_point("replaced");
         }
 
         bool is_supported_folder_input(takio::AudioFormat fmt, const FolderConvertOptions &opts) {
@@ -660,6 +806,8 @@ namespace takc_cli {
             std::string dest_key;
             std::string rel_dest_key;
             std::string rel_src_key;
+            std::string dst_name; // as in SourceState
+            std::string src_name;
             takio::AudioFormat in_fmt = takio::AudioFormat::Unknown;
             uint64_t src_size = 0;
             // Set by decide_folder_file(), before the source is read.
@@ -673,24 +821,13 @@ namespace takc_cli {
             std::string reason;
         };
 
-        std::string normalize_collision_key(const std::filesystem::path &p) {
-            std::string s = utf8_from_path(p.lexically_normal());
-#ifdef _WIN32
-            for (char &c : s) {
-                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-                if (c == '\\') c = '/';
-            }
-#endif
-            return s;
-        }
-
-        // Names one file whatever its path is called. Whether two names mean the same file depends on the file
-        // system (case, Unicode form), so equal names alone do not find every collision. Empty when unknown.
+        // Names one file or folder whatever its path is called. Whether two names mean the same file depends on the
+        // file system (case, Unicode form), so equal names alone do not find every collision. Empty when unknown.
         std::string file_identity(const std::filesystem::path &p) {
 #ifdef _WIN32
             HANDLE const h =
                 CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); // also opens folders
             if (h == INVALID_HANDLE_VALUE) return {};
             BY_HANDLE_FILE_INFORMATION info{};
             bool const ok = GetFileInformationByHandle(h, &info) != 0;
@@ -747,6 +884,12 @@ namespace takc_cli {
 
             long long const ticks = static_cast<long long>(mt.time_since_epoch().count());
             return "1:" + std::to_string(static_cast<uint64_t>(sz)) + ":" + std::to_string(ticks);
+        }
+
+        // The content of a source together with that of its correction file, if e.sidecar_sig says that it has one.
+        std::string source_hash(const FolderEntry &e) {
+            return whole_file_hash(e.src_fs, e.sidecar_sig.starts_with("1:") ? path_from_utf8(e.src_utf8 + "c")
+                                                                             : std::filesystem::path());
         }
 
         template <typename VisitFile>
@@ -848,12 +991,24 @@ namespace takc_cli {
             explicit FolderRun(const FolderConvertOptions &options) : opts(options) {}
 
             const FolderConvertOptions &opts;
+            std::filesystem::path in_root;
+            std::filesystem::path out_root;
             bool in_place = false; // the output folder is the input folder
             std::string cfg_hash;
             std::string root_id;
+            std::string root_identity;                 // file_identity() of the input folder
+            std::vector<std::filesystem::path> files;  // every file in the input folder
+            std::unordered_set<std::string> file_keys; // their paths below it, as in SourceState::src_rel_key
             std::unordered_map<std::string, size_t> dest_counts;
+            std::filesystem::path record_path;
+            bool record_usable = false; // see FolderRecord
             std::unordered_map<std::string, SourceState> state;
             bool state_updated = false;
+            size_t prunable_before = 0; // see is_prunable(); before this run converted anything
+            std::optional<std::unordered_map<std::string, std::string>> recorded_files; // file identity -> key
+            std::unordered_map<std::string, uint64_t> would_move; // --dry-run: key of a new output -> its size
+            // The sources that could not be converted: size -> sample_source_hash(), and name.
+            std::unordered_multimap<uint64_t, std::pair<std::string, std::string>> failed;
             std::unordered_map<std::string, std::string> outputs; // of this run: file identity -> source
             // --dry-run, for outputs that do not exist yet: identity of the source -> source, and the extensions
             // of the sources in each folder.
@@ -1001,7 +1156,45 @@ namespace takc_cli {
             return {};
         }
 
-        // Decides what happens to one file, for both directions and for --dry-run. Writes nothing.
+        // Gives a recorded output another key, and its source another name.
+        void rename_in_record(FolderRun &run, const std::string &old_key, const FolderEntry &e, SourceState st) {
+            st.dst_name = e.dst_name;
+            st.src_name = e.src_name;
+            st.src_rel_key = e.rel_src_key;
+            if (!run.opts.dry_run) {
+                append_to_folder_record(run.record_path, run.record_usable,
+                                        state_content_line(st) + state_entry_line(e.rel_dest_key, st) +
+                                            state_removal_line(old_key));
+            }
+            run.state.erase(old_key);
+            run.state[e.rel_dest_key] = std::move(st);
+            run.state_updated = true;
+        }
+
+        // The output of a source whose name changed only in a way that the file system ignores (case, Unicode form) is
+        // still the same file, but recorded under the old name.
+        void find_renamed_record(FolderRun &run, const FolderEntry &e) {
+            if (run.state.contains(e.rel_dest_key)) return;
+            if (!run.recorded_files) {
+                run.recorded_files.emplace();
+                for (const auto &[key, st] : run.state) {
+                    std::string id = file_identity(run.out_root / path_from_utf8(key));
+                    if (!id.empty()) run.recorded_files->emplace(std::move(id), key);
+                }
+            }
+            auto const same_file = run.recorded_files->find(file_identity(e.dest_fs));
+            if (same_file == run.recorded_files->end()) return;
+            auto const known = run.state.find(same_file->second);
+            if (known == run.state.end() || known->second.root_id != run.root_id) return;
+            std::filesystem::path const old_source = run.in_root / path_from_utf8(known->second.src_rel_key);
+            // The content too, because some file systems give several files the same identity.
+            if (file_identity(old_source) == file_identity(e.src_fs) && !known->second.src_hash.empty() &&
+                known->second.dst_hash == whole_file_hash(e.dest_fs)) {
+                rename_in_record(run, same_file->second, e, known->second);
+            }
+        }
+
+        // Decides what happens to one file, for both directions and for --dry-run. Writes no output.
         FolderDecision decide_folder_file(FolderRun &run, FolderEntry &e) {
             const FolderConvertOptions &opts = run.opts;
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
@@ -1014,6 +1207,11 @@ namespace takc_cli {
 
             if (run.dest_counts[e.dest_key] > 1u) {
                 return refuse("destination path collision for '" + e.dest_utf8 + "'");
+            }
+            if (auto const moved = run.would_move.find(e.rel_dest_key); moved != run.would_move.end()) {
+                d.action = FolderAction::Skip;
+                d.dest_size = moved->second;
+                return d;
             }
 
             e.have_src_mtime = read_mtime_ticks(e.src_fs, e.src_mtime_ticks);
@@ -1035,6 +1233,7 @@ namespace takc_cli {
             // An output that takc did not record is replaced only with -overwrite or on request.
             std::string existing;
             if (dest_exists && !st_ec && !opts.cfg.overwrite) {
+                find_renamed_record(run, e);
                 auto const state_it = run.state.find(e.rel_dest_key);
                 if (state_it == run.state.end()) {
                     existing = "already exists and is not tracked";
@@ -1283,7 +1482,8 @@ namespace takc_cli {
             std::string error;         // why it failed
             std::string messages;      // for stderr
             std::string source_sample; // see sample_source_hash()
-            std::string hash;          // see whole_file_hash(); only when decoding
+            std::string source_hash;   // see source_hash()
+            std::string hash;          // whole_file_hash() of the converted file
             uint64_t size = 0;
         };
 
@@ -1296,6 +1496,10 @@ namespace takc_cli {
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             try {
                 out.source_sample = sample_source_hash(e.src_fs, e.src_size);
+                // Beside the conversion, which leaves threads idle at times, or after it when only one may be used.
+                std::future<std::string> source = std::async(
+                    opts.cfg.threads == 1 ? std::launch::deferred : std::launch::async | std::launch::deferred,
+                    source_hash, std::cref(e));
                 if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages)
                                : encode_folder_file(opts, e, tmp_dest, progress))) {
                     return out;
@@ -1304,12 +1508,288 @@ namespace takc_cli {
                 uintmax_t const size = std::filesystem::file_size(path_from_utf8(tmp_dest), ec);
                 if (ec || size == 0u) throw std::runtime_error("encoded output file is empty");
                 out.size = static_cast<uint64_t>(size);
-                if (decoding) out.hash = whole_file_hash(path_from_utf8(tmp_dest));
+                out.hash = whole_file_hash(path_from_utf8(tmp_dest));
+                out.source_hash = source.get();
                 out.complete = true;
             } catch (const std::exception &ex) {
                 if (!g_folder_interrupted.load(std::memory_order_relaxed)) out.error = ex.what();
             }
             return out;
+        }
+
+        std::string shown_name(const std::string &name) {
+            return utf8_from_path(path_from_utf8(name).make_preferred());
+        }
+
+        bool is_missing(const std::filesystem::path &p) {
+            std::error_code ec;
+            return std::filesystem::symlink_status(p, ec).type() == std::filesystem::file_type::not_found;
+        }
+
+        // True when nothing has the name of a recorded source. An error other than "not found" does not count. `doubt`
+        // is the deepest folder on the way that is still there, if it is empty or cannot be read: a drive may be
+        // missing there.
+        bool source_is_gone(const FolderRun &run, const SourceState &st, std::string &doubt) {
+            doubt.clear();
+            std::filesystem::path const name = path_from_utf8(st.src_name.empty() ? st.src_rel_key : st.src_name);
+            if (run.file_keys.contains(st.src_rel_key) || !is_missing(run.in_root / name)) return false;
+            std::filesystem::path folder = name.parent_path();
+            while (!folder.empty() && is_missing(run.in_root / folder)) folder = folder.parent_path();
+            std::error_code ec;
+            std::filesystem::directory_iterator const first(folder.empty() ? run.in_root : run.in_root / folder, ec);
+            if (ec || first == std::filesystem::directory_iterator()) {
+                doubt = folder.empty() ? "." : utf8_from_path(folder.make_preferred());
+            }
+            return true;
+        }
+
+        // The recorded outputs of this input folder whose source is gone, except those that a source of this run needs.
+        std::vector<std::string> find_orphans(FolderRun &run, const std::vector<FolderEntry> &entries) {
+            std::unordered_set<std::string> needed;
+            needed.reserve(entries.size());
+            for (const auto &e : entries) needed.insert(e.rel_dest_key);
+            std::vector<std::string> orphans;
+            std::vector<std::string> forgotten;
+            std::string doubt;
+            for (const auto &[key, st] : run.state) {
+                if (st.root_id != run.root_id || needed.contains(key) || !source_is_gone(run, st, doubt)) continue;
+                bool const gone_too =
+                    is_missing(run.out_root / path_from_utf8(st.dst_name.empty() ? key : st.dst_name));
+                (gone_too ? forgotten : orphans).push_back(key);
+            }
+            for (const auto &key : forgotten) {
+                run.state.erase(key);
+                run.state_updated = true;
+            }
+            std::sort(orphans.begin(), orphans.end());
+            return orphans;
+        }
+
+        // The files that --prune must not touch, whatever their name: those of the input folder, and the outputs of the
+        // sources that are there.
+        std::unordered_set<std::string> find_needed_files(const FolderRun &run,
+                                                          const std::vector<FolderEntry> &entries) {
+            std::unordered_set<std::string> ids;
+            ids.reserve(run.files.size() + entries.size());
+            for (const auto &file : run.files) ids.insert(file_identity(file));
+            for (const auto &e : entries) ids.insert(file_identity(e.dest_fs));
+            return ids; // with the empty identity of a file that is not there
+        }
+
+        // Why --prune leaves an output where it is. Empty when it is a file that takc wrote, and all of it is
+        // unchanged.
+        std::string reason_to_keep(const FolderRun &run, const SourceState &st,
+                                   const std::unordered_set<std::string> &needed_files) {
+            if (st.src_hash.empty()) return "recorded by an older version of takc";
+            std::filesystem::path const name = path_from_utf8(st.dst_name);
+            std::filesystem::path file = run.out_root;
+            std::error_code ec;
+            for (const auto &part : name.parent_path()) {
+                file /= part;
+                if (std::filesystem::symlink_status(file, ec).type() != std::filesystem::file_type::directory) {
+                    return "reached through a link";
+                }
+            }
+            file /= name.filename();
+            std::filesystem::file_status const status = std::filesystem::symlink_status(file, ec);
+            if (status.type() != std::filesystem::file_type::regular) return "not a file any more";
+            if ((status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none) {
+                return "read-only";
+            }
+            auto const facts = [&file]() {
+                std::error_code size_ec;
+                long long mtime = 0;
+                bool const known = read_mtime_ticks(file, mtime);
+                return std::make_tuple(file_identity(file), std::filesystem::file_size(file, size_ec), mtime, known);
+            };
+            auto const before = facts();
+            if (std::get<0>(before).empty() || needed_files.contains(std::get<0>(before))) {
+                return "also a file of the input folder, or the output of another source";
+            }
+            if (std::get<1>(before) != st.dst_size || whole_file_hash(file) != st.dst_hash || facts() != before) {
+                return "changed after takc wrote it";
+            }
+            return {};
+        }
+
+        // Removes the folders of an output that is no longer there, as far as they are empty.
+        void remove_empty_folders(const FolderRun &run, const std::string &output_name) {
+            std::error_code ec;
+            for (std::filesystem::path folder = path_from_utf8(output_name).parent_path(); !folder.empty();
+                 folder = folder.parent_path()) {
+                std::filesystem::path const full = run.out_root / folder;
+                if (!std::filesystem::is_empty(full, ec) || ec || !std::filesystem::remove(full, ec)) return;
+            }
+        }
+
+        struct PruneResult {
+            size_t moved = 0;
+            size_t deleted = 0;
+            size_t kept = 0;
+            bool failed = false;
+            bool interrupted = false;
+        };
+
+        // A source without an output whose content is that of a recorded source that is gone was moved or renamed: its
+        // output is moved too.
+        void move_outputs(FolderRun &run, std::vector<FolderEntry> &entries, PruneResult &result) {
+            std::unordered_multimap<uint64_t, std::string> by_size;
+            for (const auto &key : find_orphans(run, entries)) {
+                const SourceState &st = run.state.at(key);
+                if (!st.src_hash.empty() && st.cfg_hash == run.cfg_hash) by_size.emplace(st.src_size, key);
+            }
+            if (by_size.empty()) return;
+            std::unordered_set<std::string> const needed_files = find_needed_files(run, entries);
+            auto const extension = [](const std::filesystem::path &file) {
+                std::string ext = utf8_from_path(file.extension());
+                for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return ext;
+            };
+
+            for (auto &e : entries) {
+                auto const [first, last] = by_size.equal_range(e.src_size);
+                if (first == last || run.dest_counts[e.dest_key] > 1u || !is_missing(e.dest_fs)) continue;
+                // See decide_folder_file().
+                if (run.opts.decode_to == takio::AudioFormat::Unknown &&
+                    !is_missing(path_from_utf8(e.dest_utf8 + "c"))) {
+                    continue;
+                }
+                long long mtime = 0;
+                if (!read_mtime_ticks(e.src_fs, mtime)) continue;
+                e.sidecar_sig = compute_sidecar_sig(e, run.opts);
+                std::string const hash = source_hash(e);
+                std::vector<std::string> same;
+                for (auto it = first; it != last; ++it) {
+                    const SourceState &st = run.state.at(it->second);
+                    if (st.src_hash == hash && st.sidecar_sig == e.sidecar_sig &&
+                        extension(path_from_utf8(st.src_name)) == extension(e.src_fs)) {
+                        same.push_back(it->second);
+                    }
+                }
+                std::sort(same.begin(), same.end());
+                for (const auto &key : same) {
+                    SourceState st = run.state.at(key);
+                    std::string doubt;
+                    std::string const old_name = st.dst_name;
+                    test_point("move");
+                    if (!source_is_gone(run, st, doubt) || !reason_to_keep(run, st, needed_files).empty()) continue;
+                    if (g_folder_interrupted.load(std::memory_order_relaxed)) break;
+                    if (run.opts.dry_run) {
+                        run.would_move.emplace(e.rel_dest_key, st.dst_size);
+                    } else {
+                        st.src_mtime_ticks = mtime;
+                        SourceState begun = st;
+                        begun.dst_name = e.dst_name;
+                        begun.src_name = e.src_name;
+                        std::error_code ec;
+                        std::filesystem::create_directories(e.dest_fs.parent_path(), ec);
+                        if (ec ||
+                            !append_to_folder_record(run.record_path, run.record_usable, state_content_line(begun))) {
+                            break; // it is converted, or that fails too and says why
+                        }
+                        test_point("rename");
+                        if (!is_missing(e.dest_fs)) break;
+                        std::filesystem::rename(run.out_root / path_from_utf8(old_name), e.dest_fs, ec);
+                        if (ec) break;
+                        test_point("renamed");
+                    }
+                    auto const used =
+                        std::find_if(first, last, [&key](const auto &item) { return item.second == key; });
+                    by_size.erase(used);
+                    rename_in_record(run, key, e, std::move(st));
+                    test_point("moved");
+                    if (!run.opts.dry_run) remove_empty_folders(run, old_name);
+                    ++result.moved;
+                    if (!run.opts.quiet) {
+                        std::cout << (run.opts.dry_run ? "Would move: " : "Moved: ") << shown_name(old_name) << " -> "
+                                  << shown_name(e.dst_name) << "\n";
+                    }
+                    break;
+                }
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    result.interrupted = true;
+                    return;
+                }
+            }
+        }
+
+        // Whether this is an output of this input folder that --prune could delete.
+        bool is_prunable(const FolderRun &run, const SourceState &st) {
+            return st.root_id == run.root_id && !st.src_hash.empty();
+        }
+
+        // Deletes the outputs whose source is gone, if they are as takc wrote them.
+        void delete_outputs(FolderRun &run, const std::vector<FolderEntry> &entries, PruneResult &result) {
+            std::vector<std::string> const orphans = find_orphans(run, entries);
+            if (orphans.empty()) return;
+            // The record knows the input folder by its path only, and another drive can have the same path.
+            auto const gone_count = std::count_if(orphans.begin(), orphans.end(), [&run](const std::string &key) {
+                return is_prunable(run, run.state.at(key));
+            });
+            if (!run.opts.prune_all && static_cast<size_t>(gone_count) > run.prunable_before / 2u) {
+                std::cerr << "Error: --prune deletes nothing, because " << gone_count << " of the "
+                          << run.prunable_before
+                          << " recorded sources are gone. This may be another drive or folder; if not, use "
+                             "--prune=all.\n";
+                result.failed = true;
+                return;
+            }
+            std::unordered_set<std::string> const needed_files = find_needed_files(run, entries);
+            for (const auto &key : orphans) {
+                const SourceState &st = run.state.at(key);
+                std::string const name = shown_name(st.dst_name.empty() ? key : st.dst_name);
+                test_point("delete");
+                std::string reason = reason_to_keep(run, st, needed_files);
+                // Last, because reading the output takes time: is the source really gone?
+                std::string doubt;
+                bool const same_folder = file_identity(run.in_root) == run.root_identity;
+                bool const gone = source_is_gone(run, st, doubt);
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    result.interrupted = true;
+                    return;
+                }
+                if (!same_folder || doubt == ".") {
+                    std::cerr << "Error: --prune stopped, because the input folder is no longer there.\n";
+                    result.failed = true;
+                    return;
+                }
+                if (!gone) continue;
+                // A renamed source that could not be converted has no other output. One that cannot be read may be any.
+                auto const [first, last] = run.failed.equal_range(st.src_size);
+                auto const same = std::find_if(first, last, [&st](const auto &source) {
+                    return source.second.first.empty() || source.second.first == st.sample_hash;
+                });
+                if (reason.empty() && same != last) {
+                    reason = "its source may be '" + same->second.second + "', which could not be converted";
+                }
+                if (reason.empty() && !doubt.empty()) {
+                    reason = "the folder '" + doubt + "' of its source is empty, as when a drive is missing";
+                }
+                if (!reason.empty()) {
+                    ++result.kept;
+                    if (!run.opts.quiet) {
+                        std::cout << (run.opts.dry_run ? "Would keep: " : "Kept: ") << name << " (" << reason << ")\n";
+                    }
+                    continue;
+                }
+                if (!run.opts.dry_run) {
+                    std::string const output_name = st.dst_name;
+                    std::error_code ec;
+                    if (!std::filesystem::remove(run.out_root / path_from_utf8(output_name), ec)) {
+                        std::cerr << "Error [" << name << "]: cannot delete the output: " << ec.message() << "\n";
+                        result.failed = true;
+                        continue;
+                    }
+                    test_point("deleted");
+                    append_to_folder_record(run.record_path, run.record_usable, state_removal_line(key));
+                    run.state.erase(key);
+                    run.state_updated = true;
+                    test_point("forgotten");
+                    remove_empty_folders(run, output_name);
+                }
+                ++result.deleted;
+                if (!run.opts.quiet) std::cout << (run.opts.dry_run ? "Would delete: " : "Deleted: ") << name << "\n";
+            }
         }
 
         // The number of threads that the decoders use for a file.
@@ -1359,6 +1839,17 @@ namespace takc_cli {
         std::filesystem::path const out_base = ec ? out_root.lexically_normal() : out_canon;
         ec.clear();
 
+        FolderRun run(opts);
+        run.in_root = in_root;
+        run.out_root = out_root;
+        run.root_identity = file_identity(in_root);
+        run.in_place =
+            out_base == in_base || (!run.root_identity.empty() && file_identity(out_root) == run.root_identity);
+        if (opts.prune && run.in_place) {
+            std::cerr << "Error: --prune needs an output folder that is not the input folder.\n";
+            return 1;
+        }
+
         bool const out_nested_in_in = (out_base != in_base) && is_path_within(out_base, in_base);
         bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
         std::string const out_ext = decoding        ? takio::default_extension_for_format(opts.decode_to)
@@ -1369,6 +1860,10 @@ namespace takc_cli {
         std::vector<FolderFailure> failures;
         scan_directory_tree(in_root, out_nested_in_in ? &out_base : nullptr, failures,
                             [&](const std::filesystem::path &cur) {
+                                std::filesystem::path const rel = cur.lexically_relative(in_root);
+                                run.files.push_back(cur);
+                                run.file_keys.insert(normalize_collision_key(rel));
+
                                 std::string const cur_name = utf8_from_path(cur.filename());
                                 if (is_temp_artifact_name(cur_name)) return;
 
@@ -1376,7 +1871,6 @@ namespace takc_cli {
                                 takio::AudioFormat const fmt = takio::detect_format_from_path(cur_utf8);
                                 if (!is_supported_folder_input(fmt, opts)) return;
 
-                                std::filesystem::path const rel = cur.lexically_relative(in_root);
                                 std::filesystem::path dest_rel = rel;
                                 dest_rel.replace_extension(path_from_utf8(out_ext));
                                 std::filesystem::path const dest_fs = out_root / dest_rel;
@@ -1390,6 +1884,8 @@ namespace takc_cli {
                                 entry.dest_key = normalize_collision_key(dest_fs);
                                 entry.rel_dest_key = normalize_collision_key(dest_rel);
                                 entry.rel_src_key = normalize_collision_key(rel);
+                                entry.dst_name = recorded_name(dest_rel);
+                                entry.src_name = recorded_name(rel);
                                 entry.in_fmt = fmt;
                                 std::error_code sz_ec;
                                 uintmax_t const sz = std::filesystem::file_size(cur, sz_ec);
@@ -1406,13 +1902,26 @@ namespace takc_cli {
             return 1;
         }
 
-        std::filesystem::path const state_path = out_root / ".takc_state.tsv";
-        bool state_header_ok = false;
-        FolderRun run(opts);
-        run.in_place = (out_base == in_base);
+        InterruptGuard const sig_guard;
         run.cfg_hash = compute_folder_config_fingerprint(opts);
         run.root_id = input_root_id(in_base);
-        run.state = load_folder_state(state_path, state_header_ok);
+        run.record_path = out_root / ".takc_state.tsv";
+        FolderRecord record = load_folder_record(run.record_path);
+        run.record_usable = record.usable;
+        run.state = std::move(record.outputs);
+        run.state_updated = record.interrupted;
+        // An interrupted run may have given a file its name without recording that.
+        for (auto &[key, st] : record.begun) {
+            std::filesystem::path const file = out_root / path_from_utf8(st.dst_name);
+            if (std::filesystem::symlink_status(file, ec).type() == std::filesystem::file_type::regular &&
+                std::filesystem::file_size(file, ec) == st.dst_size && whole_file_hash(file) == st.dst_hash) {
+                run.state[key] = std::move(st);
+            }
+        }
+        if (record.damaged && record.usable && !opts.dry_run) write_folder_record(run.record_path, run.state);
+        run.prunable_before =
+            static_cast<size_t>(std::count_if(run.state.begin(), run.state.end(),
+                                              [&run](const auto &output) { return is_prunable(run, output.second); }));
         // Detect destination path collisions (e.g. track.wav + track.flac -> track.takx).
         run.dest_counts.reserve(entries.size());
         for (const auto &e : entries) {
@@ -1420,13 +1929,26 @@ namespace takc_cli {
             if (opts.dry_run) run.source_exts[utf8_from_path(e.src_fs.parent_path())].insert(e.src_fs.extension());
         }
 
-        InterruptGuard const sig_guard;
+        // Only when all of the input folder was read and all of the record is known can a missing name mean anything.
+        bool const saw_all_sources = failures.empty() && !run.root_identity.empty();
+        bool const can_prune = opts.prune && saw_all_sources && !record.damaged;
+        PruneResult pruned;
+        if (opts.prune && !can_prune) {
+            std::cerr << "Error: --prune moves and deletes nothing, because "
+                      << (saw_all_sources ? "the record '" + utf8_from_path(run.record_path) +
+                                                "' is damaged or was written by another version of takc"
+                                          : std::string("the input folder could not be read completely"))
+                      << ".\n";
+            pruned.failed = true;
+        }
+        if (can_prune && !opts.cfg.overwrite) move_outputs(run, entries, pruned);
+
         size_t converted = 0;
         size_t skipped = 0;
         size_t without_tags = 0;
         uint64_t bytes_before = 0;
         uint64_t bytes_after = 0;
-        bool interrupted = false;
+        bool interrupted = pruned.interrupted;
 
         FolderProgressReporter progress(decoding ? "decode" : "encode", entries.size(),
                                         !opts.quiet && !opts.dry_run && is_stdout_tty());
@@ -1436,6 +1958,9 @@ namespace takc_cli {
         auto const fail = [&](const FolderEntry &e, const std::string &msg) {
             progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
             failures.push_back({e.rel_utf8, msg});
+            if (can_prune) {
+                run.failed.emplace(e.src_size, std::pair(sample_source_hash(e.src_fs, e.src_size), e.rel_utf8));
+            }
             report_progress();
         };
 
@@ -1465,12 +1990,9 @@ namespace takc_cli {
                 }
             }
             bool const direction_changed = source_was_made_from_destination(run, e);
-            atomic_replace_file(job.tmp_dest, e.dest_utf8);
-            job.tmp_guard.keep();
-            remember_output(run, e);
-
-            if (e.have_src_mtime && e.sidecar_sig != "err" && !file.source_sample.empty()) {
-                SourceState st;
+            bool const recordable = e.have_src_mtime && e.sidecar_sig != "err" && !file.source_sample.empty();
+            SourceState st;
+            if (recordable) {
                 st.src_size = e.src_size;
                 st.src_mtime_ticks = e.src_mtime_ticks;
                 st.dst_size = file.size;
@@ -1479,10 +2001,29 @@ namespace takc_cli {
                 st.src_rel_key = e.rel_src_key;
                 st.root_id = run.root_id;
                 st.sample_hash = file.source_sample;
-                if (decoding && read_mtime_ticks(e.dest_fs, st.dst_mtime_ticks)) st.dst_hash = file.hash;
-                run.state[e.rel_dest_key] = st;
+                if (decoding) (void)read_mtime_ticks(path_from_utf8(job.tmp_dest), st.dst_mtime_ticks);
+                st.dst_hash = file.hash;
+                st.dst_name = e.dst_name;
+                st.src_name = e.src_name;
+                test_point("begin");
+                // Not when the source changed meanwhile: the output may be from before or after that.
+                long long mtime = 0;
+                if (read_mtime_ticks(e.src_fs, mtime) && mtime == e.src_mtime_ticks &&
+                    compute_sidecar_sig(e, opts) == e.sidecar_sig) {
+                    st.src_hash = file.source_hash;
+                }
+                append_to_folder_record(run.record_path, run.record_usable, state_content_line(st));
+            }
+            test_point("commit");
+            atomic_replace_file(job.tmp_dest, e.dest_utf8);
+            job.tmp_guard.keep();
+            test_point("committed");
+            remember_output(run, e);
+            if (recordable) {
+                append_to_folder_record(run.record_path, run.record_usable, state_entry_line(e.rel_dest_key, st));
+                run.state[e.rel_dest_key] = std::move(st);
                 if (direction_changed) run.state.erase(e.rel_src_key);
-                append_folder_state_entry(state_path, state_header_ok, e.rel_dest_key, st);
+                test_point("recorded");
             }
         };
 
@@ -1547,6 +2088,10 @@ namespace takc_cli {
             }
 
             FolderDecision decision = decide_folder_file(run, e);
+            if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                interrupted = true;
+                break;
+            }
             auto const refuse = [&decision](std::string why) {
                 decision.action = FolderAction::Refuse;
                 decision.reason = std::move(why);
@@ -1618,8 +2163,16 @@ namespace takc_cli {
 
         progress.finish(converted + skipped + failures.size(), failures.size());
 
+        std::vector<std::string> orphans;
+        if (can_prune && !interrupted) {
+            delete_outputs(run, entries, pruned);
+            interrupted = pruned.interrupted || g_folder_interrupted.load(std::memory_order_relaxed);
+        } else if (!opts.prune && saw_all_sources && !interrupted) {
+            orphans = find_orphans(run, entries);
+        }
+
         if ((converted > 0u || run.state_updated) && !interrupted && !opts.dry_run) {
-            write_folder_state_atomic(state_path, run.state);
+            write_folder_record(run.record_path, run.state);
         }
 
         if (interrupted) {
@@ -1631,11 +2184,32 @@ namespace takc_cli {
                          "them.\n";
         }
 
+        // In a folder that is both, a source is often deleted on purpose, once it is converted.
+        if (!opts.quiet && !run.in_place) {
+            for (const auto &key : orphans) {
+                const SourceState &st = run.state.at(key);
+                std::cout << "Source is gone: " << shown_name(st.dst_name.empty() ? key : st.dst_name) << "\n";
+            }
+        }
+        auto const print_pruned = [&]() {
+            if (opts.prune) {
+                std::cout << "Pruned: " << pruned.moved << (opts.dry_run ? " to move, " : " moved, ") << pruned.deleted
+                          << (opts.dry_run ? " to delete, " : " deleted, ") << pruned.kept
+                          << (opts.dry_run ? " to keep\n" : " kept\n");
+            } else if (!orphans.empty()) {
+                std::cout << "Sources gone: " << orphans.size()
+                          << (run.in_place ? " (their outputs are kept)\n"
+                                           : " (their outputs are kept; --prune deletes them)\n");
+            }
+        };
+
+        bool const ok = failures.empty() && !interrupted && !pruned.failed;
         if (opts.dry_run) {
             std::cout << "Files: " << entries.size() << " total (" << converted << " to convert, " << skipped
-                      << " to skip, " << failures.size() << " to fail)\n"
-                      << "Dry run: nothing was written.\n";
-            return (failures.empty() && !interrupted) ? 0 : 1;
+                      << " to skip, " << failures.size() << " to fail)\n";
+            print_pruned();
+            std::cout << "Dry run: nothing was written.\n";
+            return ok ? 0 : 1;
         }
 
         size_t const total = entries.size();
@@ -1644,8 +2218,9 @@ namespace takc_cli {
                   << "Bytes: " << bytes_before << " before -> " << bytes_after << " after ("
                   << format_percent_ratio(bytes_after, bytes_before) << ")\n"
                   << "Failures: " << failures.size() << "\n";
+        print_pruned();
 
-        return (failures.empty() && !interrupted) ? 0 : 1;
+        return ok ? 0 : 1;
     }
 
     int do_folder_verify(const FolderVerifyOptions &opts) {

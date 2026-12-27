@@ -345,6 +345,44 @@ takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that 
 - The embedded pictures of one FLAC file may take up 12 MiB together. Pictures that do not fit are left out, with one warning that names the file.
 - Hybrid mode (`-lossy -c`), a correction file path (`-c=<path>`), `--seek`, and `--recover` work on single files only.
 
+### When Sources Are Moved, Renamed, or Deleted
+
+```bash
+takc -e -x -p2 --prune --dry-run /path/to/music /path/to/library   # list what would be moved and deleted
+takc -e -x -p2 --prune /path/to/music /path/to/library             # the library follows the music
+```
+
+When a source is gone, its output stays. Each run of `-e` or `-d` on a folder names such outputs (`Source is gone: Album/song.takx`) and counts them. Nothing else happens to them without `--prune`.
+
+With `--prune` the output of a moved or renamed source is moved too, instead of converting the source again, and the output of a deleted source is deleted. Folders that this leaves empty are removed.
+
+**Do not use `--prune` if you delete your originals after converting them.** The outputs are then the only copies, and `--prune` deletes them.
+
+What the words mean:
+
+- **Written by `takc`:** the output is recorded in `.takc_state.tsv`, by version 2.15.0 or later, as made from this input folder. Everything else in the output folder is never touched.
+- **Gone:** the whole input folder could be read, and nothing in it has the recorded name of the source, neither in its listing nor right before the output is deleted. A file that exists but cannot be opened is not gone.
+- **Unchanged:** the output is a file with the recorded size and the recorded MD5 of all its bytes. `takc` reads it right before it moves or deletes it.
+- **Moved:** the source is gone, and a source without an output has the same file extension and the same content (size and MD5 of all bytes, those of a correction file included). The options must be the same as well, or the file is converted again.
+
+`--prune` leaves an output where it is, and names the reason, when:
+
+- it was changed, or is read-only;
+- its source may only have a new name: one with the same content, or with the same size and an unreadable content, could not be converted in this run;
+- it was recorded by an older version. Delete such an output yourself. `-overwrite` converts and records the others anew;
+- it is a link, or a link leads to it from the output folder;
+- it is also a file of the input folder, or the output of a source that exists;
+- its source is not found elsewhere, and the folder of the source still exists but is empty: a drive may be missing there. If you emptied it yourself, delete it.
+
+`--prune` deletes nothing, and the exit code is `1`, when:
+
+- the input folder has no audio file, cannot be read completely, or disappears during the run;
+- more than half of the recorded sources are gone, because another drive may have the same path now. `--prune=all` deletes their outputs all the same;
+- the record is damaged;
+- the input folder is also the output folder. Then nothing is converted either.
+
+Without `--prune` a moved source is converted again and its old output stays, because a player or a playlist may still use the old name. If `takc` is interrupted at any point, run it again: it recognises its own files and goes on.
+
 ### CLI Options Reference
 
 **Exit codes & output safety:** `takc` exits `0` on success, `1` on any error (including invalid arguments, integrity failure, or a declined / non-interactive overwrite prompt), and `2` on partial recovery (`--recover`, when one or more damaged frames are replaced with silence). Every single-file output path writes to a unique sibling temporary file and renames atomically on success (leaving no partial output file and preserving pre-existing destinations on failure); hybrid pairs (`.tak`/`.takc` and `.takx`/`.takxc`) are renamed sequentially (main file, then correction sidecar).
@@ -354,6 +392,7 @@ takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that 
 | `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). `-e <in_dir> [out_dir]` and `-d [-f=flac] <in_dir> [out_dir]` convert a whole folder (see [above](#converting-a-folder)). For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
 | `--verify` | Verify a file or recursively verify a folder of `.tak`/`.takx` files (CRC-32/CRC-24 + stored MD5). Names damaged files on `stderr`, prints a summary, and exits `1` when a file is damaged or the folder has none. Always checks whole files, so it cannot be combined with `--seek`. |
 | `--dry-run` | With `-e` or `-d` and a folder: list what would be converted and what would fail, and write nothing. |
+| `--prune` | With `-e` or `-d` and a folder: move the outputs of moved sources and delete the outputs of deleted ones, if `takc` wrote them and they are unchanged (see [above](#when-sources-are-moved-renamed-or-deleted)). With `--dry-run`, only list them. `--prune=all` does it even when more than half of the sources are gone. |
 | `-x`, `-takx`, `--takx`, `--format=takx` | Use **TAK-X v2.1** format (`.takx` / `.takxc`) |
 | `-tak`, `--tak`, `--compat`, `--format=tak` | Force **TAK 2.3.3** compatible format (`.tak` / `.takc`) |
 | `--formats`, `-formats` | List all supported lossless and lossy audio formats and backends |
@@ -436,7 +475,7 @@ cc -std=c11 -Wall -Wextra "$sdk/examples/takx_to_wav.c" \
 
 ## Verification
 
-Run every registered local CTest target (all 22 targets when `ffmpeg` and `TAKX_BUILD_EXAMPLES=ON` are present):
+Run every registered local CTest target (some need `ffmpeg` or `TAKX_BUILD_EXAMPLES=ON`):
 
 ```sh
 ctest --test-dir build -C Release --output-on-failure

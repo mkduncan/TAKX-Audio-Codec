@@ -163,8 +163,8 @@ def main() -> int:
         convert("music -> .takx, second run", (total, 0, total, 0), "-e", "-x", "-p1", music, library)
         state_lines = (library / ".takc_state.tsv").read_text(encoding="utf-8").splitlines()
         check(
-            len(state_lines) == total + 1 and all(ln.count("\t") == 8 for ln in state_lines[1:]),
-            "the record of a library keeps the form that takc 2.13.0 reads",
+            [ln.count("\t") for ln in state_lines[1:]] == [11, 8] * total,
+            "the record of a library keeps the form that takc 2.13.0 reads, and has a line that it skips before each",
         )
 
         flacs = work / "flacs"

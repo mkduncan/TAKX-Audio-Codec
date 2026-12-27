@@ -423,8 +423,14 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-26 | `ae45e13` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51890654115](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51890654115)) | FAIL, `2/3` | Peak memory and Ctrl+C against `370110a`: see `E-Folder-2140`. The third job looked for the old names of two checks |
 | 2026-12-26 | `ff7e19a` (`PR #108`, not merged) | `Folder To FLAC Measurement` ([51893261907](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51893261907)) | PASS | That job again: the two new checks for decoding fail with the program of `370110a`, all others pass |
 | 2026-12-26 | `24db602` (`PR #111`) | `Build & Test` ([51983912782](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51983912782)) | `3/3` PASS | Quick checks |
-| 2026-12-26 | `6dc9736` (not merged) | `Folder Verify Measurement` ([51985768484](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51985768484)) | CANCELLED | Both jobs reached their time limit, because making the input took too long |
-| 2026-12-26 | `65ee20b` (not merged) | `Folder Verify Measurement` ([51989757307](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51989757307)) | `4/4` PASS | `--verify` with several files at once against `8c57172`: below the target of `2.0x`, see `E-Verify-2150` |
+| 2026-12-26 | `6dc9736` (not kept in the repository) | `Folder Verify Measurement` ([51985768484](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51985768484)) | CANCELLED | Both jobs reached their time limit, because making the input took too long |
+| 2026-12-26 | `65ee20b` (not kept in the repository) | `Folder Verify Measurement` ([51989757307](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51989757307)) | `4/4` PASS | `--verify` with several files at once against `8c57172`: below the target of `2.0x`, see `E-Verify-2150` |
+| 2026-12-26 | `ef08ce9` (`PR #112`) | `Build & Test` ([52006349004](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52006349004)) | `3/3` PASS | Quick checks: `31/31` suites on Linux and Windows |
+| 2026-12-26 | `7bf456c` (`PR #112`) | `Build & Test` ([52012478110](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52012478110)) | `3/3` PASS | Quick checks with the review correction and `PR #111` |
+| 2026-12-26 | `075e798` (`PR #112`) | `Build & Test` ([52016117330](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52016117330)) | `3/3` PASS | Quick checks with the source hashed beside its conversion |
+| 2026-12-26 | `bc8999e` (not kept in the repository) | `Folder Suites On Other Builds` ([52015467686](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52015467686)) | `5/5` PASS | Program of `075e798`: `folder_prune_suite` on the five other builds, nothing skipped |
+| 2026-12-26 | `8a0e58e` (not kept in the repository) | `Folder Record Measurement` ([52006351259](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52006351259)) | CANCELLED | Time limit; `-p0` took 15% to 16% longer with the source hashed first |
+| 2026-12-26 | `e9e8e01` (not kept in the repository) | `Folder Record Measurement` ([52012853029](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52012853029)) | CANCELLED | Time limit; the figures before it are in `E-Record-2150` |
 
 ---
 
