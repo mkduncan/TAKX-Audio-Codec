@@ -7,8 +7,11 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-### Added
-- **A converted folder follows its source (`src/cli/takc_folder.cpp`, `src/cli/takc.cpp`):** when a source file is moved, renamed, or deleted, its output stays behind. A folder conversion in either direction now names these outputs and counts them. With `--prune` it moves the output of a moved or renamed source, which it recognises by its content, instead of converting it again, and deletes the output of a deleted source. `takc` changes only outputs that it wrote itself and that are unchanged since, which it checks by their MD5 right before. It deletes nothing when the input folder is empty or cannot be read completely, when its record is damaged, or when more than half of the sources are gone, unless you use `--prune=all`. `--prune --dry-run` lists everything first. Do not use `--prune` if you delete your originals after converting them. The README has the rules.
+## [2.15.0] - 2026-12-27
+
+> **A converted music library that keeps itself in order.** Convert a folder every week with `takc -e -x --prune <music> <library>`, or back with `takc -d -f=flac --prune <library> <music>`: files that you moved or renamed are moved in the output too, without converting them again, and the outputs of files that you deleted are deleted. `takc` touches only files that it wrote itself and that nobody changed since, and stops when the source looks like a missing or a different drive. `--prune --dry-run` shows it first. Without `--prune` nothing is deleted; `takc` names what is left over. Outputs from an older version are not deleted; convert the library once with `-overwrite` to include them.
+
+> **Faster to `.flac`, and Ctrl+C works.** A folder is converted to `.flac` in about half the time on a machine with four threads, and Ctrl+C no longer waits for the current file. `takc` also warns about a `.tak` file whose tags were cut off, instead of leaving them out without a word.
 
 ### Changed behaviour
 - **A folder conversion names the outputs whose source is gone,** one line each on `stdout`, and one more line at the end of the summary with their number. Without such outputs, and with `-q` except for that last line, the text is as before. The exit code does not change.
@@ -16,11 +19,18 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **An interrupted folder conversion recognises its own file:** if `takc` was killed right between naming a new file and recording it, the next run refused that file as "not tracked". It now recognises it by its content. The same holds for the output of a source whose new name is the same name to the file system, for example with another case or Unicode form.
 - **`takc` warns about a `.tak` file that ends within its tag block (`src/cli/takc_compat_decode.cpp`, `src/tak_compat/ape_tag.cpp`):** the tags and pictures of such a file cannot be read, although its audio is complete. Until now it was decoded, tested, and converted without a word about them. `-d`, `-t`, `--verify`, and conversions, also of a folder or with `--seek`, now write one warning with the name of the file to `stderr`. The exit code is still `0`. To get the tags back, take the file from a backup. A `.tak` stream from a pipe gives no warning; its tags were never read.
 
+### Added
+- **A converted folder follows its source (`src/cli/takc_folder.cpp`, `src/cli/takc.cpp`):** when a source file is moved, renamed, or deleted, its output stays behind. A folder conversion in either direction now names these outputs and counts them. With `--prune` it moves the output of a moved or renamed source, which it recognises by its content, instead of converting it again, and deletes the output of a deleted source. `takc` changes only outputs that it wrote itself and that are unchanged since, which it checks by their MD5 right before. It deletes nothing when the input folder is empty or cannot be read completely, when its record is damaged, or when more than half of the sources are gone, unless you use `--prune=all`. `--prune --dry-run` lists everything first. Do not use `--prune` if you delete your originals after converting them. The README has the rules.
+
 ### Changed
 - **A folder is converted to `.flac` in about half the time (`src/cli/takc_folder.cpp`):** `takc -d -f=flac <folder>` now works on several files at the same time, as many as `-tn` allows. On machines with four threads this was 2.0 to 2.8 times as fast as one after another. The files, the messages and their order, and the record in the output folder are the same as with `-tn1`, which still converts one file after another. Long files now take more memory: up to about 1 GiB (256 MiB in 32-bit builds), or what the longest file needs alone. The other directions are unchanged, because there one file already uses all threads.
 
 ### Fixed
 - **Ctrl+C did not stop `takc -d <folder>` within a file (`src/io/native_flac.cpp`, `src/cli/takc_folder.cpp`, `src/cli/takc_takx.cpp`, `src/cli/takc_compat_decode.cpp`), in 2.14.0:** `takc` first finished the file it was working on, and then discarded it. It now stops almost at once, or within a few seconds when a recording is several hours long. Files that were already complete stay, and the next run converts the rest.
+
+### Size and speed against 2.14.0
+- **No file grew:** every encoded file of both public corpora (54 and 178 files, all presets) is byte-identical to that of 2.14.0.
+- **No preset is slower or faster:** in four runs against 2.14.0, `-p0`, `-p1`, `-p2`, `-p3`, `-p4`, and `-p4m` encoded at `0.991x` to `1.009x` and decoded at `0.992x` to `1.006x` its speed (AMD EPYC 9V45 and 7763, Intel Xeon 6975P-C and 8573C). `-p2e` was not timed. The conversion of a whole folder is slower with `-p0`, as described above, because it now takes checksums.
 
 ## [2.14.0] - 2026-12-26
 
@@ -501,7 +511,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.15.0...HEAD
+[2.15.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...v2.15.0
 [2.14.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.13.0...v2.14.0
 [2.13.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.12.0...v2.13.0
 [2.12.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.11.1...v2.12.0
