@@ -2921,7 +2921,14 @@ namespace takc_cli {
                 }
                 if (cv.copy_damaged) any_copy_damaged = true;
                 ++damaged;
-                progress.report_output("Damaged: " + display_src + " (" + why + "; " + cv.note + ")");
+                std::string line = "Damaged: ";
+                line += display_src;
+                line += " (";
+                line += why;
+                line += "; ";
+                line += cv.note;
+                line += ')';
+                progress.report_output(line);
                 if (!cv.restore_cmd.empty()) {
                     progress.report_output("  Restore: " + cv.restore_cmd);
                 }
@@ -3067,7 +3074,11 @@ namespace takc_cli {
                 std::sort(moved_pairs.begin(), moved_pairs.end());
                 for (const auto &[old_s, new_s] : moved_pairs) {
                     ++moved;
-                    progress.report_output("Moved: " + old_s + " -> " + new_s);
+                    std::string line = "Moved: ";
+                    line += old_s;
+                    line += " -> ";
+                    line += new_s;
+                    progress.report_output(line);
                 }
                 for (size_t const midx : missing_indices) {
                     if (matched_missing.contains(midx)) continue;
