@@ -7,7 +7,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-## [2.15.0] - 2026-12-26
+## [2.15.0] - 2026-12-27
 
 > **A converted music library that keeps itself in order.** Convert a folder every week with `takc -e -x --prune <music> <library>`, or back with `takc -d -f=flac --prune <library> <music>`: files that you moved or renamed are moved in the output too, without converting them again, and the outputs of files that you deleted are deleted. `takc` touches only files that it wrote itself and that nobody changed since, and stops when the source looks like a missing or a different drive. `--prune --dry-run` shows it first. Without `--prune` nothing is deleted; `takc` names what is left over. Outputs from an older version are not deleted; convert the library once with `-overwrite` to include them.
 
@@ -27,6 +27,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ### Fixed
 - **Ctrl+C did not stop `takc -d <folder>` within a file (`src/io/native_flac.cpp`, `src/cli/takc_folder.cpp`, `src/cli/takc_takx.cpp`, `src/cli/takc_compat_decode.cpp`), in 2.14.0:** `takc` first finished the file it was working on, and then discarded it. It now stops almost at once, or within a few seconds when a recording is several hours long. Files that were already complete stay, and the next run converts the rest.
+
+### Size and speed against 2.14.0
+- **No file grew:** every encoded file of both public corpora (54 and 178 files, all presets) is byte-identical to that of 2.14.0.
+- **No preset is slower or faster:** in four runs against 2.14.0, `-p0`, `-p1`, `-p2`, `-p3`, `-p4`, and `-p4m` encoded at `0.991x` to `1.009x` and decoded at `0.992x` to `1.006x` its speed (AMD EPYC 9V45 and 7763, Intel Xeon 6975P-C and 8573C). `-p2e` was not timed. The conversion of a whole folder is slower with `-p0`, as described above, because it now takes checksums.
 
 ## [2.14.0] - 2026-12-26
 

@@ -435,6 +435,9 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-26 | `bc8999e` (not kept in the repository) | `Folder Suites On Other Builds` ([52015467686](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52015467686)) | `5/5` PASS | Program of `075e798`: `folder_prune_suite` on the five other builds, nothing skipped |
 | 2026-12-26 | `8a0e58e` (not kept in the repository) | `Folder Record Measurement` ([52006351259](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52006351259)) | CANCELLED | Time limit; `-p0` took 15% to 16% longer with the source hashed first |
 | 2026-12-26 | `e9e8e01` (not kept in the repository) | `Folder Record Measurement` ([52012853029](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52012853029)) | CANCELLED | Time limit; the figures before it are in `E-Record-2150` |
+| 2026-12-27 | `ea3dda7` (`PR #112`) | `Build & Test` ([52038770516](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52038770516)), `TAK 2.3.3 Reference Compatibility` ([52038770494](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52038770494)), `Public Corpus Benchmark` ([52038770485](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52038770485)), `CodeQL` ([52038770479](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52038770479)) | `17/17`, `5/5`, `7/7`, `2/2` PASS | Full set on the last commit of the branch; one macOS job got no machine at first and was started again. `54/54` and `178/178` corpus files equal `v2.14.0`'s |
+| 2026-12-27 | `e31cfd6` (`main`) | `Build & Test` ([52044171721](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52044171721)), `TAK 2.3.3 Reference Compatibility` ([52044171677](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52044171677)), `Public Corpus Benchmark` ([52044171718](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52044171718)), `CodeQL` ([52044171652](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52044171652)) | PASS | Merge of `PR #112`; same files as `ea3dda7`, so the test jobs were not repeated |
+| 2026-12-27 | `e9c2477` (`PR #113`) | `Public Corpus Timing Ratio` ([52039181631](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52039181631), [52039184282](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52039184282), [52039186818](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52039186818), [52039190299](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52039190299)) | `4/4` PASS | Against `v2.14.0`, all presets, four processor types: encode `0.991x`-`1.009x`, decode `0.992x`-`1.006x` |
 
 ---
 
@@ -527,6 +530,10 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `perf/fw2-p4m-decode-speed` | `aafa0a5` | none | AVX2 code without tests against the scalar code, never timed in CI; deleted unmerged. |
 | `perf/item11-p2-speed` | `a8fc439` | none | `-p2` encodes 1.04x and 1.05x as fast as 2.12.0 ([51682803483](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51682803483), [51682806500](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/51682806500)); goal 1.25x; deleted. |
 | `feat/cue-sheets-pictures-progress` | `e27aeb7` | [#103](https://github.com/mkduncan/TAKX-Audio-Codec/pull/103) | Merged; it is part of 2.14.0. |
+| `feat/folder-flac-parallel` | `177c555` | [#108](https://github.com/mkduncan/TAKX-Audio-Codec/pull/108) | Merged; it is part of 2.15.0. |
+| `feat/warn-cut-off-tags` | `29a9232` | [#111](https://github.com/mkduncan/TAKX-Audio-Codec/pull/111) | Merged; it is part of 2.15.0. |
+| `feat/folder-follows-source` | `ea3dda7` | [#112](https://github.com/mkduncan/TAKX-Audio-Codec/pull/112) | Merged; it is part of 2.15.0. |
+| `measure/folder-prune-builds`, `measure/folder-record` | `bc8999e`, `e9e8e01` | none | Temporary workflows for the runs named above; deleted unmerged. |
 
 ---
 
