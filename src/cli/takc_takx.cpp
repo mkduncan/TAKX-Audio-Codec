@@ -120,7 +120,8 @@ namespace takc_cli {
     }
 
     int do_takx_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
-                       bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet) {
+                       bool no_pitch, bool no_sparse, bool no_nlms, bool no_adaptive, bool quiet,
+                       StreamHashCapture *hashes) {
         try {
             bool const from_stdin = (input_file == "-");
             bool const to_stdout = (output_file == "-");
@@ -217,6 +218,88 @@ namespace takc_cli {
                     atomic_replace_file(tmp_corr_path, corr_path);
                     corr_guard.keep();
                 }
+            } else if (hashes != nullptr && (hashes->want_source || hashes->want_output) &&
+                       !(xcfg.lossy_quality >= 0 && xcfg.write_correction)) {
+                std::filesystem::path const in_path = path_from_utf8(input_file);
+                std::filesystem::path const out_path = path_from_utf8(output_file);
+                std::error_code sz_ec;
+                uintmax_t const raw_fsize = std::filesystem::file_size(in_path, sz_ec);
+
+                std::optional<HashingInputStreambuf> hash_in_buf;
+                std::unique_ptr<std::istream> hash_in_stream;
+                std::ifstream plain_ifs;
+                std::vector<char> plain_in_buf;
+                std::istream *in_ptr = nullptr;
+                uint64_t fsize = 0;
+
+                if (hashes->want_source) {
+                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample);
+                    if (!hash_in_buf->open(in_path)) {
+                        throw std::runtime_error("TAK-X: cannot open input WAV file: " + input_file);
+                    }
+                    hash_in_stream = std::make_unique<std::istream>(&(*hash_in_buf));
+                    in_ptr = hash_in_stream.get();
+                    if (!sz_ec) {
+                        fsize = static_cast<uint64_t>(raw_fsize);
+                    } else {
+                        in_ptr->seekg(0, std::ios::end);
+                        fsize = static_cast<uint64_t>(in_ptr->tellg());
+                        in_ptr->seekg(0, std::ios::beg);
+                    }
+                } else {
+                    plain_in_buf.resize(size_t{512} * 1024u);
+                    plain_ifs.rdbuf()->pubsetbuf(plain_in_buf.data(),
+                                                 static_cast<std::streamsize>(plain_in_buf.size()));
+                    plain_ifs.open(in_path, std::ios::binary);
+                    if (!plain_ifs) throw std::runtime_error("TAK-X: cannot open input WAV file: " + input_file);
+                    if (!sz_ec) {
+                        fsize = static_cast<uint64_t>(raw_fsize);
+                    } else {
+                        plain_ifs.seekg(0, std::ios::end);
+                        fsize = static_cast<uint64_t>(plain_ifs.tellg());
+                        plain_ifs.seekg(0, std::ios::beg);
+                    }
+                    in_ptr = &plain_ifs;
+                }
+
+                PartialOutputFile out_guard;
+                std::string const write_dest =
+                    hashes->direct_output ? output_file : make_sibling_temp_path(output_file);
+                if (!hashes->direct_output) out_guard.track(write_dest);
+                {
+                    std::filesystem::path const write_path = path_from_utf8(write_dest);
+                    if (hashes->want_output) {
+                        HashingOutputStreambuf hash_out_buf;
+                        if (!hash_out_buf.open(write_path)) {
+                            throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + output_file);
+                        }
+                        std::ostream out_stream(&hash_out_buf);
+                        res = takx::TakxCodec::encode_stream(*in_ptr, out_stream, xcfg, fsize, nullptr);
+                        out_stream.flush();
+                        bool const closed = hash_out_buf.close();
+                        if (!out_stream || !closed) {
+                            throw std::runtime_error("TAK-X: failed writing output TAK-X file: " + output_file);
+                        }
+                        (void)hash_out_buf.finish(res.output_bytes, hashes->output_hash);
+                    } else {
+                        std::vector<char> out_io_buf(size_t{512} * 1024u);
+                        std::ofstream ofs;
+                        ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+                        ofs.open(write_path, std::ios::binary | std::ios::trunc);
+                        if (!ofs) throw std::runtime_error("TAK-X: cannot create output TAK-X file: " + output_file);
+                        res = takx::TakxCodec::encode_stream(*in_ptr, ofs, xcfg, fsize, nullptr);
+                        ofs.flush();
+                        if (!ofs) throw std::runtime_error("TAK-X: failed writing output TAK-X file: " + output_file);
+                    }
+                }
+                if (!hashes->direct_output) {
+                    atomic_replace_file(write_dest, output_file);
+                    out_guard.keep();
+                }
+                if (hashes->want_source) {
+                    (void)hash_in_buf->finish(hashes->expected_source_size, hashes->source_correction,
+                                              hashes->source_hash, hashes->sample_hash);
+                }
             } else {
                 res = takx::TakxCodec::encode_file(input_file, output_file, xcfg);
             }
@@ -302,7 +385,7 @@ namespace takc_cli {
     int do_takx_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool quiet,
                        bool no_correction, const std::string &explicit_corr_file, bool require_correction, int threads,
                        const std::string &seek_spec, bool recover_damaged, std::string *warning,
-                       const std::atomic<bool> *cancel) {
+                       const std::atomic<bool> *cancel, StreamHashCapture *hashes) {
         try {
             bool const from_stdin = (input_file == "-");
             bool const to_stdout = (!test_only && output_file == "-");
@@ -422,6 +505,101 @@ namespace takc_cli {
                 if (!tmp_out_path.empty()) {
                     atomic_replace_file(tmp_out_path, output_file);
                     out_guard.keep();
+                }
+            } else if (!test_only && seek_spec.empty() && hashes != nullptr &&
+                       (hashes->want_source || hashes->want_output)) {
+                std::filesystem::path const in_path = path_from_utf8(input_file);
+                std::optional<HashingInputStreambuf> hash_in_buf;
+                std::unique_ptr<std::istream> hash_in_stream;
+                std::ifstream plain_ifs;
+                std::vector<char> plain_in_buf;
+                std::istream *in_ptr = nullptr;
+
+                if (hashes->want_source) {
+                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, cancel);
+                    if (!hash_in_buf->open(in_path)) {
+                        throw std::runtime_error("TAK-X: cannot open input file: " + input_file);
+                    }
+                    hash_in_stream = std::make_unique<std::istream>(&(*hash_in_buf));
+                    in_ptr = hash_in_stream.get();
+                } else {
+                    plain_in_buf.resize(size_t{512} * 1024u);
+                    plain_ifs.rdbuf()->pubsetbuf(plain_in_buf.data(),
+                                                 static_cast<std::streamsize>(plain_in_buf.size()));
+                    plain_ifs.open(in_path, std::ios::binary);
+                    if (!plain_ifs) throw std::runtime_error("TAK-X: cannot open input file: " + input_file);
+                    in_ptr = &plain_ifs;
+                }
+
+                std::ifstream corr_ifs;
+                std::istream *corr_ptr = nullptr;
+                if (!no_correction &&
+                    (!hashes->source_correction.empty() || require_correction || !explicit_corr_file.empty())) {
+                    bool is_lossy_hdr = true;
+                    if (!require_correction && explicit_corr_file.empty()) {
+                        char peek_hdr[34]{};
+                        in_ptr->read(peek_hdr, 34);
+                        if (in_ptr->gcount() == 34) {
+                            is_lossy_hdr = (static_cast<uint8_t>(peek_hdr[5]) & 0x20u) != 0u;
+                        }
+                        in_ptr->clear();
+                        in_ptr->seekg(0, std::ios::beg);
+                    }
+                    if (is_lossy_hdr || require_correction || !explicit_corr_file.empty()) {
+                        std::string const cand = explicit_corr_file.empty() ? (input_file + "c") : explicit_corr_file;
+                        corr_ifs.open(path_from_utf8(cand), std::ios::binary);
+                        if (corr_ifs) {
+                            corr_ptr = &corr_ifs;
+                        } else if (require_correction || !explicit_corr_file.empty()) {
+                            throw std::runtime_error("TAK-X: required .takxc correction file not found: " + cand);
+                        }
+                    }
+                }
+
+                PartialOutputFile out_guard;
+                std::string const write_dest =
+                    hashes->direct_output ? output_file : make_sibling_temp_path(output_file);
+                if (!hashes->direct_output) out_guard.track(write_dest);
+                std::filesystem::path const write_path = path_from_utf8(write_dest);
+                std::optional<HashingOutputStreambuf> hash_out_buf;
+                {
+                    if (hashes->want_output) {
+                        hash_out_buf.emplace();
+                        if (!hash_out_buf->open(write_path)) {
+                            throw std::runtime_error("TAK-X: cannot create output WAV file: " + output_file);
+                        }
+                        std::ostream out_stream(&(*hash_out_buf));
+                        res = takx::TakxCodec::decode_stream(*in_ptr, &out_stream, opts, corr_ptr);
+                        out_stream.flush();
+                        bool const closed = hash_out_buf->close();
+                        if (!out_stream || !closed) {
+                            throw std::runtime_error("TAK-X: failed writing output WAV file: " + output_file);
+                        }
+                    } else {
+                        std::vector<char> out_io_buf(size_t{512} * 1024u);
+                        std::ofstream ofs;
+                        ofs.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+                        ofs.open(write_path, std::ios::binary | std::ios::trunc);
+                        if (!ofs) throw std::runtime_error("TAK-X: cannot create output WAV file: " + output_file);
+                        res = takx::TakxCodec::decode_stream(*in_ptr, &ofs, opts, corr_ptr);
+                        ofs.flush();
+                        if (!ofs) throw std::runtime_error("TAK-X: failed writing output WAV file: " + output_file);
+                    }
+                }
+                if (!hashes->direct_output) {
+                    atomic_replace_file(write_dest, output_file);
+                    out_guard.keep();
+                }
+                if (hashes->want_output) {
+                    std::error_code sz_ec;
+                    uintmax_t const out_sz = std::filesystem::file_size(path_from_utf8(output_file), sz_ec);
+                    if (!sz_ec) {
+                        (void)hash_out_buf->finish(static_cast<uint64_t>(out_sz), hashes->output_hash);
+                    }
+                }
+                if (hashes->want_source) {
+                    (void)hash_in_buf->finish(hashes->expected_source_size, hashes->source_correction,
+                                              hashes->source_hash, hashes->sample_hash);
                 }
             } else {
                 res = takx::TakxCodec::decode_file(input_file, output_file, opts);
