@@ -226,8 +226,10 @@ def run_shell_command(cmd: str, takc_dir: str, cwd: Path) -> subprocess.Complete
     env = dict(os.environ)
     env["PATH"] = takc_dir + os.pathsep + env.get("PATH", "")
     if os.name == "nt":
+        # Pass a raw command string (not a list) so Python's list2cmdline does not escape
+        # inner quotes as \", and /s strips only the single outer quote pair around cmd.
         return subprocess.run(
-            ["cmd.exe", "/d", "/c", cmd],
+            f'cmd.exe /d /s /c "{cmd}"',
             cwd=str(cwd),
             env=env,
             stdin=subprocess.DEVNULL,

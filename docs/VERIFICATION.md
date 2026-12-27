@@ -457,6 +457,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-27 | `581ffb2` (`PR #116`, not merged) | `Build & Test` ([52180419371](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52180419371)) | `1/3` FAIL | 2.15.0 proof: Linux & Windows fail both Item 1 holes (`PASS=9, FAIL=4`) |
 | 2026-12-27 | `1928f5c` (`PR #115`, draft) | `Build & Test` ([52180378635](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52180378635)) | `0/1` FAIL | Quick checks: 2 clang-tidy string-concat warnings in `takc_folder.cpp` |
 | 2026-12-27 | `96380df` (`PR #115`, draft) | `Build & Test` ([52180883972](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52180883972)) | `1/3` FAIL | Quick checks: 29/32 CTest pass; fixed zero-frame FLAC test, root_id switch, parser regex |
+| 2026-12-27 | `7e80bde` (`PR #115`, draft) | `Build & Test` ([52183090665](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52183090665)) | `2/3` FAIL | Quick checks: Linux 32/32 PASS; Windows 31/32 (fixed `cmd.exe /d /s /c` test harness) |
 
 ---
 
