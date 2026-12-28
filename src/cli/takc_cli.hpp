@@ -980,6 +980,7 @@ namespace takc_cli {
 
     struct FolderVerifyOptions {
         std::string input_dir;
+        std::string source_dir; // --source <music>: verify recorded sources against <input_dir>/.takc_state.tsv
         int threads = 0;
         bool no_correction = false;
         bool require_correction = false;
@@ -988,6 +989,7 @@ namespace takc_cli {
 
     int do_folder_convert(const FolderConvertOptions &opts);
     int do_folder_verify(const FolderVerifyOptions &opts);
+    int do_folder_verify_source(const FolderVerifyOptions &opts);
 
 } // namespace takc_cli
 

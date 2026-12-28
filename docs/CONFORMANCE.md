@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.15.0 Published & Verified)
+## Summary Totals (2.16.0 Release Prep)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -40,6 +40,17 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.13.0 Music-Library Features, Byte Gates & Speed (`V2130-01`–`V2130-10`) | 10 | 8 | 1 | 0 | 1 | 0 |
 | 2.14.0 Folder Conversion in Both Directions, Strict Archival, Data After the Stream (`V2140-01`–`V2140-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.15.0 A Converted Folder Follows Its Source, Several Files at Once, Cut-Off Tags (`V2150-01`–`V2150-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+| 2.16.0 Your Originals Are Safe Too (`V2160-01`–`V2160-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+
+---
+
+## 2.16.0 Your Originals Are Safe Too
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2160-01 | A folder conversion never copies damage over a good file: `.flac` checksum/integrity errors never fall back to FFmpeg in `auto` mode (single-file and folder), and `commit` keeps existing outputs when a source silently rotted without a new date/size (`src/io/native_flac.cpp`, `src/io/audio_transcoder.cpp`, `src/cli/takc_folder.cpp`) | `verified` | `2e1aadb` (PR #115) | `folder_source_suite` section 1 (`tests/test_folder_source.py`); 2.15.0 failure proof on PR #116 `581ffb2` (`52180419371` FAIL on Linux & Windows: `PASS=9, FAIL=4`); draft CI `52215239536` (`3/3` PASS) & branch fuzz `52215279874` (`8/8` active PASS) | Verified with FFmpeg present; full 7-build & unpacked package verification in release gate |
+| V2160-02 | `takc --verify --source <music> <library>` checks recorded originals in either direction against `.takc_state.tsv`, distinguishes retagged vs damaged files via format checks, verifies copies, and prints shell-quoted restore commands (`src/cli/takc_folder.cpp`, `src/cli/takc.cpp`, `src/io/`) | `verified` | `2e1aadb` (PR #115) | `folder_source_suite` sections 2–5 (`tests/test_folder_source.py`): 200-file library + 40-file reverse + shell-executed restore commands; draft CI `52215239536` (`3/3` PASS) & branch fuzz `52215279874` (`8/8` active PASS) | Full 7-build & unpacked package verification in PR #115 full CI and release dry-run |
+| V2160-03 | Cheaper folder-record checksums: streaming source/sample/output MD5s with unrolled two-way interleaved `SharedDualMd5`, no-op WAV header skip, FLAC `verify_written_audio()` MD5 capture, and async `.tak` source hash (`src/cli/takc_cli.hpp`, `src/cli/takc_folder.cpp`, `include/takx/md5.hpp`, `src/tak_compat/tak_encoder_md5.cpp`) | `verified` | `d6f73af` (PR #117, merged `9ec2083`) | `Build & Test` `52204522644` (`17/17`), `Ref Compat` `52204522583` (`5/5`), `CodeQL` `52204522618` (`2/2`), `Public Corpus Benchmark` `52204522511` (`7/7`, `54/54` & `178/178` byte-identical); `E-Record-2160` (`52197379304` `8/8` across 4 CPUs: `.wav->.takx -p0` `0.998`–`1.031`, `.takx->.wav` `0.851`–`0.868`, `.tak->.wav` `0.989`–`0.995`, record exact) | Cuts `2.15.0` checksum overhead by 70%–100%+ on all four CPUs |
 
 ---
 

@@ -63,6 +63,8 @@ static void print_help(const char *prog_name) {
         << "  -t                Test mode: decode and verify, write no audio (supports folder input)\n"
         << "  --verify          Verify a file or recursively verify a folder of .tak/.takx files\n"
         << "                    (CRC-32 + MD5; names damaged files on stderr, prints summary, exits 0 or 1)\n"
+        << "  --source <dir>    With --verify and a converted folder: check the recorded originals in <dir>\n"
+        << "                    against the record, and show how to restore damaged ones from the copy\n"
         << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
         << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
         << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
@@ -139,6 +141,10 @@ static void print_help(const char *prog_name) {
         << "  " << prog_name << " --verify <dir>\n"
         << "                    Recursively verifies CRC-32/CRC-24 and stored MD5 for .takx/.tak files;\n"
         << "                    exits 1 when a file is damaged or the folder has none.\n"
+        << "  " << prog_name << " --verify --source <music> <library>\n"
+        << "                    Checks every recorded original in <music> against <library>/.takc_state.tsv\n"
+        << "                    (in either direction), names changed, damaged, moved, and gone originals, and\n"
+        << "                    prints how to restore damaged ones when the copy still holds the audio.\n"
         << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
         << "Exit codes: 0 on success, 1 on any error or declined overwrite, 2 on partial recovery (--recover).\n\n";
@@ -163,6 +169,8 @@ static int run_takc_main(int argc, char **argv) {
     std::string output_file;
     std::string explicit_corr_file;
     std::string seek_spec;
+    std::string verify_source_dir;
+    bool has_verify_source = false;
     bool force_encode = false;
     bool force_decode = false;
     bool explicit_decode = false;
@@ -196,6 +204,24 @@ static int run_takc_main(int argc, char **argv) {
             force_decode = true;
         } else if (arg == "--verify") {
             verify_flag = true;
+        } else if (arg == "--source") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --source requires a folder path.\n";
+                return 1;
+            }
+            verify_source_dir = argv[++i];
+            if (verify_source_dir.empty()) {
+                std::cerr << "Error: --source requires a folder path.\n";
+                return 1;
+            }
+            has_verify_source = true;
+        } else if (arg.starts_with("--source=")) {
+            verify_source_dir = arg.substr(9);
+            if (verify_source_dir.empty()) {
+                std::cerr << "Error: --source= requires a folder path.\n";
+                return 1;
+            }
+            has_verify_source = true;
         } else if (arg == "--formats" || arg == "-formats") {
             takio::print_supported_formats(std::cout);
             return EXIT_SUCCESS;
@@ -517,6 +543,25 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
+    if (has_verify_source) {
+        if (!verify_flag) {
+            std::cerr << "Error: --source can only be used with --verify and a folder.\n";
+            return 1;
+        }
+        if (test_only) {
+            std::cerr << "Error: --source cannot be combined with -t.\n";
+            return 1;
+        }
+        if (require_correction || cfg.write_correction || !explicit_corr_file.empty()) {
+            std::cerr << "Error: --source cannot be combined with -c.\n";
+            return 1;
+        }
+        if (no_correction) {
+            std::cerr << "Error: --source cannot be combined with -noc.\n";
+            return 1;
+        }
+    }
+
     if (input_file.empty()) {
         std::cerr << "Error: No input file specified.\n";
         return 1;
@@ -559,11 +604,12 @@ static int run_takc_main(int argc, char **argv) {
                 }
                 FolderVerifyOptions vopts;
                 vopts.input_dir = input_file;
+                vopts.source_dir = verify_source_dir;
                 vopts.threads = cfg.threads;
                 vopts.no_correction = no_correction;
                 vopts.require_correction = require_correction;
                 vopts.quiet = quiet;
-                return do_folder_verify(vopts);
+                return has_verify_source ? do_folder_verify_source(vopts) : do_folder_verify(vopts);
             }
             if (want_file_info || recover_damaged) {
                 std::cerr << "Error: folder input is supported in encode (-e), decode (-d), and verify (--verify / -t) "
@@ -628,6 +674,10 @@ static int run_takc_main(int argc, char **argv) {
             return do_folder_convert(fopts);
         }
         if (verify_flag) {
+            if (has_verify_source) {
+                std::cerr << "Error: --verify --source requires a converted folder as input.\n";
+                return 1;
+            }
             std::error_code ex_ec;
             if (!std::filesystem::exists(path_from_utf8(input_file), ex_ec) || ex_ec) {
                 std::cerr << "Error: path '" << input_file << "' does not exist.\n";
@@ -637,6 +687,11 @@ static int run_takc_main(int argc, char **argv) {
             force_decode = true;
             check_md5 = true;
         }
+    }
+
+    if (from_stdin && has_verify_source) {
+        std::cerr << "Error: --verify --source requires a converted folder, not stdin ('-').\n";
+        return 1;
     }
 
     if (dry_run || prune) {
