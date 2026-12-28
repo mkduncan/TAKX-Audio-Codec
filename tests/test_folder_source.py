@@ -1185,6 +1185,29 @@ def main() -> int:
             f"rc={r_zf_conv.returncode}",
         )
 
+        # 5k. --dry-run on a .flac with metadata & declared sample total stays header-only (does not fail on
+        # damage in a later audio frame, while the real conversion still rejects the damaged .flac).
+        dr_src = work / "dr_flac_src"
+        dr_lib = work / "dr_flac_lib"
+        dr_src.mkdir()
+        dr_path = dr_src / "later_corrupt.flac"
+        write_flac_with_blocks(dr_path, make_pcm16_stereo(8192, 777), [("TITLE", "DryProbe")], [], [])
+        flip_byte_in_file(dr_path, find_flac_audio_offset(dr_path.read_bytes()), keep_mtime=False)
+        r_dr = run("-e", "-x", "-p0", "--dry-run", dr_src, dr_lib)
+        check(
+            r_dr.returncode == 0
+            and "Files: 1 total (1 to convert, 0 to skip, 0 to fail)" in r_dr.stdout
+            and not dr_lib.exists(),
+            "--dry-run on .flac with metadata and later audio corruption stays header-only",
+            f"rc={r_dr.returncode}, out={r_dr.stdout.strip()[:200]!r}, err={r_dr.stderr.strip()[:200]!r}",
+        )
+        r_dr_real = run("-e", "-x", "-p0", "-q", dr_src, dr_lib)
+        check(
+            r_dr_real.returncode == 1 and not (dr_lib / "later_corrupt.takx").exists(),
+            "real conversion still rejects .flac with later audio corruption",
+            f"rc={r_dr_real.returncode}",
+        )
+
     print(f"\nSUMMARY [folder_source_suite]: PASS={counts['passed']}, FAIL={counts['failed']}, TOTAL={counts['passed'] + counts['failed']}")
     return 0 if counts["failed"] == 0 else 1
 
