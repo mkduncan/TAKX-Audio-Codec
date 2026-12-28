@@ -68,7 +68,11 @@ jobs:
 
       - name: Run CTest (All Local Suites)
         if: ${{ matrix.run_job && matrix.run_tests }}
-        run: ctest --test-dir build -C Release ${{ matrix.ctest_args }} --output-on-failure
+        run: ctest --test-dir build -C Release ${{ matrix.ctest_args }} --output-on-failure --output-junit suite_times.xml
+
+      - name: Check that no folder suite needs more than a third of its time limit
+        if: ${{ matrix.run_job && matrix.run_tests }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_suite_times.py build/suite_times.xml
 
       - name: Run Scalar Conformance & Round-Trip Parity (TAKX_DISABLE_SIMD=1)
         if: ${{ matrix.run_job && matrix.run_scalar_check }}
@@ -401,6 +405,7 @@ jobs:
           fi
           python3 tools/check_docs.py --self-test
           python3 tools/ci_plan.py --self-test
+          python3 tools/check_suite_times.py --self-test
           python3 tools/verify_release_notes.py --mode self-test
           python3 tools/check_fuzz_encode_stats.py --self-test
           python3 tools/check_tag_rewriter_fuzz_cov.py --self-test
@@ -486,7 +491,7 @@ jobs:
           set -euo pipefail
           mkdir -p build_cov/prof
           ctest --test-dir build_cov -V \
-            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|cover_art_and_tags_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
+            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|cover_art_and_tags_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|folder_(convert|decode|prune|source)_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
             --output-on-failure | tee build_cov/ctest_cov.log
           python3 tools/check_docs.py --verify-replay-log build_cov/ctest_cov.log
 
