@@ -2495,6 +2495,12 @@ namespace takc_cli {
             std::string restore_cmd;
         };
 
+        std::string quote_shell_path(const std::filesystem::path &p) {
+            std::filesystem::path pref = p;
+            pref.make_preferred();
+            return quote_for_shell(utf8_from_path(pref));
+        }
+
         CopyVerdict inspect_copy_for_damaged_source(const std::filesystem::path &out_root, const std::string &dst_key,
                                                     const SourceState &st, const std::filesystem::path &src_fs,
                                                     const std::string &src_utf8, takio::AudioFormat src_fmt) {
@@ -2565,8 +2571,8 @@ namespace takc_cli {
                 return v;
             }
 
-            std::string const q_copy = quote_for_shell(utf8_from_path(dst_fs.lexically_normal().make_preferred()));
-            std::string const q_orig = quote_for_shell(utf8_from_path(src_fs.lexically_normal().make_preferred()));
+            std::string const q_copy = quote_shell_path(dst_fs);
+            std::string const q_orig = quote_shell_path(src_fs);
             bool const has_corr = st.sidecar_sig.starts_with("1:");
             bool const copy_is_tak_or_takx =
                 (dst_fmt == takio::AudioFormat::Tak || dst_fmt == takio::AudioFormat::Takx);
@@ -2575,8 +2581,7 @@ namespace takc_cli {
                 if (copy_is_tak_or_takx) {
                     std::filesystem::path flac_out = src_fs;
                     flac_out.replace_extension(".flac");
-                    std::string const q_flac =
-                        quote_for_shell(utf8_from_path(flac_out.lexically_normal().make_preferred()));
+                    std::string const q_flac = quote_shell_path(flac_out);
                     v.note = "copy still holds the audio; source has a correction file, decode the copy to .flac";
                     v.restore_cmd = "takc -d -f=flac " + q_copy + " " + q_flac;
                 } else if (dst_fmt == takio::AudioFormat::Flac) {
@@ -2615,8 +2620,7 @@ namespace takc_cli {
             if (copy_is_tak_or_takx) {
                 std::filesystem::path flac_out = src_fs;
                 flac_out.replace_extension(".flac");
-                std::string const q_flac =
-                    quote_for_shell(utf8_from_path(flac_out.lexically_normal().make_preferred()));
+                std::string const q_flac = quote_shell_path(flac_out);
                 v.note = "copy still holds the audio; original format cannot be written again, decode the copy to "
                          ".flac";
                 v.restore_cmd = "takc -d -f=flac " + q_copy + " " + q_flac;
@@ -3101,8 +3105,8 @@ namespace takc_cli {
                   << " changed, " << damaged << " damaged, " << moved << " moved, " << gone << " gone), " << new_files
                   << " new, " << not_recorded << " not recorded\n";
         if (not_recorded > 0u) {
-            std::string const q_src = quote_for_shell(utf8_from_path(in_root.lexically_normal().make_preferred()));
-            std::string const q_dst = quote_for_shell(utf8_from_path(out_root.lexically_normal().make_preferred()));
+            std::string const q_src = quote_shell_path(in_root);
+            std::string const q_dst = quote_shell_path(out_root);
             std::string const mode_flags = is_decode_dir ? (n_out_flac >= n_out_wav ? "-d -f=flac" : "-d -f=wav")
                                                          : (encode_to_tak ? "-e -tak" : "-e -x");
             std::cout << "Note: " << not_recorded << " file(s) have no source MD5 in the record. To record them, run:\n"

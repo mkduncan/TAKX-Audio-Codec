@@ -798,7 +798,7 @@ def main() -> int:
         noc_src.mkdir()
         noc_w = tmp_chk / "noc_in.wav"
         write_wav_16s(noc_w, make_pcm16_stereo(4096, 290))
-        assert run("-e", "-x", "-p0", "-lossy=10", "-c", "-q", noc_w, noc_src / "orig.takx").returncode == 0
+        assert run("-e", "-x", "-p0", "-lossy0", "-c", "-q", noc_w, noc_src / "orig.takx").returncode == 0
         assert (noc_src / "orig.takxc").is_file()
         assert run("-d", "-noc", "-f=flac", "-q", noc_src, noc_lib).returncode == 0
         (noc_src / "orig.takx").rename(noc_src / "renamed.takx")
@@ -945,6 +945,40 @@ def main() -> int:
                 f"shell reverse restore for {Path(rel).suffix} matches original audio MD5",
                 f"cmd={cmd!r}, rc={rs.returncode}, stderr={rs.stderr.strip()[:200]!r}",
             )
+
+        # 4b. POSIX symlink + ".." in --source and library paths must keep OS semantics (not lexically_normal()).
+        if os.name != "nt":
+            sym_arch_deep = work / "sym_archive" / "deep"
+            sym_arch_music = work / "sym_archive" / "music"
+            sym_data_music = work / "sym_data" / "music"
+            sym_lib_real = work / "sym_archive" / "lib"
+            sym_data_lib = work / "sym_data" / "lib"
+            for d in (sym_arch_deep, sym_arch_music, sym_data_music, sym_lib_real, sym_data_lib):
+                d.mkdir(parents=True)
+            sym_link = work / "sym_data" / "link"
+            sym_link.symlink_to(sym_arch_deep)
+            sym_orig_pcm = make_pcm16_stereo(2048, 411)
+            write_wav_16s(sym_arch_music / "track.wav", sym_orig_pcm)
+            sentinel_bytes = b"UNRELATED_SENTINEL_DO_NOT_OVERWRITE"
+            (sym_data_music / "track.wav").write_bytes(sentinel_bytes)
+            sym_src_arg = str(sym_link / ".." / "music")
+            sym_lib_arg = str(sym_link / ".." / "lib")
+            assert run("-e", "-x", "-p0", "-q", sym_src_arg, sym_lib_arg).returncode == 0
+            flip_byte_in_file(sym_arch_music / "track.wav", 100, keep_mtime=True)
+            r_sym = run("--verify", "--source", sym_src_arg, sym_lib_arg)
+            sym_rep = parse_verify_source_output(r_sym.stdout)
+            sym_cmd = sym_rep.restore_cmds.get("track.wav", "")
+            check(bool(sym_cmd), "symlink+.. restore command printed")
+            if sym_cmd:
+                rs_sym = run_shell_command(sym_cmd, takc_dir, work)
+                check(
+                    rs_sym.returncode == 0
+                    and decode_to_pcm_md5(takc, sym_arch_music / "track.wav", tmp_chk, "sym_rest")
+                    == hashlib.md5(sym_orig_pcm).hexdigest()
+                    and (sym_data_music / "track.wav").read_bytes() == sentinel_bytes,
+                    "symlink+.. restore command restores real original without overwriting lexical neighbor",
+                    f"cmd={sym_cmd!r}, rc={rs_sym.returncode}, stderr={rs_sym.stderr.strip()[:200]!r}",
+                )
 
         # =====================================================================
         print("\n=== 5. Edge cases: copy checks, moved <music>, old 2.14.0 record, unreadable, Ctrl+C, CLI errors ===")
