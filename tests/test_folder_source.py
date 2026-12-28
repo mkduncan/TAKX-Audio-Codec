@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -220,6 +221,35 @@ def decode_to_pcm_md5(takc: str, path: Path, tmp_dir: Path, tag: str) -> str:
     )
     assert r2.returncode == 0, f"decode {mid_takx} failed: {r2.stderr}"
     return hashlib.md5(read_wav_pcm(mid_wav)).hexdigest()
+
+
+def write_silent_ape(path: Path) -> int:
+    """Write two frames of silence as Monkey's Audio, which FFmpeg reads but cannot write.
+
+    Returns the offset of the first frame's checksum."""
+    blocks = 73728
+    crc = (zlib.crc32(bytes(4 * blocks)) >> 1) | 0x80000000
+    frame = struct.pack("<6I", crc, 3, 0, 0, 0, 0)  # flags 3: both channels are silent
+    head_len = 52 + 24 + 8
+    path.write_bytes(
+        b"MAC "
+        + struct.pack("<HH7I", 3990, 0, 52, 24, 8, 0, 2 * len(frame), 0, 0)
+        + bytes(16)
+        + struct.pack("<HHIIIHHI", 1000, 0, blocks, blocks, 2, 16, 2, 44100)
+        + struct.pack("<II", head_len, head_len + len(frame))
+        + 2 * frame
+    )
+    return head_len
+
+
+def edit_file(path: Path, offset: int, new: bytes) -> None:
+    """Replace bytes and give the file a new date."""
+    st = os.stat(path)
+    data = bytearray(path.read_bytes())
+    assert offset + len(new) <= len(data)
+    data[offset : offset + len(new)] = new
+    path.write_bytes(bytes(data))
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
 
 
 def run_shell_command(cmd: str, takc_dir: str, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -481,6 +511,128 @@ def main() -> int:
             f"rc={r_guard.returncode}, err={r_guard.stderr.strip()[:200]!r}",
         )
 
+        # 1d. A .flac damaged at its start is refused as well, and so are damaged files of the lossless formats that
+        # only FFmpeg reads: it goes on after an error and exits with 0.
+        hd_src = work / "hd_src"
+        hd_lib = work / "hd_lib"
+        hd_src.mkdir()
+        hd_pcm = rng.randbytes(4 * 44100)
+        hd_wav = tmp_chk / "hd.wav"
+        write_wav_16s(hd_wav, hd_pcm)
+        # STREAMINFO: rate (20 bits), channels - 1 (3), bits - 1 (5) and samples (36) at byte 18, MD5 at byte 26
+        si_rate, si_channels, si_samples, si_md5 = 18, 20, 22, 26
+        damage: dict[str, tuple[int, bytes]] = {}
+        for name in ("zeros", "marker", "channels", "rate", "frame"):
+            write_flac_with_blocks(hd_src / f"{name}.flac", hd_pcm, [("TITLE", name)], [], [])
+        flac = (hd_src / "channels.flac").read_bytes()
+        assert struct.unpack_from(">Q", flac, si_rate)[0] >> 36 == (44100 << 8) | (1 << 5) | 15
+        damage["zeros.flac"] = (0, bytes(4096))
+        damage["marker.flac"] = (0, b"fLaX")
+        damage["channels.flac"] = (si_channels, bytes([(flac[si_channels] & 0xF1) | (2 << 1)]))
+        damage["rate.flac"] = (si_rate, bytes([0, 0, flac[si_channels] & 0x0F]))
+        framed = (hd_src / "frame.flac").read_bytes()
+        body = find_flac_audio_offset(framed)
+        damage["frame.flac"] = (body, bytes([framed[body] ^ 0x55]))
+        if has_ffmpeg:
+            tones = tmp_chk / "tones.wav"
+            write_wav_16s(tones, make_pcm16_stereo(44100, 804))
+            for name, codec, wav in (
+                ("wavpack.wv", "wavpack", hd_wav),
+                ("trueaudio.tta", "tta", hd_wav),
+                ("alac.m4a", "alac", tones),
+            ):
+                made = subprocess.run(
+                    ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(wav), "-c:a", codec, str(hd_src / name)],
+                    capture_output=True,
+                    text=True,
+                )
+                assert made.returncode == 0, made.stderr
+                data = (hd_src / name).read_bytes()
+                mid = len(data) // 2
+                # ALAC has no checksum: only damage that breaks its syntax shows.
+                damage[name] = (mid, bytes(4096)) if codec == "alac" else (mid, bytes([data[mid] ^ 0x55]))
+            ape_crc = write_silent_ape(hd_src / "monkeys.ape")
+            damage["monkeys.ape"] = (ape_crc, bytes([(hd_src / "monkeys.ape").read_bytes()[ape_crc] ^ 0x55]))
+        else:
+            print("  [SKIP] ffmpeg not on PATH; skipping damaged .wv, .tta, .ape and .m4a")
+        r_hd = run("-e", "-x", "-p0", "-q", hd_src, hd_lib)
+        check(
+            r_hd.returncode == 0 and parse_summary(r_hd.stdout)[:4] == (len(damage), len(damage), 0, 0),
+            f"{len(damage)} healthy .flac, .wv, .tta, .ape and .m4a files convert",
+            f"rc={r_hd.returncode}, sum={parse_summary(r_hd.stdout)[:4]}, err={r_hd.stderr.strip()[:400]!r}",
+        )
+        good = {n: (hd_lib / n).with_suffix(".takx").read_bytes() for n in damage}
+        for name, (offset, new) in damage.items():
+            edit_file(hd_src / name, offset, new)
+        r_hd = run("-e", "-x", "-p0", "-q", hd_src, hd_lib)
+        check(
+            r_hd.returncode == 1 and parse_summary(r_hd.stdout)[:4] == (len(damage), 0, 0, len(damage)),
+            "every damaged one of them fails in a folder",
+            f"rc={r_hd.returncode}, sum={parse_summary(r_hd.stdout)[:4]}",
+        )
+        for name in damage:
+            check(
+                name in r_hd.stderr and (hd_lib / name).with_suffix(".takx").read_bytes() == good[name],
+                f"folder: damaged {name} keeps its good copy",
+                f"err={r_hd.stderr.strip()[:400]!r}",
+            )
+            hd_one = tmp_chk / "hd_one.takx"
+            hd_one.write_bytes(good[name])
+            r_one = run("-e", "-x", "-p0", "-overwrite", "-q", hd_src / name, hd_one)
+            check(
+                r_one.returncode == 1 and hd_one.read_bytes() == good[name],
+                f"single file: damaged {name} keeps its good copy",
+                f"rc={r_one.returncode}, err={r_one.stderr.strip()[:300]!r}",
+            )
+
+        # A wrong total alone: with an MD5 that matches, all of the audio is there. Without one it may be cut off.
+        for name, samples, with_md5 in (
+            ("more", 54100, True),
+            ("fewer", 34100, True),
+            ("more_no_md5", 54100, False),
+            ("fewer_no_md5", 34100, False),
+        ):
+            p = tmp_chk / f"{name}.flac"
+            data = bytearray(flac)
+            struct.pack_into(">I", data, si_samples, samples)
+            if not with_md5:
+                data[si_md5 : si_md5 + 16] = bytes(16)
+            p.write_bytes(bytes(data))
+            t_out = tmp_chk / f"{name}.takx"
+            r_t = run("-e", "-x", "-p0", "-q", p, t_out)
+            if with_md5:
+                check(
+                    r_t.returncode == 0
+                    and f"declares {samples} samples and it holds 44100" in r_t.stderr
+                    and decode_to_pcm_md5(takc, t_out, tmp_chk, name) == hashlib.md5(hd_pcm).hexdigest(),
+                    f".flac with a total of {samples} instead of 44100 and a matching MD5 converts with a warning",
+                    f"rc={r_t.returncode}, err={r_t.stderr.strip()[:300]!r}",
+                )
+            else:
+                check(
+                    r_t.returncode == 1 and not t_out.exists(),
+                    f".flac with a total of {samples} instead of 44100 and no MD5 is refused",
+                    f"rc={r_t.returncode}, err={r_t.stderr.strip()[:300]!r}",
+                )
+
+        if has_ffmpeg:
+            # An .mp3 named .flac still converts, with an ID3 tag before it and without one.
+            for tagged in (True, False):
+                mp3 = tmp_chk / f"mp3_{tagged}.flac"
+                made = subprocess.run(
+                    ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(hd_wav), "-c:a", "libmp3lame", "-metadata",
+                     "title=Tagged", "-id3v2_version", "3" if tagged else "0", "-f", "mp3", str(mp3)],
+                    capture_output=True,
+                    text=True,
+                )
+                assert made.returncode == 0 and (mp3.read_bytes()[:3] == b"ID3") == tagged, made.stderr
+                r_mp3 = run("-e", "-x", "-p0", "-q", mp3, tmp_chk / f"mp3_{tagged}.takx")
+                check(
+                    r_mp3.returncode == 0,
+                    f".mp3 named .flac still converts ({'with' if tagged else 'without'} an ID3 tag)",
+                    f"rc={r_mp3.returncode}, err={r_mp3.stderr.strip()[:300]!r}",
+                )
+
         if args.item1_only:
             print(f"\nSUMMARY [folder_source_item1]: PASS={counts['passed']}, FAIL={counts['failed']}")
             return 0 if counts["failed"] == 0 else 1
@@ -535,6 +687,7 @@ def main() -> int:
         # Mutate subsets of each 40-file format group and track exact oracle expectations.
         # Group indices: 0..39 wav, 40..79 flac, 80..119 aiff, 120..159 caf, 160..199 au
         want = SourceOracle()
+        new_date: set[str] = set()  # damaged ones that may have been edited before
         for g in range(5):
             base = g * 40
             ext = writers[g][0]
@@ -555,6 +708,7 @@ def main() -> int:
                     if ext == ".flac":
                         flip_byte_in_file(p, find_flac_audio_offset(p.read_bytes()), keep_mtime=False)
                         want.damaged.add(rel)
+                        new_date.add(rel)
                     else:
                         flip_byte_in_file(p, len(p.read_bytes()) // 2, keep_mtime=False)
                         want.changed_meta.add(rel)
@@ -634,7 +788,12 @@ def main() -> int:
             f"gone_diff={rep.gone^want.gone}",
         )
         check(
-            all("copy still holds the audio" in rep.damaged[k] and k in rep.restore_cmds for k in want.damaged),
+            all(
+                (k in new_date) == ("copy holds the audio as it was at the last conversion" in rep.damaged[k])
+                and (k in new_date) != ("copy still holds the audio" in rep.damaged[k])
+                and (k in new_date) != (" -overwrite " in rep.restore_cmds[k])
+                for k in want.damaged
+            ),
             "every damaged file in 200-file run reports intact copy and restore command",
         )
 
@@ -812,6 +971,26 @@ def main() -> int:
             and noc_rep.summary == (1, 0, 0, 0, 1, 0, 0, 0),
             "-noc hybrid .takx/.takxc pair renamed together is matched as moved",
             f"rc={r_noc_mv.returncode}, moved={noc_rep.moved}, gone={noc_rep.gone}, sum={noc_rep.summary}",
+        )
+
+        # 3c. A .tak converted with -noc although its correction file lies beside it: the copy is lossy, and nothing in
+        # it says so.
+        noc_tak_src = work / "noc_tak_src"
+        noc_tak_lib = work / "noc_tak_lib"
+        noc_tak_src.mkdir()
+        assert run("-e", "-tak", "-p0", "-lossy3", "-c", "-q", noc_w, noc_tak_src / "orig.tak").returncode == 0
+        assert (noc_tak_src / "orig.takc").is_file()
+        assert run("-d", "-noc", "-f=flac", "-q", noc_tak_src, noc_tak_lib).returncode == 0
+        noc_tak = noc_tak_src / "orig.tak"
+        flip_byte_in_file(noc_tak, find_tak_audio_offset(noc_tak.read_bytes()), keep_mtime=True)
+        r_noc_tak = run("--verify", "--source", noc_tak_src, noc_tak_lib)
+        nt_rep = parse_verify_source_output(r_noc_tak.stdout)
+        check(
+            r_noc_tak.returncode == 1
+            and "does not hold the lossless audio" in nt_rep.damaged.get("orig.tak", "")
+            and "orig.tak" not in nt_rep.restore_cmds,
+            "a .tak converted with -noc does not claim that its copy holds the audio",
+            f"rc={r_noc_tak.returncode}, dmg={nt_rep.damaged}, cmds={nt_rep.restore_cmds}",
         )
 
         # =====================================================================
@@ -1207,6 +1386,73 @@ def main() -> int:
             "real conversion still rejects .flac with later audio corruption",
             f"rc={r_dr_real.returncode}",
         )
+
+        # 5l. What the copy holds, when the original was edited before it was damaged or its header is damaged.
+        ed_src = work / "ed_src"
+        ed_lib = work / "ed_lib"
+        ed_src.mkdir()
+        ed_pcm = {n: make_pcm16_stereo(4096, 800 + i) for i, n in enumerate(("edited", "riff", "chans", "form", "mark"))}
+        write_flac_with_blocks(ed_src / "edited.flac", ed_pcm["edited"], [("TITLE", "Before")], [], [])
+        write_wav_16s(ed_src / "riff.wav", ed_pcm["riff"])
+        write_wav_16s(ed_src / "chans.wav", ed_pcm["chans"])
+        write_aiff_16s(ed_src / "form.aiff", ed_pcm["form"])
+        write_flac_with_blocks(ed_src / "mark.flac", ed_pcm["mark"], [("TITLE", "Mark")], [], [])
+        assert run("-e", "-x", "-p0", "-q", ed_src, ed_lib).returncode == 0
+        whole_wavs = {n: (ed_src / n).read_bytes() for n in ("riff.wav", "chans.wav")}
+
+        edited = ed_src / "edited.flac"
+        write_flac_with_blocks(edited, make_pcm16_stereo(4096, 899), [("TITLE", "After")], [], [])
+        flip_byte_in_file(edited, find_flac_audio_offset(edited.read_bytes()), keep_mtime=False)
+        edited_bytes = edited.read_bytes()
+        for name, offset in (("riff.wav", 0), ("chans.wav", 22), ("form.aiff", 0), ("mark.flac", 0)):
+            flip_byte_in_file(ed_src / name, offset, keep_mtime=True)
+        r_ed = run("--verify", "--source", ed_src, ed_lib)
+        ed_rep = parse_verify_source_output(r_ed.stdout)
+        check(
+            r_ed.returncode == 1 and set(ed_rep.damaged) == set(ed_rep.restore_cmds) == {p.name for p in ed_src.iterdir()},
+            "an edited original and four damaged headers are all named with a command",
+            f"rc={r_ed.returncode}, dmg={ed_rep.damaged}, cmds={ed_rep.restore_cmds}",
+        )
+        check(
+            "copy holds the audio as it was at the last conversion" in ed_rep.damaged.get("edited.flac", "")
+            and "still holds" not in ed_rep.damaged.get("edited.flac", ""),
+            "an original edited before it was damaged is not said to be in the copy",
+            ed_rep.damaged.get("edited.flac", ""),
+        )
+        for name in whole_wavs:
+            check(
+                "copy still holds the audio" in ed_rep.damaged.get(name, "")
+                and "cannot be read" not in ed_rep.damaged[name].split("copy", 1)[1]
+                and " -overwrite " in ed_rep.restore_cmds.get(name, ""),
+                f"the copy of {name} with a damaged header gives back the recorded file",
+                ed_rep.damaged.get(name, ""),
+            )
+        for name in ("form.aiff", "mark.flac"):
+            check(
+                "44100 Hz" in ed_rep.damaged.get(name, "")
+                and "the original's format cannot be read" in ed_rep.damaged[name]
+                and " -overwrite " not in ed_rep.restore_cmds.get(name, " -overwrite "),
+                f"{name} with a damaged header names the format of the copy and keeps the original",
+                ed_rep.damaged.get(name, ""),
+            )
+        before = {p.name: p.read_bytes() for p in ed_src.iterdir()}
+        for name, cmd in ed_rep.restore_cmds.items():
+            rs = run_shell_command(cmd, takc_dir, work)
+            check(rs.returncode == 0, f"the command for {name} works", f"cmd={cmd!r}, err={rs.stderr.strip()[:200]!r}")
+        check(
+            all((ed_src / n).read_bytes() == b for n, b in whole_wavs.items()),
+            "both .wav files with a damaged header are back, byte for byte",
+        )
+        for name in ("edited.flac", "form.aiff", "mark.flac"):
+            beside = (ed_src / name).with_suffix(f".restored{Path(name).suffix}")
+            check(
+                (ed_src / name).read_bytes() == before[name]
+                and beside.is_file()
+                and decode_to_pcm_md5(takc, beside, tmp_chk, f"ed_{Path(name).stem}")
+                == hashlib.md5(ed_pcm[Path(name).stem]).hexdigest(),
+                f"{name} is untouched and its audio of the last conversion lies beside it",
+            )
+        assert edited.read_bytes() == edited_bytes
 
     print(f"\nSUMMARY [folder_source_suite]: PASS={counts['passed']}, FAIL={counts['failed']}, TOTAL={counts['passed'] + counts['failed']}")
     return 0 if counts["failed"] == 0 else 1

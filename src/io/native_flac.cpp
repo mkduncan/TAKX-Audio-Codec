@@ -210,7 +210,7 @@ namespace takio::detail {
                 uint64_t val = 0ULL;
                 int rem = bits;
                 while (rem > 0) {
-                    if (byte_pos_ >= size_) throw FlacIntegrityError("Unexpected EOF in FLAC bitstream");
+                    if (byte_pos_ >= size_) throw std::runtime_error("Unexpected EOF in FLAC bitstream");
                     int const avail = 8 - bit_off_;
                     int const take = std::min(rem, avail);
                     uint8_t const cur = data_[byte_pos_];
@@ -242,7 +242,7 @@ namespace takio::detail {
             uint32_t read_unary_zeros() {
                 uint32_t q = 0u;
                 while (true) {
-                    if (byte_pos_ >= size_) throw FlacIntegrityError("Unexpected EOF in FLAC unary rice code");
+                    if (byte_pos_ >= size_) throw std::runtime_error("Unexpected EOF in FLAC unary rice code");
                     if (bit_off_ == 0 && data_[byte_pos_] == 0u) {
                         q += 8u;
                         ++byte_pos_;
@@ -267,7 +267,7 @@ namespace takio::detail {
             }
 
             uint64_t read_utf8_uint() {
-                if (byte_pos_ >= size_ || bit_off_ != 0) throw FlacIntegrityError("Misaligned FLAC UTF-8 integer");
+                if (byte_pos_ >= size_ || bit_off_ != 0) throw std::runtime_error("Misaligned FLAC UTF-8 integer");
                 uint8_t const b0 = data_[byte_pos_++];
                 if ((b0 & 0x80u) == 0u) return b0;
                 int n_cont = 0;
@@ -291,11 +291,11 @@ namespace takio::detail {
                     n_cont = 6;
                     val = 0ULL;
                 } else
-                    throw FlacIntegrityError("Invalid FLAC UTF-8 frame/sample number");
+                    throw std::runtime_error("Invalid FLAC UTF-8 frame/sample number");
                 for (int i = 0; i < n_cont; ++i) {
-                    if (byte_pos_ >= size_) throw FlacIntegrityError("Truncated FLAC UTF-8 integer");
+                    if (byte_pos_ >= size_) throw std::runtime_error("Truncated FLAC UTF-8 integer");
                     uint8_t const bc = data_[byte_pos_++];
-                    if ((bc & 0xC0u) != 0x80u) throw FlacIntegrityError("Invalid FLAC UTF-8 continuation byte");
+                    if ((bc & 0xC0u) != 0x80u) throw std::runtime_error("Invalid FLAC UTF-8 continuation byte");
                     val = (val << 6) | static_cast<uint64_t>(bc & 0x3Fu);
                 }
                 return val;
@@ -384,13 +384,13 @@ namespace takio::detail {
 
         void flac_decode_residuals(FlacBitReader &br, uint32_t block_size, int pred_order, std::vector<int64_t> &s) {
             uint64_t const method = br.read_uint(2);
-            if (method > 1ULL) throw FlacIntegrityError("Reserved FLAC residual coding method");
+            if (method > 1ULL) throw std::runtime_error("Reserved FLAC residual coding method");
             int const param_bits = (method == 0ULL) ? 4 : 5;
             uint64_t const escape_code = (method == 0ULL) ? 15ULL : 31ULL;
             int const part_order = static_cast<int>(br.read_uint(4));
             uint32_t const num_parts = 1u << part_order;
             if ((block_size % num_parts) != 0u || (block_size >> part_order) < static_cast<uint32_t>(pred_order)) {
-                throw FlacIntegrityError("Invalid FLAC partition order for block size");
+                throw std::runtime_error("Invalid FLAC partition order for block size");
             }
             uint32_t const part_samples = block_size >> part_order;
             uint32_t idx = static_cast<uint32_t>(pred_order);
@@ -419,15 +419,15 @@ namespace takio::detail {
 
         void flac_decode_subframe(FlacBitReader &br, uint32_t block_size, int sub_bps, std::vector<int64_t> &s) {
             s.assign(block_size, 0LL);
-            if (br.read_uint(1) != 0ULL) throw FlacIntegrityError("Non-zero FLAC subframe padding bit");
+            if (br.read_uint(1) != 0ULL) throw std::runtime_error("Non-zero FLAC subframe padding bit");
             int const stype = static_cast<int>(br.read_uint(6));
             int wasted = 0;
             if (br.read_uint(1) != 0ULL) {
                 uint32_t const wz = br.read_unary_zeros();
-                if (wz >= static_cast<uint32_t>(sub_bps)) throw FlacIntegrityError("Invalid FLAC wasted-bits count");
+                if (wz >= static_cast<uint32_t>(sub_bps)) throw std::runtime_error("Invalid FLAC wasted-bits count");
                 wasted = 1 + static_cast<int>(wz);
             }
-            if (wasted >= sub_bps) throw FlacIntegrityError("Invalid FLAC wasted-bits count");
+            if (wasted >= sub_bps) throw std::runtime_error("Invalid FLAC wasted-bits count");
             int const eff_bps = sub_bps - wasted;
             constexpr int64_t kFlacSampleSafetyLimit = (1LL << 36);
 
@@ -441,7 +441,7 @@ namespace takio::detail {
             } else if (stype >= 8 && stype <= 12) {
                 int const order = stype - 8;
                 if (block_size < static_cast<uint32_t>(order))
-                    throw FlacIntegrityError("FLAC FIXED order exceeds block size");
+                    throw std::runtime_error("FLAC FIXED order exceeds block size");
                 for (int i = 0; i < order; ++i) s[static_cast<size_t>(i)] = br.read_sint(eff_bps);
                 flac_decode_residuals(br, block_size, order, s);
                 for (uint32_t i = static_cast<uint32_t>(order); i < block_size; ++i) {
@@ -462,19 +462,19 @@ namespace takio::detail {
                         acc.add_mul(-1LL, s[i - 4u]);
                     }
                     if (acc.exceeds_abs_limit(kFlacSampleSafetyLimit)) {
-                        throw FlacIntegrityError("FLAC FIXED predictor sample overflow");
+                        throw std::runtime_error("FLAC FIXED predictor sample overflow");
                     }
                     s[i] = acc.to_i64();
                 }
             } else if (stype >= 32 && stype <= 63) {
                 int const order = (stype & 31) + 1;
                 if (block_size < static_cast<uint32_t>(order))
-                    throw FlacIntegrityError("FLAC LPC order exceeds block size");
+                    throw std::runtime_error("FLAC LPC order exceeds block size");
                 for (int i = 0; i < order; ++i) s[static_cast<size_t>(i)] = br.read_sint(eff_bps);
                 int const qlp_prec = static_cast<int>(br.read_uint(4)) + 1;
-                if (qlp_prec == 16) throw FlacIntegrityError("Invalid FLAC QLP precision 0b1111");
+                if (qlp_prec == 16) throw std::runtime_error("Invalid FLAC QLP precision 0b1111");
                 int const qlp_shift = static_cast<int>(br.read_sint(5));
-                if (qlp_shift < 0 || qlp_shift > 31) throw FlacIntegrityError("Invalid negative FLAC QLP shift");
+                if (qlp_shift < 0 || qlp_shift > 31) throw std::runtime_error("Invalid negative FLAC QLP shift");
                 int64_t coeffs[32]{};
                 for (int i = 0; i < order; ++i) coeffs[i] = br.read_sint(qlp_prec);
                 flac_decode_residuals(br, block_size, order, s);
@@ -485,12 +485,12 @@ namespace takio::detail {
                     }
                     takx::Int128 const total = takx::Int128(s[i]) + sum.shr(qlp_shift);
                     if (total.exceeds_abs_limit(kFlacSampleSafetyLimit)) {
-                        throw FlacIntegrityError("FLAC LPC predictor sample overflow");
+                        throw std::runtime_error("FLAC LPC predictor sample overflow");
                     }
                     s[i] = total.to_i64();
                 }
             } else {
-                throw FlacIntegrityError("Reserved FLAC subframe type");
+                throw std::runtime_error("Reserved FLAC subframe type");
             }
 
             if (wasted > 0) {
@@ -550,17 +550,17 @@ namespace takio::detail {
 
         bool is_last_meta = false;
         while (!is_last_meta) {
-            if (!mr.has(4u)) throw FlacIntegrityError("Truncated FLAC metadata block header");
+            if (!mr.has(4u)) throw std::runtime_error("Truncated FLAC metadata block header");
             uint8_t const mh = mr.read_u8("Truncated FLAC metadata block header");
             is_last_meta = ((mh & 0x80u) != 0u);
             uint8_t const btype = static_cast<uint8_t>(mh & 0x7Fu);
-            if (btype == 127u) throw FlacIntegrityError("Invalid FLAC metadata block type 127");
+            if (btype == 127u) throw std::runtime_error("Invalid FLAC metadata block type 127");
             uint32_t const blen = mr.read_u24_be("Truncated FLAC metadata block header");
-            if (!mr.has(static_cast<size_t>(blen))) throw FlacIntegrityError("Truncated FLAC metadata block payload");
+            if (!mr.has(static_cast<size_t>(blen))) throw std::runtime_error("Truncated FLAC metadata block payload");
             auto bspan = mr.read_span(static_cast<size_t>(blen), "Truncated FLAC metadata block payload");
 
             if (btype == 0u) {
-                if (bspan.size() < 34u) throw FlacIntegrityError("Invalid FLAC STREAMINFO length");
+                if (bspan.size() < 34u) throw std::runtime_error("Invalid FLAC STREAMINFO length");
                 uint64_t const x = rd_be64(bspan.data() + 10u);
                 si_sr = static_cast<uint32_t>((x >> 44) & 0xFFFFFULL);
                 si_ch = static_cast<uint16_t>(((x >> 41) & 0x7ULL) + 1ULL);
@@ -603,7 +603,7 @@ namespace takio::detail {
         }
         size_t const off = mr.pos();
         if (!got_streaminfo || si_ch == 0u || si_bps < 4u || si_bps > 32u) {
-            throw FlacIntegrityError("Missing or invalid FLAC STREAMINFO");
+            throw std::runtime_error("Missing or invalid FLAC STREAMINFO");
         }
         if (si_sr == 0u) {
             throw std::runtime_error("Unsupported FLAC STREAMINFO sample rate 0");
@@ -630,6 +630,12 @@ namespace takio::detail {
         }
 
         takx::Md5 md5;
+        bool const has_md5 = std::any_of(si_md5.begin(), si_md5.end(), [](uint8_t b) { return b != 0u; });
+        auto const is_whole = [&] {
+            takx::Md5 so_far = md5;
+            so_far.finalize();
+            return has_md5 && so_far.digest() == si_md5;
+        };
         std::vector<uint8_t> md5_frame_buf;
         std::vector<std::vector<int64_t>> ch_buf(si_ch);
 
@@ -643,8 +649,11 @@ namespace takio::detail {
             size_t const frame_start = br.byte_pos();
             if (frame_start + 6u > size) break;
             if (data[frame_start] != 0xFFu || (data[frame_start + 1u] & 0xFCu) != 0xF8u) {
-                if (total_decoded > 0ULL && (si_total_samples == 0ULL || total_decoded >= si_total_samples)) break;
-                throw FlacIntegrityError("Lost FLAC frame sync");
+                if (total_decoded > 0ULL &&
+                    (si_total_samples == 0ULL || total_decoded >= si_total_samples || is_whole())) {
+                    break;
+                }
+                throw std::runtime_error("Lost FLAC frame sync");
             }
             uint8_t const b2 = data[frame_start + 2u];
             uint8_t const b3 = data[frame_start + 3u];
@@ -676,7 +685,7 @@ namespace takio::detail {
             size_t const hdr_len = br.byte_pos() - frame_start;
             uint8_t const expected_crc8 = static_cast<uint8_t>(br.read_uint(8));
             if (flac_crc8(data + frame_start, hdr_len) != expected_crc8) {
-                throw FlacIntegrityError("FLAC frame header CRC-8 mismatch");
+                throw std::runtime_error("FLAC frame header CRC-8 mismatch");
             }
 
             if (bs_code == 0u || sr_code == 15u || ch_assign > 10u || (b3 & 1u) != 0u) {
@@ -714,7 +723,7 @@ namespace takio::detail {
             size_t const body_end = br.byte_pos();
             uint16_t const expected_crc16 = static_cast<uint16_t>(br.read_uint(16));
             if (flac_crc16(data + frame_start, body_end - frame_start) != expected_crc16) {
-                throw FlacIntegrityError("FLAC frame footer CRC-16 mismatch");
+                throw std::runtime_error("FLAC frame footer CRC-16 mismatch");
             }
 
             if (ch_assign == 8u) {
@@ -766,19 +775,13 @@ namespace takio::detail {
             total_decoded += block_size;
         }
 
-        md5.finalize();
-        bool md5_nonzero = false;
-        for (uint8_t b : si_md5) {
-            if (b != 0u) {
-                md5_nonzero = true;
-                break;
-            }
-        }
-        if (md5_nonzero && md5.digest() != si_md5) {
-            throw FlacIntegrityError("FLAC STREAMINFO MD5 verification failed");
+        if (has_md5 && !is_whole()) {
+            throw std::runtime_error("FLAC STREAMINFO MD5 verification failed");
         }
         if (check_declared_samples && si_total_samples > 0ULL && total_decoded != si_total_samples) {
-            throw FlacIntegrityError("FLAC decoded sample count does not match STREAMINFO total");
+            if (!has_md5) throw std::runtime_error("FLAC decoded sample count does not match STREAMINFO total");
+            out.warning = "its header declares " + std::to_string(si_total_samples) + " samples and it holds " +
+                          std::to_string(total_decoded) + "; its MD5 shows that this is all of its audio";
         }
         out.num_frames = total_decoded;
         return out;
