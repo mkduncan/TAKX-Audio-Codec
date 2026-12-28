@@ -504,9 +504,19 @@ namespace takc_cli {
 
         HashingInputStreambuf(uint64_t sample_file_size, bool compute_sample, const std::atomic<bool> *cancel = nullptr,
                               SharedDualMd5 *dual = nullptr)
-            : buf_(kBufSize), dual_(dual), sample_size_(sample_file_size), compute_sample_(compute_sample),
+            :
+#if defined(_LIBCPP_VERSION)
+              file_buf_(64u << 10),
+#endif
+              buf_(kBufSize), dual_(dual), sample_size_(sample_file_size), compute_sample_(compute_sample),
               cancel_(cancel) {
+#if defined(_LIBCPP_VERSION)
+            // LLVM/Apple libc++'s basic_filebuf does not override xsgetn/xsputn, so pubsetbuf(nullptr, 0)
+            // turns bulk sgetn() calls into one read(2) syscall per byte. Keep a 64 KiB buffer on libc++.
+            file_.pubsetbuf(file_buf_.data(), static_cast<std::streamsize>(file_buf_.size()));
+#else
             file_.pubsetbuf(nullptr, 0);
+#endif
             if (compute_sample_) {
                 uint64_t const last = (sample_size_ > kSamplePiece) ? (sample_size_ - kSamplePiece) : 0u;
                 for (uint64_t i = 0; i < kSamplePieces; ++i) {
@@ -747,6 +757,9 @@ namespace takc_cli {
             hashed_end_ = seg_end;
         }
 
+#if defined(_LIBCPP_VERSION)
+        std::vector<char> file_buf_; // declared before file_ so file_ closes before file_buf_ is freed
+#endif
         std::filebuf file_;
         std::vector<char> buf_;
         takenc::MD5 md5_;
@@ -770,8 +783,19 @@ namespace takc_cli {
       public:
         static constexpr size_t kBufSize = 256u << 10;
 
-        explicit HashingOutputStreambuf(SharedDualMd5 *dual = nullptr) : buf_(kBufSize), dual_(dual) {
+        explicit HashingOutputStreambuf(SharedDualMd5 *dual = nullptr)
+            :
+#if defined(_LIBCPP_VERSION)
+              file_buf_(64u << 10),
+#endif
+              buf_(kBufSize), dual_(dual) {
+#if defined(_LIBCPP_VERSION)
+            // LLVM/Apple libc++'s basic_filebuf does not override xsgetn/xsputn, so pubsetbuf(nullptr, 0)
+            // turns bulk sputn() calls into one write(2) syscall per byte. Keep a 64 KiB buffer on libc++.
+            file_.pubsetbuf(file_buf_.data(), static_cast<std::streamsize>(file_buf_.size()));
+#else
             file_.pubsetbuf(nullptr, 0);
+#endif
             setp(buf_.data(), buf_.data() + buf_.size());
         }
         ~HashingOutputStreambuf() override {
@@ -909,6 +933,9 @@ namespace takc_cli {
             return true;
         }
 
+#if defined(_LIBCPP_VERSION)
+        std::vector<char> file_buf_; // declared before file_ so file_ flushes/closes before file_buf_ is freed
+#endif
         std::filebuf file_;
         std::vector<char> buf_;
         takenc::MD5 md5_;

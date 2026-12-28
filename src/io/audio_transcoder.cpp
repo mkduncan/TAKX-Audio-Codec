@@ -576,7 +576,7 @@ namespace takio {
     }
 
     static DecodedAudio decode_native_bytes(AudioFormat fmt, const std::vector<uint8_t> &bytes,
-                                            const TranscodeOptions &opts) {
+                                            const TranscodeOptions &opts, bool check_declared_samples = true) {
         switch (fmt) {
         case AudioFormat::Wav:
         case AudioFormat::Rf64:
@@ -610,7 +610,7 @@ namespace takio {
         case AudioFormat::Qoa:
             return decode_qoa_bytes(bytes.data(), bytes.size());
         case AudioFormat::Flac:
-            return decode_flac_bytes(bytes.data(), bytes.size(), nullptr, 0u, /*check_declared_samples=*/true);
+            return decode_flac_bytes(bytes.data(), bytes.size(), nullptr, 0u, check_declared_samples);
         default:
             throw std::runtime_error("Format '" + format_display_name(fmt) + "' has no built-in reader");
         }
@@ -684,7 +684,7 @@ namespace takio {
         if (uses_native_reader(fmt, opts)) {
             try {
                 auto const start = read_start_as_file(input_path, fmt);
-                dec = decode_native_bytes(fmt, start, opts);
+                dec = decode_native_bytes(fmt, start, opts, /*check_declared_samples=*/false);
                 if (fmt == AudioFormat::Flac && start.size() == 42u && (rd_be64(start.data() + 18u) << 28) != 0u) {
                     dec.num_frames = 1u; // STREAMINFO counts samples; take one, which is silent
                     dec.wav_pcm.resize(static_cast<size_t>(dec.channels) * (pcm_kind_bits(dec.kind) / 8u));
