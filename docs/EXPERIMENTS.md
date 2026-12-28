@@ -1000,3 +1000,37 @@ At first the limit counted only the samples of the source, although `--pcm-bits`
 | `.takx` to `.wav` | AMD EPYC 9V45 | `1.169` (`1.168`–`1.195`) | `1.048` (`1.040`–`1.088`) |
 
 **Conclusion (Adopted: beside the conversion).** The two fastest directions take 5% to 9% longer; the others show no cost. A second run, which converts nothing, takes as long as before. Not measured: `-p2` and higher, where a conversion takes longer still, and `.tak` files as sources.
+
+---
+
+## E-Record-2160 — Cheaper Checksums in the Record of a Folder Conversion
+
+**Hypothesis.** In `2.15.0` (`E-Record-2150`), computing the source, sample, and output MD5s in separate file passes added 6%–10% to `.wav` -> `.takx -p0` and 4%–7% to `.takx` -> `.wav`. Streaming both source and output MD5s through the conversion I/O buffers while removing redundant seeks/reads and using an unrolled, reassociated two-way interleaved RFC 1321 MD5 (`takenc::MD5::transform_pair_blocks` + unrolled `takx::Md5`) should cut both costs by well over half (targeting <= 2% where possible) without slowing any other direction or changing `.takc_state.tsv`.
+
+**Changes (`PR #117`, `perf/cheaper-folder-checksums`).**
+1. Round 1 (`6debc96`/`b241bfb`, measured on `a39d477` in run [`52181946210`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52181946210)): added `HashingInputStreambuf` (whole-file + 16x64 KiB sample MD5) and `HashingOutputStreambuf` to `src/cli/takc_cli.hpp` and wired them into `do_takx_encode`, `do_takx_decode`, `do_encode`, `do_decode`, and `convert_folder_file`. Cut `.takx` -> `.wav` to `0.993`–`0.996` on three Intel Xeon runners (`1.048` on EPYC 9V74), but `.wav` -> `.takx -p0` remained `1.046`–`1.073`, `.tak` -> `.wav` regressed to `1.095`–`1.154` (serializing source hashing inside barrier-synchronized `ParallelTakPool`), and `.takx`/`.tak` -> `.flac` was `0.015`–`0.020` slower than `2.15.0`.
+2. Round 2 (`62c0422`, measured on `9ad6115` in run [`52190893196`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52190893196), `6/8` jobs completed before the time limit): unrolled and reassociated `takx::Md5` (`include/takx/md5.hpp`) and `takenc::MD5` (`src/tak_compat/tak_encoder_md5.cpp`), added two-way interleaved FIFO `SharedDualMd5` (`256 KiB` streambuf, `1 MiB` high-water cap), drained small metadata seek gaps inside `HashingInputStreambuf::seekoff`, skipped no-op WAV header `seekp(0)` when decoded samples match the header in `takx_decode.cpp` and `takc_compat_decode.cpp`, skipped discarded output hashing during `.tak` encode (already captured by `verify_encoded()`), and captured `.flac` output MD5 directly from the buffer already read by `verify_written_audio()`. Dropped `.wav` -> `.takx -p0` to `0.984`–`1.041`, `.takx` -> `.wav` to `0.822`–`0.859`, and `.takx`/`.tak` -> `.flac` below both `2.15.0` and `182b18d`, leaving only `.tak` -> `.wav` slightly above `2.15.0` (`1.038`–`1.052` vs `1.021`–`1.035`).
+3. Round 3 (`3a1190d`, measured on `6ffabb0` in run [`52197379304`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52197379304), `8/8` PASS): kept asynchronous `source_hash` beside multi-threaded `.tak` decoding (`is_takx_source(e) || opts.cfg.threads == 1`) while keeping streaming output hashing on the WAV output.
+
+**Method.** Same workload as `E-Record-2150`, split into `fast` and `slow` groups across four `ubuntu-24.04` runners each (`8/8` completed, zero timeouts): twenty files of two minutes each (six for `-p1`, two for `-p2`), default threads, comparing `182b18d` (before checksums), `v2.15.0` (`7ffe9ec`), and `3a1190d` interleaved, median of five rounds after one warm-up (range in brackets). Every round asserted byte-identical output file sizes and exact `.takc_state.tsv` content lines (ignoring wall-clock `dst_mtime_ticks`) between `v2.15.0` and `3a1190d`.
+
+**Result (Round 3, `3a1190d`, run [`52197379304`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52197379304), time against `182b18d`):**
+
+| Conversion | CPU | `v2.15.0` (`7ffe9ec`) | `PR #117` (`3a1190d`) |
+| :--- | :--- | :--- | :--- |
+| `.wav` to `.takx`, `-p0` | AMD EPYC 7763 | `1.064` (`1.058`–`1.071`) | `0.998` (`0.993`–`1.007`) |
+| | AMD EPYC 9V74 | `1.080` (`1.075`–`1.083`) | `1.012` (`1.007`–`1.019`) |
+| | Intel Xeon Platinum 8573C | `1.067` (`1.065`–`1.077`) | `1.018` (`1.013`–`1.025`) |
+| | AMD EPYC 9V45 | `1.102` (`1.100`–`1.124`) | `1.031` (`1.018`–`1.056`) |
+| `.takx` to `.wav` | AMD EPYC 7763 | `1.067` (`1.065`–`1.074`) | `0.864` (`0.860`–`0.866`) |
+| | AMD EPYC 9V74 | `1.043` (`1.036`–`1.045`) | `0.851` (`0.846`–`0.853`) |
+| | Intel Xeon Platinum 8573C | `1.038` (`1.037`–`1.038`) | `0.856` (`0.852`–`0.856`) |
+| | AMD EPYC 9V45 | `1.048` (`1.020`–`1.063`) | `0.868` (`0.849`–`0.882`) |
+| `.tak` to `.wav` | all four (`7763`, `9V74`, `8573C`, `9V45`) | `1.022`–`1.026` | `0.989`–`0.995` |
+| `.takx` to `.flac` | all four (`7763`, `9V74`, `8573C`, `9V45`) | `0.837`–`1.025` | `0.814`–`0.952` |
+| `.tak` to `.flac` | all four (`7763`, `9V74`, `8573C`, `9V45`) | `0.835`–`1.024` | `0.815`–`0.977` |
+| `.wav` to `.takx`, `-p1` | all four (`7763`, `9V74`, `8573C`, `9V45`) | `0.971`–`0.992` | `0.964`–`0.989` |
+| `.wav` to `.takx`, `-p2` | all four (`7763`, `9V74`, `8573C`, `9V45`) | `0.986`–`1.002` | `0.994`–`1.009` |
+| `.wav` to `.tak`, `-p0` | AMD EPYC `7763`, `9V45`, 2x `9V74` | `0.997`–`1.004` | `1.003`–`1.005` |
+
+**Conclusion (Adopted in `2.16.0`, `PR #117`).** On all four processor models, `.wav` to `.takx -p0` drops from `1.064`–`1.102` in `2.15.0` to `0.998`–`1.031` (eliminating 70%–100% of the `2.15.0` overhead, well under half on every CPU), `.takx` to `.wav` drops from `1.038`–`1.067` to `0.851`–`0.868` (faster than `182b18d` before checksums existed), `.tak` to `.wav` drops from `1.022`–`1.026` to `0.989`–`0.995`, `.takx`/`.tak` to `.flac` and `.wav` to `.takx -p1` are faster than both `2.15.0` and `182b18d`, `-p2` and `.wav` to `.tak -p0` are unchanged, a second run converts nothing in the same time, and `.takc_state.tsv` is exact.
