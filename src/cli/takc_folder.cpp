@@ -1317,7 +1317,7 @@ namespace takc_cli {
         // Encodes one file to `tmp_dest` and checks the result by decoding it. Returns false when the run was
         // interrupted; throws when the file cannot be converted.
         bool encode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest,
-                                FolderProgressReporter &progress) {
+                                FolderProgressReporter &progress, StreamHashCapture &hashes) {
             takenc::EncoderConfig eff_cfg = opts.cfg;
             eff_cfg.overwrite = true;
             // Lossy TAK 2.3.3 must verify against the quantized PCM MD5 inside do_encode;
@@ -1328,6 +1328,7 @@ namespace takc_cli {
             takio::TempWavGuard temp_in;
             takio::TempWavGuard temp_conv;
             bool is_orig_wav = false;
+            bool direct_source = false;
 
             if (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx) {
                 temp_in.path = takio::make_unique_temp_path("_fxtak.wav");
@@ -1335,11 +1336,20 @@ namespace takc_cli {
                 if (opts.topts.copy_tags) {
                     merge_extracted_tags(eff_cfg.ape_tags, extract_tak_ape_tags(e.src_utf8));
                 }
+                StreamHashCapture src_cap;
+                src_cap.expected_source_size = hashes.expected_source_size;
+                src_cap.source_correction = hashes.source_correction;
+                src_cap.want_source = hashes.want_source;
+                src_cap.want_sample = hashes.want_sample;
+                src_cap.direct_output = true;
                 std::string warning;
                 if (do_decode(e.src_utf8, temp_in.path, false, true, true, opts.no_correction, {},
-                              opts.require_correction, {}, eff_cfg.threads, &warning) != 0) {
+                              opts.require_correction, {}, eff_cfg.threads, &warning, &g_folder_interrupted,
+                              &src_cap) != 0) {
                     throw std::runtime_error("failed to decode source .tak stream");
                 }
+                hashes.source_hash = std::move(src_cap.source_hash);
+                hashes.sample_hash = std::move(src_cap.sample_hash);
                 if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
                 if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
                 if (opts.topts.target_pcm_bits != 0) {
@@ -1358,11 +1368,20 @@ namespace takc_cli {
                 if (opts.topts.copy_tags) {
                     merge_extracted_tags(eff_cfg.ape_tags, xinfo.tags);
                 }
+                StreamHashCapture src_cap;
+                src_cap.expected_source_size = hashes.expected_source_size;
+                src_cap.source_correction = hashes.source_correction;
+                src_cap.want_source = hashes.want_source;
+                src_cap.want_sample = hashes.want_sample;
+                src_cap.direct_output = true;
                 std::string warning;
                 if (do_takx_decode(e.src_utf8, temp_in.path, false, true, opts.no_correction, {},
-                                   opts.require_correction, eff_cfg.threads, {}, false, &warning) != 0) {
+                                   opts.require_correction, eff_cfg.threads, {}, false, &warning, &g_folder_interrupted,
+                                   &src_cap) != 0) {
                     throw std::runtime_error("failed to decode source .takx stream");
                 }
+                hashes.source_hash = std::move(src_cap.source_hash);
+                hashes.sample_hash = std::move(src_cap.sample_hash);
                 if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
                 if (opts.no_correction && xinfo.is_lossy) is_orig_wav = false;
                 if (!is_orig_wav && !eff_cfg.require_exact_file) eff_cfg.wave_metadata_mode = 0;
@@ -1380,7 +1399,9 @@ namespace takc_cli {
                     eff_in_wav = temp_in.path;
                 }
             } else {
-                if (!reads_wav_directly(opts, e)) {
+                if (reads_wav_directly(opts, e)) {
+                    direct_source = true;
+                } else {
                     std::map<std::string, std::string> ext_tags;
                     std::vector<std::string> file_warnings;
                     takio::TranscodeOptions eff_topts = opts.topts;
@@ -1396,18 +1417,33 @@ namespace takc_cli {
 
             if (g_folder_interrupted.load(std::memory_order_relaxed)) return false;
 
+            StreamHashCapture enc_cap;
+            enc_cap.expected_source_size = hashes.expected_source_size;
+            enc_cap.source_correction = hashes.source_correction;
+            enc_cap.want_source = direct_source && hashes.want_source;
+            enc_cap.want_sample = direct_source && hashes.want_sample;
+            // TAK 2.3.3 seeks back to patch metadata headers at EOF, so hashing during encode would be discarded;
+            // verify_encoded() captures the final .tak digest sequentially right below.
+            enc_cap.want_output = hashes.want_output && opts.use_takx;
+            enc_cap.direct_output = true;
+
             int enc_rc = 0;
             if (opts.use_takx) {
                 enc_rc = do_takx_encode(eff_in_wav, tmp_dest, eff_cfg, opts.takx_no_pitch, opts.takx_no_sparse,
-                                        opts.takx_no_nlms, opts.takx_no_adaptive, true);
+                                        opts.takx_no_nlms, opts.takx_no_adaptive, true, &enc_cap);
             } else {
                 std::string warning;
-                enc_rc = do_encode(eff_in_wav, tmp_dest, eff_cfg, true, &warning);
+                enc_rc = do_encode(eff_in_wav, tmp_dest, eff_cfg, true, &warning, &enc_cap);
                 if (!warning.empty()) progress.report_error(warning + " (" + e.rel_utf8 + ").");
             }
             if (enc_rc != 0) {
                 throw std::runtime_error("encode failed");
             }
+            if (direct_source) {
+                hashes.source_hash = std::move(enc_cap.source_hash);
+                hashes.sample_hash = std::move(enc_cap.sample_hash);
+            }
+            hashes.output_hash = std::move(enc_cap.output_hash);
 
             if (opts.use_takx) {
                 takx::TakxDecodeOptions vopts;
@@ -1415,9 +1451,25 @@ namespace takc_cli {
                 vopts.verify_md5 = true;
                 vopts.threads = eff_cfg.threads;
                 vopts.ignore_correction = true;
-                takx::TakxCodec::decode_file(tmp_dest, {}, vopts);
+                if (hashes.output_hash.empty()) {
+                    std::filesystem::path const tmp_fs = path_from_utf8(tmp_dest);
+                    std::error_code sz_ec;
+                    uintmax_t const out_sz = std::filesystem::file_size(tmp_fs, sz_ec);
+                    HashingInputStreambuf verify_in(0u, false, &g_folder_interrupted);
+                    if (!verify_in.open(tmp_fs)) throw std::runtime_error("TAK-X: cannot open encoded output");
+                    std::istream verify_stream(&verify_in);
+                    takx::TakxCodec::decode_stream(verify_stream, nullptr, vopts, nullptr);
+                    if (!sz_ec) {
+                        std::string unused_sample;
+                        (void)verify_in.finish(static_cast<uint64_t>(out_sz), {}, hashes.output_hash, unused_sample);
+                    }
+                } else {
+                    takx::TakxCodec::decode_file(tmp_dest, {}, vopts);
+                }
             } else if (eff_cfg.lossy_quality < 0) {
-                if (verify_encoded(eff_in_wav, tmp_dest, eff_cfg.ignore_header_size, true, true, true, {}) != 0) {
+                std::string *tak_hash_ptr = hashes.output_hash.empty() ? &hashes.output_hash : nullptr;
+                if (verify_encoded(eff_in_wav, tmp_dest, eff_cfg.ignore_header_size, true, true, true, {},
+                                   tak_hash_ptr) != 0) {
                     throw std::runtime_error("post-encode decode verification failed");
                 }
             }
@@ -1428,26 +1480,35 @@ namespace takc_cli {
         // a new .flac file is decoded and compared.
         // `warning` receives a line about parts of the source that are ignored or missing.
         bool decode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest,
-                                std::string &warning) {
+                                std::string &warning, StreamHashCapture &hashes) {
             bool const is_takx = is_takx_source(e);
-            auto const decode_to_wav = [&](const std::string &wav_path) {
-                int const rc =
-                    is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
-                                             opts.require_correction, opts.cfg.threads, {}, false, &warning,
-                                             &g_folder_interrupted)
-                            : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
-                                        opts.require_correction, {}, opts.cfg.threads, &warning, &g_folder_interrupted);
+            auto const decode_to_wav = [&](const std::string &wav_path, StreamHashCapture &cap) {
+                int const rc = is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
+                                                        opts.require_correction, opts.cfg.threads, {}, false, &warning,
+                                                        &g_folder_interrupted, &cap)
+                                       : do_decode(e.src_utf8, wav_path, false, true, true, opts.no_correction, {},
+                                                   opts.require_correction, {}, opts.cfg.threads, &warning,
+                                                   &g_folder_interrupted, &cap);
                 if (!warning.empty()) warning += " (" + e.rel_utf8 + ").";
                 if (rc != 0) throw std::runtime_error("decode failed");
             };
             if (opts.decode_to == takio::AudioFormat::Wav && opts.topts.target_pcm_bits == 0) {
-                decode_to_wav(tmp_dest); // restores the header and the other chunks of the original too
+                decode_to_wav(tmp_dest, hashes); // restores the header and the other chunks of the original too
                 return true;
             }
 
             takio::TempWavGuard temp_wav;
             temp_wav.path = takio::make_unique_temp_path("_fdec.wav");
-            decode_to_wav(temp_wav.path);
+            StreamHashCapture dec_cap;
+            dec_cap.expected_source_size = hashes.expected_source_size;
+            dec_cap.source_correction = hashes.source_correction;
+            dec_cap.want_source = hashes.want_source;
+            dec_cap.want_sample = hashes.want_sample;
+            dec_cap.want_output = false;
+            dec_cap.direct_output = true;
+            decode_to_wav(temp_wav.path, dec_cap);
+            hashes.source_hash = std::move(dec_cap.source_hash);
+            hashes.sample_hash = std::move(dec_cap.sample_hash);
             if (g_folder_interrupted.load(std::memory_order_relaxed)) return false;
 
             std::map<std::string, std::string> tags = opts.cfg.ape_tags;
@@ -1459,6 +1520,7 @@ namespace takc_cli {
             topts.copy_tags = true; // --no-tags is about the tags of the source, which `tags` then lacks
             topts.verify_output = true;
             topts.cancel = &g_folder_interrupted;
+            topts.output_md5_out = hashes.want_output ? &hashes.output_hash : nullptr;
             takio::encode_wav_to_foreign(temp_wav.path, tmp_dest, opts.decode_to, topts, tags);
             return true;
         }
@@ -1510,21 +1572,48 @@ namespace takc_cli {
             if (g_folder_interrupted.load(std::memory_order_relaxed)) return out;
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             try {
-                out.source_sample = sample_source_hash(e.src_fs, e.src_size);
-                // Beside the conversion, which leaves threads idle at times, or after it when only one may be used.
-                std::future<std::string> source = std::async(
-                    opts.cfg.threads == 1 ? std::launch::deferred : std::launch::async | std::launch::deferred,
-                    source_hash, std::cref(e));
-                if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages)
-                               : encode_folder_file(opts, e, tmp_dest, progress))) {
+                // Multi-threaded .tak decoding uses barrier-synchronized frame batches where the main thread
+                // reads input while workers wait; hashing the .tak source asynchronously overlaps with decode.
+                bool const stream_source =
+                    decoding ? (is_takx_source(e) || opts.cfg.threads == 1)
+                             : (reads_wav_directly(opts, e) ||
+                                (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx && opts.cfg.threads == 1) ||
+                                (e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx));
+
+                StreamHashCapture hashes;
+                hashes.expected_source_size = e.src_size;
+                if (e.sidecar_sig.starts_with("1:")) hashes.source_correction = path_from_utf8(e.src_utf8 + "c");
+                hashes.want_source = stream_source;
+                hashes.want_sample = stream_source;
+                hashes.want_output = true;
+                hashes.direct_output = true;
+
+                std::future<std::string> async_source;
+                if (!stream_source) {
+                    out.source_sample = sample_source_hash(e.src_fs, e.src_size);
+                    // Beside the conversion, which leaves threads idle at times, or after it when only one may be used.
+                    async_source = std::async(opts.cfg.threads == 1 ? std::launch::deferred
+                                                                    : std::launch::async | std::launch::deferred,
+                                              source_hash, std::cref(e));
+                }
+
+                if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages, hashes)
+                               : encode_folder_file(opts, e, tmp_dest, progress, hashes))) {
                     return out;
                 }
                 std::error_code ec;
                 uintmax_t const size = std::filesystem::file_size(path_from_utf8(tmp_dest), ec);
                 if (ec || size == 0u) throw std::runtime_error("encoded output file is empty");
                 out.size = static_cast<uint64_t>(size);
-                out.hash = whole_file_hash(path_from_utf8(tmp_dest));
-                out.source_hash = source.get();
+                out.hash = !hashes.output_hash.empty() ? std::move(hashes.output_hash)
+                                                       : whole_file_hash(path_from_utf8(tmp_dest));
+                if (stream_source) {
+                    out.source_hash = !hashes.source_hash.empty() ? std::move(hashes.source_hash) : source_hash(e);
+                    out.source_sample = !hashes.sample_hash.empty() ? std::move(hashes.sample_hash)
+                                                                    : sample_source_hash(e.src_fs, e.src_size);
+                } else {
+                    out.source_hash = async_source.get();
+                }
                 out.complete = true;
             } catch (const std::exception &ex) {
                 if (!g_folder_interrupted.load(std::memory_order_relaxed)) out.error = ex.what();

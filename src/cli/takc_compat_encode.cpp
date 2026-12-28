@@ -12,17 +12,34 @@ namespace takc_cli {
     // plays the file later.  The two PCM payloads are compared a chunk at a time,
     // so verifying a long recording does not need either file in memory.
     int verify_encoded(const std::string &input_file, const std::string &tak_file, bool ignore_header_size,
-                       bool check_stored_md5, bool quiet, bool no_correction, const std::string &explicit_corr_file) {
+                       bool check_stored_md5, bool quiet, bool no_correction, const std::string &explicit_corr_file,
+                       std::string *tak_hash_out) {
         std::string const decoded_file = tak_file + ".verify.wav";
         // Declared before the comparison streams so the decoded file is closed
         // before the guard deletes it (Windows refuses to delete an open file).
         PartialOutputFile cleanup;
         cleanup.track(decoded_file);
 
+        StreamHashCapture tak_capture;
+        StreamHashCapture *capture_ptr = nullptr;
+        if (tak_hash_out != nullptr) {
+            std::error_code sz_ec;
+            uintmax_t const sz = std::filesystem::file_size(path_from_utf8(tak_file), sz_ec);
+            if (!sz_ec) {
+                tak_capture.expected_source_size = static_cast<uint64_t>(sz);
+                tak_capture.want_source = true;
+                tak_capture.direct_output = true;
+                capture_ptr = &tak_capture;
+            }
+        }
+
         if (do_decode(tak_file, decoded_file, false, check_stored_md5, true, no_correction, explicit_corr_file,
-                      !explicit_corr_file.empty()) != 0) {
+                      !explicit_corr_file.empty(), {}, 0, nullptr, nullptr, capture_ptr) != 0) {
             std::cerr << "Verification failed: the encoded stream does not decode.\n";
             return 1;
+        }
+        if (tak_hash_out != nullptr && !tak_capture.source_hash.empty()) {
+            *tak_hash_out = std::move(tak_capture.source_hash);
         }
 
         try {
@@ -238,7 +255,7 @@ namespace takc_cli {
     }
 
     int do_encode(const std::string &input_file, const std::string &output_file, const takenc::EncoderConfig &cfg,
-                  bool quiet, std::string *warning) {
+                  bool quiet, std::string *warning, StreamHashCapture *hashes) {
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (output_file == "-");
 
@@ -259,7 +276,70 @@ namespace takc_cli {
             takenc::EncodeResult result;
             std::optional<ProgressLine> progress_line(std::in_place, !quiet);
             takenc::ProgressCallback const progress = progress_line->callback<int64_t>();
-            if (!from_stdin && !to_stdout) {
+            if (!from_stdin && !to_stdout && hashes != nullptr && !eff_cfg.write_correction &&
+                (hashes->want_source || hashes->want_output)) {
+                std::optional<SharedDualMd5> dual_md5;
+                SharedDualMd5 *dual_ptr = nullptr;
+                if (hashes->want_source && hashes->want_output) {
+                    dual_md5.emplace();
+                    dual_ptr = &(*dual_md5);
+                }
+                std::optional<HashingInputStreambuf> hash_in_buf;
+                std::unique_ptr<std::istream> hash_in_stream;
+                std::ifstream plain_in;
+                std::istream *in_ptr = nullptr;
+                if (hashes->want_source) {
+                    hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, nullptr, dual_ptr);
+                    if (!hash_in_buf->open(path_from_utf8(input_file)))
+                        throw std::runtime_error("Could not open WAV file");
+                    hash_in_stream = std::make_unique<std::istream>(&(*hash_in_buf));
+                    in_ptr = hash_in_stream.get();
+                } else {
+                    plain_in.open(path_from_utf8(input_file), std::ios::binary);
+                    if (!plain_in) throw std::runtime_error("Could not open WAV file");
+                    in_ptr = &plain_in;
+                }
+
+                PartialOutputFile out_guard;
+                std::string const write_dest =
+                    hashes->direct_output ? output_file : make_sibling_temp_path(output_file);
+                if (!hashes->direct_output) out_guard.track(write_dest);
+                std::optional<HashingOutputStreambuf> hash_out_buf;
+                {
+                    if (hashes->want_output) {
+                        hash_out_buf.emplace(dual_ptr);
+                        if (!hash_out_buf->open(path_from_utf8(write_dest))) {
+                            throw std::runtime_error("Could not open TAK file for writing");
+                        }
+                        std::ostream out_stream(&(*hash_out_buf));
+                        result = takenc::Encoder::encode_stream(*in_ptr, out_stream, eff_cfg, progress, nullptr);
+                        out_stream.flush();
+                        bool const closed = hash_out_buf->close();
+                        if (!out_stream || !closed) throw std::runtime_error("Failed writing TAK output file");
+                    } else {
+                        std::ofstream file_out(path_from_utf8(write_dest), std::ios::binary | std::ios::trunc);
+                        if (!file_out) throw std::runtime_error("Could not open TAK file for writing");
+                        result = takenc::Encoder::encode_stream(*in_ptr, file_out, eff_cfg, progress, nullptr);
+                        file_out.flush();
+                        if (!file_out) throw std::runtime_error("Failed writing TAK output file");
+                    }
+                }
+                if (!hashes->direct_output) {
+                    atomic_replace_file(write_dest, output_file);
+                    out_guard.keep();
+                }
+                if (hashes->want_output) {
+                    std::error_code sz_ec;
+                    uintmax_t const out_sz = std::filesystem::file_size(path_from_utf8(output_file), sz_ec);
+                    if (!sz_ec) {
+                        (void)hash_out_buf->finish(static_cast<uint64_t>(out_sz), hashes->output_hash);
+                    }
+                }
+                if (hashes->want_source) {
+                    (void)hash_in_buf->finish(hashes->expected_source_size, hashes->source_correction,
+                                              hashes->source_hash, hashes->sample_hash);
+                }
+            } else if (!from_stdin && !to_stdout) {
                 result = takenc::Encoder::encode_file(input_file.c_str(), output_file.c_str(), eff_cfg, progress);
             } else {
                 std::ifstream file_in;
