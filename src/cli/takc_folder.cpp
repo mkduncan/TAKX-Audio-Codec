@@ -1557,9 +1557,13 @@ namespace takc_cli {
             if (g_folder_interrupted.load(std::memory_order_relaxed)) return out;
             bool const decoding = opts.decode_to != takio::AudioFormat::Unknown;
             try {
-                bool const stream_source = decoding || reads_wav_directly(opts, e) ||
-                                           (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx) ||
-                                           (e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx);
+                // Multi-threaded .tak decoding uses barrier-synchronized frame batches where the main thread
+                // reads input while workers wait; hashing the .tak source asynchronously overlaps with decode.
+                bool const stream_source =
+                    decoding ? (is_takx_source(e) || opts.cfg.threads == 1)
+                             : (reads_wav_directly(opts, e) ||
+                                (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx && opts.cfg.threads == 1) ||
+                                (e.in_fmt == takio::AudioFormat::Takx && !opts.use_takx));
 
                 StreamHashCapture hashes;
                 hashes.expected_source_size = e.src_size;
