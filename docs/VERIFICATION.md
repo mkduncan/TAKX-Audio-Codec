@@ -446,6 +446,13 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Public Corpus Timing Ratio` ([52057348189](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52057348189)) | PASS | Against `v2.14.0`, all presets but `-p2e`, AMD EPYC 9V45: encoding `0.992x` to `1.005x`, decoding `0.998x` to `1.015x`, sizes identical |
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52060200055](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52060200055)) | PASS | Dry run; nothing published |
 | 2026-12-27 | `a73c5a6` (`v2.15.0`) | `Release` ([52062393238](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52062393238)) | PASS | Published 05:44:48 UTC; the digests of all files match `SHA256SUMS` |
+| 2026-12-27 | `6debc96` (`PR #117`, draft) | `Build & Test` ([52181944310](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52181944310)) | `2/3` FAIL | Draft quick checks: `Code Quality` failed 2 `clang-tidy-18` warnings (`bugprone-empty-catch`, unused `out_path`), fixed in `b241bfb`; Linux & Windows passed |
+| 2026-12-27 | `a39d477` (not kept in the repository) | `Folder Record Measurement` ([52181946210](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52181946210)) | `8/8` PASS | Round 1 single-lane streaming checksums (`6debc96`/`b241bfb`) vs `182b18d` & `v2.15.0`; record exact; `.wav->.takx -p0` `1.046`–`1.073`, `.tak->.wav` `1.095`–`1.154` (`E-Record-2160`) |
+| 2026-12-27 | `b241bfb` (`PR #117`, draft) | `Build & Test` ([52183151798](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52183151798)) | `3/3` PASS | Draft quick checks on Round 1 |
+| 2026-12-27 | `62c0422` (`PR #117`, draft) | `Build & Test` ([52190895160](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52190895160)) | `3/3` PASS | Draft quick checks on Round 2 (unrolled MD5 + two-way interleaved `SharedDualMd5` + seek/FLAC fixes) |
+| 2026-12-27 | `9ad6115` (not kept in the repository) | `Folder Record Measurement` ([52190893196](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52190893196)) | `6/8` FAIL | Round 2 (`62c0422`): 2 jobs hit the time limit; completed jobs `.wav->.takx -p0` `0.984`–`1.041`, `.takx->.wav` `0.822`–`0.859`, `.tak->.wav` `1.038`–`1.052` (`E-Record-2160`) |
+| 2026-12-28 | `3a1190d` (`PR #117`, draft) | `Build & Test` ([52197358405](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52197358405)) | `3/3` PASS | Draft quick checks on Round 3 (async `.tak` source hash beside multi-threaded barrier decode); Codex review 0 findings |
+| 2026-12-28 | `6ffabb0` (not kept in the repository) | `Folder Record Measurement` ([52197379304](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52197379304)) | `8/8` PASS | Round 3 (`3a1190d`) across 4 CPUs (`EPYC 7763`, `9V74`, `Xeon 8573C`, `EPYC 9V45`): `.wav->.takx -p0` `0.998`–`1.031`, `.takx->.wav` `0.851`–`0.868`, `.tak->.wav` `0.989`–`0.995`, `.takx`/`.tak->.flac` `0.814`–`0.977`, record exact (`E-Record-2160`) |
 
 ---
 
@@ -543,6 +550,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/folder-follows-source` | `ea3dda7` | [#112](https://github.com/mkduncan/TAKX-Audio-Codec/pull/112) | Merged; it is part of 2.15.0. |
 | `release/v2.15.0` | `15dfc3e` | [#113](https://github.com/mkduncan/TAKX-Audio-Codec/pull/113) | Merged; it is 2.15.0. |
 | `measure/folder-prune-builds`, `measure/folder-record` | `bc8999e`, `e9e8e01` | none | Temporary workflows for the runs named above; deleted unmerged. |
+| `measure/folder-record` (`2.16.0`) | `a39d477`, `9ad6115`, `6ffabb0` | none | Temporary workflow for the `E-Record-2160` runs named above; deleted unmerged. |
 
 ---
 

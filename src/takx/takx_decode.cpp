@@ -558,6 +558,7 @@ namespace takx {
         bool synthesized_header = false;
         bool synthesized_header_is_rf64 = false;
         size_t synthesized_header_size = 0;
+        uint64_t synthesized_header_samples = 0;
         bool has_main_wave_meta = false;
         std::vector<uint8_t> main_wave_head;
         std::vector<uint8_t> main_wave_tail;
@@ -589,7 +590,8 @@ namespace takx {
                 wrote_wav_header = true;
                 return;
             }
-            auto wh = build_wav_header(info, info.total_samples, false);
+            synthesized_header_samples = info.total_samples;
+            auto wh = build_wav_header(info, synthesized_header_samples, false);
             wav_out->write(reinterpret_cast<const char *>(wh.data()), static_cast<std::streamsize>(wh.size()));
             if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write WAV header");
             wrote_wav_header = true;
@@ -1147,20 +1149,22 @@ namespace takx {
                 if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to write restored WAV tail");
             } else if (synthesized_header && !is_stdout) {
                 if (!(*wav_out)) throw std::runtime_error("TAK-X: output stream write error");
-                wav_out->seekp(0, std::ios::beg);
-                if (*wav_out) {
-                    uint64_t const hdr_samples = opts.has_range ? written_range_samples : res.decoded_samples;
-                    auto fixed = build_wav_header(info, hdr_samples, synthesized_header_is_rf64);
-                    if (fixed.size() != synthesized_header_size) {
-                        throw std::runtime_error(
-                            "TAK-X: synthesized WAV exceeded 4 GiB RIFF limit without RF64 header");
+                uint64_t const hdr_samples = opts.has_range ? written_range_samples : res.decoded_samples;
+                if (hdr_samples != synthesized_header_samples) {
+                    wav_out->seekp(0, std::ios::beg);
+                    if (*wav_out) {
+                        auto fixed = build_wav_header(info, hdr_samples, synthesized_header_is_rf64);
+                        if (fixed.size() != synthesized_header_size) {
+                            throw std::runtime_error(
+                                "TAK-X: synthesized WAV exceeded 4 GiB RIFF limit without RF64 header");
+                        }
+                        wav_out->write(reinterpret_cast<const char *>(fixed.data()),
+                                       static_cast<std::streamsize>(fixed.size()));
+                        if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to patch WAV header");
+                        wav_out->seekp(0, std::ios::end);
+                    } else {
+                        wav_out->clear();
                     }
-                    wav_out->write(reinterpret_cast<const char *>(fixed.data()),
-                                   static_cast<std::streamsize>(fixed.size()));
-                    if (!(*wav_out)) throw std::runtime_error("TAK-X: failed to patch WAV header");
-                    wav_out->seekp(0, std::ios::end);
-                } else {
-                    wav_out->clear();
                 }
             }
             wav_out->flush();

@@ -625,7 +625,8 @@ namespace takc_cli {
     // in lockstep in O(frame) memory to restore bit-exact lossless PCM.
     int do_decode(const std::string &input_file, const std::string &output_file, bool test_only, bool check_md5,
                   bool quiet, bool no_correction, const std::string &explicit_corr_file, bool require_correction,
-                  const std::string &seek_spec, int threads, std::string *warning, const std::atomic<bool> *cancel) {
+                  const std::string &seek_spec, int threads, std::string *warning, const std::atomic<bool> *cancel,
+                  StreamHashCapture *hashes) {
         bool const from_stdin = (input_file == "-");
         bool const to_stdout = (!test_only && output_file == "-");
         bool const has_seek = !seek_spec.empty();
@@ -642,12 +643,38 @@ namespace takc_cli {
             quiet = true;
         }
 
+        bool const use_hash_in = (!from_stdin && !has_seek && hashes != nullptr && hashes->want_source);
+        bool const use_hash_out = (!test_only && !to_stdout && hashes != nullptr && hashes->want_output);
+        std::optional<SharedDualMd5> dual_md5;
+        SharedDualMd5 *dual_ptr = nullptr;
+        if (use_hash_in && use_hash_out) {
+            dual_md5.emplace();
+            dual_ptr = &(*dual_md5);
+        }
+        std::optional<HashingInputStreambuf> hash_in_buf;
+        std::unique_ptr<std::istream> hash_in_stream;
         std::ifstream in_file;
         std::istream *in_stream = nullptr;
         uint64_t file_size = std::numeric_limits<uint64_t>::max();
         if (from_stdin) {
             set_binary_mode(stdin);
             in_stream = &std::cin;
+        } else if (use_hash_in) {
+            std::filesystem::path const in_path = path_from_utf8(input_file);
+            hash_in_buf.emplace(hashes->expected_source_size, hashes->want_sample, cancel, dual_ptr);
+            if (!hash_in_buf->open(in_path)) {
+                std::cerr << "Failed to open input file.\n";
+                return 1;
+            }
+            std::error_code sz_ec;
+            uintmax_t const raw_sz = std::filesystem::file_size(in_path, sz_ec);
+            if (sz_ec || raw_sz < 8u) {
+                std::cerr << "Not a valid TAK file.\n";
+                return 1;
+            }
+            file_size = static_cast<uint64_t>(raw_sz);
+            hash_in_stream = std::make_unique<std::istream>(&(*hash_in_buf));
+            in_stream = hash_in_stream.get();
         } else {
             in_file.open(input_file, std::ios::binary);
             if (!in_file) {
@@ -857,25 +884,39 @@ namespace takc_cli {
         // existing file that -overwrite was allowed to replace.
         PartialOutputFile guard;
 
+        bool const direct_out = (hashes != nullptr && hashes->direct_output);
+        std::optional<HashingOutputStreambuf> hash_out_buf;
+        std::unique_ptr<std::ostream> hash_out_stream;
         std::ofstream file_os;
         std::vector<char> out_io_buf;
         std::string temp_path;
         std::ostream *out_os = nullptr;
         bool const use_stored_wave_hdr = md.has_wave_data && !has_seek;
+        uint64_t initial_wav_data_bytes = 0;
         if (!test_only) {
             if (to_stdout) {
                 out_os = &std::cout;
             } else {
-                temp_path = make_sibling_temp_path(output_file);
-                out_io_buf.resize(size_t{512} * 1024u);
-                file_os.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
-                file_os.open(temp_path, std::ios::binary);
-                if (!file_os) {
-                    std::cerr << "Failed to open output file.\n";
-                    return 1;
+                temp_path = direct_out ? output_file : make_sibling_temp_path(output_file);
+                if (!direct_out) guard.track(temp_path);
+                if (use_hash_out) {
+                    hash_out_buf.emplace(dual_ptr);
+                    if (!hash_out_buf->open(path_from_utf8(temp_path))) {
+                        std::cerr << "Failed to open output file.\n";
+                        return 1;
+                    }
+                    hash_out_stream = std::make_unique<std::ostream>(&(*hash_out_buf));
+                    out_os = hash_out_stream.get();
+                } else {
+                    out_io_buf.resize(size_t{512} * 1024u);
+                    file_os.rdbuf()->pubsetbuf(out_io_buf.data(), static_cast<std::streamsize>(out_io_buf.size()));
+                    file_os.open(path_from_utf8(temp_path), std::ios::binary);
+                    if (!file_os) {
+                        std::cerr << "Failed to open output file.\n";
+                        return 1;
+                    }
+                    out_os = &file_os;
                 }
-                guard.track(temp_path);
-                out_os = &file_os;
             }
 
             if (use_stored_wave_hdr) {
@@ -884,10 +925,10 @@ namespace takc_cli {
             } else {
                 uint64_t const out_samples =
                     has_seek ? (seek_end - seek_start) : static_cast<uint64_t>(stream_info.samples);
-                const uint64_t expected = out_samples * static_cast<uint64_t>(stream_info.channels) *
-                                          static_cast<uint64_t>(stream_info.bps / 8);
+                initial_wav_data_bytes = out_samples * static_cast<uint64_t>(stream_info.channels) *
+                                         static_cast<uint64_t>(stream_info.bps / 8);
                 if (!write_wav_header(*out_os, stream_info.sample_rate, stream_info.channels, stream_info.bps,
-                                      static_cast<uint32_t>(stream_info.ch_layout), expected)) {
+                                      static_cast<uint32_t>(stream_info.ch_layout), initial_wav_data_bytes)) {
                     return 1;
                 }
             }
@@ -1311,9 +1352,9 @@ namespace takc_cli {
                     const char pad = 0;
                     out_os->write(&pad, 1);
                 }
-                if (!to_stdout) {
-                    file_os.seekp(0);
-                    if (!write_wav_header(file_os, stream_info.sample_rate, stream_info.channels, stream_info.bps,
+                if (!to_stdout && data_bytes != initial_wav_data_bytes) {
+                    out_os->seekp(0);
+                    if (!write_wav_header(*out_os, stream_info.sample_rate, stream_info.channels, stream_info.bps,
                                           static_cast<uint32_t>(stream_info.ch_layout), data_bytes)) {
                         return 1;
                     }
@@ -1374,19 +1415,37 @@ namespace takc_cli {
                     return 1;
                 }
             } else {
-                file_os.close();
-                if (file_os.fail()) {
-                    std::cerr << "Failed to write output file.\n";
-                    return 1; // the guard removes the partial sidecar file
+                if (use_hash_out) {
+                    out_os->flush();
+                    bool const closed = hash_out_buf->close();
+                    if (!(*out_os) || !closed) {
+                        std::cerr << "Failed to write output file.\n";
+                        return 1;
+                    }
+                } else {
+                    file_os.close();
+                    if (file_os.fail()) {
+                        std::cerr << "Failed to write output file.\n";
+                        return 1; // the guard removes the partial sidecar file
+                    }
                 }
 
-                try {
-                    atomic_replace_file(temp_path, output_file);
-                } catch (const std::exception &e) {
-                    std::cerr << "Failed to replace output file: " << e.what() << "\n";
-                    return 1; // the guard removes the temporary sibling file
+                if (!direct_out) {
+                    try {
+                        atomic_replace_file(temp_path, output_file);
+                    } catch (const std::exception &e) {
+                        std::cerr << "Failed to replace output file: " << e.what() << "\n";
+                        return 1; // the guard removes the temporary sibling file
+                    }
+                    guard.keep();
                 }
-                guard.keep();
+                if (use_hash_out) {
+                    std::error_code sz_ec;
+                    uintmax_t const out_sz = std::filesystem::file_size(path_from_utf8(output_file), sz_ec);
+                    if (!sz_ec) {
+                        (void)hash_out_buf->finish(static_cast<uint64_t>(out_sz), hashes->output_hash);
+                    }
+                }
             }
         }
 
@@ -1395,7 +1454,7 @@ namespace takc_cli {
         if (has_seek && !md.has_audio_size) {
             audio_end = find_audio_end(in_file, md.audio_start, audio_end, md.stream_info);
         }
-        if (!from_stdin && takenc::ApeTagReader::is_cut_off(in_file, audio_end)) {
+        if (!from_stdin && takenc::ApeTagReader::is_cut_off(*in_stream, audio_end)) {
             std::string const text =
                 "Warning: the file ends within its tag block, so its tags and pictures cannot be read";
             if (warning != nullptr) {
@@ -1403,6 +1462,10 @@ namespace takc_cli {
             } else {
                 std::cerr << text << " (" << input_file << ").\n";
             }
+        }
+        if (use_hash_in) {
+            (void)hash_in_buf->finish(hashes->expected_source_size, hashes->source_correction, hashes->source_hash,
+                                      hashes->sample_hash);
         }
 
         if (!quiet) {
