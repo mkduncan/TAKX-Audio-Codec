@@ -809,7 +809,7 @@ def main() -> int:
             r_noc_mv.returncode == 0
             and noc_rep.moved == {"orig.takx": "renamed.takx"}
             and not noc_rep.gone
-            and noc_rep.summary.get("new", 0) == 0,
+            and noc_rep.summary == (1, 0, 0, 0, 1, 0, 0, 0),
             "-noc hybrid .takx/.takxc pair renamed together is matched as moved",
             f"rc={r_noc_mv.returncode}, moved={noc_rep.moved}, gone={noc_rep.gone}, sum={noc_rep.summary}",
         )
@@ -1142,6 +1142,48 @@ def main() -> int:
         ):
             rb = run(*bad_args)
             check(rb.returncode == 1, f"refused: {label}", f"rc={rb.returncode}")
+
+        # 5j. Truncated FLAC with all-zero optional STREAMINFO MD5 cut on a frame boundary -> reported as Damaged.
+        zf_src = work / "zf_src"
+        zf_lib = work / "zf_lib"
+        zf_src.mkdir()
+        zf_pcm = make_pcm16_stereo(8192, 555)
+        zf_path = zf_src / "zero_md5.flac"
+        write_flac_with_blocks(zf_path, zf_pcm, [("TITLE", "TwoFrames")], [], [])
+        # Zero out the 16-byte STREAMINFO MD5 (bytes 26..42 of standard fLaC + STREAMINFO).
+        raw_fl = bytearray(zf_path.read_bytes())
+        assert raw_fl[:4] == b"fLaC" and (raw_fl[4] & 0x7F) == 0
+        raw_fl[26:42] = b"\x00" * 16
+        zf_path.write_bytes(bytes(raw_fl))
+        assert run("-e", "-x", "-p0", "-q", zf_src, zf_lib).returncode == 0
+        good_zf_out = (zf_lib / "zero_md5.takx").read_bytes()
+        # Locate the second FLAC frame sync (0xFF 0xF8) past metadata blocks and truncate there.
+        pos = 4
+        while pos + 4 <= len(raw_fl):
+            is_last = (raw_fl[pos] & 0x80) != 0
+            blen = (raw_fl[pos + 1] << 16) | (raw_fl[pos + 2] << 8) | raw_fl[pos + 3]
+            pos += 4 + blen
+            if is_last:
+                break
+        second_sync = raw_fl.find(b"\xff\xf8", pos + 4)
+        assert second_sync > pos, f"could not find second FLAC frame sync past {pos}"
+        zf_path.write_bytes(bytes(raw_fl[:second_sync]))
+        r_zf = run("--verify", "--source", zf_src, zf_lib)
+        zf_rep = parse_verify_source_output(r_zf.stdout)
+        check(
+            r_zf.returncode == 1
+            and "zero_md5.flac" in zf_rep.damaged
+            and "zero_md5.flac" not in zf_rep.changed_intact
+            and "zero_md5.flac" in zf_rep.restore_cmds,
+            "frame-boundary-truncated zero-MD5 .flac is reported as damaged with restore command",
+            f"rc={r_zf.returncode}, dmg={zf_rep.damaged}, intact={zf_rep.changed_intact}",
+        )
+        r_zf_conv = run("-e", "-x", "-p1", "-q", zf_src, zf_lib)
+        check(
+            r_zf_conv.returncode == 1 and (zf_lib / "zero_md5.takx").read_bytes() == good_zf_out,
+            "re-converting frame-boundary-truncated zero-MD5 .flac keeps existing good copy",
+            f"rc={r_zf_conv.returncode}",
+        )
 
     print(f"\nSUMMARY [folder_source_suite]: PASS={counts['passed']}, FAIL={counts['failed']}, TOTAL={counts['passed'] + counts['failed']}")
     return 0 if counts["failed"] == 0 else 1

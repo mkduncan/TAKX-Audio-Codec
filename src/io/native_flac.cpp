@@ -524,7 +524,7 @@ namespace takio::detail {
     }
 
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel,
-                                   size_t expected_bytes) {
+                                   size_t expected_bytes, bool check_declared_samples) {
         takx::ByteReader mr(data, size);
         // Skip optional prepended ID3v2 header present in some wild FLAC files.
         if (mr.has(10u) && mr.match_bytes("ID3", 3u)) {
@@ -776,6 +776,9 @@ namespace takio::detail {
         }
         if (md5_nonzero && md5.digest() != si_md5) {
             throw FlacIntegrityError("FLAC STREAMINFO MD5 verification failed");
+        }
+        if (check_declared_samples && si_total_samples > 0ULL && total_decoded != si_total_samples) {
+            throw FlacIntegrityError("FLAC decoded sample count does not match STREAMINFO total");
         }
         out.num_frames = total_decoded;
         return out;

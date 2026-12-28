@@ -610,7 +610,7 @@ namespace takio {
         case AudioFormat::Qoa:
             return decode_qoa_bytes(bytes.data(), bytes.size());
         case AudioFormat::Flac:
-            return decode_flac_bytes(bytes.data(), bytes.size());
+            return decode_flac_bytes(bytes.data(), bytes.size(), nullptr, 0u, /*check_declared_samples=*/true);
         default:
             throw std::runtime_error("Format '" + format_display_name(fmt) + "' has no built-in reader");
         }
@@ -827,9 +827,10 @@ namespace takio {
         size_t const expected_bytes = dec.wav_pcm.size();
         dec.wav_pcm = std::vector<uint8_t>();
         auto const bytes = slurp_file_or_stdin(path);
-        DecodedAudio const back = (fmt == AudioFormat::Flac)
-                                      ? decode_flac_bytes(bytes.data(), bytes.size(), cancel, expected_bytes)
-                                      : read_wav_bytes_any(bytes.data(), bytes.size());
+        DecodedAudio const back =
+            (fmt == AudioFormat::Flac)
+                ? decode_flac_bytes(bytes.data(), bytes.size(), cancel, expected_bytes, /*check_declared_samples=*/true)
+                : read_wav_bytes_any(bytes.data(), bytes.size());
         if (back.kind != dec.kind || back.channels != dec.channels || back.sample_rate != dec.sample_rate ||
             back.num_frames != dec.num_frames || pcm_md5(back) != expected) {
             throw std::runtime_error("the written file does not decode to the same audio");
@@ -862,7 +863,8 @@ namespace takio {
             if (got > 0u) bytes.insert(bytes.end(), chunk.data(), chunk.data() + got);
         }
         if (!ifs.eof()) throw std::runtime_error("Failed reading input audio file: " + input_path);
-        DecodedAudio const dec = decode_flac_bytes(bytes.data(), bytes.size(), cancel);
+        DecodedAudio const dec =
+            decode_flac_bytes(bytes.data(), bytes.size(), cancel, 0u, /*check_declared_samples=*/true);
         if (dec.num_frames == 0u) throw std::runtime_error("FLAC stream contains no audio frames");
     }
 
