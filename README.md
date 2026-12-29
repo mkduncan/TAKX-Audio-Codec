@@ -331,6 +331,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 takc -e -x -p2 /path/to/music /path/to/library   # convert, then run again whenever the music changes
 takc --verify /path/to/library                   # check every .takx/.tak file
 takc --verify --source /path/to/music /path/to/library   # check the originals against the record
+takc --verify --source /path/to/music --record /path/to/library   # record the originals of an older library
 takc -d -f=flac /path/to/library /path/to/flac   # and back to .flac, or to .wav with -f=wav
 takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that would do
 ```
@@ -371,7 +372,7 @@ What the words mean:
 
 - it was changed, or is read-only;
 - its source may only have a new name: one with the same content, or with the same size and an unreadable content, could not be converted in this run;
-- it was recorded by an older version. Delete such an output yourself. `-overwrite` converts and records the others anew;
+- it was recorded by an older version. Delete such an output yourself. `--verify --source <music> --record <library>` records the others without converting them;
 - it is a link, or a link leads to it from the output folder;
 - it is also a file of the input folder, or the output of a source that exists;
 - its source is not found elsewhere, and the folder of the source still exists but is empty: a drive may be missing there. If you emptied it yourself, delete it.
@@ -400,7 +401,7 @@ How each source is classified:
 - **Damaged:** a `.flac`, `.tak`, or `.takx` source whose own whole-file checks fail (even with a new modification time); a source of any other format (`.wav`, `.aiff`, `.caf`, `.au`, and the rest) whose MD5 changed while its size and modification time stayed the same (an edit that preserves both size and time looks identical to silent rot); or any source that cannot be read.
 - **Changed since the conversion:** a source without its own format checks whose MD5 changed along with a new date or size (`convert it again`).
 - **Moved, gone, new:** a missing recorded source and an unrecorded audio file are matched by size, extension, correction-file presence, and MD5 (as `--prune` does). Unmatched ones are reported as gone or counted as new.
-- **Not recorded:** files converted by 2.14.0 or older have no source MD5 in `.takc_state.tsv`. They are only counted, and `takc` prints the `-overwrite` command to record them (noting that `-overwrite` trusts the originals as they are now).
+- **Not recorded:** files converted by 2.14.0 or older have no source MD5 in `.takc_state.tsv`. They are only counted, and `takc` prints the command that records them (see below).
 
 Output and restoration:
 
@@ -408,7 +409,22 @@ Output and restoration:
 - For every damaged source, `takc` verifies that the copy in `<library>` still has its recorded MD5, is not a lossy `.takx`, was not made with `-noc` from a source with a correction file, and matches the source's sample rate, channel count, and bit depth before saying that the copy still holds the audio. When the damage is in the header of a `.wav`, it decodes the copy and compares the whole file with the recorded MD5; for other formats it gives the copy's format and says that the original's cannot be read. When the date or size of the source is not the recorded one, somebody may have edited it before it was damaged: the line then says that the copy holds the audio as it was at the last conversion. For `.tak` copies made with `-lossy`, the `.tak` container carries no lossy flag, so `takc` cannot tell them apart from lossless `.tak` copies.
 - When the copy holds the audio, `takc` prints a ready-to-run `Restore:` command. It replaces the original only when its date and size are as recorded and its format is the copy's; otherwise it writes `<name>.restored.<ext>` beside it. There is a command for formats that `takc` writes natively (`.wav`, `.flac`, `.aiff`, `.caf`, `.au`, `.w64`, `.rf64`, `.tak`, `.takx`), quoted for `cmd.exe` on Windows (note: PowerShell parses `$` inside double quotes differently from `cmd.exe`) and for POSIX `sh` elsewhere. For other source formats (`.mp3`, `.wv`, `.m4a`, `.ape`, `.qoa`, etc.) or for a `.tak`/`.takx` source with a correction file (where overwriting in place beside an old `.takc`/`.takxc` would break decoding), it tells you to decode to a new `.flac` file (or keep the `.flac`/`.wav` copy) without overwriting in place. From a `.wav` copy, tags are not restored.
 - If no line in `.takc_state.tsv` matches the path of `<music>` because the folder was moved, `takc` checks the recorded lines whose source exists in `<music>` and says so. Without a usable record or any matching source, it exits `1`.
-- Exit code is `1` if any source is damaged or unreadable, if a damaged source's copy is missing or mismatched, if the record is unusable, or on Ctrl+C; otherwise `0`. `--source <dir>` and `--source=<dir>` are accepted only with `--verify` and a folder, and cannot be combined with `-t`, `-c`, or `-noc`.
+- Exit code is `1` if any source is damaged or unreadable, or with `--record` differs from its copy, if a damaged source's copy is missing or mismatched, if the record is unusable, or on Ctrl+C; otherwise `0`. `--source <dir>` and `--source=<dir>` are accepted only with `--verify` and a folder, and cannot be combined with `-t`, `-c`, or `-noc`.
+
+#### Libraries converted by 2.14.0 or older (`--record`)
+
+```bash
+takc --verify --source /path/to/music --record /path/to/library
+```
+
+`--record` compares each original without an MD5 in the record with its copy, and converts nothing. It decodes both with the checks of their formats and compares sample rate, channel count, bit depth, and all samples. When they are the same, it adds the MD5s of both files to `.takc_state.tsv`; from then on `--verify --source` and `--prune` work with the file as if a newer version had converted it. It writes to no other file. You can stop it at any time: what is recorded stays recorded, and the next run goes on with the rest.
+
+What it does not record:
+
+- **Damaged:** the original fails the checks of its format. `takc` prints the `Restore:` command as above if the copy passes its own.
+- **Differs:** the audio is not the same, or the copy is damaged. When both files pass their checks, `takc` cannot say which one is right. A copy made with `--pcm-bits` or a `.tak` made with `-lossy` always differs, and an `.mp3` or another lossy original may differ when FFmpeg is not the version that decoded it then.
+- **Lossy copies (`.takx` made with `-lossy`)** are only counted.
+- **Not recorded, with the reason:** the original has a new date, size, or correction file (convert it again), the copy is missing or has another size, FFmpeg is needed but not installed, or the original is a file without a header.
 
 ### CLI Options Reference
 
@@ -419,6 +435,7 @@ Output and restoration:
 | `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). `-e <in_dir> [out_dir]` and `-d [-f=flac] <in_dir> [out_dir]` convert a whole folder (see [above](#converting-a-folder)). For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
 | `--verify` | Verify a file or recursively verify a folder of `.tak`/`.takx` files (CRC-32/CRC-24 + stored MD5). Names damaged files on `stderr`, prints a summary, and exits `1` when a file is damaged or the folder has none. Always checks whole files, so it cannot be combined with `--seek`. |
 | `--source <dir>`, `--source=<dir>` | With `--verify` and a converted folder (`takc --verify --source <music> <library>`): check every recorded original in `<music>` against `<library>/.takc_state.tsv` in either direction, classify changed/damaged/moved/gone originals, and print restore commands when the copy still holds the audio (cannot be combined with `-t`, `-c`, or `-noc`). |
+| `--record` | With `--verify --source <music>` and a converted folder: compare the originals that 2.14.0 or older converted with their copies, and record those with the same audio. Converts nothing (see [above](#libraries-converted-by-2140-or-older---record)) |
 | `--dry-run` | With `-e` or `-d` and a folder: list what would be converted and what would fail, and write nothing. |
 | `--prune` | With `-e` or `-d` and a folder: move the outputs of moved sources and delete the outputs of deleted ones, if `takc` wrote them and they are unchanged (see [above](#when-sources-are-moved-renamed-or-deleted)). With `--dry-run`, only list them. `--prune=all` does it even when more than half of the sources are gone. |
 | `-x`, `-takx`, `--takx`, `--format=takx` | Use **TAK-X v2.1** format (`.takx` / `.takxc`) |
@@ -557,6 +574,7 @@ Every test script ends with the number of its checks, most of them as `SUMMARY [
 | `tests/test_folder_decode.py` (`folder_decode_suite`) | `326` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages | The way back to `.flac` and `.wav`: outputs that were edited or copied, both directions in one folder, samples that FLAC cannot hold, damage, a run that is interrupted, and several files at once with the same result as one after another |
 | `tests/test_folder_prune.py` (`folder_prune_suite`) | `99` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages | `--prune`: moved, renamed, and deleted sources, against the rules in this README; nothing that `takc` did not write is touched, also when it is killed or interrupted at each step |
 | `tests/test_folder_source.py` (`folder_source_suite`) | `SOURCE_CHECKS` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages | Damaged originals: they never replace a good copy, and `--verify --source` finds exactly those among 200 files; the printed commands run in a real shell |
+| `tests/test_folder_record.py` (`folder_record_suite`) | `RECORD_CHECKS` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages; a library converted by the published 2.14.0 on Linux x64 | `--record`: among 200 originals of an old library exactly those with the audio of their copies are recorded, the others are named, and no other file changes; also when it is killed at each step |
 
 ### Source-Based Code Coverage (`llvm-cov`)
 

@@ -115,6 +115,21 @@ jobs:
             --require-ffmpeg-export
           python3 tests/test_flac_cuesheet.py --takc ./${{ matrix.takc_bin }} --require-metaflac
 
+      - name: Record the originals of a library that the published takc 2.14.0 converted
+        if: ${{ matrix.run_job && matrix.name == 'Linux x64 (GCC)' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dest=/tmp/rel_v2.14.0
+          mkdir -p "$dest"
+          gh release download v2.14.0 --repo "${{ github.repository }}" \
+            -p "SHA256SUMS.txt" -p "takx-linux-x64.tar.gz" -D "$dest" --clobber
+          (cd "$dest" && grep '  takx-linux-x64\.tar\.gz$' SHA256SUMS.txt | sha256sum -c -)
+          tar -C "$dest" -xzf "$dest/takx-linux-x64.tar.gz"
+          python3 tests/test_folder_record.py --takc ./${{ matrix.takc_bin }} \
+            --old-takc "$dest/takx-linux-x64/takc" --require-ffmpeg
+
       - name: Verify cover art & repeated-tag FFmpeg export with mutagen (macOS ARM64)
         if: ${{ matrix.run_job && matrix.name == 'macOS ARM64' }}
         run: |
@@ -491,7 +506,7 @@ jobs:
           set -euo pipefail
           mkdir -p build_cov/prof
           ctest --test-dir build_cov -V \
-            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|cover_art_and_tags_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|folder_(convert|decode|prune|source)_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
+            -R "^(cpp_unit_tests|c_api_self_test|c_api_cli_parity|takx_tag_suite|cover_art_and_tags_suite|library_example|conformance_vectors|stream_hash_manifest|pinned_output_paths|tak_compat_extended|decorrelation_fixtures|takx_codec_suite|multiformat_cli_suite|folder_(convert|decode|prune|source|record)_suite|loud_stereo_suite|fuzz_corpus_replay_.*)$" \
             --output-on-failure | tee build_cov/ctest_cov.log
           python3 tools/check_docs.py --verify-replay-log build_cov/ctest_cov.log
 

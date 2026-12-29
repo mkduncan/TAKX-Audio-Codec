@@ -7,6 +7,9 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added
+- **`takc --verify --source <music> --record <library>`** records the originals of a library that 2.14.0 or older converted, without converting anything. It decodes each original and its copy, compares all samples, and adds the MD5s of both files to the record when they are the same. Originals that are damaged or that differ from their copies are named and not recorded. Until now only `-overwrite` recorded them, which converts every file again and replaces good copies with whatever the originals hold now.
+
 ### Fixed
 - **A `.flac` that is damaged at its start no longer replaces a good copy.** With zeros in its first 4 KiB, a changed marker, a sample rate of 0, or a changed number of channels, it still went to FFmpeg, which decoded what was left and reported success. Now it is an error, for a single file and in a folder. FFmpeg gets a file named `.flac` only when its first bytes are those of another format; a `.wav` or `.mp3` with that name still converts.
 - **Errors that FFmpeg reports in a lossless file count.** FFmpeg goes on after an error in a `.wv`, `.tta`, `.ape`, or ALAC file and exits with 0, and it compares the checksums of `.tta` and `.ape` only when asked. `takc` now asks for it, and any error in such a file is a failure. ALAC has no checksums, so only damage that breaks its structure is noticed. For lossy formats nothing changes.
