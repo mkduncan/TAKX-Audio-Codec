@@ -489,6 +489,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-28 | `9aae6e9` (`main`) | `CodeQL` ([52304992616](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52304992616)), `Corpus` ([52297872785](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52297872785)) | `2/2`, `7/7` PASS | Scheduled |
 | 2026-12-28 | `b790e89` (`PR #119`, draft) | `Build & Test` ([52414322674](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414322674)) | `3/3` PASS | Quick checks; `folder_source_suite` 122 of 122 on Linux and Windows x64 |
 | 2026-12-28 | `cd35ce8` (`PR #120`, not merged) | `Build & Test` ([52414778148](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414778148)) | `1/3` FAIL | Proof for 2.17.0: with the code of 2.16.0, the same 27 of the 122 cases fail on Linux and Windows x64 |
+| 2026-12-28 | `b97ffdf` (`PR #121`, draft) | `Build & Test` ([52414782087](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414782087)) | `3/3` PASS | Quick checks; `folder_record_suite` on Linux and Windows x64 |
+| 2026-12-29 | `66f05d3` (`PR #119`) | `Build & Test` ([52420688707](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688707)) att 4, `Ref Compat` ([52420688614](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688614)), `Corpus` ([52420688646](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688646)), `CodeQL` ([52420688617](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688617)) | `21/21` required PASS | Attempts 1 to 3 got no machine for one macOS ARM64 job. The coverage in the README is from this run |
 
 ---
 
@@ -590,6 +592,10 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `measure/folder-record` (`2.16.0`) | not merged | none | Temporary workflow for the `E-Record-2160` runs named above; deleted unmerged. |
 | `perf/cheaper-folder-checksums` | `d6f73af` | [#117](https://github.com/mkduncan/TAKX-Audio-Codec/pull/117) | Merged (`9ec2083`); it is part of 2.16.0. |
 | `release/v2.16.0` (first merge) | `7a80f27` | [#115](https://github.com/mkduncan/TAKX-Audio-Codec/pull/115) | Merged (`c4b9cb4`); followed by macOS `libc++` buffer + dry-run FLAC probe fix before tagging `v2.16.0`. |
+| `fix/2.17.0-true-checks` | `66f05d3` | [#119](https://github.com/mkduncan/TAKX-Audio-Codec/pull/119) | Merged (`ee5484c`); it is part of 2.17.0. |
+| `proof/2.17.0-true-checks` | `cd35ce8` | [#120](https://github.com/mkduncan/TAKX-Audio-Codec/pull/120) (closed) | Proof for 2.17.0 (run named above); never merged. |
+| `feat/2.17.0-record` | `eac9556` | [#121](https://github.com/mkduncan/TAKX-Audio-Codec/pull/121) (closed) | Its commits came in with `release/v2.17.0`. |
+| `release/v2.17.0` | see [#122](https://github.com/mkduncan/TAKX-Audio-Codec/pull/122) | [#122](https://github.com/mkduncan/TAKX-Audio-Codec/pull/122) | Merged; it is 2.17.0. |
 
 ---
 
