@@ -350,6 +350,7 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_bitstream.cpp
             tests/unit/test_headers_and_seek.cpp
             tests/unit/test_security_hardening.cpp
+            tests/unit/test_worker_pool.cpp
             tests/unit/test_correctness_and_simd.cpp
             tests/unit/test_conformance_rules_and_kat.cpp
             tests/unit/test_encoder_v260.cpp
