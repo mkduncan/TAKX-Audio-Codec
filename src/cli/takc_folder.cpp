@@ -3081,7 +3081,7 @@ namespace takc_cli {
         std::sort(selected.begin(), selected.end(),
                   [](const RecordedSource &a, const RecordedSource &b) { return a.src_rel < b.src_rel; });
 
-        // Infer conversion direction from recorded outputs so "new" files only count supported audio sources,
+        // Infer conversion direction from recorded outputs so "new" files only count supported audio sources.
         size_t n_out_flac = 0u;
         size_t n_out_wav = 0u;
         size_t n_out_tak = 0u;
