@@ -298,6 +298,7 @@ def main() -> int:
             (".tak with a correction file to .flac", hybrid["tak"], ["-d", "-f=flac"]),
             (".takx with a correction file to .wav", hybrid["takx"], ["-d", "-f=wav"]),
             (".takx with a correction file to .flac with -noc", hybrid["takx"], ["-d", "-noc", "-f=flac"]),
+            (".tak that holds TAK-X to .flac", ["-e", "-x", "-p0"], ["-d", "-f=flac"]),
         ]
         for n, (what, make, convert) in enumerate(cases):
             c_src = work / f"case{n}_Src"
@@ -311,7 +312,7 @@ def main() -> int:
                     write[1](stem.with_suffix(write[0]), sound)
                 else:
                     write_wav_16s(wav, sound)
-                    r = run(*make, "-overwrite", "-q", wav, stem.with_suffix(".tak" if "-tak" in make else ".takx"))
+                    r = run(*make, "-overwrite", "-q", wav, stem.with_suffix(what.split()[0]))
                     assert r.returncode == 0, r.stderr
             r = run(*convert, "-q", c_src, c_lib)
             assert r.returncode == 0, r.stderr
@@ -349,6 +350,28 @@ def main() -> int:
                     f"{what}: --prune moves the outputs of renamed originals",
                     f"rc={r.returncode}, out={r.stdout[-300:]!r}, err={r.stderr[-300:]!r}",
                 )
+
+        # The last case: its files are checked as what they are.
+        songs = sorted((c_src / "Disc A").iterdir())
+        assert all(p.suffix == ".tak" and p.read_bytes()[:4] == b"TKX2" for p in songs), songs
+        songs[0].write_bytes(songs[1].read_bytes())
+        flip_byte_in_file(songs[2], find_takx_audio_offset(songs[2].read_bytes()), keep_mtime=True)
+        r = run("--verify", "--source", c_src, c_lib)
+        rep = parse_verify_source_output(r.stdout)
+        check(
+            r.returncode == 1 and rep.changed_intact == {"Disc A/Song 0.tak"} and rep.damaged.keys() == {"Disc A/Song 2.tak"},
+            "a changed .tak that holds TAK-X is intact, and a damaged one is damaged",
+            f"rc={r.returncode}, {rep.changed_intact}, {rep.damaged}",
+        )
+        rr = run_shell_command(rep.restore_cmds.get("Disc A/Song 2.tak", ""), os.path.dirname(takc), work)
+        check(
+            rr.returncode == 0
+            and songs[2].read_bytes()[:4] == b"TKX2"
+            and decode_to_pcm_md5(takc, songs[2], tmp_chk, "restored_tak")
+            == hashlib.md5(make_pcm16_stereo(FRAMES, 5000 + 10 * n + 2)).hexdigest(),
+            "the printed command restores it as TAK-X",
+            f"{rep.restore_cmds}, err={rr.stderr[:200]!r}",
+        )
 
         # =====================================================================
         print("=== 3. Copies that do not hold the audio of the original ===")
