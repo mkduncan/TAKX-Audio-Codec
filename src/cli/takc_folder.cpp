@@ -2538,13 +2538,6 @@ namespace takc_cli {
             return "1:" + std::to_string(static_cast<uint64_t>(sz)) + ":" + std::to_string(ticks);
         }
 
-        // A file named .tak can hold a TAK-X stream.
-        takio::AudioFormat source_format(const std::string &path) {
-            takio::AudioFormat const fmt = takio::detect_format_from_path(path);
-            return fmt == takio::AudioFormat::Tak && takx::TakxCodec::is_takx_file(path) ? takio::AudioFormat::Takx
-                                                                                         : fmt;
-        }
-
         // Whether size, modification time, and correction file of a source are those of the record.
         bool source_is_as_recorded(const std::filesystem::path &src_fs, takio::AudioFormat fmt, const SourceState &st) {
             std::error_code ec;
@@ -2882,7 +2875,7 @@ namespace takc_cli {
             };
             std::string const src_utf8 = utf8_from_path(src_fs);
             std::string const dst_utf8 = utf8_from_path(dst_fs);
-            takio::AudioFormat const src_fmt = source_format(src_utf8);
+            takio::AudioFormat const src_fmt = takio::detect_format_from_path(src_utf8);
             takio::AudioFormat const dst_fmt = takio::detect_format_from_path(dst_utf8);
 
             if (src_fmt == takio::AudioFormat::Raw) return not_compared("a file without a header");
@@ -3168,7 +3161,7 @@ namespace takc_cli {
 
             std::filesystem::path const src_fs = in_root / path_from_utf8(rec.src_rel);
             std::string const src_utf8 = utf8_from_path(src_fs);
-            takio::AudioFormat const src_fmt = source_format(src_utf8);
+            takio::AudioFormat const src_fmt = takio::detect_format_from_path(src_utf8);
             bool const missing = !disk_file_keys.contains(st.src_rel_key) && is_missing(src_fs);
 
             auto const report_damaged = [&](const std::string &why, const SourceState &state, bool as_recorded) {
