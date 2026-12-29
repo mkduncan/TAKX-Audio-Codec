@@ -7,6 +7,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-29
+
+> **A music library from an older version can now be protected without converting it again.** `takc --verify --source <music> --record <library>` compares every original with its copy and records those that match; from then on, `takc --verify --source` finds the ones that get damaged. And the holes of 2.16.0 are closed through which a damaged original could still replace a good copy.
+
 ### Added
 - **`takc --verify --source <music> --record <library>`** records the originals of a library that 2.14.0 or older converted, without converting anything. It decodes each original and its copy, compares all samples, and adds the MD5s of both files to the record when they are the same. Originals that are damaged or that differ from their copies are named and not recorded. Until now only `-overwrite` recorded them, which converts every file again and replaces good copies with whatever the originals hold now.
 
@@ -544,7 +548,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...HEAD
+[2.17.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...v2.17.0
 [2.16.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.15.0...v2.16.0
 [2.15.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...v2.15.0
 [2.14.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.13.0...v2.14.0
