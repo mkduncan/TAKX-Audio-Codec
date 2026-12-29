@@ -26,6 +26,7 @@ namespace {
 
     bool all_tasks_run(takx::WorkerPool &pool) {
         std::vector<std::future<int>> results;
+        results.reserve(1000);
         for (int i = 0; i < 1000; ++i) results.push_back(pool.submit([](int n) { return n * n; }, i));
         for (int i = 0; i < 1000; ++i) {
             if (results[static_cast<size_t>(i)].get() != i * i) return false;
