@@ -7,7 +7,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-## [2.17.0] - 2026-12-29
+## [2.17.0]
 
 > **A music library from an older version can now be protected without converting it again.** `takc --verify --source <music> --record <library>` compares every original with its copy and records those that match; from then on, `takc --verify --source` finds the ones that get damaged. And the holes of 2.16.0 are closed through which a damaged original could still replace a good copy.
 
