@@ -76,6 +76,8 @@ TIMING_WORKFLOW = "Public Corpus Timing Ratio"
 FUZZ_WORKFLOW = "Scheduled libFuzzer Fuzzing"
 COV_ARTIFACT = "llvm-cov-report"
 TIMING_ARTIFACT = "public-corpus-timing-ratio-v1"
+COVERAGE_PARTS = ("lines", "functions", "regions", "branches")
+PUBLISHED_COVERAGE_RE = re.compile(r"\*\*Tagged-Commit Coverage .*?:\*\* " + ".*?".join(rf"{p} `([\d.]+)%`" for p in COVERAGE_PARTS))
 SEMVER_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 ALL_FUZZ_TARGETS = (
@@ -1378,6 +1380,25 @@ def check_gate(
     return cov_run, timing_run, passed_runs
 
 
+def compare_coverage(totals: dict, prev_tag: str, prev_body: str | None, changelog_section: str, errors: list[str]) -> str:
+    """Return the change against the last release; every fall must be named in this version's changelog section."""
+    found = PUBLISHED_COVERAGE_RE.search(prev_body or "")
+    if not found:
+        errors.append(f"The published notes of {prev_tag} give no coverage to compare with")
+        return ""
+    blocks = [b.lower() for b in re.split(r"\n\s*\n|\n(?=\s*[-*] )", changelog_section)]
+    changes: list[str] = []
+    for part, before_s in zip(COVERAGE_PARTS, found.groups()):
+        now_s = f"{totals[part]['percent']:.2f}"
+        changes.append(f"{part} `{float(now_s) - float(before_s):+.2f}`")
+        if float(now_s) < float(before_s) and not any("coverage" in b and part in b and f"{before_s}%" in b for b in blocks):
+            errors.append(
+                f"Coverage of {part} fell from {before_s}% ({prev_tag}) to {now_s}%, and the changelog does not say so: "
+                f"name 'coverage', '{part}' and '{before_s}%' in one entry"
+            )
+    return f" Against `{prev_tag}`, in percentage points: {', '.join(changes)}."
+
+
 def generate_notes(
     repo: str,
     target_sha: str,
@@ -1411,6 +1432,12 @@ def generate_notes(
             f"regions `{tots['regions']['percent']:.2f}%` (`{tots['regions']['covered']:,}/{tots['regions']['count']:,}`), "
             f"branches `{tots['branches']['percent']:.2f}%` (`{tots['branches']['covered']:,}/{tots['branches']['count']:,}`)."
         )
+        prev_tag = provider.previous_release_tag(tag)
+        if prev_tag is not None:
+            section = extract_changelog_section((repo_root / "CHANGELOG.md").read_text(encoding="utf-8"), tag.removeprefix("v"))
+            cov_line += compare_coverage(tots, prev_tag, provider.get_release_body(repo, prev_tag), section, errors)
+            if errors:
+                return None, errors
     except Exception as exc:
         errors.append(f"Invalid coverage_summary.json from run {cov_run.run_id}: {exc}")
         return None, errors
@@ -1566,6 +1593,15 @@ def run_self_test() -> int:
     tree_a = "1111111111111111111111111111111111111111"
     tree_b = "2222222222222222222222222222222222222222"
 
+    def _published_coverage(lines: str, functions: str, regions: str, branches: str) -> str:
+        return (
+            "- Older.\n\n**Tagged-Commit Coverage (`Build & Test` run [`1`](https://github.com/o/r/actions/runs/1) on `bbbb111`, "
+            f"Linux Clang `llvm-cov`):** lines `{lines}%` (`9/10`), functions `{functions}%` (`9/10`), "
+            f"regions `{regions}%` (`9/10`), branches `{branches}%` (`9/10`).\n"
+        )
+
+    same_coverage = _published_coverage("90.00", "95.00", "88.00", "78.00")
+
     class StubProvider(Provider):
         def __init__(
             self,
@@ -1594,7 +1630,7 @@ def run_self_test() -> int:
             self.changed_files = list(changed_files or [])
             self.dl_files_by_run = dict(dl_files_by_run or {})
             self.releases = dict(releases or {})
-            self.release_bodies = dict(release_bodies or {})
+            self.release_bodies = dict({"v2.7.0": same_coverage} if release_bodies is None else release_bodies)
             self.today = today
             self.tag_dates = dict(tag_dates or {})
             self.jobs_by_run = dict(jobs_by_run or {})
@@ -1718,6 +1754,7 @@ def run_self_test() -> int:
         changed_files: list[str] | None = None,
         releases: dict[str, str] | None = None,
         today: str = "2026-12-18",
+        prev_body: str = same_coverage,
     ) -> None:
         nonlocal total
         total += 1
@@ -1741,6 +1778,7 @@ def run_self_test() -> int:
                 prev_tag="v2.7.0",
                 changed_files=changed_files,
                 releases=releases,
+                release_bodies={"v2.7.0": prev_body},
                 today=today,
             )
             notes, errs = generate_notes("o/r", sha, "v2.8.0", "https://github.com/o/r/actions/runs/48000000099", 48000000099, root, prov, pathlib.Path(td) / "work")
@@ -1751,6 +1789,20 @@ def run_self_test() -> int:
             print(f"  [PASS] {label} -> {'OK' if expect_ok else 'REJECTED: ' + errs[0]}")
 
     run_case("valid_release", lambda *a: None, True)
+
+    fell = _published_coverage("93.60", "95.00", "88.00", "78.00")
+
+    def changelog_entry(text: str) -> Callable:
+        def write(ro, r, e, ar, d, t, f):
+            (ro / "CHANGELOG.md").write_text(f"# CL\n\n## [2.8.0] - 2026-12-18\n- OK.\n- {text}\n- Faster.\n", encoding="utf-8")
+        return write
+
+    run_case("coverage_fell_and_is_not_named", lambda *a: None, False, prev_body=fell)
+    run_case("coverage_fell_named_without_figure", changelog_entry("Coverage of lines fell."), False, prev_body=fell)
+    run_case("coverage_fell_figure_for_something_else", changelog_entry("Coverage fell.\n- 93.60% of lines are short."), False, prev_body=fell)
+    run_case("coverage_fell_and_is_named", changelog_entry("Coverage fell from 93.60%\n  to 90.00% of lines."), True, prev_body=fell)
+    run_case("coverage_rose", lambda *a: None, True, prev_body=_published_coverage("80.00", "80.00", "80.00", "70.00"))
+    run_case("last_release_without_coverage", lambda *a: None, False, prev_body="- Older.\n")
 
     def ok_changelog_older_sha_heading(ro, r, e, ar, d, t, f):
         (ro / "CHANGELOG.md").write_text(

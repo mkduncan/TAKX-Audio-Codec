@@ -570,9 +570,27 @@ namespace takio {
         return opts.backend != BackendPref::FFmpeg && is_native_readable_format(fmt);
     }
 
-    static bool may_fall_back_to_ffmpeg(AudioFormat fmt, const TranscodeOptions &opts) {
+    // Whether the first bytes of a file named .flac are those of another format. A .flac that is damaged at its start
+    // has neither these nor its own marker. An ID3 tag also stands before FLAC, so what follows it decides.
+    static bool is_other_format_named_flac(const std::vector<uint8_t> &b) {
+        size_t at = 0u;
+        if (b.size() >= 10u && std::memcmp(b.data(), "ID3", 3) == 0) {
+            at = ((static_cast<size_t>(b[6] & 0x7Fu) << 21) | (static_cast<size_t>(b[7] & 0x7Fu) << 14) |
+                  (static_cast<size_t>(b[8] & 0x7Fu) << 7) | static_cast<size_t>(b[9] & 0x7Fu)) +
+                 10u + (((b[5] & 0x10u) != 0u) ? 10u : 0u);
+            if (at >= b.size()) return false;
+        }
+        // A FLAC frame begins with FF F8 or FF F9, which AAC may do as well.
+        if (b.size() - at >= 2u && b[at] == 0xFFu && (b[at + 1u] & 0xFEu) == 0xF8u) return false;
+        AudioFormat const fmt = detect_format_from_magic(b.data() + at, b.size() - at);
+        return fmt != AudioFormat::Unknown && fmt != AudioFormat::Flac;
+    }
+
+    static bool may_fall_back_to_ffmpeg(AudioFormat fmt, const TranscodeOptions &opts,
+                                        const std::vector<uint8_t> &bytes) {
         return opts.backend == BackendPref::Auto && fmt != AudioFormat::Raw && fmt != AudioFormat::Ulaw &&
-               fmt != AudioFormat::Alaw && fmt != AudioFormat::Qoa;
+               fmt != AudioFormat::Alaw && fmt != AudioFormat::Qoa &&
+               (fmt != AudioFormat::Flac || is_other_format_named_flac(bytes));
     }
 
     static DecodedAudio decode_native_bytes(AudioFormat fmt, const std::vector<uint8_t> &bytes,
@@ -695,13 +713,12 @@ namespace takio {
             }
             if (!have_format) {
                 // Empty, damaged, or with so much before the audio that the start does not reach it.
+                auto const bytes = slurp_file_or_stdin(input_path);
                 try {
-                    dec = decode_native_bytes(fmt, slurp_file_or_stdin(input_path), opts);
+                    dec = decode_native_bytes(fmt, bytes, opts);
                     have_format = true;
-                } catch (const FlacIntegrityError &) {
-                    throw;
                 } catch (const std::exception &) {
-                    if (!may_fall_back_to_ffmpeg(fmt, opts)) throw;
+                    if (!may_fall_back_to_ffmpeg(fmt, opts, bytes)) throw;
                 }
             }
         }
@@ -757,24 +774,19 @@ namespace takio {
             if (!have_preloaded) {
                 preloaded = slurp_file_or_stdin(input_path);
             }
-            // Check if a misnamed .wav/.flac is actually a Tier-2 format (e.g. MP3-in-WAV).
-            // A .flac stream that failed its own checksums or frame integrity is never handed to FFmpeg.
+            // A misnamed .wav or .flac may hold a format that only FFmpeg reads (e.g. MP3-in-WAV).
             DecodedAudio dec;
             bool fallback_ffmpeg = false;
-            if (input_path != "-" && may_fall_back_to_ffmpeg(in_fmt, opts)) {
-                try {
-                    dec = decode_native_bytes(in_fmt, preloaded, opts);
-                } catch (const FlacIntegrityError &) {
-                    throw;
-                } catch (const std::exception &) {
-                    if (opts.cancel != nullptr && opts.cancel->load(std::memory_order_relaxed)) throw;
-                    fallback_ffmpeg = true;
-                }
-            } else {
+            try {
                 dec = decode_native_bytes(in_fmt, preloaded, opts);
+            } catch (const std::exception &) {
+                if (opts.cancel != nullptr && opts.cancel->load(std::memory_order_relaxed)) throw;
+                if (input_path == "-" || !may_fall_back_to_ffmpeg(in_fmt, opts, preloaded)) throw;
+                fallback_ffmpeg = true;
             }
 
             if (!fallback_ffmpeg) {
+                if (!dec.warning.empty()) emit_warning(opts, "Warning: '" + input_path + "': " + dec.warning + ".");
                 if (opts.copy_tags && !dec.dropped_picture_sizes.empty()) {
                     std::ostringstream wmsg;
                     wmsg << "Warning: " << dec.dropped_picture_sizes.size() << " embedded picture(s) in '" << input_path

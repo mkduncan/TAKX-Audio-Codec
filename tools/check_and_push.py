@@ -24,6 +24,7 @@ CLANG_CL = pathlib.Path(r"C:\Program Files\LLVM\bin\clang-cl.exe")
 DOC_SELF_TESTS: tuple[list[str], ...] = (
     ["tools/check_docs.py", "--self-test"],
     ["tools/ci_plan.py", "--self-test"],
+    ["tools/check_suite_times.py", "--self-test"],
     ["tools/verify_release_notes.py", "--mode", "self-test"],
     ["tools/check_fuzz_encode_stats.py", "--self-test"],
     ["tools/check_tag_rewriter_fuzz_cov.py", "--self-test"],

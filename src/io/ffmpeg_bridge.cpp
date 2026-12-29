@@ -950,6 +950,14 @@ namespace takio::detail {
             else if (fl == "eac3")
                 args.insert(args.end(), {"-f", "eac3"});
         }
+        // For these formats an error means that the audio is not the original's. FFmpeg goes on after it, and compares
+        // the checksums of .tta and .ape files only when asked. `--backend=ffmpeg` still takes what is left of a .flac.
+        std::string const &codec = pr.codec_name;
+        bool const lossless = codec == "wavpack" || codec == "tta" || codec == "ape" || codec == "alac" ||
+                              (codec == "flac" && opts.backend != BackendPref::FFmpeg) ||
+                              (!pr.ok && (in_fmt == AudioFormat::WavPack || in_fmt == AudioFormat::Tta ||
+                                          in_fmt == AudioFormat::Ape || in_fmt == AudioFormat::Alac));
+        if (lossless) args.insert(args.end(), {"-err_detect", "crccheck"});
         args.insert(args.end(), {"-i", eff_in, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-bitexact", "-rf64", "auto",
                                  "-c:a", pcm_codec, "-f", "wav", wav_out_path});
 
@@ -960,6 +968,9 @@ namespace takio::detail {
         }
         if (r.exit_code != 0) {
             throw std::runtime_error("FFmpeg failed decoding '" + input_path + "': " + r.output);
+        }
+        if (lossless && r.output.find_first_not_of(" \t\r\n") != std::string::npos) {
+            throw std::runtime_error("FFmpeg found errors in '" + input_path + "': " + r.output);
         }
 
         // FFmpeg codecs like WavPack store 24-bit audio inside s32p with 8 zero LSBs and report

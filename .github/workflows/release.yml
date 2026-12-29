@@ -437,7 +437,8 @@ jobs:
         if: matrix.asset == 'takx-macos-intel'
         run: |
           set -euo pipefail
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --output-junit suite_times.xml
+          python3 tools/check_suite_times.py build/suite_times.xml
           TAKX_DISABLE_SIMD=1 TAKC_BIN="$PWD/build/bin/takc" python3 tests/test_conformance.py
 
       - name: Package & Verify Extracted Archive SDK (POSIX)

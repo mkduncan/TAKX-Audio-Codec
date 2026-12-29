@@ -46,12 +46,6 @@ namespace takio::detail {
 #endif
     }
 
-    // Thrown when a FLAC stream fails its own checksums or RFC 9639 frame integrity; auto mode must not hand it to
-    // FFmpeg.
-    struct FlacIntegrityError : std::runtime_error {
-        using std::runtime_error::runtime_error;
-    };
-
     // Tags that carry a whole FLAC metadata block as base64, not text.
     inline bool is_binary_block_tag(const std::string &lower_key) noexcept {
         return lower_key == "metadata_block_picture" || lower_key == "metadata_block_cuesheet";
@@ -222,6 +216,7 @@ namespace takio::detail {
         std::vector<uint8_t> wav_pcm;
         std::map<std::string, std::string> tags;
         std::vector<size_t> dropped_picture_sizes; // embedded pictures that exceed the tag limits
+        std::string warning;                       // what is wrong with the file although all of its audio is here
     };
 
     struct ProbedAudioInfo {
