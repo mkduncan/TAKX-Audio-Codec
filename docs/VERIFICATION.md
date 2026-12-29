@@ -487,6 +487,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-28 | `v2.16.0` (`9aae6e9`) | `Release` att 2 ([52267274445](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52267274445)) | `16/16` PASS | Published. Attempt 1 got no machine for macOS ARM64. `folder_decode_suite` on the Intel Mac: `0.60x` of its limit, the slowest usual durations (kept in `tools/check_suite_times.py`) |
 | 2026-12-28 | `v2.16.0` (`9aae6e9`) | `Competitor Timing` ([52267274424](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52267274424)), `Corpus` ([52267274444](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52267274444)), `Public Corpus Timing Ratio` ([52267274453](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52267274453)) | `1/1`, `7/7`, `1/1` PASS | Runs of the tag |
 | 2026-12-28 | `9aae6e9` (`main`) | `CodeQL` ([52304992616](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52304992616)), `Corpus` ([52297872785](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52297872785)) | `2/2`, `7/7` PASS | Scheduled |
+| 2026-12-28 | `b790e89` (`PR #119`, draft) | `Build & Test` ([52414322674](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414322674)) | `3/3` PASS | Quick checks; `folder_source_suite` 122 of 122 on Linux and Windows x64 |
+| 2026-12-28 | `cd35ce8` (`PR #120`, not merged) | `Build & Test` ([52414778148](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414778148)) | `1/3` FAIL | Proof for 2.17.0: with the code of 2.16.0, the same 27 of the 122 cases fail on Linux and Windows x64 |
 
 ---
 
