@@ -396,6 +396,24 @@ def main() -> int:
                 f"rc={r.returncode}, out={r.stdout[-300:]!r}",
             )
 
+        h_src = work / "h_src"
+        h_lib = work / "h_lib"
+        h_src.mkdir()
+        for name in ("One.ulaw", "Two.alaw", "Three.raw"):
+            (h_src / name).write_bytes(make_pcm16_stereo(FRAMES, 88))
+        r = run("-e", "-x", "-p0", "--raw=8000:1:ulaw", "-q", h_src, h_lib)
+        assert r.returncode == 0, r.stderr
+        make_record_old(h_lib / RECORD)
+        old_record = (h_lib / RECORD).read_bytes()
+        r = record(h_src, h_lib)
+        check(
+            r.returncode == 0
+            and as_wanted(reports(r.stdout, "Not recorded"), dict.fromkeys(("One.ulaw", "Two.alaw", "Three.raw"), "a file without a header"))
+            and (h_lib / RECORD).read_bytes() == old_record,
+            "originals without a header are not compared, and not called damaged",
+            f"rc={r.returncode}, out={r.stdout[-300:]!r}",
+        )
+
         # =====================================================================
         print("=== 4. Stopped at every step ===")
         # =====================================================================

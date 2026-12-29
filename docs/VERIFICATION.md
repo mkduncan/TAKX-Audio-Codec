@@ -491,6 +491,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-28 | `cd35ce8` (`PR #120`, not merged) | `Build & Test` ([52414778148](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414778148)) | `1/3` FAIL | Proof for 2.17.0: with the code of 2.16.0, the same 27 of the 122 cases fail on Linux and Windows x64 |
 | 2026-12-28 | `b97ffdf` (`PR #121`, draft) | `Build & Test` ([52414782087](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52414782087)) | `3/3` PASS | Quick checks; `folder_record_suite` on Linux and Windows x64 |
 | 2026-12-29 | `66f05d3` (`PR #119`) | `Build & Test` ([52420688707](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688707)) att 4, `Ref Compat` ([52420688614](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688614)), `Corpus` ([52420688646](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688646)), `CodeQL` ([52420688617](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688617)) | `21/21` required PASS | Attempts 1 to 3 got no machine for one macOS ARM64 job. The coverage in the README is from this run |
+| 2026-12-29 | `a39c6c4` (`PR #123`, not merged) | `Build & Test` ([52435806415](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52435806415)) | FAIL as intended | The new tests for a `.tak` that holds TAK-X, without the fix: they fail on Linux and Windows x64, and no other test does |
 
 ---
 
@@ -595,6 +596,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `fix/2.17.0-true-checks` | `66f05d3` | [#119](https://github.com/mkduncan/TAKX-Audio-Codec/pull/119) | Merged (`ee5484c`); it is part of 2.17.0. |
 | `proof/2.17.0-true-checks` | `cd35ce8` | [#120](https://github.com/mkduncan/TAKX-Audio-Codec/pull/120) (closed) | Proof for 2.17.0 (run named above); never merged. |
 | `feat/2.17.0-record` | `eac9556` | [#121](https://github.com/mkduncan/TAKX-Audio-Codec/pull/121) (closed) | Its commits came in with `release/v2.17.0`. |
+| `proof/2.17.0-tak-name` | `a39c6c4` | [#123](https://github.com/mkduncan/TAKX-Audio-Codec/pull/123) (closed) | Proof for 2.17.0 (run named above); never merged. |
 | `release/v2.17.0` | see [#122](https://github.com/mkduncan/TAKX-Audio-Codec/pull/122) | [#122](https://github.com/mkduncan/TAKX-Audio-Codec/pull/122) | Merged; it is 2.17.0. |
 
 ---

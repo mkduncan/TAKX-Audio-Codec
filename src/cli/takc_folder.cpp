@@ -2885,7 +2885,10 @@ namespace takc_cli {
             takio::AudioFormat const src_fmt = source_format(src_utf8);
             takio::AudioFormat const dst_fmt = takio::detect_format_from_path(dst_utf8);
 
-            if (src_fmt == takio::AudioFormat::Raw) return not_compared("a file without a header");
+            if (src_fmt == takio::AudioFormat::Raw || src_fmt == takio::AudioFormat::Ulaw ||
+                src_fmt == takio::AudioFormat::Alaw) {
+                return not_compared("a file without a header");
+            }
             if (!source_is_as_recorded(src_fs, src_fmt, recorded)) {
                 return not_compared("its date, size, or correction file is not the recorded one; convert it again");
             }
