@@ -1008,6 +1008,7 @@ namespace takc_cli {
     struct FolderVerifyOptions {
         std::string input_dir;
         std::string source_dir; // --source <music>: verify recorded sources against <input_dir>/.takc_state.tsv
+        bool record = false;    // --record: compare the sources without an MD5 there with their copies, and record them
         int threads = 0;
         bool no_correction = false;
         bool require_correction = false;

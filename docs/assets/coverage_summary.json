@@ -1,11 +1,11 @@
 {
   "title": "Source-Based Code Coverage (Linux Clang llvm-cov)",
-  "version": "2.12.0 (7a74d20)",
-  "commit": "7a74d2053e2cc78788850e44d736e39ac57d9cf3",
-  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50992963813",
-  "date": "2026-12-22",
+  "version": "2.17.0 (66f05d3, PR #119)",
+  "commit": "66f05d38faf3160a5c1aa3fe163c7b65e37c3789",
+  "ci_run": "https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688707",
+  "date": "2026-12-29",
   "host": "GitHub Actions ubuntu-24.04 (Linux x64, Clang 18 llvm-cov, RelWithDebInfo)",
-  "suites": "19/19 CTest suites (cpp_unit_tests, c_api_self_test, library_example, conformance_vectors, c_api_cli_parity, takx_tag_suite, pinned_output_paths, stream_hash_manifest, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io,takx_encode,takx_c})",
+  "suites": "24/24 CTest suites (cpp_unit_tests, c_api_self_test, c_api_cli_parity, takx_tag_suite, cover_art_and_tags_suite, library_example, conformance_vectors, stream_hash_manifest, pinned_output_paths, tak_compat_extended, decorrelation_fixtures, takx_codec_suite, multiformat_cli_suite, folder_{convert,decode,prune,source}_suite, loud_stereo_suite, fuzz_corpus_replay_{takx,takxc,tak,io,takx_encode,takx_c})",
   "filter": "-ignore-filename-regex='tests/|examples/'",
   "components": [
     {
@@ -14,20 +14,20 @@
       "license": "MIT",
       "files": 26,
       "lines": {
-        "covered": 28390,
-        "count": 30182
+        "covered": 28865,
+        "count": 30176
       },
       "functions": {
-        "covered": 683,
-        "count": 709
+        "covered": 702,
+        "count": 724
       },
       "regions": {
-        "covered": 15551,
-        "count": 16973
+        "covered": 15800,
+        "count": 17095
       },
       "branches": {
-        "covered": 10789,
-        "count": 12768
+        "covered": 11010,
+        "count": 12854
       }
     },
     {
@@ -36,20 +36,20 @@
       "license": "LGPL-2.1-or-later",
       "files": 23,
       "lines": {
-        "covered": 7762,
-        "count": 8606
+        "covered": 8050,
+        "count": 8788
       },
       "functions": {
-        "covered": 247,
-        "count": 262
+        "covered": 257,
+        "count": 271
       },
       "regions": {
-        "covered": 4882,
-        "count": 5538
+        "covered": 5020,
+        "count": 5593
       },
       "branches": {
-        "covered": 3368,
-        "count": 4228
+        "covered": 3497,
+        "count": 4272
       }
     },
     {
@@ -58,62 +58,62 @@
       "license": "MIT",
       "files": 7,
       "lines": {
-        "covered": 3182,
-        "count": 3947
+        "covered": 4297,
+        "count": 5093
       },
       "functions": {
-        "covered": 109,
-        "count": 112
+        "covered": 159,
+        "count": 162
       },
       "regions": {
-        "covered": 2909,
-        "count": 3645
+        "covered": 4046,
+        "count": 4902
       },
       "branches": {
-        "covered": 1950,
-        "count": 2972
+        "covered": 2721,
+        "count": 3954
       }
     },
     {
       "component": "cli",
       "paths": "src/cli/",
       "license": "LGPL-2.1-or-later",
-      "files": 5,
+      "files": 6,
       "lines": {
-        "covered": 2148,
-        "count": 3032
+        "covered": 6011,
+        "count": 7187
       },
       "functions": {
-        "covered": 52,
-        "count": 58
+        "covered": 225,
+        "count": 237
       },
       "regions": {
-        "covered": 1855,
-        "count": 2438
+        "covered": 4612,
+        "count": 5527
       },
       "branches": {
-        "covered": 1211,
-        "count": 1962
+        "covered": 3212,
+        "count": 4536
       }
     }
   ],
   "totals": {
-    "files": 61,
+    "files": 62,
     "lines": {
-      "covered": 41482,
-      "count": 45767
+      "covered": 47223,
+      "count": 51244
     },
     "functions": {
-      "covered": 1091,
-      "count": 1141
+      "covered": 1343,
+      "count": 1394
     },
     "regions": {
-      "covered": 25197,
-      "count": 28594
+      "covered": 29478,
+      "count": 33117
     },
     "branches": {
-      "covered": 17318,
-      "count": 21930
+      "covered": 20440,
+      "count": 25616
     }
   }
 }

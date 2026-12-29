@@ -7,11 +7,20 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-29
+
+> **A music library from an older version can now be protected without converting it again.** `takc --verify --source <music> --record <library>` compares every original with its copy and records those that match; from then on, `takc --verify --source` finds the ones that get damaged. And the holes of 2.16.0 are closed through which a damaged original could still replace a good copy.
+
+### Added
+- **`takc --verify --source <music> --record <library>`** records the originals of a library that 2.14.0 or older converted, without converting anything. It decodes each original and its copy, compares all samples, and adds the MD5s of both files to the record when they are the same. Originals that are damaged or that differ from their copies are named and not recorded. Until now only `-overwrite` recorded them, which converts every file again and replaces good copies with whatever the originals hold now.
+
 ### Fixed
 - **A `.flac` that is damaged at its start no longer replaces a good copy.** With zeros in its first 4 KiB, a changed marker, a sample rate of 0, or a changed number of channels, it still went to FFmpeg, which decoded what was left and reported success. Now it is an error, for a single file and in a folder. FFmpeg gets a file named `.flac` only when its first bytes are those of another format; a `.wav` or `.mp3` with that name still converts.
 - **Errors that FFmpeg reports in a lossless file count.** FFmpeg goes on after an error in a `.wv`, `.tta`, `.ape`, or ALAC file and exits with 0, and it compares the checksums of `.tta` and `.ape` only when asked. `takc` now asks for it, and any error in such a file is a failure. ALAC has no checksums, so only damage that breaks its structure is noticed. For lossy formats nothing changes.
 - **A `.flac` with only a wrong number of samples in its header converts again.** 2.16.0 refused it. When the file has an MD5 and it matches, `takc` converts it with a warning. Without an MD5 it stays an error, because the file may be cut off.
 - **`takc --verify --source` says only what it knows about the copy.** For a `.tak` with a correction file that was converted with `-noc`, it said that the copy still holds the audio, and the command it printed would have damaged the pair. When the date or size of a damaged original is not the recorded one, the line now says that the copy holds the audio as it was at the last conversion, and the command writes to `<name>.restored.<ext>` instead of replacing the file. And damage in the header of a `.wav` no longer hides a good copy.
+- **`takc --verify --source` no longer calls an intact file damaged that is named `.tak` but holds TAK-X.** It used the TAK decoder for such an original when its content was not the recorded one, for example after a change of its tags.
+- **A thread that cannot be started no longer ends the program.** With too little memory for all its threads, `takc`, or a program that uses the library, was ended without a message on Windows (exit code `0xC0000409`), and stood still for ever on Linux. Now the work goes on with the threads that did start, or without any, and the output is the same.
 
 ### Changed
 - **The release notes compare the coverage with that of the last release,** and a release with a fall that this file does not name is refused (`tools/verify_release_notes.py`). The coverage job now runs the four folder suites; without them the code for folders counted as not covered.
@@ -541,7 +550,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...HEAD
+[2.17.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...v2.17.0
 [2.16.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.15.0...v2.16.0
 [2.15.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...v2.15.0
 [2.14.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.13.0...v2.14.0

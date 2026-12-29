@@ -825,17 +825,32 @@ namespace takio {
         ffmpeg_decode_to_wav(input_path, in_fmt, opts, temp_wav_out.path, extracted_tags_out);
     }
 
+    static takx::Md5 pcm_md5(const DecodedAudio &a) {
+        takx::Md5 md5;
+        if (!a.wav_pcm.empty()) md5.update(a.wav_pcm.data(), a.wav_pcm.size());
+        md5.finalize();
+        return md5;
+    }
+
+    WavSamples read_wav_samples(const std::string &input_path) {
+        auto const bytes = slurp_file_or_stdin(input_path);
+        DecodedAudio const dec = read_wav_bytes_any(bytes.data(), bytes.size());
+        WavSamples out;
+        out.format.valid = true;
+        out.format.sample_rate = dec.sample_rate;
+        out.format.channels = dec.channels;
+        out.format.bits_per_sample = static_cast<uint16_t>(pcm_kind_bits(dec.kind));
+        out.format.is_float = dec.kind == PcmKind::Float32 || dec.kind == PcmKind::Float64;
+        out.frames = dec.num_frames;
+        out.md5 = pcm_md5(dec).to_hex();
+        return out;
+    }
+
     // Decodes the file that was just written and throws unless it holds the audio of `dec`. Hashes and frees that audio
     // first, so that two decoded copies are never in memory together.
     static void verify_written_audio(const std::string &path, AudioFormat fmt, DecodedAudio &dec,
                                      const std::atomic<bool> *cancel, std::string *file_md5_out = nullptr) {
-        auto const pcm_md5 = [](const DecodedAudio &a) {
-            takx::Md5 md5;
-            if (!a.wav_pcm.empty()) md5.update(a.wav_pcm.data(), a.wav_pcm.size());
-            md5.finalize();
-            return md5.digest();
-        };
-        auto const expected = pcm_md5(dec);
+        auto const expected = pcm_md5(dec).digest();
         size_t const expected_bytes = dec.wav_pcm.size();
         dec.wav_pcm = std::vector<uint8_t>();
         auto const bytes = slurp_file_or_stdin(path);
@@ -844,7 +859,7 @@ namespace takio {
                 ? decode_flac_bytes(bytes.data(), bytes.size(), cancel, expected_bytes, /*check_declared_samples=*/true)
                 : read_wav_bytes_any(bytes.data(), bytes.size());
         if (back.kind != dec.kind || back.channels != dec.channels || back.sample_rate != dec.sample_rate ||
-            back.num_frames != dec.num_frames || pcm_md5(back) != expected) {
+            back.num_frames != dec.num_frames || pcm_md5(back).digest() != expected) {
             throw std::runtime_error("the written file does not decode to the same audio");
         }
         if (file_md5_out != nullptr) {

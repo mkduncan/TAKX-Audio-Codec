@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,11 @@ namespace takio {
         std::string *output_md5_out = nullptr;     // populated with whole-file hex MD5 when verify_output reads it back
     };
 
+    // Thrown for a file that only FFmpeg reads when FFmpeg is not installed. It says nothing about the file.
+    struct FfmpegMissing : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+
     struct TempWavGuard {
         std::string path;
         TempWavGuard() = default;
@@ -120,6 +126,15 @@ namespace takio {
     // Verifies a FLAC file through the built-in RFC 9639 reader (frame CRCs and STREAMINFO MD5).
     // Throws std::runtime_error on I/O error, checksum failure, malformed stream, or cancellation.
     void verify_flac_file(const std::string &input_path, const std::atomic<bool> *cancel = nullptr);
+
+    // The samples of an uncompressed WAV file, without its header and other chunks. Throws std::runtime_error when it
+    // cannot be read.
+    struct WavSamples {
+        AudioStreamHeader format;
+        uint64_t frames = 0;
+        std::string md5;
+    };
+    WavSamples read_wav_samples(const std::string &input_path);
 
     // Reads basic stream parameters from the header of a natively supported audio container without decoding audio.
     // Returns false if the format is not natively inspectable or the header cannot be read.

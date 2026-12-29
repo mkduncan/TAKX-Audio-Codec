@@ -1258,9 +1258,9 @@ def main() -> int:
         check(
             r_old.returncode == 0
             and old_rep.summary == (0, 0, 0, 0, 0, 0, 0, 1)
-            and "-overwrite" in r_old.stdout
-            and "trusts the originals as they are now" in r_old.stdout,
-            "2.14.0-style lines count as 'not recorded', print -overwrite hint, and warn it trusts originals",
+            and "--record" in r_old.stdout
+            and "-overwrite" not in r_old.stdout,
+            "2.14.0-style lines count as 'not recorded', and the command that records them is printed",
             f"rc={r_old.returncode}, sum={old_rep.summary}, out={r_old.stdout.strip()[:250]!r}",
         )
 

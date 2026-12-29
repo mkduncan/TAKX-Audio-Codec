@@ -65,7 +65,8 @@ def self_test(limits: dict[str, float]) -> int:
         cases = "".join(f'<testcase name="{n}" classname="{n}" time="{t}" status="{status}"/>' for n, t in durations.items())
         return f'<?xml version="1.0" encoding="UTF-8"?><testsuite name="x">{cases}</testsuite>'
 
-    assert set(limits) == set(RUN_52267274445_MACOS_INTEL), f"limits found for {sorted(limits)}"
+    assert set(limits) == {*RUN_52267274445_MACOS_INTEL, "folder_record_suite"}, f"limits found for {sorted(limits)}"
+    limits = {name: limits[name] for name in RUN_52267274445_MACOS_INTEL}  # neither run had the newest suite
     slow = check(read_durations(junit(RUN_52204522644_MACOS_ARM64)), limits)
     assert len(slow) == 2 and slow[0].startswith("folder_decode_suite took 178.8"), slow
     assert slow[1] == "folder_source_suite did not run", slow

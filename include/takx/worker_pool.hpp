@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
@@ -32,7 +33,11 @@ namespace takx {
             if (num_workers == 0) return;
             workers_.reserve(num_workers);
             for (size_t i = 0; i < num_workers; ++i) {
-                workers_.emplace_back([this]() { worker_loop(); });
+                try {
+                    workers_.emplace_back([this]() { worker_loop(); });
+                } catch (const std::exception &) {
+                    break; // no thread or memory left: go on with those that run, or without any
+                }
             }
         }
 

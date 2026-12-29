@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.16.0 Release Prep)
+## Summary Totals (2.17.0 Release Prep)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -41,6 +41,17 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.14.0 Folder Conversion in Both Directions, Strict Archival, Data After the Stream (`V2140-01`–`V2140-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.15.0 A Converted Folder Follows Its Source, Several Files at Once, Cut-Off Tags (`V2150-01`–`V2150-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.16.0 Your Originals Are Safe Too (`V2160-01`–`V2160-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+| 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+
+---
+
+## 2.17.0 Older Libraries Are Protected Too
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2170-01 | No damage that `takc` can notice replaces a good copy: FFmpeg gets a file named `.flac` only when its first bytes are those of another format, and errors that it reports in a lossless file count. A wrong number of samples in a `.flac` header is a warning when the MD5 matches. `--verify --source` says only what it knows about the copy (`src/io/`, `src/cli/takc_folder.cpp`) | `verified` | `66f05d3` (PR #119) | `folder_source_suite` (122 cases); with the code of 2.16.0, 27 of them fail on Linux and Windows x64 (PR #120, `52414778148`) | ALAC has no checksums: only damage that breaks its structure is noticed |
+| V2170-02 | `takc --verify --source <music> --record <library>` records the originals of a library that 2.14.0 or older converted, when they hold the audio of their copies, and names the others (`src/cli/takc_folder.cpp`) | `verified` | `eac9556` | `folder_record_suite` (51 cases): 200 originals against an oracle written from the README, and a kill at each step; on Linux x64 also a library that the published 2.14.0 converted | Lossy `.takx` copies are counted and not recorded |
+| V2170-03 | The coverage job runs the four folder suites, release notes must name a fall in coverage (`tools/verify_release_notes.py`), and CI fails when a folder suite needs more than a third of its time limit (`tools/check_suite_times.py`) | `verified` | `66f05d3` (PR #119) | Self-tests of both tools; the second one fails on the durations of run `52204522644` | The limits come from the slowest system |
 
 ---
 

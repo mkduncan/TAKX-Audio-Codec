@@ -963,8 +963,8 @@ namespace takio::detail {
 
         ProcResult const r = run_process_capture(args);
         if (r.spawn_failed) {
-            throw std::runtime_error("FFmpeg executable not found on PATH (required for " +
-                                     format_display_name(in_fmt) + " decoding)");
+            throw FfmpegMissing("FFmpeg executable not found on PATH (required for " + format_display_name(in_fmt) +
+                                " decoding)");
         }
         if (r.exit_code != 0) {
             throw std::runtime_error("FFmpeg failed decoding '" + input_path + "': " + r.output);

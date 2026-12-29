@@ -4,7 +4,7 @@
 [![TAK 2.3.3 Reference Compatibility](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/matrix_compat.yml)
 [![CodeQL](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml/badge.svg)](https://github.com/mkduncan/TAKX-Audio-Codec/actions/workflows/codeql.yml)
 [![Latest Release](https://img.shields.io/github/v/release/mkduncan/TAKX-Audio-Codec)](https://github.com/mkduncan/TAKX-Audio-Codec/releases)
-[![Version: 2.16.0](https://img.shields.io/badge/Version-2.16.0-informational.svg)](include/takx/version.hpp)
+[![Version: 2.17.0](https://img.shields.io/badge/Version-2.17.0-informational.svg)](include/takx/version.hpp)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![License: MIT / LGPL-2.1-or-later](https://img.shields.io/badge/License-MIT%20%2F%20LGPL--2.1--or--later-blue.svg)](NOTICE)
 
@@ -331,6 +331,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 takc -e -x -p2 /path/to/music /path/to/library   # convert, then run again whenever the music changes
 takc --verify /path/to/library                   # check every .takx/.tak file
 takc --verify --source /path/to/music /path/to/library   # check the originals against the record
+takc --verify --source /path/to/music --record /path/to/library   # record the originals of an older library
 takc -d -f=flac /path/to/library /path/to/flac   # and back to .flac, or to .wav with -f=wav
 takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that would do
 ```
@@ -371,7 +372,7 @@ What the words mean:
 
 - it was changed, or is read-only;
 - its source may only have a new name: one with the same content, or with the same size and an unreadable content, could not be converted in this run;
-- it was recorded by an older version. Delete such an output yourself. `-overwrite` converts and records the others anew;
+- it was recorded by an older version. Delete such an output yourself. `--verify --source <music> --record <library>` records the others without converting them;
 - it is a link, or a link leads to it from the output folder;
 - it is also a file of the input folder, or the output of a source that exists;
 - its source is not found elsewhere, and the folder of the source still exists but is empty: a drive may be missing there. If you emptied it yourself, delete it.
@@ -400,7 +401,7 @@ How each source is classified:
 - **Damaged:** a `.flac`, `.tak`, or `.takx` source whose own whole-file checks fail (even with a new modification time); a source of any other format (`.wav`, `.aiff`, `.caf`, `.au`, and the rest) whose MD5 changed while its size and modification time stayed the same (an edit that preserves both size and time looks identical to silent rot); or any source that cannot be read.
 - **Changed since the conversion:** a source without its own format checks whose MD5 changed along with a new date or size (`convert it again`).
 - **Moved, gone, new:** a missing recorded source and an unrecorded audio file are matched by size, extension, correction-file presence, and MD5 (as `--prune` does). Unmatched ones are reported as gone or counted as new.
-- **Not recorded:** files converted by 2.14.0 or older have no source MD5 in `.takc_state.tsv`. They are only counted, and `takc` prints the `-overwrite` command to record them (noting that `-overwrite` trusts the originals as they are now).
+- **Not recorded:** files converted by 2.14.0 or older have no source MD5 in `.takc_state.tsv`. They are only counted, and `takc` prints the command that records them (see below).
 
 Output and restoration:
 
@@ -408,7 +409,22 @@ Output and restoration:
 - For every damaged source, `takc` verifies that the copy in `<library>` still has its recorded MD5, is not a lossy `.takx`, was not made with `-noc` from a source with a correction file, and matches the source's sample rate, channel count, and bit depth before saying that the copy still holds the audio. When the damage is in the header of a `.wav`, it decodes the copy and compares the whole file with the recorded MD5; for other formats it gives the copy's format and says that the original's cannot be read. When the date or size of the source is not the recorded one, somebody may have edited it before it was damaged: the line then says that the copy holds the audio as it was at the last conversion. For `.tak` copies made with `-lossy`, the `.tak` container carries no lossy flag, so `takc` cannot tell them apart from lossless `.tak` copies.
 - When the copy holds the audio, `takc` prints a ready-to-run `Restore:` command. It replaces the original only when its date and size are as recorded and its format is the copy's; otherwise it writes `<name>.restored.<ext>` beside it. There is a command for formats that `takc` writes natively (`.wav`, `.flac`, `.aiff`, `.caf`, `.au`, `.w64`, `.rf64`, `.tak`, `.takx`), quoted for `cmd.exe` on Windows (note: PowerShell parses `$` inside double quotes differently from `cmd.exe`) and for POSIX `sh` elsewhere. For other source formats (`.mp3`, `.wv`, `.m4a`, `.ape`, `.qoa`, etc.) or for a `.tak`/`.takx` source with a correction file (where overwriting in place beside an old `.takc`/`.takxc` would break decoding), it tells you to decode to a new `.flac` file (or keep the `.flac`/`.wav` copy) without overwriting in place. From a `.wav` copy, tags are not restored.
 - If no line in `.takc_state.tsv` matches the path of `<music>` because the folder was moved, `takc` checks the recorded lines whose source exists in `<music>` and says so. Without a usable record or any matching source, it exits `1`.
-- Exit code is `1` if any source is damaged or unreadable, if a damaged source's copy is missing or mismatched, if the record is unusable, or on Ctrl+C; otherwise `0`. `--source <dir>` and `--source=<dir>` are accepted only with `--verify` and a folder, and cannot be combined with `-t`, `-c`, or `-noc`.
+- Exit code is `1` if any source is damaged or unreadable, or with `--record` differs from its copy, if a damaged source's copy is missing or mismatched, if the record is unusable, or on Ctrl+C; otherwise `0`. `--source <dir>` and `--source=<dir>` are accepted only with `--verify` and a folder, and cannot be combined with `-t`, `-c`, or `-noc`.
+
+#### Libraries converted by 2.14.0 or older (`--record`)
+
+```bash
+takc --verify --source /path/to/music --record /path/to/library
+```
+
+`--record` compares each original without an MD5 in the record with its copy, and converts nothing. It decodes both with the checks of their formats and compares sample rate, channel count, bit depth, and all samples. When they are the same, it adds the MD5s of both files to `.takc_state.tsv`; from then on `--verify --source` and `--prune` work with the file as if a newer version had converted it. It writes to no other file. You can stop it at any time: what is recorded stays recorded, and the next run goes on with the rest.
+
+What it does not record:
+
+- **Damaged:** the original fails the checks of its format. `takc` prints the `Restore:` command as above if the copy passes its own.
+- **Differs:** the audio is not the same, or the copy is damaged. When both files pass their checks, `takc` cannot say which one is right. A copy made with `--pcm-bits` or a `.tak` made with `-lossy` always differs, and an `.mp3` or another lossy original may differ when FFmpeg is not the version that decoded it then.
+- **Lossy copies (`.takx` made with `-lossy`)** are only counted.
+- **Not recorded, with the reason:** the original has a new date, size, or correction file (convert it again), the copy is missing or has another size, FFmpeg is needed but not installed, or the original is a file without a header.
 
 ### CLI Options Reference
 
@@ -419,6 +435,7 @@ Output and restoration:
 | `-e` / `-d` / `-t` | Force encode, decode, or integrity test (no audio written). `-e <in_dir> [out_dir]` and `-d [-f=flac] <in_dir> [out_dir]` convert a whole folder (see [above](#converting-a-folder)). For `.tak`, `-t` verifies frame and metadata CRC-24s and `-md5` adds PCM MD5 verification; for `.takx`, `-t` and `-d` always verify CRC-32s and stored PCM MD5 (when present and not seeking). |
 | `--verify` | Verify a file or recursively verify a folder of `.tak`/`.takx` files (CRC-32/CRC-24 + stored MD5). Names damaged files on `stderr`, prints a summary, and exits `1` when a file is damaged or the folder has none. Always checks whole files, so it cannot be combined with `--seek`. |
 | `--source <dir>`, `--source=<dir>` | With `--verify` and a converted folder (`takc --verify --source <music> <library>`): check every recorded original in `<music>` against `<library>/.takc_state.tsv` in either direction, classify changed/damaged/moved/gone originals, and print restore commands when the copy still holds the audio (cannot be combined with `-t`, `-c`, or `-noc`). |
+| `--record` | With `--verify --source <music>` and a converted folder: compare the originals that 2.14.0 or older converted with their copies, and record those with the same audio. Converts nothing (see [above](#libraries-converted-by-2140-or-older---record)) |
 | `--dry-run` | With `-e` or `-d` and a folder: list what would be converted and what would fail, and write nothing. |
 | `--prune` | With `-e` or `-d` and a folder: move the outputs of moved sources and delete the outputs of deleted ones, if `takc` wrote them and they are unchanged (see [above](#when-sources-are-moved-renamed-or-deleted)). With `--dry-run`, only list them. `--prune=all` does it even when more than half of the sources are gone. |
 | `-x`, `-takx`, `--takx`, `--format=takx` | Use **TAK-X v2.1** format (`.takx` / `.takxc`) |
@@ -534,7 +551,7 @@ Every test script ends with the number of its checks, most of them as `SUMMARY [
 
 | Suite | Executed Checks | Where It Runs | Coverage |
 | :--- | ---: | :--- | :--- |
-| `tests/unit/` (`cpp_unit_tests`) | `70` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, `2.6.0` encoder search/carry-over/8-bit low-SR tests (`test_encoder_v260.cpp`), `2.9.0` Toeplitz DP border-autocorrelation and `Float32`/`Float64` 8,192-sample frame-cap/C-API parity tests (`test_encoder_v290.cpp`), `2.10.0` DP `pref_r`/batched Levinson SIMD-vs-scalar parity, `2.11.0` `-p4m` Huber-NLMS polish round-trip/determinism, `2.11.1` pinned output-path tests (`test_pinned_output_paths.cpp`: rANS mode-2 negative escapes and exact IEEE-754 Burg `f_sq` summation order), `2.12.0` AVX2/NEON/cache differential parity and `ProbeEvalCache` `prog_rev` tests (`pr83_probe_eval_cache_prog_rev`), predictors/NLMS/decorr, `lpc_fwd_i32`/IRLS/NLMS encode-range SIMD-vs-scalar parity, FFT autocorr & work counter (incl. rANS planning ops), deterministic math & SIMD double bit-identity, `--recover` & `SeekTable` resync, security hardening, `FrameEncoder`, KATs, cleanup guards, spec parity, malformed headers |
+| `tests/unit/` (`cpp_unit_tests`) | `71` | CTest (`ci.yml` all 7 targets + sanitizers) | C++20 unit tests: rANS modes/tables, `2.6.0` encoder search/carry-over/8-bit low-SR tests (`test_encoder_v260.cpp`), `2.9.0` Toeplitz DP border-autocorrelation and `Float32`/`Float64` 8,192-sample frame-cap/C-API parity tests (`test_encoder_v290.cpp`), `2.10.0` DP `pref_r`/batched Levinson SIMD-vs-scalar parity, `2.11.0` `-p4m` Huber-NLMS polish round-trip/determinism, `2.11.1` pinned output-path tests (`test_pinned_output_paths.cpp`: rANS mode-2 negative escapes and exact IEEE-754 Burg `f_sq` summation order), `2.12.0` AVX2/NEON/cache differential parity and `ProbeEvalCache` `prog_rev` tests (`pr83_probe_eval_cache_prog_rev`), predictors/NLMS/decorr, `lpc_fwd_i32`/IRLS/NLMS encode-range SIMD-vs-scalar parity, FFT autocorr & work counter (incl. rANS planning ops), deterministic math & SIMD double bit-identity, `--recover` & `SeekTable` resync, security hardening, `FrameEncoder`, KATs, cleanup guards, a worker pool that cannot start all its threads (`test_worker_pool.cpp`), spec parity, malformed headers |
 | `tests/test_conformance.py` | `611` | CTest (`ci.yml` AVX2 & `TAKX_DISABLE_SIMD=1` + sanitizers) | Normative TAK-X (TKX2/TKXC) vectors: 25 valid feature vectors + 111 invalid vectors (`R8.1`–`R8.96` & sub-conditions) + 16 pinned `v2.1.1` (`31a6b3b`) backwards-compat vectors (incl. `.takxc` & seek) |
 | `tests/reference_decoder.py` | `162` | CTest (`ci.yml`) | Independent pure-Python TAK-X decoder written directly from [docs/TAKX_FORMAT.md](docs/TAKX_FORMAT.md) verifying all 25 valid, 111 invalid, and 16 pinned `v2.1.1` vectors |
 | `tests/test_stream_hashes.py` | `94` | CTest (`ci.yml` all 7 targets) | Deterministic encoder stream-hash manifest (39 pinned SHA-256 hashes incl. `-pMax` and hybrid `-lossy3`, both scalar `TAKX_DISABLE_SIMD=1` and default SIMD, with zero per-OS overrides across all 7 CI targets, plus thread determinism & round-trip) |
@@ -557,18 +574,19 @@ Every test script ends with the number of its checks, most of them as `SUMMARY [
 | `tests/test_folder_decode.py` (`folder_decode_suite`) | `326` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages | The way back to `.flac` and `.wav`: outputs that were edited or copied, both directions in one folder, samples that FLAC cannot hold, damage, a run that is interrupted, and several files at once with the same result as one after another |
 | `tests/test_folder_prune.py` (`folder_prune_suite`) | `99` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages | `--prune`: moved, renamed, and deleted sources, against the rules in this README; nothing that `takc` did not write is touched, also when it is killed or interrupted at each step |
 | `tests/test_folder_source.py` (`folder_source_suite`) | `122` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages | Damaged originals: they never replace a good copy, and `--verify --source` finds exactly those among 200 files; the printed commands run in a real shell |
+| `tests/test_folder_record.py` (`folder_record_suite`) | `51` | CTest (`ci.yml` all 7 targets + coverage) + all 7 unpacked release packages; a library converted by the published 2.14.0 on Linux x64 | `--record`: among 200 originals of an old library exactly those with the audio of their copies are recorded, the others are named, and no other file changes; also when it is killed at each step |
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured in GitHub Actions CI on `7a74d20` (tagged `v2.12.0`, [Build & Test run `50992963813`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50992963813), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-22`) across all 19 coverage CTest suites (excluding `tests/` and `examples/`, 61 files total — 59 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI on `66f05d3` (PR #119 of `v2.17.0`, [Build & Test run `52420688707`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688707), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-29`) across all 24 coverage CTest suites (excluding `tests/` and `examples/`, 62 files total — 60 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `takx_core` (MIT) | `26` | `94.06%` (`28,390/30,182`) | `96.33%` (`683/709`) | `91.62%` (`15,551/16,973`) | `84.50%` (`10,789/12,768`) |
-| `tak_compat` (LGPL-2.1+) | `23` | `90.19%` (`7,762/8,606`) | `94.27%` (`247/262`) | `88.15%` (`4,882/5,538`) | `79.66%` (`3,368/4,228`) |
-| `tak_io` (MIT) | `7` | `80.62%` (`3,182/3,947`) | `97.32%` (`109/112`) | `79.81%` (`2,909/3,645`) | `65.61%` (`1,950/2,972`) |
-| `cli` (LGPL-2.1+) | `5` | `70.84%` (`2,148/3,032`) | `89.66%` (`52/58`) | `76.09%` (`1,855/2,438`) | `61.72%` (`1,211/1,962`) |
-| **Total (`include/` + `src/`)** | **`61`** | **`90.64%`** (`41,482/45,767`) | **`95.62%`** (`1,091/1,141`) | **`88.12%`** (`25,197/28,594`) | **`78.97%`** (`17,318/21,930`) |
+| `takx_core` (MIT) | `26` | `95.66%` (`28,865/30,176`) | `96.96%` (`702/724`) | `92.42%` (`15,800/17,095`) | `85.65%` (`11,010/12,854`) |
+| `tak_compat` (LGPL-2.1+) | `23` | `91.60%` (`8,050/8,788`) | `94.83%` (`257/271`) | `89.76%` (`5,020/5,593`) | `81.86%` (`3,497/4,272`) |
+| `tak_io` (MIT) | `7` | `84.37%` (`4,297/5,093`) | `98.15%` (`159/162`) | `82.54%` (`4,046/4,902`) | `68.82%` (`2,721/3,954`) |
+| `cli` (LGPL-2.1+) | `6` | `83.64%` (`6,011/7,187`) | `94.94%` (`225/237`) | `83.44%` (`4,612/5,527`) | `70.81%` (`3,212/4,536`) |
+| **Total (`include/` + `src/`)** | **`62`** | **`92.15%`** (`47,223/51,244`) | **`96.34%`** (`1,343/1,394`) | **`89.01%`** (`29,478/33,117`) | **`79.79%`** (`20,440/25,616`) |
 
 - **CI log visibility & coverage:** `Linux x64 (GCC)`, `Linux ARM64 (GCC)`, and `macOS ARM64` run `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks (`ubuntu-24.04-arm` also runs `tools/bench_arm64_decode.py`); `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.
