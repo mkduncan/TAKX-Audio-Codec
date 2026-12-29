@@ -65,6 +65,8 @@ static void print_help(const char *prog_name) {
         << "                    (CRC-32 + MD5; names damaged files on stderr, prints summary, exits 0 or 1)\n"
         << "  --source <dir>    With --verify and a converted folder: check the recorded originals in <dir>\n"
         << "                    against the record, and show how to restore damaged ones from the copy\n"
+        << "  --record          With --source: compare the originals that takc 2.14.0 or older converted with\n"
+        << "                    their copies, and record those that are the same. Converts nothing\n"
         << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
         << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
         << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
@@ -171,6 +173,7 @@ static int run_takc_main(int argc, char **argv) {
     std::string seek_spec;
     std::string verify_source_dir;
     bool has_verify_source = false;
+    bool record_sources = false;
     bool force_encode = false;
     bool force_decode = false;
     bool explicit_decode = false;
@@ -215,6 +218,8 @@ static int run_takc_main(int argc, char **argv) {
                 return 1;
             }
             has_verify_source = true;
+        } else if (arg == "--record") {
+            record_sources = true;
         } else if (arg.starts_with("--source=")) {
             verify_source_dir = arg.substr(9);
             if (verify_source_dir.empty()) {
@@ -543,6 +548,10 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
+    if (record_sources && !has_verify_source) {
+        std::cerr << "Error: --record can only be used with --verify --source <dir> and a converted folder.\n";
+        return 1;
+    }
     if (has_verify_source) {
         if (!verify_flag) {
             std::cerr << "Error: --source can only be used with --verify and a folder.\n";
@@ -605,6 +614,7 @@ static int run_takc_main(int argc, char **argv) {
                 FolderVerifyOptions vopts;
                 vopts.input_dir = input_file;
                 vopts.source_dir = verify_source_dir;
+                vopts.record = record_sources;
                 vopts.threads = cfg.threads;
                 vopts.no_correction = no_correction;
                 vopts.require_correction = require_correction;
