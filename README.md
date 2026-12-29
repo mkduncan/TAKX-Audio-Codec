@@ -578,15 +578,15 @@ Every test script ends with the number of its checks, most of them as `SUMMARY [
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured in GitHub Actions CI on `7a74d20` (tagged `v2.12.0`, [Build & Test run `50992963813`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/50992963813), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-22`) across all 19 coverage CTest suites (excluding `tests/` and `examples/`, 61 files total — 59 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI on `66f05d3` (PR #119 of `v2.17.0`, [Build & Test run `52420688707`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52420688707), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-29`) across all 24 coverage CTest suites (excluding `tests/` and `examples/`, 62 files total — 60 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `takx_core` (MIT) | `26` | `94.06%` (`28,390/30,182`) | `96.33%` (`683/709`) | `91.62%` (`15,551/16,973`) | `84.50%` (`10,789/12,768`) |
-| `tak_compat` (LGPL-2.1+) | `23` | `90.19%` (`7,762/8,606`) | `94.27%` (`247/262`) | `88.15%` (`4,882/5,538`) | `79.66%` (`3,368/4,228`) |
-| `tak_io` (MIT) | `7` | `80.62%` (`3,182/3,947`) | `97.32%` (`109/112`) | `79.81%` (`2,909/3,645`) | `65.61%` (`1,950/2,972`) |
-| `cli` (LGPL-2.1+) | `5` | `70.84%` (`2,148/3,032`) | `89.66%` (`52/58`) | `76.09%` (`1,855/2,438`) | `61.72%` (`1,211/1,962`) |
-| **Total (`include/` + `src/`)** | **`61`** | **`90.64%`** (`41,482/45,767`) | **`95.62%`** (`1,091/1,141`) | **`88.12%`** (`25,197/28,594`) | **`78.97%`** (`17,318/21,930`) |
+| `takx_core` (MIT) | `26` | `95.66%` (`28,865/30,176`) | `96.96%` (`702/724`) | `92.42%` (`15,800/17,095`) | `85.65%` (`11,010/12,854`) |
+| `tak_compat` (LGPL-2.1+) | `23` | `91.60%` (`8,050/8,788`) | `94.83%` (`257/271`) | `89.76%` (`5,020/5,593`) | `81.86%` (`3,497/4,272`) |
+| `tak_io` (MIT) | `7` | `84.37%` (`4,297/5,093`) | `98.15%` (`159/162`) | `82.54%` (`4,046/4,902`) | `68.82%` (`2,721/3,954`) |
+| `cli` (LGPL-2.1+) | `6` | `83.64%` (`6,011/7,187`) | `94.94%` (`225/237`) | `83.44%` (`4,612/5,527`) | `70.81%` (`3,212/4,536`) |
+| **Total (`include/` + `src/`)** | **`62`** | **`92.15%`** (`47,223/51,244`) | **`96.34%`** (`1,343/1,394`) | **`89.01%`** (`29,478/33,117`) | **`79.79%`** (`20,440/25,616`) |
 
 - **CI log visibility & coverage:** `Linux x64 (GCC)`, `Linux ARM64 (GCC)`, and `macOS ARM64` run `ctest -V` and scalar `TAKX_DISABLE_SIMD=1` parity checks (`ubuntu-24.04-arm` also runs `tools/bench_arm64_decode.py`); `Linux ASan + UBSan Fuzzing (Clang)` runs unit tests, conformance vectors, fuzz corpus replay, and `test_sanitizers.py` with `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`; `Code Coverage (Linux Clang llvm-cov)` builds with `-fprofile-instr-generate -fcoverage-mapping` and uploads `llvm-cov` reports; `find_package` (both full and `--component takx_mit` MIT-only) and `FetchContent` consumer jobs run across Linux, macOS, and Windows; and `TAK 2.3.3 Reference Compatibility` runs all reference suites under Wine against SHA-256-pinned `Takc.exe` 2.3.3.
 - **Optional CTest suites locally:** configuring with `-DENABLE_SANITIZERS=ON` registers `sanitizer_fuzz_suite`; configuring with `-DTAKC_REFERENCE_EXE=/path/to/Takc.exe` (or `TAKC_EXE` in the environment) alongside `ffmpeg` registers `decoder_matrix_suite` and `encoder_matrix_suite`.
