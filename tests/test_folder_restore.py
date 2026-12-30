@@ -366,7 +366,7 @@ def main() -> int:
                 r = restore(k_src, k_lib, links=links)
                 left = contents(k_src).values()
                 check(
-                    r.returncode == 0
+                    first.returncode == second.returncode == r.returncode == 0
                     and all(is_whole(k_src / name, k_pcm[name]) for name in k_pcm)
                     and all(data in left for data in damaged.values())
                     and all(is_whole(k_lib / Path(name).with_suffix(".takx"), k_pcm[name]) for name in k_pcm),

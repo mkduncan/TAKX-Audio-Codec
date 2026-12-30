@@ -22,6 +22,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #endif
 
@@ -2858,6 +2859,29 @@ namespace takc_cli {
 #endif
         }
 
+        // Renames a file, but never over another one: a second takc may have given one that name in the meantime.
+        void rename_to_free_name(const std::filesystem::path &from, const std::filesystem::path &to,
+                                 std::error_code &ec) {
+            ec.clear();
+#ifdef _WIN32
+            if (!MoveFileExW(from.c_str(), to.c_str(), 0)) {
+                ec.assign(static_cast<int>(GetLastError()), std::system_category());
+            }
+#else
+#ifdef RENAME_NOREPLACE
+            if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) return;
+            ec.assign(errno, std::generic_category());
+            if (ec != std::errc::invalid_argument && ec != std::errc::function_not_supported) return;
+#endif
+            // Not every file system can do that in one step.
+            if (is_missing(to)) {
+                std::filesystem::rename(from, to, ec);
+            } else {
+                ec = std::make_error_code(std::errc::file_exists);
+            }
+#endif
+        }
+
         struct Restoration {
             enum class Result : uint8_t { Restored, AlreadyRestored, NotRestored, Interrupted };
             Result result = Result::NotRestored;
@@ -2972,13 +2996,14 @@ namespace takc_cli {
             r.st.src_size = static_cast<uint64_t>(std::filesystem::file_size(temp_fs, ec));
             r.st.sample_hash = sample_source_hash(temp_fs, r.st.src_size);
 
-            if (!in_place && !is_missing(src_fs)) {
-                // The restored file has its name already; is it the one that takc writes?
-                if (whole_file_hash(src_fs) != hash || !read_mtime_ticks(src_fs, r.st.src_mtime_ticks)) {
-                    return stop(interrupted() ? Result::Interrupted : Result::NotRestored, "it was changed since");
+            // Something else has the name now; is it the file that takc writes?
+            auto const stop_as_changed = [&](const char *note) {
+                if (whole_file_hash(src_fs) == hash && read_mtime_ticks(src_fs, r.st.src_mtime_ticks)) {
+                    return stop(Result::AlreadyRestored, {});
                 }
-                return stop(Result::AlreadyRestored, {});
-            }
+                return stop(interrupted() ? Result::Interrupted : Result::NotRestored, note);
+            };
+            if (!in_place && !is_missing(src_fs)) return stop_as_changed("it was changed since");
             std::string const tags_note = no_tags ? "; without tags, which are not in a .wav copy" : "";
             if (opts.dry_run) return stop(Result::Restored, tags_note);
 
@@ -2989,13 +3014,20 @@ namespace takc_cli {
             std::filesystem::path kept = damaged_fs;
             bool named_here = false;
             bool two_names = false;
-            if (in_place) {
-                if (!source_is_as_recorded(src_fs, src_fmt, recorded) || whole_file_hash(src_fs) != seen ||
-                    (!seen.empty() && seen == recorded.src_hash)) {
-                    return stop(interrupted() ? Result::Interrupted : Result::NotRestored,
-                                "it changed while takc read it");
+            std::string identity;
+            auto const put_back = [&] {
+                if (two_names) {
+                    std::filesystem::remove(kept, ec);
+                } else {
+                    rename_to_free_name(kept, src_fs, ec);
                 }
-                std::string const identity = file_identity(src_fs);
+            };
+            if (in_place) {
+                identity = file_identity(src_fs);
+                if (identity.empty() || !source_is_as_recorded(src_fs, src_fmt, recorded) ||
+                    whole_file_hash(src_fs) != seen || (!seen.empty() && seen == recorded.src_hash)) {
+                    return stop_as_changed("it changed while takc read it");
+                }
                 int n = 1;
                 while (n < kDamagedNames && !is_missing(damaged_name(src_fs, n)) &&
                        file_identity(damaged_name(src_fs, n)) != identity) {
@@ -3008,14 +3040,21 @@ namespace takc_cli {
                 }
                 if (!two_names) {
                     test_point("keep");
-                    named_here = true;
-                    if (may_link_files()) {
-                        std::filesystem::create_hard_link(src_fs, kept, ec);
-                        two_names = !ec;
+                    ec = std::make_error_code(std::errc::not_supported);
+                    if (may_link_files()) std::filesystem::create_hard_link(src_fs, kept, ec);
+                    two_names = !ec;
+                    if (!two_names) rename_to_free_name(src_fs, kept, ec);
+                    named_here = !ec;
+                    // A second takc may be at the same original: the damaged file can have both names now, or its own
+                    // is that of the restored one already.
+                    if (named_here && file_identity(kept) != identity) {
+                        put_back();
+                        return stop_as_changed("it changed while takc read it");
                     }
-                    if (!two_names) {
-                        std::filesystem::rename(src_fs, kept, ec);
-                        if (ec) return stop(Result::NotRestored, "it cannot be renamed: " + ec.message());
+                    if (!named_here) {
+                        if (file_identity(src_fs) != identity) return stop_as_changed("it changed while takc read it");
+                        two_names = file_identity(kept) == identity;
+                        if (!two_names) return stop(Result::NotRestored, "it cannot be renamed: " + ec.message());
                     }
                     test_point("kept");
                 }
@@ -3023,11 +3062,7 @@ namespace takc_cli {
             try {
                 atomic_replace_file(temp_utf8, src_utf8);
             } catch (const std::exception &) {
-                if (named_here && two_names) {
-                    std::filesystem::remove(kept, ec);
-                } else if (named_here) {
-                    std::filesystem::rename(kept, src_fs, ec);
-                }
+                if (named_here && (!two_names || file_identity(src_fs) == identity)) put_back();
                 return stop(Result::NotRestored, "it cannot be replaced; it may be in use");
             }
             temp.keep();

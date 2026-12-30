@@ -52,7 +52,7 @@ int main() {
 namespace {
 
     constexpr size_t kSmallestTable = size_t{192} << 10;
-    constexpr size_t kSamples = 44100;
+    constexpr size_t kSamples = 11025; // so few that no buffer of the decoder is as large as a table
 
     struct Stream {
         std::vector<uint8_t> bytes;
@@ -74,7 +74,7 @@ namespace {
         return static_cast<int64_t>(got);
     }
 
-    takx_status encode(const std::vector<int16_t> &pcm, Stream &out) {
+    takx_status encode(const std::vector<int16_t> &pcm, int preset, Stream &out) {
         takx_encoder_config cfg{};
         takx_encoder_config_init(&cfg);
         cfg.sample_format = TAKX_SAMPLE_INT16;
@@ -82,6 +82,7 @@ namespace {
         cfg.sample_rate = 44100;
         cfg.total_samples = pcm.size();
         cfg.threads = 1;
+        cfg.preset = preset;
         takx_encoder_callbacks const cb{write_bytes, nullptr, &out};
         takx_encoder *enc = nullptr;
         takx_status st = takx_encoder_create(&cb, &cfg, &enc);
@@ -124,28 +125,37 @@ int main() {
         level = level * 7 / 8 + static_cast<int32_t>(noise >> 20) - 2048;
         s = static_cast<int16_t>(level);
     }
-    Stream stream;
-    if (encode(pcm, stream) != TAKX_OK) {
-        std::puts("FAIL: the stream was not encoded");
+    int refused = 0;
+    for (int preset = 0; preset <= 4; ++preset) {
+        Stream stream;
+        if (encode(pcm, preset, stream) != TAKX_OK) {
+            std::printf("FAIL: preset %d did not encode\n", preset);
+            return 1;
+        }
+        std::vector<int16_t> got;
+        // Streams that need the same table share it, and some need none.
+        takx_status const without_memory = decode(stream, true, got);
+        if (without_memory == TAKX_ERR_NO_MEMORY) {
+            ++refused;
+        } else if (without_memory != TAKX_OK || got != pcm) {
+            std::printf("FAIL: preset %d without memory: %s\n", preset, takx_status_string(without_memory));
+            return 1;
+        }
+        if (decode(stream, false, got) != TAKX_OK || got != pcm) {
+            std::printf("FAIL: preset %d was not decoded after the error\n", preset);
+            return 1;
+        }
+        // The table is there now, and nothing else is that large.
+        if (decode(stream, true, got) != TAKX_OK || got != pcm) {
+            std::printf("FAIL: preset %d makes its tables again, or another block is as large\n", preset);
+            return 1;
+        }
+    }
+    if (refused == 0) {
+        std::puts("FAIL: no preset reported the missing memory");
         return 1;
     }
-
-    std::vector<int16_t> got;
-    takx_status const without_memory = decode(stream, true, got);
-    if (without_memory != TAKX_ERR_NO_MEMORY) {
-        std::printf("FAIL: %s, and not the error for missing memory\n", takx_status_string(without_memory));
-        return 1;
-    }
-    if (decode(stream, false, got) != TAKX_OK || got != pcm) {
-        std::puts("FAIL: the stream was not decoded after the error");
-        return 1;
-    }
-    // Nothing else is that large, so it was the table that got no memory above.
-    if (decode(stream, true, got) != TAKX_OK || got != pcm) {
-        std::puts("FAIL: the tables were made again, or another block is as large");
-        return 1;
-    }
-    std::puts("PASS: a decoder without memory for its tables says so, and works later");
+    std::printf("PASS: %d of 5 presets had no memory for a table, said so, and worked later\n", refused);
     return 0;
 }
 
