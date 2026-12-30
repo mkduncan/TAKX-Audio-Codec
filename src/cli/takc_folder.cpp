@@ -3283,15 +3283,17 @@ namespace takc_cli {
                                       d.a.frames == d.b.frames;
                     }
                 }
-                // A damaged header can say the wrong width.
+                // A damaged header can say the wrong width. The right one gives as many samples as the copy has, and
+                // the same sound. Silence proves nothing: read as another width, faint noise can be silence, too.
+                uint64_t const bytes = d.a.frames * d.a.channels * (d.a.bits_per_sample / 8u);
                 for (auto const &is :
                      {takio::WavEncoding{8u, false}, takio::WavEncoding{16u, false}, takio::WavEncoding{24u, false},
                       takio::WavEncoding{32u, false}, takio::WavEncoding{32u, true}, takio::WavEncoding{64u, true}}) {
                     if (is_one_spot(d) || d.b.is_float) break;
-                    if (is == says) continue;
+                    if (is == says || bytes != d.b.frames * d.b.channels * (is.bits / 8u)) continue;
                     takio::WavDifference const as_converted = takio::compare_wav_samples(
                         original, copy, &g_folder_interrupted, &is, ignore_header_size, kOneSpot);
-                    if (!is_one_spot(as_converted)) continue;
+                    if (!is_one_spot(as_converted) || as_converted.same <= as_converted.frames) continue;
                     d = as_converted;
                     other_width = false;
                 }

@@ -1656,10 +1656,24 @@ def main() -> int:
             for name in ("tagged", "flipped", "edited", *headers):
                 write(wi_src / f"{name}.wav", de_pcm)
             write_wav_16s(wi_src / "silent.wav", bytes(len(de_pcm)))
+            # Faint noise in place of silence. Read as floating point, it would be silence, too.
+            n_wide = 20000
+            as_int32 = b"fmt \x10\0\0\0\x01\0\x02\0" + struct.pack("<IIHH", 44100, 44100 * 8, 8, 32)
+            for name, wide in (
+                ("noise16", None),
+                ("noise32", bytes(n_wide * 8)),
+                ("float", b"".join((i * 70001 % 2**32).to_bytes(4, "little") for i in range(n_wide * 2))),
+            ):
+                if wide is None:
+                    write_wav_16s(wi_src / f"{name}.wav", bytes(len(de_pcm)))
+                else:
+                    data = b"WAVE" + as_int32 + b"data" + len(wide).to_bytes(4, "little") + wide
+                    (wi_src / f"{name}.wav").write_bytes(b"RIFF" + len(data).to_bytes(4, "little") + data)
             for name in ("tagged", "silent"):
                 with_note(wi_src / f"{name}.wav", b"first take")
             assert run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib).returncode == 0
             wi_copy = (wi_lib / "flipped.takx").read_bytes()
+            headers["float"] = {20: b"\x03\0"}
             wi_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in headers}
             for name in ("tagged", "silent"):
                 at = (wi_src / f"{name}.wav").read_bytes().index(b"first take")
@@ -1668,6 +1682,12 @@ def main() -> int:
             middle = 44 + (len(whole) - 44) // 2
             edit_file(wi_src / "flipped.wav", middle + 5, bytes([whole[middle + 5] ^ 0x40]))
             edit_file(wi_src / "edited.wav", 44, bytes((len(whole) - 44) // 4 * 3))
+            noise = bytearray(struct.pack("<h", 1) * (len(de_pcm) // 2))
+            noise[40000:40004] = struct.pack("<hh", 0, 16384)
+            edit_file(wi_src / "noise16.wav", 44, bytes(noise))
+            noise = bytearray(struct.pack("<i", 70000) * (n_wide * 2))
+            noise[40000:40004] = struct.pack("<i", 0x3F000000)
+            edit_file(wi_src / "noise32.wav", 44, bytes(noise))
             for name, fields in headers.items():
                 for at, value in fields.items():
                     edit_file(wi_src / f"{name}.wav", at, value)
@@ -1680,6 +1700,8 @@ def main() -> int:
                         "tagged.wav": "but not its audio",
                         "silent.wav": "but not its audio",
                         "edited.wav": "of 88200 samples differ, from 0:00.000 to 0:01.499",
+                        "noise16.wav": "88200 of 88200 samples differ",
+                        "noise32.wav": f"{n_wide} of {n_wide} samples differ",
                     },
                 )
                 and as_wanted(
@@ -1695,7 +1717,7 @@ def main() -> int:
             r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
             check(
                 r_wi.returncode == 1
-                and parse_summary(r_wi.stdout)[:4] == (8, 3, 0, 5)
+                and parse_summary(r_wi.stdout)[:4] == (11, 5, 0, 6)
                 and (wi_lib / "flipped.takx").read_bytes() == wi_copy
                 and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers),
                 f"with --pcm-bits={bits}, only the damaged originals keep their copies",

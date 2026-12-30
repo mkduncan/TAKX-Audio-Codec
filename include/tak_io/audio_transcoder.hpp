@@ -156,6 +156,7 @@ namespace takio {
         uint64_t frames = 0; // that differ
         uint64_t first = 0;  // of them
         uint64_t last = 0;
+        uint64_t same = 0;      // With `a_is`: frames that do not differ, but are not as the one before them
         uint64_t spread = 0;    // Bytes of A from the first to the last of them
         bool a_goes_on = false; // B has the samples up to the end of file A, and not as many as A's header gives
     };
