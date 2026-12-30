@@ -404,9 +404,10 @@ namespace takx {
             uint64_t const start_s = samples_dispatched;
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
+            // `cfg` is not copied: MSVC ends the program when a capture that follows a moved vector throws.
             auto encode_job = [raw = std::move(main_chunk), orig = std::move(corr_orig_chunk), write_corr,
                                fmt = wav.format, ch = wav.channels, n = frame_n, start_s,
-                               cfg]() -> EncodedFrameJobResult {
+                               &cfg]() -> EncodedFrameJobResult {
                 EncodedFrameJobResult job;
                 job.start_sample = start_s;
                 job.n_samples = static_cast<uint32_t>(n);
