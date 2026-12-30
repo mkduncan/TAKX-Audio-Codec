@@ -7,6 +7,7 @@
   2. `takc --verify --source <music> <library>` in both directions against an oracle
      written from the rules in README.md, plus shell execution of printed restore commands
      on paths containing spaces, `'`, `$`, `&`, and Japanese letters.
+  3. A new date and the same size: damage in one spot is told from an edit.
 
 Works with an unpacked packaged takc: pass `--takc <path>` or set `TAKC_BIN`.
 Needs only the Python standard library (and ffmpeg on PATH for the FFmpeg checks).
@@ -24,6 +25,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -704,14 +706,11 @@ def main() -> int:
                     want.damaged.add(rel)
                 elif off in (3, 4):
                     # Flip a byte in audio with NEW mtime:
-                    # .flac -> own check fails -> damaged; others -> changed since conversion
-                    if ext == ".flac":
-                        flip_byte_in_file(p, find_flac_audio_offset(p.read_bytes()), keep_mtime=False)
-                        want.damaged.add(rel)
-                        new_date.add(rel)
-                    else:
-                        flip_byte_in_file(p, len(p.read_bytes()) // 2, keep_mtime=False)
-                        want.changed_meta.add(rel)
+                    # .flac -> own check fails -> damaged; others -> only one sample differs from the copy -> damaged
+                    where = find_flac_audio_offset(p.read_bytes()) if ext == ".flac" else len(p.read_bytes()) // 2
+                    flip_byte_in_file(p, where, keep_mtime=False)
+                    want.damaged.add(rel)
+                    new_date.add(rel)
                 elif off in (5, 6):
                     # Retag FLAC (keep mtime on 5, new mtime on 6) -> audio intact -> changed_intact;
                     # For non-FLAC: edit content & change size (new audio) -> changed_meta
@@ -794,6 +793,32 @@ def main() -> int:
                 f"the same report with {threads}",
                 f"rc={r_thr.returncode}, err={r_thr.stderr.strip()[:300]!r}",
             )
+        two = work / "two"
+        two_lib = work / "two_lib"
+        two.mkdir()
+        for name in ("a.wav", "b.wav"):
+            write_wav_16s(two / name, pcm_rand(FRAMES))
+        r = run("-e", "-x", "-p0", two, two_lib)
+        assert r.returncode == 0, r.stderr
+        flag = work / "go_two"
+        first = subprocess.Popen(
+            [str(takc), "--verify", "-tn4", "--source", str(two), str(two_lib)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={**os.environ, "TAKC_TEST_STOP": f"wait:verify_source:{flag}"},
+        )
+        deadline = time.monotonic() + 60
+        while not Path(str(flag) + ".reached").exists() and first.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.5)  # b.wav is read ahead meanwhile
+        write_wav_16s(two / "b.wav", pcm_rand(FRAMES))
+        flag.touch()
+        out, err = first.communicate()
+        check(
+            b"Changed: b.wav" in out and b"1 unchanged, 1 changed" in out,
+            "an original that changes after it was read ahead is read again",
+            f"rc={first.returncode}, out={out[-400:]!r}, err={err[-200:]!r}",
+        )
         check(
             all(
                 (k in new_date) == ("copy holds the audio as it was at the last conversion" in rep.damaged[k])
@@ -1459,6 +1484,415 @@ def main() -> int:
                 f"{name} is untouched and its audio of the last conversion lies beside it",
             )
         assert edited.read_bytes() == edited_bytes
+
+        # =====================================================================
+        print("\n=== 9. Damaged or edited? A new date, the same size, and no checks in the format ===")
+        # =====================================================================
+        de_src = work / "de_src"
+        de_lib = work / "de_lib"
+        second = 44100 * 4
+        de_pcm = make_pcm16_stereo(2 * 44100, 77)
+        quieter = b"".join(struct.pack("<h", v // 2) for (v,) in struct.iter_unpack("<h", de_pcm))
+        de_writers = {"wav": write_wav_16s, "aiff": write_aiff_16s, "caf": write_caf_16s, "au": write_au_16s}
+
+        def with_note(path: Path, note: bytes) -> None:
+            """Adds a chunk after the audio of a .wav or .aiff file."""
+            order = "little" if path.suffix == ".wav" else "big"
+            head = b"note" if path.suffix == ".wav" else b"ANNO"
+            data = path.read_bytes() + head + len(note).to_bytes(4, order) + note
+            path.write_bytes(data[:4] + (len(data) - 8).to_bytes(4, order) + data[8:])
+
+        def files_of(root: Path) -> dict[str, bytes]:
+            return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != RECORD}
+
+        for ext, write in de_writers.items():
+            (de_src / ext).mkdir(parents=True)
+            for name in ("flipped", "zeroed", "quieter", "shifted", "cut", "touched"):
+                write(de_src / f"{ext}/{name}.{ext}", de_pcm)
+            write(de_src / f"{ext}/short.{ext}", de_pcm[:400])
+        for ext in ("wav", "aiff"):
+            de_writers[ext](de_src / f"{ext}/tagged.{ext}", de_pcm)
+            with_note(de_src / f"{ext}/tagged.{ext}", b"first take")
+        write_wav_16s(de_src / "wav/rate.wav", de_pcm)
+        assert run("-e", "-x", "-p0", "-q", de_src, de_lib).returncode == 0
+        de_good = files_of(de_src)
+        de_copies = files_of(de_lib)
+
+        de_damaged: dict[str, str] = {}
+        de_changed: dict[str, str] = {}
+        for ext, write in de_writers.items():
+            for name, pcm, why in (
+                ("quieter", quieter, "of 88200 samples differ, from 0:00.000 to 0:01.999"),
+                ("shifted", de_pcm[: second // 2] + de_pcm[second:] + bytes(second // 2),
+                 "of 88200 samples differ, from 0:00.500 to 0:01.999"),
+                ("cut", de_pcm[:second], "changed since the conversion; convert it again"),
+                ("short", quieter[:400], "of 100 samples differ, from 0:00.000 to 0:00.002"),
+            ):
+                path = de_src / f"{ext}/{name}.{ext}"
+                times = path.stat()
+                write(path, pcm)
+                os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns + 5_000_000_000))
+                de_changed[f"{ext}/{name}.{ext}"] = why
+            flipped, zeroed, touched = (f"{ext}/{name}.{ext}" for name in ("flipped", "zeroed", "touched"))
+            middle = len(de_good[flipped]) - len(de_pcm) + second
+            for byte in (0, 401, 902):
+                edit_file(de_src / flipped, middle + byte, bytes([de_good[flipped][middle + byte] ^ 0x20]))
+            edit_file(de_src / zeroed, middle, bytes(4096))
+            edit_file(de_src / touched, 0, de_good[touched][:1])
+            de_damaged[flipped] = "3 of 88200 samples differ, from 0:01.000 to 0:01.005"
+            de_damaged[zeroed] = "1024 of 88200 samples differ, from 0:01.000 to 0:01.023"
+        for tagged in ("wav/tagged.wav", "aiff/tagged.aiff"):
+            edit_file(de_src / tagged, de_good[tagged].index(b"first take"), b"other take")
+            de_changed[tagged] = "but not its audio"
+        edit_file(de_src / "wav/rate.wav", 24, (48000).to_bytes(4, "little"))
+        de_damaged["wav/rate.wav"] = (
+            "it has 88200 samples of 16-bit 48000 Hz 2 ch, and its copy 88200 of 16-bit 44100 Hz 2 ch, although no sample differs"
+        )
+        de_edited = files_of(de_src)
+
+        def lines_of(stdout: str, word: str) -> dict[str, str]:
+            found = (ln[len(word) + 2 :].partition(" (") for ln in stdout.splitlines() if ln.startswith(word + ": "))
+            return {norm_rel(name): why.removesuffix(")") for name, _, why in found}
+
+        def as_wanted(got: dict[str, str], want: dict[str, str]) -> bool:
+            return got.keys() == want.keys() and all(want[k] in got[k] for k in want)
+
+        r_de = run("--verify", "--source", de_src, de_lib)
+        check(
+            r_de.returncode == 1 and as_wanted(lines_of(r_de.stdout, "Damaged"), de_damaged),
+            "flipped bytes, a zeroed block of 4 KiB and a new sample rate are damage, with how much differs and where",
+            f"rc={r_de.returncode}, {lines_of(r_de.stdout, 'Damaged')}",
+        )
+        check(
+            as_wanted(lines_of(r_de.stdout, "Changed"), de_changed),
+            "a new volume, a shift, a cut and new tags are edits; a new date alone is nothing",
+            f"{lines_of(r_de.stdout, 'Changed')}",
+        )
+        r_de = run("--verify", "--source", de_src, "--restore", de_lib)
+        de_not = lines_of(r_de.stdout, "Damaged")
+        check(
+            r_de.returncode == 1
+            and de_not.keys() == de_damaged.keys()
+            and all(
+                ("a different audio format" if "/rate" in name else "not restored: its date or size is not the recorded one")
+                in why
+                for name, why in de_not.items()
+            )
+            and files_of(de_src) == de_edited,
+            "--restore leaves all of them alone",
+            f"rc={r_de.returncode}, {de_not}",
+        )
+        cmd = parse_verify_source_output(r_de.stdout).restore_cmds.get("wav/zeroed.wav", "")
+        rs = run_shell_command(cmd, takc_dir, work)
+        beside = de_src / "wav/zeroed.restored.wav"
+        check(
+            rs.returncode == 0 and beside.is_file() and beside.read_bytes() == de_good["wav/zeroed.wav"],
+            "the printed command writes the original beside the damaged .wav",
+            f"cmd={cmd!r}, err={rs.stderr.strip()[:200]!r}",
+        )
+        beside.unlink(missing_ok=True)
+
+        n_all, n_kept = len(de_good), len(de_damaged)
+        for label, r in (
+            ("--dry-run", run("-e", "-x", "-p0", "--dry-run", de_src, de_lib)),
+            ("a conversion", run("-e", "-x", "-p0", "-q", de_src, de_lib)),
+        ):
+            errors = [ln for ln in r.stderr.splitlines() if "kept existing output" in ln]
+            count = f"({n_all - n_kept} to convert, 0 to skip, {n_kept} to fail)" if label == "--dry-run" else (
+                f"({n_all - n_kept} converted, 0 skipped, {n_kept} failed)"
+            )
+            check(
+                r.returncode == 1
+                and count in r.stdout
+                and len(errors) == n_kept
+                and all(any(name in norm_rel(ln) and why in ln for ln in errors) for name, why in de_damaged.items()),
+                f"{label} names the {n_kept} files whose good copy stays, and takes all others",
+                f"rc={r.returncode}, out={r.stdout[-300:]!r}, err={r.stderr.strip()[-600:]!r}",
+            )
+        de_now = files_of(de_lib)
+        kept_copies = {Path(name).with_suffix(".takx").as_posix() for name in de_damaged}
+        check(
+            de_now.keys() == de_copies.keys()
+            and all(de_now[c] == de_copies[c] for c in kept_copies)
+            and all(de_now[c] != de_copies[c] for c in de_now if Path(c).stem in ("quieter", "shifted", "cut", "short")),
+            "their copies are as before, and those of the edited files are new",
+            f"{sorted(c for c in de_now if de_now[c] == de_copies[c])}",
+        )
+        check(
+            decode_to_pcm_md5(takc, de_lib / "au/quieter.takx", tmp_chk, "de_quieter") == hashlib.md5(quieter).hexdigest(),
+            "a new volume is in the new copy",
+        )
+
+        # The two ways that the message names to convert one of them all the same.
+        (de_lib / "au/zeroed.takx").unlink()
+        r_de = run("-e", "-x", "-p0", "-q", de_src, de_lib)
+        check(
+            r_de.returncode == 1
+            and parse_summary(r_de.stdout)[:4] == (n_all, 1, n_all - n_kept, n_kept - 1)
+            and (de_lib / "au/zeroed.takx").read_bytes() != de_copies["au/zeroed.takx"],
+            "without the old copy, the file is converted",
+            f"rc={r_de.returncode}, {parse_summary(r_de.stdout)[:4]}",
+        )
+        r_de = run("-e", "-x", "-p0", "-overwrite", "-q", de_src, de_lib)
+        check(
+            r_de.returncode == 0 and run("--verify", "--source", de_src, de_lib).returncode == 0,
+            "-overwrite converts all of them",
+            f"rc={r_de.returncode}, err={r_de.stderr.strip()[:300]!r}",
+        )
+
+        # A copy made with --pcm-bits never has the samples of the original as they are.
+        for bits, write in (("24", write_wav_16s), ("16", lambda path, _: write_wav_24s(path, 2 * 44100, 78))):
+            wi_src = work / f"to_{bits}"
+            wi_lib = work / f"to_{bits}_lib"
+            wi_src.mkdir()
+            # Other values in the fields of the header: sample rate, channels, width, and bytes of audio
+            width = 48 // int(bits)
+            headers = {
+                "rate": {24: (48000).to_bytes(4, "little")},
+                "mono": {22: b"\x01\0", 32: bytes([width, 0])},
+                "width": {32: b"\x02\0", 34: b"\x08\0"},
+                "align": {32: b"\x02\0"},
+                "short": {40: (width * 2 * 60000).to_bytes(4, "little")},
+            }
+            for name in ("tagged", "flipped", "edited", "long", *headers):
+                write(wi_src / f"{name}.wav", de_pcm)
+            write_wav_16s(wi_src / "silent.wav", bytes(len(de_pcm)))
+            # Faint noise in place of silence. Read as floating point, it would be silence, too.
+            n_wide = 20000
+            as_int32 = b"fmt \x10\0\0\0\x01\0\x02\0" + struct.pack("<IIHH", 44100, 44100 * 8, 8, 32)
+            for name, wide in (
+                ("noise16", None),
+                ("noise32", bytes(n_wide * 8)),
+                ("float", b"".join((i * 70001 % 2**32).to_bytes(4, "little") for i in range(n_wide * 2))),
+            ):
+                if wide is None:
+                    write_wav_16s(wi_src / f"{name}.wav", bytes(len(de_pcm)))
+                else:
+                    data = b"WAVE" + as_int32 + b"data" + len(wide).to_bytes(4, "little") + wide
+                    (wi_src / f"{name}.wav").write_bytes(b"RIFF" + len(data).to_bytes(4, "little") + data)
+            for name in ("tagged", "silent"):
+                with_note(wi_src / f"{name}.wav", b"first take")
+            for name in ("narrow", "single"):
+                write_aiff_16s(wi_src / f"{name}.aiff", de_pcm)
+            # Written in blocks of 512 bytes, the last one with padding
+            write_aiff_16s(wi_src / "padded.aiff", de_pcm)
+            data = (wi_src / "padded.aiff").read_bytes()
+            ssnd = data.index(b"SSND")
+            padding = -len(de_pcm) % 512
+            head = struct.pack(">III", 8 + len(de_pcm) + padding, 0, 512)
+            (wi_src / "padded.aiff").write_bytes(data[: ssnd + 4] + head + data[ssnd + 16 :] + bytes(padding))
+            with_note(wi_src / "padded.aiff", b"first take")
+            # A program that wrote to a stream did not know the length.
+            data = (wi_src / "long.wav").read_bytes()
+            data = data[:12] + b"note\x0a\0\0\0first take" + data[12:40] + b"\xff" * 4 + data[44:]
+            (wi_src / "open.wav").write_bytes(data[:4] + b"\xff" * 4 + data[8:])
+            assert run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib).returncode == 0
+            wi_copy = (wi_lib / "flipped.takx").read_bytes()
+            headers["float"] = {20: b"\x03\0"}
+            headers["long"] = {40: (width * 2 * 88200 + 4).to_bytes(4, "little")}
+            wi_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in headers}
+            for name in ("tagged.wav", "silent.wav", "open.wav", "padded.aiff"):
+                edit_file(wi_src / name, (wi_src / name).read_bytes().index(b"first take"), b"other take")
+            whole = (wi_src / "flipped.wav").read_bytes()
+            middle = 44 + (len(whole) - 44) // 2
+            edit_file(wi_src / "flipped.wav", middle + 5, bytes([whole[middle + 5] ^ 0x40]))
+            edit_file(wi_src / "edited.wav", 44, bytes((len(whole) - 44) // 4 * 3))
+            noise = bytearray(struct.pack("<h", 1) * (len(de_pcm) // 2))
+            noise[40000:40004] = struct.pack("<hh", 0, 16384)
+            edit_file(wi_src / "noise16.wav", 44, bytes(noise))
+            noise = bytearray(struct.pack("<i", 70000) * (n_wide * 2))
+            noise[40000:40004] = struct.pack("<i", 0x3F000000)
+            edit_file(wi_src / "noise32.wav", 44, bytes(noise))
+            for name, fields in headers.items():
+                for at, value in fields.items():
+                    edit_file(wi_src / f"{name}.wav", at, value)
+            # Its header gives the number of samples, too, so another width or number of channels leaves some over.
+            comm = (wi_src / "narrow.aiff").read_bytes().index(b"COMM") + 8
+            edit_file(wi_src / "narrow.aiff", comm + 6, b"\0\x08")
+            edit_file(wi_src / "single.aiff", comm, b"\0\x01")
+            aiff_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in ("narrow", "single")}
+            r_wi = run("--verify", "--source", wi_src, wi_lib)
+            check(
+                r_wi.returncode == 1
+                and as_wanted(
+                    lines_of(r_wi.stdout, "Changed"),
+                    {
+                        "tagged.wav": "but not its audio",
+                        "silent.wav": "but not its audio",
+                        "open.wav": "but not its audio",
+                        "padded.aiff": "but not its audio",
+                        "edited.wav": "of 88200 samples differ, from 0:00.000 to 0:01.499",
+                        "noise16.wav": "88200 of 88200 samples differ",
+                        "noise32.wav": f"{n_wide} of {n_wide} samples differ",
+                    },
+                )
+                and as_wanted(
+                    lines_of(r_wi.stdout, "Damaged"),
+                    {
+                        "flipped.wav": "1 of 88200 samples differ, at 0:01.000",
+                        **{f"{name}.wav": "although no sample differs" for name in headers},
+                        "narrow.aiff": "its header gives another amount of audio than there is; ",
+                        "single.aiff": "88200 samples of ",
+                    },
+                ),
+                f"a copy made with --pcm-bits={bits} is compared as if the original were converted again",
+                f"rc={r_wi.returncode}, {lines_of(r_wi.stdout, 'Changed')}, {lines_of(r_wi.stdout, 'Damaged')}",
+            )
+            r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
+            check(
+                r_wi.returncode == 1
+                and parse_summary(r_wi.stdout)[:4] == (17, 7, 0, 10)
+                and (wi_lib / "flipped.takx").read_bytes() == wi_copy
+                and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers)
+                and all((wi_lib / f"{name}.takx").read_bytes() == copy for name, copy in aiff_copies.items()),
+                f"with --pcm-bits={bits}, only the damaged originals keep their copies",
+                f"rc={r_wi.returncode}, {parse_summary(r_wi.stdout)[:4]}, err={r_wi.stderr.strip()[-300:]!r}",
+            )
+
+        # Fields of a header that say nothing about the samples. Without them, the file cannot be converted again.
+        fl_src = work / "fields"
+        fl_src.mkdir()
+        subformat = bytes([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113])
+        write_wav_16s(fl_src / "align.wav", de_pcm)
+        fmt = struct.pack("<HHIIHHHHI", 0xFFFE, 2, 44100, 44100 * 4, 4, 16, 22, 16, 3) + subformat
+        data = b"WAVEfmt " + len(fmt).to_bytes(4, "little") + fmt + b"data" + len(de_pcm).to_bytes(4, "little") + de_pcm
+        (fl_src / "guid.wav").write_bytes(b"RIFF" + len(data).to_bytes(4, "little") + data)
+        # No audio at all, and a note behind it
+        data = b"WAVEds64" + struct.pack("<IQQQI", 28, 0, 0, 0, 0) + b"fmt " + struct.pack("<I", 16) + fmt[:16]
+        data = data.replace(fmt[:2], bytes([1, 0]), 1) + b"data" + bytes([255] * 4) + b"note" + struct.pack("<I", 10)
+        (fl_src / "empty.wav").write_bytes(b"RF64" + bytes([255] * 4) + data + b"first take")
+        fl_libs = {"takx": work / "fields_takx", "tak": work / "fields_tak"}
+        assert run("-e", "-x", "-p0", "-q", fl_src, fl_libs["takx"]).returncode == 0
+        assert run("-e", "-tak", "-p0", "-q", fl_src, fl_libs["tak"]).returncode == 1  # .tak holds no empty file
+        edit_file(fl_src / "align.wav", 32, bytes([2, 0]))
+        edit_file(fl_src / "guid.wav", 12 + 8 + 24 + 15, bytes([0]))
+        edit_file(fl_src / "empty.wav", (fl_src / "empty.wav").stat().st_size - 10, b"other take")
+        for kind, lib in fl_libs.items():
+            r_fl = run("--verify", "--source", fl_src, lib)
+            check(
+                r_fl.returncode == 1
+                and as_wanted(
+                    lines_of(r_fl.stdout, "Changed"), {"empty.wav": "but not its audio"} if kind == "takx" else {}
+                )
+                and as_wanted(
+                    lines_of(r_fl.stdout, "Damaged"),
+                    {name: "its header is damaged, although no sample differs" for name in ("align.wav", "guid.wav")},
+                ),
+                f"a header that cannot be converted any more is damage, and an empty file has none (.{kind})",
+                f"rc={r_fl.returncode}, {lines_of(r_fl.stdout, 'Changed')}, {lines_of(r_fl.stdout, 'Damaged')}",
+            )
+
+        # A length that the program did not know when it wrote the header, as a stream has it, and converted with -ihs.
+        ih_src = work / "stream"
+        ih_lib = work / "stream_lib"
+        ih_src.mkdir()
+        for name in ("tagged", "flipped"):
+            write_wav_16s(ih_src / f"{name}.wav", de_pcm)
+            data = (ih_src / f"{name}.wav").read_bytes()
+            data = data[:12] + b"note\x0a\0\0\0first take" + data[12:40] + bytes(4) + data[44:]
+            (ih_src / f"{name}.wav").write_bytes(data[:4] + (len(data) - 8).to_bytes(4, "little") + data[8:])
+        assert run("-e", "-x", "-p0", "-q", "-ihs", ih_src, ih_lib).returncode == 0
+        ih_copies = {name: (ih_lib / f"{name}.takx").read_bytes() for name in ("tagged", "flipped")}
+        edit_file(ih_src / "tagged.wav", (ih_src / "tagged.wav").read_bytes().index(b"first take"), b"other take")
+        whole = (ih_src / "flipped.wav").read_bytes()
+        edit_file(ih_src / "flipped.wav", len(whole) // 2, bytes([whole[len(whole) // 2] ^ 0x40]))
+        r_ih = run("--verify", "--source", ih_src, "-ihs", ih_lib)
+        check(
+            r_ih.returncode == 1
+            and as_wanted(lines_of(r_ih.stdout, "Changed"), {"tagged.wav": "but not its audio"})
+            and as_wanted(lines_of(r_ih.stdout, "Damaged"), {"flipped.wav": "1 of 88200 samples differ"}),
+            "-ihs: the audio of a changed original goes on to the end of the file",
+            f"rc={r_ih.returncode}, {lines_of(r_ih.stdout, 'Changed')}, {lines_of(r_ih.stdout, 'Damaged')}",
+        )
+        r_ih = run("--verify", "--source", ih_src, ih_lib)
+        check(
+            r_ih.returncode == 1
+            and as_wanted(
+                lines_of(r_ih.stdout, "Damaged"),
+                {"tagged.wav": "Then give -ihs here, too", "flipped.wav": "Then give -ihs here, too"},
+            ),
+            "without it, the length in the header may be the damage, and the message names the option",
+            f"rc={r_ih.returncode}, {lines_of(r_ih.stdout, 'Damaged')}",
+        )
+        r_ih = run("-e", "-x", "-p0", "-q", "-ihs", ih_src, ih_lib)
+        check(
+            r_ih.returncode == 1
+            and parse_summary(r_ih.stdout)[:4] == (2, 1, 0, 1)
+            and (ih_lib / "tagged.takx").read_bytes() != ih_copies["tagged"]
+            and (ih_lib / "flipped.takx").read_bytes() == ih_copies["flipped"],
+            "and a conversion with -ihs keeps the copy of the damaged original only",
+            f"rc={r_ih.returncode}, {parse_summary(r_ih.stdout)[:4]}, err={r_ih.stderr.strip()[-300:]!r}",
+        )
+
+        # A .tak file does not tell that it is lossy. In a short sound between silence, what it lost is in one spot.
+        lo_src = work / "lossy"
+        lo_lib = work / "lossy_lib"
+        lo_src.mkdir()
+        burst = bytearray(len(de_pcm))
+        rng = random.Random(79)
+        for at in range(len(burst) // 2, len(burst) // 2 + 8000, 2):
+            burst[at : at + 2] = rng.randrange(-9000, 9000).to_bytes(2, "little", signed=True)
+        for name in ("tagged", "flipped"):
+            write_wav_16s(lo_src / f"{name}.wav", bytes(burst))
+            with_note(lo_src / f"{name}.wav", b"first take")
+
+        def change_lossy_sources() -> None:
+            for name in ("tagged", "flipped"):
+                edit_file(lo_src / f"{name}.wav", (lo_src / f"{name}.wav").read_bytes().index(b"first take"), b"other take")
+            edit_file(lo_src / "flipped.wav", 44 + len(burst) // 2 + 5, bytes([burst[len(burst) // 2 + 5] ^ 0x40]))
+
+        assert run("-e", "-tak", "-p0", "-q", "-lossy0", lo_src, lo_lib).returncode == 0
+        change_lossy_sources()
+        r_lo = run("--verify", "--source", lo_src, lo_lib)
+        hint = "made with -lossy? Then this is what it lost"
+        check(
+            as_wanted(lines_of(r_lo.stdout, "Damaged"), {"tagged.wav": hint, "flipped.wav": hint}),
+            "a difference to a .tak that may be lossy is reported with that reason",
+            f"rc={r_lo.returncode}, {lines_of(r_lo.stdout, 'Changed')}, {lines_of(r_lo.stdout, 'Damaged')}",
+        )
+        r_lo = run("-e", "-tak", "-p0", "-q", "-lossy0", lo_src, lo_lib)
+        check(
+            r_lo.returncode == 0 and parse_summary(r_lo.stdout)[1] == 2,
+            "and with -lossy, both originals are converted again",
+            f"rc={r_lo.returncode}, {parse_summary(r_lo.stdout)[:4]}, err={r_lo.stderr.strip()[-300:]!r}",
+        )
+        for name in ("tagged", "flipped"):
+            write_wav_16s(lo_src / f"{name}.wav", bytes(burst))
+            with_note(lo_src / f"{name}.wav", b"first take")
+        assert run("-e", "-tak", "-p0", "-q", "-overwrite", lo_src, lo_lib).returncode == 0
+        change_lossy_sources()
+        r_lo = run("--verify", "--source", lo_src, lo_lib)
+        check(
+            as_wanted(lines_of(r_lo.stdout, "Changed"), {"tagged.wav": "but not its audio"})
+            and as_wanted(lines_of(r_lo.stdout, "Damaged"), {"flipped.wav": "1 of 88200 samples differ"})
+            and hint not in r_lo.stdout,
+            "but not for a .tak that gives back the original",
+            f"rc={r_lo.returncode}, {lines_of(r_lo.stdout, 'Changed')}, {lines_of(r_lo.stdout, 'Damaged')}",
+        )
+
+        # The format of a .wav may stand behind any number of other chunks.
+        ch_src = work / "chunks"
+        ch_lib = work / "chunks_lib"
+        ch_src.mkdir()
+        chunks = ch_src / "a.wav"
+        write_wav_16s(chunks, de_pcm)
+        data = chunks.read_bytes()
+        data = data[:12] + b"JUNK\x02\0\0\0ab" * 300 + data[12:] + b"note\x0a\0\0\0first take"
+        chunks.write_bytes(data[:4] + (len(data) - 8).to_bytes(4, "little") + data[8:])
+        assert run("-e", "-x", "-p0", "-q", ch_src, ch_lib).returncode == 0
+        edit_file(chunks, len(data) - 10, b"other take")
+        r_ch = run("--verify", "--source", ch_src, ch_lib)
+        check(
+            r_ch.returncode == 0 and as_wanted(lines_of(r_ch.stdout, "Changed"), {"a.wav": "but not its audio"}),
+            "new tags in a .wav with 300 chunks before its format are an edit",
+            f"rc={r_ch.returncode}, out={r_ch.stdout[-300:]!r}",
+        )
+        r_ch = run("-e", "-x", "-p0", "-q", ch_src, ch_lib)
+        check(
+            r_ch.returncode == 0 and parse_summary(r_ch.stdout)[1] == 1,
+            "and the file is converted again",
+            f"rc={r_ch.returncode}, {parse_summary(r_ch.stdout)[:4]}, err={r_ch.stderr.strip()[-300:]!r}",
+        )
 
     print(f"\nSUMMARY [folder_source_suite]: PASS={counts['passed']}, FAIL={counts['failed']}, TOTAL={counts['passed'] + counts['failed']}")
     return 0 if counts["failed"] == 0 else 1

@@ -121,7 +121,7 @@ namespace takio {
         uint16_t channels = 0;
         uint16_t bits_per_sample = 0;
         bool is_float = false;
-        uint64_t frames = 0;   // with audio_md5 only
+        uint64_t frames = 0;   // with audio_md5 only, and in WavDifference
         std::string audio_md5; // of all samples, as the header stores it; empty when it stores none
     };
 
@@ -137,6 +137,38 @@ namespace takio {
         std::string md5;
     };
     WavSamples read_wav_samples(const std::string &input_path);
+
+    struct WavEncoding {
+        uint16_t bits = 0;
+        bool is_float = false;
+        bool operator==(const WavEncoding &) const = default;
+    };
+
+    // Where the samples of two uncompressed WAV files differ, as far as both go. Reads both side by side, so that
+    // neither is in memory. With `a_is`, the samples of A are in that encoding and have B's channels, whatever A's
+    // header says, and get the integer format of B first, as with --pcm-bits.
+    // With `a_to_end`, the length in A's header does not count when B was made with -ihs.
+    // Stops when the differences spread over `most` bytes, if that is not 0.
+    // Throws std::runtime_error when one cannot be read, or soon after `cancel` becomes true.
+    struct WavDifference {
+        AudioStreamHeader a;
+        AudioStreamHeader b;
+        uint64_t frames = 0; // that differ
+        uint64_t first = 0;  // of them
+        uint64_t last = 0;
+        uint64_t same = 0;       // With `a_is`: frames that do not differ, but are not as the one before them
+        uint64_t spread = 0;     // Bytes of A from the first to the last of them
+        bool a_goes_on = false;  // B has the samples up to the end of file A, and not as many as A's header gives
+        bool a_is_short = false; // A's header gives more audio than the file has. No conversion takes it without -ihs
+        bool a_misfits = false;  // A's header gives another size of a sample than its format has
+    };
+    WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
+                                      const std::atomic<bool> *cancel = nullptr, const WavEncoding *a_is = nullptr,
+                                      bool a_to_end = false, uint64_t most = 0);
+
+    // Whether an AIFF file has as many bytes of audio as its header says: samples, channels, and width. True when it is
+    // compressed, too.
+    bool aiff_header_fits_audio(const std::string &path);
 
     // Reads basic stream parameters from the header of a natively supported audio container without decoding audio.
     // Returns false if the format is not natively inspectable or the header cannot be read.

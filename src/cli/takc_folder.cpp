@@ -12,6 +12,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -1963,6 +1964,44 @@ namespace takc_cli {
         // Decoded audio that may be in memory at the same time; a longer file is converted alone.
         constexpr uint64_t kMaxPcmInFlight = (sizeof(void *) >= 8u ? 512ULL : 128ULL) << 20;
 
+        // How the audio of a changed original differs from that of its copy.
+        struct AudioChange {
+            // Unknown: there is nothing to compare it with. OneSpot: only one place in the file, as after damage.
+            enum class Kind : uint8_t { Unknown, SameAudio, OneSpot, Edited };
+            Kind kind = Kind::Unknown;
+            std::string text; // OneSpot, Edited: how much differs, and where
+        };
+        // `lossy` says whether the copy was made with -lossy, if that is known: a .tak file does not tell.
+        AudioChange compare_changed_audio(const std::filesystem::path &src_fs, takio::AudioFormat src_fmt,
+                                          const std::filesystem::path &dst_fs, const SourceState &recorded, int threads,
+                                          bool ignore_header_size, std::optional<bool> lossy);
+
+        // Why a changed source must not replace the output that was made from it before: only one spot of its audio
+        // differs, and that output is still as takc wrote it. Empty when it may. `hash` is the source's source_hash(),
+        // or empty when it was not taken yet.
+        std::string reason_to_keep_output(const FolderRun &run, const FolderEntry &e, std::string hash) {
+            auto const known = run.state.find(e.rel_dest_key);
+            if (known == run.state.end()) return {};
+            const SourceState &st = known->second;
+            if (st.src_hash.empty() || st.src_rel_key != e.rel_src_key || !e.have_src_mtime ||
+                st.src_size != e.src_size || st.src_mtime_ticks == e.src_mtime_ticks ||
+                st.sidecar_sig != e.sidecar_sig ||
+                (st.root_id != run.root_id && sample_source_hash(e.src_fs, e.src_size) != st.sample_hash)) {
+                return {};
+            }
+            if (hash.empty()) hash = source_hash(e);
+            if (hash == st.src_hash) return {};
+            std::optional<bool> lossy;
+            if (st.cfg_hash == run.cfg_hash) lossy = run.opts.cfg.lossy_quality >= 0;
+            AudioChange const change = compare_changed_audio(e.src_fs, e.in_fmt, e.dest_fs, st, run.opts.cfg.threads,
+                                                             run.opts.cfg.ignore_header_size, lossy);
+            if (change.kind != AudioChange::Kind::OneSpot) return {};
+            return "source has a new date, and " + change.text +
+                   ": it was damaged, or edited in one spot; kept existing output. If you edited it, delete that "
+                   "output "
+                   "and convert again. If not, --verify --source <in> <out> prints the command that brings it back";
+        }
+
         // One file on its way from the decision to its final name.
         struct FolderJob {
             FolderEntry *entry = nullptr;
@@ -2179,6 +2218,11 @@ namespace takc_cli {
                     }
                 }
             }
+            if (!opts.cfg.overwrite && dest_exists) {
+                std::string const reason = reason_to_keep_output(run, e, file.source_hash);
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) return false;
+                if (!reason.empty()) throw std::runtime_error(reason);
+            }
             bool const direction_changed = source_was_made_from_destination(run, e);
             bool const recordable = e.have_src_mtime && e.sidecar_sig != "err" && !file.source_sample.empty();
             SourceState st;
@@ -2215,6 +2259,7 @@ namespace takc_cli {
                 if (direction_changed) run.state.erase(e.rel_src_key);
                 test_point("recorded");
             }
+            return true;
         };
 
         // Waits for the oldest job and does what is left to do for its file.
@@ -2230,10 +2275,17 @@ namespace takc_cli {
                 remember_output(run, e);
                 report_progress();
             } else if (opts.dry_run) {
-                if (job.decision.drops_tags) ++without_tags;
-                if (!opts.quiet) std::cout << "Would convert: " << e.rel_utf8 << " -> " << e.dest_utf8 << "\n";
-                ++converted;
-                remember_output(run, e);
+                std::string const reason = opts.cfg.overwrite ? std::string() : reason_to_keep_output(run, e, {});
+                if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    interrupted = true;
+                } else if (!reason.empty()) {
+                    fail(e, reason);
+                } else {
+                    if (job.decision.drops_tags) ++without_tags;
+                    if (!opts.quiet) std::cout << "Would convert: " << e.rel_utf8 << " -> " << e.dest_utf8 << "\n";
+                    ++converted;
+                    remember_output(run, e);
+                }
             } else {
                 if (job.decision.drops_tags) ++without_tags;
                 ConvertedFile const file = job.result.get();
@@ -2244,11 +2296,14 @@ namespace takc_cli {
                     interrupted = true;
                 } else {
                     try {
-                        commit(e, job, file);
-                        bytes_before += e.src_size;
-                        bytes_after += file.size;
-                        ++converted;
-                        report_progress();
+                        if (commit(e, job, file)) {
+                            bytes_before += e.src_size;
+                            bytes_after += file.size;
+                            ++converted;
+                            report_progress();
+                        } else {
+                            interrupted = true;
+                        }
                     } catch (const std::exception &ex) {
                         fail(e, ex.what());
                     }
@@ -3136,12 +3191,11 @@ namespace takc_cli {
         }
 
         // Decodes a file with the checks of its format, and throws when one of them fails. `sidecar_sig` is that of
-        // SourceState; a copy has "0".
-        takio::WavSamples decode_samples(const std::string &path, takio::AudioFormat fmt,
-                                         const std::string &sidecar_sig, int threads) {
+        // SourceState; a copy has "0". Returns the name of the .wav file: `temp`, or the file itself when it is one.
+        std::string decode_to_wav(const std::string &path, takio::AudioFormat fmt, const std::string &sidecar_sig,
+                                  int threads, takio::TempWavGuard &temp) {
             bool const no_corr = sidecar_sig == "0";
             bool const req_corr = sidecar_sig.starts_with("1:");
-            takio::TempWavGuard temp;
             std::string wav;
             std::string warning;
             MessageCapture const capture;
@@ -3164,7 +3218,161 @@ namespace takc_cli {
                 std::map<std::string, std::string> tags;
                 takio::decode_foreign_to_wav(path, topts, temp, wav, is_wav, tags);
             }
-            return takio::read_wav_samples(wav);
+            return wav;
+        }
+
+        takio::WavSamples decode_samples(const std::string &path, takio::AudioFormat fmt,
+                                         const std::string &sidecar_sig, int threads) {
+            takio::TempWavGuard temp;
+            return takio::read_wav_samples(decode_to_wav(path, fmt, sidecar_sig, threads, temp));
+        }
+
+        // 0:12.345
+        std::string format_time(uint64_t frame, uint32_t sample_rate) {
+            uint64_t const ms = frame / sample_rate * 1000u + frame % sample_rate * 1000u / sample_rate;
+            std::string const rest = std::to_string(100000u + ms % 60000u);
+            return std::to_string(ms / 60000u) + ':' + rest.substr(1u, 2u) + '.' + rest.substr(3u);
+        }
+
+        // Whether an encoder takes a .wav file as it is, as far as its header tells.
+        bool is_taken_as_it_is(const std::filesystem::path &wav, bool ignore_header_size) {
+            auto const takes = [&](auto const &check) {
+                std::ifstream file(wav, std::ios::binary);
+                try {
+                    check(file);
+                    return true;
+                } catch (const std::exception &) {
+                    return false;
+                }
+            };
+            return takes([&](std::istream &is) {
+                       takx::TakxConfig cfg;
+                       cfg.ignore_header_size = ignore_header_size;
+                       takx::TakxCodec::check_wav_input(is, std::filesystem::file_size(wav), cfg);
+                   }) ||
+                   takes([&](std::istream &is) {
+                       takenc::EncoderConfig cfg;
+                       cfg.ignore_header_size = ignore_header_size;
+                       cfg.lossy_quality = 0; // so that it takes floating-point samples
+                       takenc::Encoder::check_wav_input(is, cfg);
+                   });
+        }
+
+        AudioChange compare_changed_audio(const std::filesystem::path &src_fs, takio::AudioFormat src_fmt,
+                                          const std::filesystem::path &dst_fs, const SourceState &recorded, int threads,
+                                          bool ignore_header_size, std::optional<bool> lossy) {
+            // Damage lies within a sector or a cluster; an edit is seldom so small. In a short file, a change of
+            // everything is an edit all the same.
+            constexpr uint64_t kOneSpot = 64u << 10;
+            AudioChange change;
+            std::error_code ec;
+            if (lossy.value_or(false) || !is_restorable_pcm_or_flac_format(src_fmt) ||
+                src_fmt == takio::AudioFormat::Flac || std::filesystem::file_size(src_fs, ec) != recorded.src_size ||
+                ec || std::filesystem::symlink_status(dst_fs, ec).type() != std::filesystem::file_type::regular ||
+                std::filesystem::file_size(dst_fs, ec) != recorded.dst_size || ec || recorded.dst_hash.empty() ||
+                whole_file_hash(dst_fs) != recorded.dst_hash) {
+                return change;
+            }
+            std::string const src_utf8 = utf8_from_path(src_fs);
+            std::string const dst_utf8 = utf8_from_path(dst_fs);
+            takio::AudioFormat const dst_fmt = takio::detect_format_from_path(dst_utf8);
+            takio::TempWavGuard copy_temp;
+            takio::TempWavGuard original_temp;
+            std::string copy;
+            std::string original;
+            takio::WavDifference d;
+            bool other_width = false; // the copy was made with --pcm-bits
+            auto const is_one_spot = [](const takio::WavDifference &diff) {
+                uint64_t const frame = static_cast<uint64_t>(diff.a.channels) * diff.a.bits_per_sample / 8u;
+                return diff.spread < kOneSpot && diff.spread * 2u <= diff.a.frames * frame;
+            };
+            try {
+                if (dst_fmt == takio::AudioFormat::Takx && takx::TakxCodec::inspect_file(dst_utf8).is_lossy) {
+                    return change;
+                }
+                copy = decode_to_wav(dst_utf8, dst_fmt, "0", threads, copy_temp);
+            } catch (const std::exception &) {
+                return change;
+            }
+            try {
+                original = decode_to_wav(src_utf8, src_fmt, "0", threads, original_temp);
+                d = takio::compare_wav_samples(original, copy, &g_folder_interrupted, nullptr, ignore_header_size);
+                takio::WavEncoding const says{d.a.bits_per_sample, d.a.is_float};
+                if (!d.b.is_float && says != takio::WavEncoding{d.b.bits_per_sample, false}) {
+                    takio::WavDifference const as_converted =
+                        takio::compare_wav_samples(original, copy, &g_folder_interrupted, &says, ignore_header_size);
+                    // Otherwise only the header of the original differs, which is damage.
+                    if (is_one_spot(as_converted) || !is_one_spot(d)) {
+                        d = as_converted;
+                        other_width = d.a.channels == d.b.channels && d.a.sample_rate == d.b.sample_rate &&
+                                      d.a.frames == d.b.frames;
+                    }
+                }
+                // A damaged header can say the wrong width. The right one gives as many samples as the copy has, and
+                // the same sound. Silence proves nothing: read as another width, faint noise can be silence, too.
+                uint64_t const bytes = d.a.frames * d.a.channels * (d.a.bits_per_sample / 8u);
+                for (auto const &is :
+                     {takio::WavEncoding{8u, false}, takio::WavEncoding{16u, false}, takio::WavEncoding{24u, false},
+                      takio::WavEncoding{32u, false}, takio::WavEncoding{32u, true}, takio::WavEncoding{64u, true}}) {
+                    if (is_one_spot(d) || d.b.is_float) break;
+                    if (is == says || bytes != d.b.frames * d.b.channels * (is.bits / 8u)) continue;
+                    takio::WavDifference const as_converted = takio::compare_wav_samples(
+                        original, copy, &g_folder_interrupted, &is, ignore_header_size, kOneSpot);
+                    if (!is_one_spot(as_converted) || as_converted.same <= as_converted.frames) continue;
+                    d = as_converted;
+                    other_width = false;
+                }
+            } catch (const takio::FfmpegMissing &) {
+                return change;
+            } catch (const std::exception &ex) {
+                change.kind = AudioChange::Kind::OneSpot;
+                change.text = std::string("it cannot be read any more (") + ex.what() + ")";
+                return change;
+            }
+            std::string const now = format_stream_desc(d.a);
+            std::string const before = format_stream_desc(d.b);
+            std::string const with_ihs = " (made with -ihs? Then give -ihs here, too)";
+            if ((now != before || d.a.frames != d.b.frames) && !other_width) {
+                change.text = "it has " + std::to_string(d.a.frames) + " samples of " + now + ", and its copy " +
+                              std::to_string(d.b.frames) + " of " + before;
+                if (d.a_goes_on) change.text += with_ihs;
+            } else if (d.a_is_short) {
+                change.text = "its header gives more audio than there is" + with_ihs;
+            } else if (d.a_misfits ||
+                       (original == src_utf8 && !other_width && !is_taken_as_it_is(src_fs, ignore_header_size))) {
+                change.text = "its header is damaged";
+            } else if (other_width && src_fmt == takio::AudioFormat::Aiff && !takio::aiff_header_fits_audio(src_utf8)) {
+                change.text = "its header gives another amount of audio than there is";
+            }
+            bool const same_header = change.text.empty();
+            if (!same_header) change.text += d.frames == 0u ? ", although no sample differs" : "; ";
+            if (d.frames != 0u) {
+                change.text += std::to_string(d.frames) + " of " + std::to_string(d.a.frames) + " samples differ, ";
+                std::string const first = format_time(d.first, d.a.sample_rate);
+                std::string const last = format_time(d.last, d.a.sample_rate);
+                change.text += first == last ? "at " + first : "from " + first + " to " + last;
+            }
+            // The file is as large as before. A program that writes another format seldom gets the same size, but
+            // damage to a header always does.
+            if (!is_one_spot(d) && same_header) {
+                change.kind = AudioChange::Kind::Edited;
+            } else {
+                change.kind = same_header && d.frames == 0u ? AudioChange::Kind::SameAudio : AudioChange::Kind::OneSpot;
+            }
+            if (change.kind == AudioChange::Kind::OneSpot && d.frames != 0u && dst_fmt == takio::AudioFormat::Tak &&
+                !lossy && !copy_gives_back_wav(dst_utf8, dst_fmt, recorded.src_hash, threads)) {
+                change.text += " (made with -lossy? Then this is what it lost)";
+            }
+            return change;
+        }
+
+        // Size and time of an original and of its correction file; empty when they cannot be read.
+        std::string source_facts(const std::filesystem::path &src_fs, const std::string &sidecar_sig) {
+            std::error_code ec;
+            uintmax_t const size = std::filesystem::file_size(src_fs, ec);
+            long long ticks = 0;
+            if (ec || !read_mtime_ticks(src_fs, ticks)) return {};
+            return std::to_string(size) + ':' + std::to_string(ticks) + ':' + sidecar_sig;
         }
 
         // Takes the MD5s of the next originals on several threads, while the loop is at an earlier one. Only one of
@@ -3172,7 +3380,7 @@ namespace takc_cli {
         class HashesAhead {
           public:
             struct Original {
-                std::string sidecar_sig; // that of SourceState
+                std::string facts; // source_facts() before it was read
                 std::string hash;
             };
             // Gives the original with that number, or nothing when its MD5 is not needed.
@@ -3189,12 +3397,12 @@ namespace takc_cli {
             HashesAhead &operator=(const HashesAhead &) = delete;
             ~HashesAhead() { stop_ = true; }
 
-            // Empty when it was not taken ahead, or not of these files.
-            std::string take(size_t index, const std::string &sidecar_sig) {
+            // Empty when it was not taken ahead, or when the files have changed since.
+            std::string take(size_t index, const std::string &facts) {
                 if (index >= originals_.size() || !originals_[index].valid()) return {};
                 try {
                     Original const original = originals_[index].get();
-                    return original.sidecar_sig == sidecar_sig ? original.hash : std::string();
+                    return original.facts == facts ? original.hash : std::string();
                 } catch (const std::exception &) {
                     return {};
                 }
@@ -3531,20 +3739,21 @@ namespace takc_cli {
         bool record_failed = false;
         bool any_copy_damaged = false;
 
-        HashesAhead ahead(
-            selected.size(), thread_count(opts.threads),
-            [&](size_t i, std::mutex &reading, const std::atomic<bool> &stop) {
-                HashesAhead::Original original;
-                const SourceState &st = selected[i].st;
-                if (st.src_hash.empty() || stop) return original;
-                std::filesystem::path const file = in_root / path_from_utf8(selected[i].src_rel);
-                std::string const name = utf8_from_path(file);
-                original.sidecar_sig = compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
-                original.hash = whole_file_hash(
-                    file, original.sidecar_sig.starts_with("1:") ? path_from_utf8(name + "c") : std::filesystem::path(),
-                    &reading, &stop);
-                return original;
-            });
+        HashesAhead ahead(selected.size(), thread_count(opts.threads),
+                          [&](size_t i, std::mutex &reading, const std::atomic<bool> &stop) {
+                              HashesAhead::Original original;
+                              const SourceState &st = selected[i].st;
+                              if (st.src_hash.empty() || stop) return original;
+                              std::filesystem::path const file = in_root / path_from_utf8(selected[i].src_rel);
+                              std::string const name = utf8_from_path(file);
+                              std::string const sig =
+                                  compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
+                              original.facts = source_facts(file, sig);
+                              original.hash = whole_file_hash(
+                                  file, sig.starts_with("1:") ? path_from_utf8(name + "c") : std::filesystem::path(),
+                                  &reading, &stop);
+                              return original;
+                          });
 
         std::vector<size_t> missing_indices;
         for (size_t idx = 0u; idx < selected.size(); ++idx) {
@@ -3748,7 +3957,7 @@ namespace takc_cli {
             std::filesystem::path const corr_fs =
                 cur_sidecar_sig.starts_with("1:") ? path_from_utf8(src_utf8 + "c") : std::filesystem::path();
 
-            std::string cur_hash = ahead.take(idx, cur_sidecar_sig);
+            std::string cur_hash = ahead.take(idx, source_facts(src_fs, cur_sidecar_sig));
             // Read once more when it seems to be damaged: another takc may have put it back meanwhile.
             if (cur_hash.empty() || (cur_hash != st.src_hash && source_is_as_recorded(src_fs, src_fmt, st))) {
                 cur_hash = whole_file_hash(src_fs, corr_fs);
@@ -3797,9 +4006,23 @@ namespace takc_cli {
                     report_damaged("content changed without a new date or size", st, as_recorded);
                     if (interrupted || record_failed) break;
                 } else {
-                    ++changed;
-                    progress.report_output("Changed: " + display_src +
-                                           " (changed since the conversion; convert it again)");
+                    AudioChange const change = compare_changed_audio(src_fs, src_fmt, dst_fs, st, opts.threads,
+                                                                     opts.ignore_header_size, std::nullopt);
+                    if (g_folder_interrupted.load(std::memory_order_relaxed)) {
+                        interrupted = true;
+                        break;
+                    }
+                    if (change.kind == AudioChange::Kind::OneSpot) {
+                        report_damaged("it has a new date, and " + change.text + ": damaged, or edited in one spot", st,
+                                       false);
+                        if (interrupted || record_failed) break;
+                    } else {
+                        ++changed;
+                        std::string line = "Changed: " + display_src + " (changed since the conversion";
+                        if (change.kind == AudioChange::Kind::SameAudio) line += ", but not its audio";
+                        if (change.kind == AudioChange::Kind::Edited) line += ": " + change.text;
+                        progress.report_output(line + "; convert it again)");
+                    }
                 }
             }
 

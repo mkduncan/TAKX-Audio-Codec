@@ -7,10 +7,15 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-30
+
+> **A damaged original is put back with one command.** `takc --verify --source <music> --restore <library>` makes it again from its copy, and replaces it only when the new file is proven to be the same. And a `.wav` that was damaged no longer replaces its good copy when its date has changed, too. Programs that use the library get an error instead of a crash when the memory runs out.
+
 ### Added
 - **`takc --verify --source <music> --restore <library>`** puts damaged originals back from their copies. An original is replaced only when the new file is proven to be the same: byte for byte for `.wav` and other files without checksums, sample for sample for `.flac`, `.tak`, and `.takx`. The damaged file stays beside it as `<name>.damaged`, and with `--dry-run` nothing is written. Until now `takc` only printed a command for each file.
 
 ### Changed
+- **A `.wav`, `.aiff`, `.caf`, or `.au` file that was damaged and has a new date no longer replaces its good copy.** `takc` compares its audio with that of the copy. When only one spot of less than 64 KiB differs, as after damage to a disk, or its header gives another format or length or cannot be converted any more, it keeps the copy and reports an error that names the difference; `--verify --source` lists the file as damaged. Edits elsewhere are converted as before, and `--verify --source` says how many samples differ and where. After an edit in one small spot, delete the output or use `-overwrite`.
 - **`takc --verify --source` checks several originals at once,** as many as `-tn` allows and at most eight. With 400 files of half a minute it is 2.7 times as fast on Windows and 3.3 times on Linux, with four threads and the files in memory. When the disk is slower than one thread, the disk is the limit, and little changes. The report is the same.
 - **`takc --verify --source` no longer calls a file damaged that it cannot open.** When another program has it open, or its permissions forbid it, the line now begins with `Not checked:`, and there is no command that would replace the file. The exit code is still `1`.
 - **`--prune` keeps the output of a missing original when `<name>.damaged` lies in its place.** It may be the only good copy.
@@ -563,7 +568,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.18.0...HEAD
+[2.18.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...v2.18.0
 [2.17.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...v2.17.0
 [2.16.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.15.0...v2.16.0
 [2.15.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...v2.15.0
