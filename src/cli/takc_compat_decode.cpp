@@ -3,6 +3,7 @@
 // Copyright (c) 2026 mkduncan (modifications for TAKX Audio Codec)
 // Modified from Snesnopic/takdecomp src/cli/takc.cpp
 #include "takc_cli.hpp"
+#include "takx/worker_pool.hpp"
 
 using namespace takdecomp;
 
@@ -960,7 +961,6 @@ namespace takc_cli {
                 StreamInfo info{};
                 std::vector<uint8_t> pcm_buf;
             };
-            std::vector<std::thread> workers;
             std::vector<Slot> slots;
             std::vector<size_t> cand_offsets;
             std::span<const uint8_t> cur_audio;
@@ -972,41 +972,8 @@ namespace takc_cli {
             size_t n_dispatch = 0;
 
             std::atomic<size_t> next_idx{0};
-            std::mutex mtx;
-            std::condition_variable cv_start;
-            std::condition_variable cv_done;
-            uint64_t generation = 0;
-            size_t active_workers = 0;
-            bool stop = false;
-            bool started = false;
-
-            void start(int total_threads) {
-                if (started || total_threads <= 1) return;
-                started = true;
-                int const n_helpers = total_threads - 1;
-                workers.reserve(static_cast<size_t>(n_helpers));
-                for (int t = 0; t < n_helpers; ++t) {
-                    workers.emplace_back([this]() {
-                        Decoder dec;
-                        uint64_t seen_gen = 0;
-                        for (;;) {
-                            {
-                                std::unique_lock<std::mutex> lk(mtx);
-                                cv_start.wait(lk, [&]() { return stop || generation != seen_gen; });
-                                if (stop) return;
-                                seen_gen = generation;
-                            }
-                            work(dec);
-                            {
-                                std::lock_guard<std::mutex> lk(mtx);
-                                if (--active_workers == 0) {
-                                    cv_done.notify_one();
-                                }
-                            }
-                        }
-                    });
-                }
-            }
+            std::vector<Decoder> helpers; // one for each thread of the pool, which goes on with those that it gets
+            std::optional<takx::WorkerPool> pool;
 
             void work(Decoder &dec) {
                 for (;;) {
@@ -1039,35 +1006,20 @@ namespace takc_cli {
 
             void run_batch(Decoder &main_dec, std::span<const uint8_t> audio, const StreamInfo &si_base, size_t count,
                            int total_threads) {
-                start(total_threads);
                 if (slots.size() < count) slots.resize(count);
+                if (!pool) {
+                    pool.emplace(static_cast<size_t>(total_threads - 1));
+                    helpers = std::vector<Decoder>(pool->worker_count());
+                }
                 cur_audio = audio;
                 base_si = si_base;
                 n_dispatch = count;
                 next_idx.store(0u, std::memory_order_relaxed);
-                {
-                    std::lock_guard<std::mutex> lk(mtx);
-                    active_workers = workers.size();
-                    ++generation;
-                }
-                cv_start.notify_all();
+                std::vector<std::future<void>> running;
+                running.reserve(helpers.size());
+                for (auto &dec : helpers) running.push_back(pool->submit([this, &dec]() { work(dec); }));
                 work(main_dec);
-                {
-                    std::unique_lock<std::mutex> lk(mtx);
-                    cv_done.wait(lk, [&]() { return active_workers == 0; });
-                }
-            }
-
-            ~ParallelTakPool() {
-                if (!started) return;
-                {
-                    std::lock_guard<std::mutex> lk(mtx);
-                    stop = true;
-                }
-                cv_start.notify_all();
-                for (auto &w : workers) {
-                    if (w.joinable()) w.join();
-                }
+                for (auto &r : running) r.get();
             }
         };
 

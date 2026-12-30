@@ -531,6 +531,36 @@ def main() -> int:
             "D10: .tak decode uses unique temp name and preserves pre-existing <out>.tmp",
         )
 
+        # A .tak that is decoded with several threads needs none of them: with too little memory for all, it goes on
+        # with those that start. Each stack takes 8 MiB of addresses.
+        if sys.platform == "linux":
+            import resource
+
+            few_wav, few_tak, few_out = tmp / "few.wav", tmp / "few.tak", tmp / "few_out.wav"
+            write_wav(few_wav, pcm_multi, 44100, 2, 16)
+            r_few = run_cmd([takc, "-e", "-tak", "-p0", "-fsl512", "-overwrite", "-q", str(few_wav), str(few_tak)])
+
+            def decode_within(mib: int, threads: int) -> subprocess.CompletedProcess[bytes]:
+                few_out.unlink(missing_ok=True)
+                return subprocess.run(
+                    [str(takc), "-d", f"-tn{threads}", "-q", str(few_tak), str(few_out)],
+                    capture_output=True,
+                    check=False,
+                    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (mib << 20, mib << 20)),
+                )
+
+            enough = next((mib for mib in range(16, 1024, 8) if decode_within(mib, 1).returncode == 0), 0)
+            errors = []
+            for spare in range(16, 152, 8):
+                r_few = decode_within(enough + spare, 32)
+                if r_few.returncode != 0 or few_out.read_bytes() != few_wav.read_bytes():
+                    errors.append(f"{enough} + {spare} MiB: {r_few.returncode} {r_few.stderr[-120:]!r}")
+            check(
+                enough > 0 and not errors,
+                "a .tak is decoded with the threads that start, however few",
+                "; ".join(errors)[:600],
+            )
+
         # D17: verify committed ref/*.tak fixtures preserve odd/partial-frame/metadata properties
         r_d17 = run_cmd([sys.executable, str(ROOT / "tests" / "regenerate_ref_fixtures.py"), "--verify-only", "--takc", str(takc)])
         check(

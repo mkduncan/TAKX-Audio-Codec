@@ -364,6 +364,16 @@ if(TAKX_BUILD_TESTS)
         add_test(NAME cpp_unit_tests COMMAND takx_unit_tests)
         set_tests_properties(cpp_unit_tests PROPERTIES TIMEOUT 60)
 
+        # A program that links the library and one that does not, to compare how much memory they hold
+        add_executable(takx_library_memory_test tests/library_memory/library_memory.cpp)
+        takx_apply_target_options(takx_library_memory_test)
+        target_link_libraries(takx_library_memory_test PRIVATE takx::takx_core)
+        add_executable(takx_library_memory_baseline tests/library_memory/library_memory.cpp)
+        takx_apply_target_options(takx_library_memory_baseline)
+        target_compile_definitions(takx_library_memory_baseline PRIVATE TAKX_MEMORY_TEST_BASELINE)
+        add_test(NAME library_memory_errors COMMAND takx_library_memory_test)
+        set_tests_properties(library_memory_errors PROPERTIES TIMEOUT 60)
+
         # Standalone corpus replay executables for all 5 fuzz targets (portable across GCC/Clang/MSVC)
         function(takx_add_fuzz_replay name src link_targets)
             add_executable(${name} tests/fuzz/fuzz_replay_main.cpp ${src})
@@ -511,6 +521,10 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tak_compat_extended.py)
                 set_tests_properties(tak_compat_extended PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>")
+
+                add_test(NAME library_memory_size
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/library_memory/compare_writable_data.py
+                                 $<TARGET_FILE:takx_library_memory_test> $<TARGET_FILE:takx_library_memory_baseline>)
 
                 add_test(NAME decorrelation_fixtures
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_decorrelation_fixtures.py)
