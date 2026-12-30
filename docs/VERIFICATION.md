@@ -515,6 +515,11 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-30 | `0e170a4` (`PR #126`, draft) | `Build & Test` ([52757782561](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52757782561)) | PASS | Quick checks; `folder_source_suite` 149 of 149 |
 | 2026-12-30 | `0e170a4` (`PR #126`) | `Build & Test` ([52760818166](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52760818166)) | **FAIL**: `Published Release Notes Check`. Two rows of this table named one commit for two runs. No macOS machine came for `Library Consumer (FetchContent - macOS ARM64)` | All tests and builds passed. The rows name both commits now |
 | 2026-12-30 | `0e170a4` (`PR #126`) | `Ref Compat` ([52760818267](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52760818267)), `Corpus` ([52760818202](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52760818202)), `CodeQL` ([52760818163](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52760818163)) | PASS | The review found that padding at the end of an AIFF file was taken for damage, so the next full run is on later files |
+| 2026-12-30 | `ecffa87` (`PR #126`) | `Build & Test` ([52777043431](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52777043431)), `Ref Compat` ([52777043347](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52777043347)), `Corpus` ([52777043330](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52777043330)), `CodeQL` ([52777043327](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52777043327)) | PASS | The full set before the merge. Coverage: 92.40% of lines, 96.59% of functions, 80.46% of branches |
+| 2026-12-30 | `5e3865a` (`main`) | `Build & Test` ([52790634836](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790634836)), `CodeQL` ([52790634834](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790634834)), `Ref Compat` ([52790634689](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790634689)) | PASS | Merge of #126. The same files had passed before, so the jobs were skipped |
+| 2026-12-30 | `5e3865a` (`main`) | `Scheduled libFuzzer Fuzzing` ([52790650267](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790650267)) | PASS | Release-depth fuzz: 24,556 encoder inputs, no crash |
+| 2026-12-30 | `5e3865a` (`main`) | `Public Corpus Timing Ratio` ([52790655257](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790655257), [52790669908](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790669908), [52790683327](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790683327), [52790697158](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52790697158)) | PASS | Against 2.17.0: encoding 0.994 to 1.008 times as fast, decoding 0.992 to 1.010 times |
+| 2026-12-30 | `5e3865a` (`main`) | `Release` ([52806488599](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52806488599)) | **FAIL**: `takc` does not compile with GCC 11, which Ubuntu 22.04 has: `std::optional` was used without its header | Dry run before `v2.18.0`. Only this workflow compiled with GCC 11; now every pull request does |
 
 ---
 
@@ -624,6 +629,8 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/2.18.0-restore` | `0a1a11d` | [#124](https://github.com/mkduncan/TAKX-Audio-Codec/pull/124) | Merged (`cd57c1b`); it is part of 2.18.0. |
 | `feat/2.18.0-several-originals` | `87e96d1` | [#125](https://github.com/mkduncan/TAKX-Audio-Codec/pull/125) | Merged (`05c37f4`); it is part of 2.18.0. |
 | `feat/2.18.0-damaged-or-edited` | `0dc442c` | none | Its commits came in with `release/v2.18.0`. |
+| `release/v2.18.0` | `ecffa87` | [#126](https://github.com/mkduncan/TAKX-Audio-Codec/pull/126) | Merged (`5e3865a`); it is 2.18.0 but for one missing header. |
+| `exp/2.18.0-*` | `cf63963` | [#127](https://github.com/mkduncan/TAKX-Audio-Codec/pull/127) (closed) | Measurements for 2.18.0; never merged. |
 
 ---
 

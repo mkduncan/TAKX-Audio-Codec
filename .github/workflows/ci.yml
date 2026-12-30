@@ -406,7 +406,7 @@ jobs:
       - name: Install tools
         if: steps.plan.outputs.run_mode == 'full' || steps.plan.outputs.run_mode == 'draft'
         timeout-minutes: 10
-        run: bash tools/ci_apt_install.sh cmake ninja-build g++ clang clang-tidy-18 python3-venv
+        run: bash tools/ci_apt_install.sh cmake ninja-build g++ g++-11 clang clang-tidy-18 python3-venv
 
       - name: Check docs, benchmark arithmetic, versions, charts, fixtures, and SPDX
         if: steps.plan.outputs.run_mode != 'skip_same_tree'
@@ -439,6 +439,11 @@ jobs:
           /tmp/cf_venv/bin/pip install --quiet clang-format==23.1.5
           FILES=$(find include src examples tools tests/unit tests/c_api -type f \( -name '*.hpp' -o -name '*.cpp' -o -name '*.h' -o -name '*.c' \) | sort)
           /tmp/cf_venv/bin/clang-format --dry-run --Werror $FILES
+
+      - name: Check that takc compiles with GCC 11 (Ubuntu 22.04)
+        if: steps.plan.outputs.run_mode == 'full' || steps.plan.outputs.run_mode == 'draft'
+        run: |
+          ls src/takx/*.cpp src/io/*.cpp src/tak_compat/*.cpp src/cli/*.cpp | xargs -P "$(nproc)" -n 1 g++-11 -std=c++20 -fsyntax-only -Wall -Wextra -Iinclude
 
       - name: Run clang-tidy
         if: steps.plan.outputs.run_mode == 'full' || steps.plan.outputs.run_mode == 'draft'
