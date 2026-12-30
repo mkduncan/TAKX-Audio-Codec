@@ -3947,8 +3947,8 @@ namespace takc_cli {
                     report_damaged("content changed without a new date or size", st, as_recorded);
                     if (interrupted || record_failed) break;
                 } else {
-                    AudioChange const change = compare_changed_audio(src_fs, src_fmt, dst_fs, st, opts.threads,
-                                                                     opts.ignore_header_size);
+                    AudioChange const change =
+                        compare_changed_audio(src_fs, src_fmt, dst_fs, st, opts.threads, opts.ignore_header_size);
                     if (g_folder_interrupted.load(std::memory_order_relaxed)) {
                         interrupted = true;
                         break;
