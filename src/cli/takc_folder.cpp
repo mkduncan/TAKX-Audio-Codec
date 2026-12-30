@@ -5,9 +5,13 @@
 
 #include "takx/worker_pool.hpp"
 
+#include <atomic>
 #include <csignal>
 #include <deque>
+#include <functional>
 #include <future>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -420,16 +424,23 @@ namespace takc_cli {
         // deleted, or when the time of a .flac or .wav output is no longer the recorded one: it tells a copied file
         // from an edited one, wherever the edit is. Of a source and its correction file, it tells a moved file from
         // another one. Empty when a file cannot be read, or when the run is interrupted.
-        std::string whole_file_hash(const std::filesystem::path &path, const std::filesystem::path &correction = {}) {
+        // `reading` and `stop` are for several files at once (HashesAhead).
+        std::string whole_file_hash(const std::filesystem::path &path, const std::filesystem::path &correction = {},
+                                    std::mutex *reading = nullptr, const std::atomic<bool> *stop = nullptr) {
             takenc::MD5 md5;
-            std::vector<char> buf(1u << 20);
+            std::vector<char> buf(reading != nullptr ? 8u << 20 : 1u << 20);
             for (const auto *file : {&path, &correction}) {
                 if (file->empty()) continue;
                 std::ifstream ifs(*file, std::ios::binary);
                 if (!ifs) return {};
                 while (ifs) {
                     if (g_folder_interrupted.load(std::memory_order_relaxed)) return {};
-                    ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                    if (stop != nullptr && stop->load(std::memory_order_relaxed)) return {};
+                    {
+                        std::unique_lock<std::mutex> lock;
+                        if (reading != nullptr) lock = std::unique_lock(*reading);
+                        ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                    }
                     md5.update(reinterpret_cast<const uint8_t *>(buf.data()), static_cast<size_t>(ifs.gcount()));
                 }
                 if (!ifs.eof()) return {};
@@ -3156,6 +3167,63 @@ namespace takc_cli {
             return takio::read_wav_samples(wav);
         }
 
+        // Takes the MD5s of the next originals on several threads, while the loop is at an earlier one. Only one of
+        // them reads at a time: a hard disk is slower when it serves several files at once.
+        class HashesAhead {
+          public:
+            struct Original {
+                std::string sidecar_sig; // that of SourceState
+                std::string hash;
+            };
+            // Gives the original with that number, or nothing when its MD5 is not needed.
+            using Hash = std::function<Original(size_t, std::mutex &reading, const std::atomic<bool> &stop)>;
+
+            HashesAhead(size_t count, size_t threads, Hash hash) : hash_(std::move(hash)) {
+                size_t const at_once = std::min({count, threads, kMostThreads});
+                if (at_once < 2u) return;
+                originals_.resize(count);
+                window_ = 2u * at_once;
+                pool_ = std::make_unique<takx::WorkerPool>(at_once, window_);
+            }
+            HashesAhead(const HashesAhead &) = delete;
+            HashesAhead &operator=(const HashesAhead &) = delete;
+            ~HashesAhead() { stop_ = true; }
+
+            // Empty when it was not taken ahead, or not of these files.
+            std::string take(size_t index, const std::string &sidecar_sig) {
+                if (index >= originals_.size() || !originals_[index].valid()) return {};
+                try {
+                    Original const original = originals_[index].get();
+                    return original.sidecar_sig == sidecar_sig ? original.hash : std::string();
+                } catch (const std::exception &) {
+                    return {};
+                }
+            }
+
+            void go_on_from(size_t index) {
+                for (; next_ < originals_.size() && next_ < index + window_; ++next_) {
+                    originals_[next_] = pool_->submit([this, i = next_] { return hash_(i, reading_, stop_); });
+                }
+            }
+
+            // Until no file is open here: Windows does not rename one that is.
+            void wait() const {
+                for (const auto &original : originals_) {
+                    if (original.valid()) original.wait();
+                }
+            }
+
+          private:
+            static constexpr size_t kMostThreads = 8u;
+            Hash hash_;
+            std::mutex reading_;
+            std::atomic<bool> stop_{false};
+            std::vector<std::future<Original>> originals_;
+            size_t next_ = 0u;
+            size_t window_ = 0u;
+            std::unique_ptr<takx::WorkerPool> pool_; // last, so that its threads end first
+        };
+
         // What --record finds out about an original without an MD5 in the record.
         struct Comparison {
             enum class Result : uint8_t { Same, Differs, Damaged, BothDamaged, LossyCopy, NotCompared };
@@ -3463,12 +3531,30 @@ namespace takc_cli {
         bool record_failed = false;
         bool any_copy_damaged = false;
 
+        HashesAhead ahead(selected.size(), thread_count(opts.threads),
+                          [&](size_t i, std::mutex &reading, const std::atomic<bool> &stop) {
+                              HashesAhead::Original original;
+                              const SourceState &st = selected[i].st;
+                              if (st.src_hash.empty() || stop) return original;
+                              std::filesystem::path const file = in_root / path_from_utf8(selected[i].src_rel);
+                              std::string const name = utf8_from_path(file);
+                              original.sidecar_sig =
+                                  compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
+                              original.hash = whole_file_hash(file,
+                                                              original.sidecar_sig.starts_with("1:")
+                                                                  ? path_from_utf8(name + "c")
+                                                                  : std::filesystem::path(),
+                                                              &reading, &stop);
+                              return original;
+                          });
+
         std::vector<size_t> missing_indices;
         for (size_t idx = 0u; idx < selected.size(); ++idx) {
             if (g_folder_interrupted.load(std::memory_order_relaxed)) {
                 interrupted = true;
                 break;
             }
+            ahead.go_on_from(idx);
             const RecordedSource &rec = selected[idx];
             const SourceState &st = rec.st;
             std::string const display_src = shown_name(rec.src_rel);
@@ -3499,6 +3585,7 @@ namespace takc_cli {
                 if (!opts.dry_run && !write_line(state)) record_failed = true;
             };
             auto const report_damaged = [&](const std::string &why, const SourceState &state, bool as_recorded) {
+                if (opts.restore) ahead.wait();
                 CopyVerdict cv =
                     inspect_copy_for_damaged_source(out_root, rec.dst_key, state, src_fs, utf8_from_path(damaged_fs),
                                                     src_fmt, as_recorded, opts.restore, opts.threads);
@@ -3576,6 +3663,7 @@ namespace takc_cli {
                 continue;
             }
             if (!missing && !kept.empty()) {
+                ahead.wait();
                 Restoration const r = restore_original(src_fs, kept, src_fmt, dst_fs, st, opts, progress);
                 if (r.result == Restoration::Result::Interrupted) {
                     interrupted = true;
@@ -3662,7 +3750,11 @@ namespace takc_cli {
             std::filesystem::path const corr_fs =
                 cur_sidecar_sig.starts_with("1:") ? path_from_utf8(src_utf8 + "c") : std::filesystem::path();
 
-            std::string const cur_hash = whole_file_hash(src_fs, corr_fs);
+            std::string cur_hash = ahead.take(idx, cur_sidecar_sig);
+            // Read once more when it seems to be damaged: another takc may have put it back meanwhile.
+            if (cur_hash.empty() || (cur_hash != st.src_hash && source_is_as_recorded(src_fs, src_fmt, st))) {
+                cur_hash = whole_file_hash(src_fs, corr_fs);
+            }
             if (g_folder_interrupted.load(std::memory_order_relaxed)) {
                 interrupted = true;
                 break;
