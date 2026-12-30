@@ -25,6 +25,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -792,6 +793,32 @@ def main() -> int:
                 f"the same report with {threads}",
                 f"rc={r_thr.returncode}, err={r_thr.stderr.strip()[:300]!r}",
             )
+        two = work / "two"
+        two_lib = work / "two_lib"
+        two.mkdir()
+        for name in ("a.wav", "b.wav"):
+            write_wav_16s(two / name, pcm_rand(FRAMES))
+        r = run("-e", "-x", "-p0", two, two_lib)
+        assert r.returncode == 0, r.stderr
+        flag = work / "go_two"
+        first = subprocess.Popen(
+            [str(takc), "--verify", "-tn4", "--source", str(two), str(two_lib)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={**os.environ, "TAKC_TEST_STOP": f"wait:verify_source:{flag}"},
+        )
+        deadline = time.monotonic() + 60
+        while not Path(str(flag) + ".reached").exists() and first.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.5)  # b.wav is read ahead meanwhile
+        write_wav_16s(two / "b.wav", pcm_rand(FRAMES))
+        flag.touch()
+        out, err = first.communicate()
+        check(
+            b"Changed: b.wav" in out and b"1 unchanged, 1 changed" in out,
+            "an original that changes after it was read ahead is read again",
+            f"rc={first.returncode}, out={out[-400:]!r}, err={err[-200:]!r}",
+        )
         check(
             all(
                 (k in new_date) == ("copy holds the audio as it was at the last conversion" in rep.damaged[k])

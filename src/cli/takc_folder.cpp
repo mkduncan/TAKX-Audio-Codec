@@ -3293,12 +3293,21 @@ namespace takc_cli {
             return change;
         }
 
+        // Size and time of an original and of its correction file; empty when they cannot be read.
+        std::string source_facts(const std::filesystem::path &src_fs, const std::string &sidecar_sig) {
+            std::error_code ec;
+            uintmax_t const size = std::filesystem::file_size(src_fs, ec);
+            long long ticks = 0;
+            if (ec || !read_mtime_ticks(src_fs, ticks)) return {};
+            return std::to_string(size) + ':' + std::to_string(ticks) + ':' + sidecar_sig;
+        }
+
         // Takes the MD5s of the next originals on several threads, while the loop is at an earlier one. Only one of
         // them reads at a time: a hard disk is slower when it serves several files at once.
         class HashesAhead {
           public:
             struct Original {
-                std::string sidecar_sig; // that of SourceState
+                std::string facts; // source_facts() before it was read
                 std::string hash;
             };
             // Gives the original with that number, or nothing when its MD5 is not needed.
@@ -3315,12 +3324,12 @@ namespace takc_cli {
             HashesAhead &operator=(const HashesAhead &) = delete;
             ~HashesAhead() { stop_ = true; }
 
-            // Empty when it was not taken ahead, or not of these files.
-            std::string take(size_t index, const std::string &sidecar_sig) {
+            // Empty when it was not taken ahead, or when the files have changed since.
+            std::string take(size_t index, const std::string &facts) {
                 if (index >= originals_.size() || !originals_[index].valid()) return {};
                 try {
                     Original const original = originals_[index].get();
-                    return original.sidecar_sig == sidecar_sig ? original.hash : std::string();
+                    return original.facts == facts ? original.hash : std::string();
                 } catch (const std::exception &) {
                     return {};
                 }
@@ -3665,10 +3674,11 @@ namespace takc_cli {
                 if (st.src_hash.empty() || stop) return original;
                 std::filesystem::path const file = in_root / path_from_utf8(selected[i].src_rel);
                 std::string const name = utf8_from_path(file);
-                original.sidecar_sig = compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
-                original.hash = whole_file_hash(
-                    file, original.sidecar_sig.starts_with("1:") ? path_from_utf8(name + "c") : std::filesystem::path(),
-                    &reading, &stop);
+                std::string const sig = compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
+                original.facts = source_facts(file, sig);
+                original.hash =
+                    whole_file_hash(file, sig.starts_with("1:") ? path_from_utf8(name + "c") : std::filesystem::path(),
+                                    &reading, &stop);
                 return original;
             });
 
@@ -3874,7 +3884,7 @@ namespace takc_cli {
             std::filesystem::path const corr_fs =
                 cur_sidecar_sig.starts_with("1:") ? path_from_utf8(src_utf8 + "c") : std::filesystem::path();
 
-            std::string cur_hash = ahead.take(idx, cur_sidecar_sig);
+            std::string cur_hash = ahead.take(idx, source_facts(src_fs, cur_sidecar_sig));
             // Read once more when it seems to be damaged: another takc may have put it back meanwhile.
             if (cur_hash.empty() || (cur_hash != st.src_hash && source_is_as_recorded(src_fs, src_fmt, st))) {
                 cur_hash = whole_file_hash(src_fs, corr_fs);
