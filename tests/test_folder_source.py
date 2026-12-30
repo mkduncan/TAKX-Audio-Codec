@@ -1264,7 +1264,7 @@ def main() -> int:
             f"rc={r_old.returncode}, sum={old_rep.summary}, out={r_old.stdout.strip()[:250]!r}",
         )
 
-        # 5f. Unreadable source counts as damaged (POSIX non-root).
+        # 5f. A source that cannot be opened is not called damaged (POSIX non-root).
         if os.name != "nt" and os.geteuid() != 0:
             unr_src = work / "unr_src"
             unr_lib = work / "unr_lib"
@@ -1278,12 +1278,11 @@ def main() -> int:
                 unr_rep = parse_verify_source_output(r_unr.stdout)
                 check(
                     r_unr.returncode == 1
-                    and "faildisk.wav" in unr_rep.damaged
-                    and "cannot be read" in unr_rep.damaged["faildisk.wav"]
-                    and "copy still holds the audio" in unr_rep.damaged["faildisk.wav"]
-                    and "faildisk.wav" in unr_rep.restore_cmds,
-                    "unreadable source counts as damaged and prints restore command",
-                    f"rc={r_unr.returncode}, dmg={unr_rep.damaged}",
+                    and not unr_rep.damaged
+                    and not unr_rep.restore_cmds
+                    and "Not checked: faildisk.wav" in r_unr.stdout,
+                    "a source that cannot be opened is named and not called damaged",
+                    f"rc={r_unr.returncode}, out={r_unr.stdout[-300:]!r}",
                 )
             finally:
                 os.chmod(up, stat.S_IRUSR | stat.S_IWUSR)

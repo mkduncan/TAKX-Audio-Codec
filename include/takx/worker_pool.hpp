@@ -70,7 +70,9 @@ namespace takx {
                 if (stopping_) {
                     throw std::runtime_error("Cannot submit task to stopped WorkerPool");
                 }
-                queue_.emplace_back([t = std::move(task)]() { (*t)(); });
+                // A copy: when there is no memory for it here, `fut` is destroyed before the task. A task whose future
+                // is still there gives it an exception, which takes memory too, and a destructor ends the program then.
+                queue_.emplace_back([task]() { (*task)(); });
             }
             cv_work_.notify_one();
             return fut;

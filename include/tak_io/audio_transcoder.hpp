@@ -121,6 +121,8 @@ namespace takio {
         uint16_t channels = 0;
         uint16_t bits_per_sample = 0;
         bool is_float = false;
+        uint64_t frames = 0;   // with audio_md5 only
+        std::string audio_md5; // of all samples, as the header stores it; empty when it stores none
     };
 
     // Verifies a FLAC file through the built-in RFC 9639 reader (frame CRCs and STREAMINFO MD5).

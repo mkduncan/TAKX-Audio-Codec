@@ -28,8 +28,8 @@ namespace takio {
 
     TempWavGuard::~TempWavGuard() noexcept {
         if (!path.empty()) {
-            std::error_code ec;
-            std::filesystem::remove(path, ec);
+            // Not with std::filesystem: that needs memory, of which there may be none while an exception is thrown.
+            std::remove(path.c_str());
             path.clear();
         }
     }
@@ -1006,7 +1006,7 @@ namespace takio {
                     output_path + ".takio_tmp_" + std::to_string(++tmp_seq) + "_" +
                     std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
                 struct NativeOutGuard {
-                    std::string path;
+                    std::filesystem::path path; // made here: later there may be no memory for it
                     bool committed = false;
                     ~NativeOutGuard() noexcept {
                         if (!committed && !path.empty()) {

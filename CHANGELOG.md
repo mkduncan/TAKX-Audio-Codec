@@ -7,6 +7,18 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added
+- **`takc --verify --source <music> --restore <library>`** puts damaged originals back from their copies. An original is replaced only when the new file is proven to be the same: byte for byte for `.wav` and other files without checksums, sample for sample for `.flac`, `.tak`, and `.takx`. The damaged file stays beside it as `<name>.damaged`, and with `--dry-run` nothing is written. Until now `takc` only printed a command for each file.
+
+### Changed
+- **`takc --verify --source` no longer calls a file damaged that it cannot open.** When another program has it open, or its permissions forbid it, the line now begins with `Not checked:`, and there is no command that would replace the file. The exit code is still `1`.
+- **`--prune` keeps the output of a missing original when `<name>.damaged` lies in its place.** It may be the only good copy.
+- **A program that links the library holds 2.5 MiB less memory.** The decoder kept its tables in static memory, which Windows takes when the program starts, also when it never touches a TAK-X stream. Now each table is made when a stream first needs it. When there is no memory for it, the decoder returns `TAKX_ERR_NO_MEMORY`, and `--recover` stops instead of replacing good frames with silence.
+
+### Fixed
+- **A `.tak` is decoded even if not all threads can be started.** 2.17.0 fixed this for everything else; decoding one `.tak` with several threads still ended with an error.
+- **When the memory runs out, the library reports it instead of ending the program.** It did not where frames are handed to the threads and where the encoder expands its predictors: a program that uses the library was ended there, also in single-threaded encoding. The temporary output file is removed in any case now. In `takc` this concerned `.tak` files too.
+
 ## [2.17.0] - 2026-12-29
 
 > **A music library from an older version can now be protected without converting it again.** `takc --verify --source <music> --record <library>` compares every original with its copy and records those that match; from then on, `takc --verify --source` finds the ones that get damaged. And the holes of 2.16.0 are closed through which a damaged original could still replace a good copy.
@@ -20,7 +32,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **A `.flac` with only a wrong number of samples in its header converts again.** 2.16.0 refused it. When the file has an MD5 and it matches, `takc` converts it with a warning. Without an MD5 it stays an error, because the file may be cut off.
 - **`takc --verify --source` says only what it knows about the copy.** For a `.tak` with a correction file that was converted with `-noc`, it said that the copy still holds the audio, and the command it printed would have damaged the pair. When the date or size of a damaged original is not the recorded one, the line now says that the copy holds the audio as it was at the last conversion, and the command writes to `<name>.restored.<ext>` instead of replacing the file. And damage in the header of a `.wav` no longer hides a good copy.
 - **`takc --verify --source` no longer calls an intact file damaged that is named `.tak` but holds TAK-X.** It used the TAK decoder for such an original when its content was not the recorded one, for example after a change of its tags.
-- **A thread that cannot be started no longer ends the program.** With too little memory for all its threads, `takc`, or a program that uses the library, was ended without a message on Windows (exit code `0xC0000409`), and stood still for ever on Linux. Now the work goes on with the threads that did start, or without any, and the output is the same.
+- **A thread that cannot be started no longer ends the program.** With too little memory for all its threads, `takc`, or a program that uses the library, was ended without a message on Windows (exit code `0xC0000409`), and stood still for ever on Linux. Now the work goes on with the threads that did start, or without any, and the output is the same. (Correction of 30 December 2026: decoding one `.tak` with several threads still ended with an error; 2.18.0 fixes that.)
 
 ### Changed
 - **The release notes compare the coverage with that of the last release,** and a release with a fall that this file does not name is refused (`tools/verify_release_notes.py`). The coverage job now runs the four folder suites; without them the code for folders counted as not covered.

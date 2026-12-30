@@ -926,9 +926,9 @@ namespace takx::detail {
 #endif
     bool advance_levinson_state(const int32_t *q, int target_stage, uint8_t grid_mode, LevinsonState &st) noexcept;
     bool try_expand_parcor_levinson_with_prefix(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
-                                                ExpandedLpc &out, int qbits, const LevinsonState *prefix) noexcept;
+                                                ExpandedLpc &out, int qbits, const LevinsonState *prefix);
     bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
-                                    ExpandedLpc &out, int qbits = 13) noexcept;
+                                    ExpandedLpc &out, int qbits = 13);
     void expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
                                 ExpandedLpc &out, int qbits = 13);
 #if TAK_X86_SIMD

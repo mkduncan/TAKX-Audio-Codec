@@ -531,6 +531,64 @@ def main() -> int:
             "D10: .tak decode uses unique temp name and preserves pre-existing <out>.tmp",
         )
 
+        # A .tak that is decoded with several threads needs none of them: it goes on with those that start. When there
+        # is no memory for the work itself, that is an error, and no part of the output stays.
+        if sys.platform == "linux":
+            import resource
+
+            def threads_of_this_user() -> int:
+                count = 0
+                for process in Path("/proc").glob("[0-9]*"):
+                    try:
+                        if process.stat().st_uid == os.getuid():
+                            count += len(list((process / "task").iterdir()))
+                    except OSError:
+                        pass  # it has ended
+                return count
+
+            few_wav, few_tak, few_out = tmp / "few.wav", tmp / "few.tak", tmp / "few_out.wav"
+            write_wav(few_wav, pcm_multi, 44100, 2, 16)
+            r_few = run_cmd([takc, "-e", "-tak", "-p0", "-fsl512", "-overwrite", "-q", str(few_wav), str(few_tak)])
+
+            def takc_within(limit: int, value: int, *args: str) -> subprocess.CompletedProcess[bytes]:
+                return subprocess.run(
+                    [str(takc), *args],
+                    capture_output=True,
+                    check=False,
+                    preexec_fn=lambda: resource.setrlimit(limit, (value, resource.getrlimit(limit)[1])),
+                )
+
+            def decode_within(limit: int, value: int, threads: int) -> subprocess.CompletedProcess[bytes]:
+                few_out.unlink(missing_ok=True)
+                return takc_within(limit, value, "-d", f"-tn{threads}", "-q", str(few_tak), str(few_out))
+
+            errors = []
+            for spare in (-1000, 2, 4, 8, 16):
+                r_few = decode_within(resource.RLIMIT_NPROC, max(1, threads_of_this_user() + spare), 32)
+                if r_few.returncode != 0 or few_out.read_bytes() != few_wav.read_bytes():
+                    errors.append(f"{spare} more: {r_few.returncode} {r_few.stderr[-120:]!r}")
+            check(not errors, "a .tak is decoded with the threads that start, however few", "; ".join(errors)[:600])
+
+            # Below the first limit, the system cannot even load the program.
+            loads = next((mib for mib in range(1, 256) if takc_within(resource.RLIMIT_AS, mib << 20, "-h").returncode == 0), 0)
+            enough = next(
+                (mib for mib in range(loads, 1024) if decode_within(resource.RLIMIT_AS, mib << 20, 1).returncode == 0), 0
+            )
+            errors = []
+            for mib in [*range(loads + 2, enough, 1), *range(enough, enough + 160, 4)]:
+                r_few = decode_within(resource.RLIMIT_AS, mib << 20, 32)
+                if r_few.returncode == 0:
+                    ok = few_out.read_bytes() == few_wav.read_bytes()
+                else:
+                    ok = r_few.returncode > 0 and not list(tmp.glob("few_out.wav*"))
+                if not ok:
+                    errors.append(f"{mib} MiB of {enough}: {r_few.returncode} {r_few.stderr[-120:]!r}")
+            check(
+                0 < loads < enough and not errors,
+                "a .tak that is decoded with too little memory gives an error and leaves no file",
+                "; ".join(errors)[:600],
+            )
+
         # D17: verify committed ref/*.tak fixtures preserve odd/partial-frame/metadata properties
         r_d17 = run_cmd([sys.executable, str(ROOT / "tests" / "regenerate_ref_fixtures.py"), "--verify-only", "--takc", str(takc)])
         check(

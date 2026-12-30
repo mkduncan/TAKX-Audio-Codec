@@ -69,7 +69,7 @@ namespace takx {
             std::to_string(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
         struct DecodeCleanupGuard {
-            std::string p;
+            std::filesystem::path p; // made here: while an exception is thrown, there may be no memory for it
             bool committed = false;
             ~DecodeCleanupGuard() noexcept {
                 if (!committed && !p.empty()) {
@@ -965,6 +965,8 @@ namespace takx {
                 try {
                     DecodedFrameJobResult dj = decode_rec();
                     consume_decoded(std::move(dj));
+                } catch (const std::bad_alloc &) {
+                    throw; // says nothing about the frame
                 } catch (const std::exception &ex) {
                     emit_silence(f_start, f_n, std::string("frame decode error: ") + ex.what());
                 }

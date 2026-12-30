@@ -110,7 +110,7 @@ namespace takenc {
         // The inner block destroys and closes std::ofstream instances before the outer guards
         // remove temporary files during unwinding (no dangling stream pointers).
         struct OutputGuard {
-            std::string path;
+            std::filesystem::path path; // made here: while an exception is thrown, there may be no memory for it
             bool active = true;
             bool committed = false;
             ~OutputGuard() noexcept {

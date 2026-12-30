@@ -465,8 +465,9 @@ struct takx_encoder {
             uint64_t const start_s = samples_dispatched;
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
+            // `cfg` is not copied: MSVC ends the program when a capture that follows a moved vector throws.
             auto job_fn = [chunk = std::move(raw), fmt = hdr_info.format, ch = hdr_info.channels, n = frame_n, start_s,
-                           c = cfg]() -> EncodedFrameJobResult {
+                           &c = cfg]() -> EncodedFrameJobResult {
                 EncodedFrameJobResult job;
                 job.start_sample = start_s;
                 job.n_samples = static_cast<uint32_t>(n);

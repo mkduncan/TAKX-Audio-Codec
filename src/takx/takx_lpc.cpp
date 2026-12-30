@@ -451,10 +451,11 @@ namespace takx::detail {
         }
 #endif
 
-        bool try_expand_parcor_levinson_impl(
-            const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive, ExpandedLpc &out, int qbits,
-            const LevinsonState *resume_state, LevinsonState *save_state, int save_stage,
-            const std::vector<std::array<int32_t, kMaxLpcOrder>> *resume_prog = nullptr) noexcept {
+        bool
+        try_expand_parcor_levinson_impl(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
+                                        ExpandedLpc &out, int qbits, const LevinsonState *resume_state,
+                                        LevinsonState *save_state, int save_stage,
+                                        const std::vector<std::array<int32_t, kMaxLpcOrder>> *resume_prog = nullptr) {
             int P = static_cast<int>(q.size());
             while (P > 0 && q[static_cast<size_t>(P - 1)] == 0) --P;
             out.order = P;
@@ -696,14 +697,14 @@ namespace takx::detail {
     }
 
     bool try_expand_parcor_levinson_with_prefix(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
-                                                ExpandedLpc &out, int qbits, const LevinsonState *prefix) noexcept {
+                                                ExpandedLpc &out, int qbits, const LevinsonState *prefix) {
         return try_expand_parcor_levinson_impl(q, grid_mode, need_progressive, out, qbits, prefix, nullptr, 0);
     }
 
     // Exact integer Levinson-Durbin expansion (Q15 K_m -> Q20 internal -> Q13 or Q15 direct taps).
     // Uses exact 128-bit intermediate products and rejects any intermediate |a[j]| > 2^48 (kLevinsonSafetyLimit).
     bool try_expand_parcor_levinson(const std::vector<int32_t> &q, uint8_t grid_mode, bool need_progressive,
-                                    ExpandedLpc &out, int qbits) noexcept {
+                                    ExpandedLpc &out, int qbits) {
         return try_expand_parcor_levinson_impl(q, grid_mode, need_progressive, out, qbits, nullptr, nullptr, 0);
     }
 

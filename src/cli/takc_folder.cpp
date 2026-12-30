@@ -22,6 +22,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #endif
 
@@ -1643,6 +1644,32 @@ namespace takc_cli {
             return std::filesystem::symlink_status(p, ec).type() == std::filesystem::file_type::not_found;
         }
 
+        // --restore keeps a damaged original beside the restored one: song.wav.damaged, song.wav.damaged2, and so on.
+        constexpr int kDamagedNames = 99;
+
+        std::filesystem::path damaged_name(const std::filesystem::path &original, int n) {
+            std::filesystem::path name = original;
+            name += n == 1 ? std::string(".damaged") : ".damaged" + std::to_string(n);
+            return name;
+        }
+
+        // The damaged file of an original, with the recorded size and time if `recorded` is given. Empty when there is
+        // none.
+        std::filesystem::path find_damaged_original(const std::filesystem::path &original,
+                                                    const SourceState *recorded) {
+            for (int n = 1; n <= kDamagedNames; ++n) {
+                std::filesystem::path file = damaged_name(original, n);
+                std::error_code ec;
+                if (std::filesystem::symlink_status(file, ec).type() != std::filesystem::file_type::regular) continue;
+                long long mtime = 0;
+                if (recorded == nullptr || (std::filesystem::file_size(file, ec) == recorded->src_size && !ec &&
+                                            read_mtime_ticks(file, mtime) && mtime == recorded->src_mtime_ticks)) {
+                    return file;
+                }
+            }
+            return {};
+        }
+
         // True when nothing has the name of a recorded source. An error other than "not found" does not count. `doubt`
         // is the deepest folder on the way that is still there, if it is empty or cannot be read: a drive may be
         // missing there.
@@ -1878,6 +1905,13 @@ namespace takc_cli {
                 });
                 if (reason.empty() && same != last) {
                     reason = "its source may be '" + same->second.second + "', which could not be converted";
+                }
+                // Where a file cannot have two names, a restoration that was ended leaves only the damaged file.
+                if (std::filesystem::path const damaged = find_damaged_original(
+                        run.in_root / path_from_utf8(st.src_name.empty() ? st.src_rel_key : st.src_name), nullptr);
+                    reason.empty() && !damaged.empty()) {
+                    reason = "its source is there as '" + utf8_from_path(damaged.filename()) +
+                             "'; --verify --source --restore puts it back";
                 }
                 if (reason.empty() && !doubt.empty()) {
                     reason = "the folder '" + doubt + "' of its source is empty, as when a drive is missing";
@@ -2128,7 +2162,8 @@ namespace takc_cli {
                         if (still_same_meta) {
                             throw std::runtime_error(
                                 "source content changed while its size and modification time are unchanged (the file "
-                                "may be damaged); kept existing output; pass -overwrite to replace it");
+                                "may be damaged); kept existing output. To put the source back, use --verify --source "
+                                "<in> --restore <out>; to replace the output, -overwrite");
                         }
                     }
                 }
@@ -2539,19 +2574,26 @@ namespace takc_cli {
         }
 
         // A file named .tak can hold a TAK-X stream.
-        takio::AudioFormat source_format(const std::string &path) {
+        takio::AudioFormat source_format(const std::string &path, const std::string &content) {
             takio::AudioFormat const fmt = takio::detect_format_from_path(path);
-            return fmt == takio::AudioFormat::Tak && takx::TakxCodec::is_takx_file(path) ? takio::AudioFormat::Takx
-                                                                                         : fmt;
+            return fmt == takio::AudioFormat::Tak && takx::TakxCodec::is_takx_file(content) ? takio::AudioFormat::Takx
+                                                                                            : fmt;
+        }
+        takio::AudioFormat source_format(const std::string &path) {
+            return source_format(path, path);
         }
 
-        // Whether size, modification time, and correction file of a source are those of the record.
-        bool source_is_as_recorded(const std::filesystem::path &src_fs, takio::AudioFormat fmt, const SourceState &st) {
+        bool has_recorded_facts(const std::filesystem::path &src_fs, const SourceState &st) {
             std::error_code ec;
             uintmax_t const size = std::filesystem::file_size(src_fs, ec);
             long long mtime = 0;
             return !ec && static_cast<uint64_t>(size) == st.src_size && read_mtime_ticks(src_fs, mtime) &&
-                   mtime == st.src_mtime_ticks &&
+                   mtime == st.src_mtime_ticks;
+        }
+
+        // Whether size, modification time, and correction file of a source are those of the record.
+        bool source_is_as_recorded(const std::filesystem::path &src_fs, takio::AudioFormat fmt, const SourceState &st) {
+            return has_recorded_facts(src_fs, st) &&
                    compute_source_sidecar_sig(utf8_from_path(src_fs), fmt, st.sidecar_sig == "0") == st.sidecar_sig;
         }
 
@@ -2574,10 +2616,16 @@ namespace takc_cli {
                     hdr_out.bits_per_sample = info.bits_per_sample;
                     hdr_out.is_float =
                         (info.format == takx::SampleFormat::Float32 || info.format == takx::SampleFormat::Float64);
+                    if (info.has_md5) {
+                        hdr_out.frames = info.total_samples;
+                        hdr_out.audio_md5 =
+                            hex_encode_utf8(std::string(reinterpret_cast<const char *>(info.md5.data()), 16u));
+                    }
                     return true;
                 }
                 if (fmt == takio::AudioFormat::Tak) {
-                    takdecomp::StreamInfo const si = check_tak_header(path_utf8);
+                    takdecomp::StreamInfo const si = check_tak_header(path_utf8, &hdr_out.audio_md5);
+                    hdr_out.frames = static_cast<uint64_t>(si.samples);
                     hdr_out.valid = true;
                     hdr_out.sample_rate = static_cast<uint32_t>(si.sample_rate);
                     hdr_out.channels = static_cast<uint16_t>(si.channels);
@@ -2610,6 +2658,7 @@ namespace takc_cli {
         struct CopyVerdict {
             bool interrupted = false;
             bool copy_damaged = false;
+            bool can_restore = false; // takc writes the format of the source, and the copy holds the audio
             std::string note;
             std::string restore_cmd;
         };
@@ -2638,11 +2687,13 @@ namespace takc_cli {
         }
 
         // `as_recorded` says that the source has its recorded size, modification time, and correction file. Otherwise
-        // somebody may have edited it before it was damaged, and the copy does not hold that edit.
+        // somebody may have edited it before it was damaged, and the copy does not hold that edit. `damaged_utf8` is
+        // the source, or its other name when an ended restoration left only that. With `keep_source`, the command
+        // writes to a new name.
         CopyVerdict inspect_copy_for_damaged_source(const std::filesystem::path &out_root, const std::string &dst_key,
                                                     const SourceState &st, const std::filesystem::path &src_fs,
-                                                    const std::string &src_utf8, takio::AudioFormat src_fmt,
-                                                    bool as_recorded, int threads) {
+                                                    const std::string &damaged_utf8, takio::AudioFormat src_fmt,
+                                                    bool as_recorded, bool keep_source, int threads) {
             CopyVerdict v;
             std::string const dst_rel = st.dst_name.empty() ? dst_key : st.dst_name;
             std::filesystem::path const dst_fs = out_root / path_from_utf8(dst_rel);
@@ -2693,11 +2744,12 @@ namespace takc_cli {
 
             takio::AudioStreamHeader src_hdr;
             bool src_lossy_takx = false;
-            bool const have_src_hdr = probe_any_audio_header(src_utf8, src_fmt, src_hdr, src_lossy_takx);
+            bool const have_src_hdr = probe_any_audio_header(damaged_utf8, src_fmt, src_hdr, src_lossy_takx);
             if (st.sidecar_sig == "0" && (src_fmt == takio::AudioFormat::Tak ||
                                           (src_fmt == takio::AudioFormat::Takx && (src_lossy_takx || !have_src_hdr)))) {
                 std::error_code corr_ec;
-                if (std::filesystem::is_regular_file(path_from_utf8(src_utf8 + "c"), corr_ec) && !corr_ec) {
+                if (std::filesystem::is_regular_file(path_from_utf8(utf8_from_path(src_fs) + "c"), corr_ec) &&
+                    !corr_ec) {
                     v.note = "copy was decoded with -noc (without the correction file) and does not hold the lossless "
                              "audio";
                     return v;
@@ -2729,7 +2781,9 @@ namespace takc_cli {
             std::string const q_copy = quote_shell_path(dst_fs);
             // Replaces the original only when nothing speaks against it; otherwise it gets a new name beside it.
             std::string const to_original = [&] {
-                if (as_recorded && proven) return " -overwrite " + q_copy + " " + quote_shell_path(src_fs);
+                if (as_recorded && proven && !keep_source) {
+                    return " -overwrite " + q_copy + " " + quote_shell_path(src_fs);
+                }
                 std::filesystem::path beside = src_fs;
                 beside.replace_extension(".restored" + utf8_from_path(src_fs.extension()));
                 return " " + q_copy + " " + quote_shell_path(beside);
@@ -2754,6 +2808,7 @@ namespace takc_cli {
             }
 
             if (is_restorable_pcm_or_flac_format(src_fmt) && copy_is_tak_or_takx) {
+                v.can_restore = true;
                 v.note = holds;
                 v.restore_cmd = "takc -d" + to_original;
                 return v;
@@ -2761,6 +2816,7 @@ namespace takc_cli {
             if (src_fmt == takio::AudioFormat::Takx &&
                 (dst_fmt == takio::AudioFormat::Flac || dst_fmt == takio::AudioFormat::Wav ||
                  dst_fmt == takio::AudioFormat::Tak)) {
+                v.can_restore = !src_lossy_takx;
                 v.note = (dst_fmt == takio::AudioFormat::Wav) ? holds + "; tags are not in a .wav copy" : holds;
                 v.restore_cmd = "takc -e -x" + to_original;
                 return v;
@@ -2768,6 +2824,7 @@ namespace takc_cli {
             if (src_fmt == takio::AudioFormat::Tak &&
                 (dst_fmt == takio::AudioFormat::Flac || dst_fmt == takio::AudioFormat::Wav ||
                  dst_fmt == takio::AudioFormat::Takx)) {
+                v.can_restore = true;
                 v.note = (dst_fmt == takio::AudioFormat::Wav) ? holds + "; tags are not in a .wav copy" : holds;
                 v.restore_cmd = "takc -e -tak" + to_original;
                 return v;
@@ -2783,6 +2840,244 @@ namespace takc_cli {
             }
             v.note = holds + "; original format cannot be written again";
             return v;
+        }
+
+        bool can_open(const std::filesystem::path &file) {
+            return std::ifstream(file, std::ios::binary).is_open();
+        }
+
+        // False for tests on a file system that has them.
+        bool may_link_files() {
+#ifdef _WIN32
+            char *text = nullptr;
+            size_t len = 0;
+            bool const off = _dupenv_s(&text, &len, "TAKC_TEST_NO_HARD_LINKS") == 0 && text != nullptr;
+            std::free(text);
+            return !off;
+#else
+            return std::getenv("TAKC_TEST_NO_HARD_LINKS") == nullptr;
+#endif
+        }
+
+        // Renames a file, but never over another one: a second takc may have given one that name in the meantime.
+        void rename_to_free_name(const std::filesystem::path &from, const std::filesystem::path &to,
+                                 std::error_code &ec) {
+            ec.clear();
+#ifdef _WIN32
+            if (!MoveFileExW(from.c_str(), to.c_str(), 0)) {
+                ec.assign(static_cast<int>(GetLastError()), std::system_category());
+            }
+#else
+#ifdef RENAME_NOREPLACE
+            if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) return;
+            ec.assign(errno, std::generic_category());
+            if (ec != std::errc::invalid_argument && ec != std::errc::function_not_supported) return;
+#endif
+            // Not every file system can do that in one step.
+            if (is_missing(to)) {
+                std::filesystem::rename(from, to, ec);
+            } else {
+                ec = std::make_error_code(std::errc::file_exists);
+            }
+#endif
+        }
+
+        struct Restoration {
+            enum class Result : uint8_t { Restored, AlreadyRestored, NotRestored, Interrupted };
+            Result result = Result::NotRestored;
+            std::string note; // what became of the damaged file, or why nothing was replaced
+            SourceState st;   // with the size, time, and MD5 of the restored file
+        };
+
+        // Writes the original anew from a copy that is as recorded, proves that it is the same, and puts it in the
+        // place of the damaged file, which gets another name. `damaged_fs` is the source itself, or the other name that
+        // an earlier restoration gave it; that one may have been ended before or after the restored file got its name.
+        Restoration restore_original(const std::filesystem::path &src_fs, const std::filesystem::path &damaged_fs,
+                                     takio::AudioFormat src_fmt, const std::filesystem::path &dst_fs,
+                                     const SourceState &recorded, const FolderVerifyOptions &opts,
+                                     FolderProgressReporter &progress) {
+            using Result = Restoration::Result;
+            Restoration r;
+            r.st = recorded;
+            auto const stop = [&r](Result result, std::string note) {
+                r.result = result;
+                r.note = std::move(note);
+                return r;
+            };
+            auto const interrupted = [] { return g_folder_interrupted.load(std::memory_order_relaxed); };
+            bool const in_place = damaged_fs == src_fs;
+            std::string const damaged_utf8 = utf8_from_path(damaged_fs);
+            std::string const dst_utf8 = utf8_from_path(dst_fs);
+            takio::AudioFormat const dst_fmt = takio::detect_format_from_path(dst_utf8);
+
+            std::error_code ec;
+            std::filesystem::file_status const status = std::filesystem::symlink_status(damaged_fs, ec);
+            if (status.type() != std::filesystem::file_type::regular) return stop(Result::NotRestored, "it is a link");
+            if ((status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none) {
+                return stop(Result::NotRestored, "it is read-only");
+            }
+            // The MD5 of the whole file, or that of the audio, which the format stores in the file.
+            bool const same_bytes = src_fmt != takio::AudioFormat::Flac && src_fmt != takio::AudioFormat::Tak &&
+                                    src_fmt != takio::AudioFormat::Takx;
+            takio::AudioStreamHeader want;
+            bool lossy = false;
+            if (same_bytes && recorded.src_hash.empty()) {
+                return stop(Result::NotRestored, "its MD5 is not in the record");
+            }
+            if (!same_bytes &&
+                (!probe_any_audio_header(damaged_utf8, src_fmt, want, lossy) || want.audio_md5.empty())) {
+                return stop(Result::NotRestored, want.valid ? "it holds no MD5 of its audio that would prove the result"
+                                                            : "its header cannot be read");
+            }
+
+            std::string const seen = in_place ? whole_file_hash(src_fs) : std::string();
+            if (interrupted()) return stop(Result::Interrupted, {});
+
+            PartialOutputFile temp;
+            std::string const src_utf8 = utf8_from_path(src_fs);
+            std::string const temp_utf8 =
+                opts.dry_run ? takio::make_unique_temp_path("_restore") : make_sibling_temp_path(src_utf8);
+            std::filesystem::path const temp_fs = path_from_utf8(temp_utf8);
+            temp.track(temp_utf8);
+            test_point("restore");
+            bool no_tags = false;
+            try {
+                FolderConvertOptions how;
+                configure_preset("2", how.cfg);
+                how.cfg.threads = opts.threads;
+                how.cfg.write_md5 = true;
+                how.no_correction = true;
+                FolderEntry copy;
+                copy.src_fs = dst_fs;
+                copy.src_utf8 = dst_utf8;
+                copy.rel_utf8 = utf8_from_path(dst_fs.filename());
+                copy.in_fmt = dst_fmt;
+                StreamHashCapture hashes;
+                hashes.direct_output = true;
+                MessageCapture const capture;
+                bool written = false;
+                if (src_fmt == takio::AudioFormat::Tak || src_fmt == takio::AudioFormat::Takx) {
+                    how.use_takx = src_fmt == takio::AudioFormat::Takx;
+                    how.topts.target_is_tak233 = !how.use_takx;
+                    if (dst_fmt == takio::AudioFormat::Wav) {
+                        how.cfg.ape_tags = how.use_takx ? takx::TakxCodec::inspect_file(damaged_utf8).tags
+                                                        : extract_tak_ape_tags(damaged_utf8);
+                        no_tags = how.cfg.ape_tags.empty();
+                    }
+                    written = encode_folder_file(how, copy, temp_utf8, progress, hashes);
+                } else {
+                    // The decoders write the whole original of a .wav copy, whichever kind of .wav it was.
+                    how.decode_to = src_fmt == takio::AudioFormat::Rf64 ? takio::AudioFormat::Wav : src_fmt;
+                    if (lower_extension(src_fs) == ".aifc") how.topts.out_format_hint = "aifc";
+                    std::string warning;
+                    written = decode_folder_file(how, copy, temp_utf8, warning, hashes);
+                }
+                if (!written) return stop(Result::Interrupted, {});
+            } catch (const std::exception &ex) {
+                if (interrupted()) return stop(Result::Interrupted, {});
+                return stop(Result::NotRestored, std::string("it cannot be written: ") + ex.what());
+            }
+            std::string const hash = whole_file_hash(temp_fs);
+            if (interrupted()) return stop(Result::Interrupted, {});
+
+            if (same_bytes) {
+                if (hash != recorded.src_hash) {
+                    return stop(Result::NotRestored, "the copy gives back its audio, but not the same file");
+                }
+            } else {
+                takio::AudioStreamHeader got;
+                // A .flac may leave its number of samples open.
+                if (!probe_any_audio_header(temp_utf8, src_fmt, got, lossy) || got.audio_md5 != want.audio_md5 ||
+                    (want.frames != 0 && got.frames != want.frames) || got.channels != want.channels ||
+                    got.sample_rate != want.sample_rate || got.bits_per_sample != want.bits_per_sample ||
+                    got.is_float != want.is_float) {
+                    return stop(Result::NotRestored, "the audio of the copy does not have the MD5 in its header");
+                }
+            }
+            r.st.src_hash = hash;
+            r.st.src_size = static_cast<uint64_t>(std::filesystem::file_size(temp_fs, ec));
+            r.st.sample_hash = sample_source_hash(temp_fs, r.st.src_size);
+
+            // Something else has the name now; is it the file that takc writes?
+            auto const stop_as_changed = [&](std::string note) {
+                if (whole_file_hash(src_fs) == hash && read_mtime_ticks(src_fs, r.st.src_mtime_ticks)) {
+                    return stop(Result::AlreadyRestored, {});
+                }
+                return stop(interrupted() ? Result::Interrupted : Result::NotRestored, std::move(note));
+            };
+            if (!in_place && !is_missing(src_fs)) return stop_as_changed("it was changed since");
+            std::string const tags_note = no_tags ? "; without tags, which are not in a .wav copy" : "";
+            if (opts.dry_run) return stop(Result::Restored, tags_note);
+
+            std::filesystem::permissions(temp_fs, status.permissions(), ec);
+            if (!read_mtime_ticks(temp_fs, r.st.src_mtime_ticks)) {
+                return stop(Result::NotRestored, "the time of the new file cannot be read");
+            }
+            std::filesystem::path kept = damaged_fs;
+            bool named_here = false;
+            bool two_names = false;
+            std::string identity;
+            auto const put_back = [&] {
+                if (two_names) {
+                    std::filesystem::remove(kept, ec);
+                } else {
+                    rename_to_free_name(kept, src_fs, ec);
+                }
+            };
+            if (in_place) {
+                identity = file_identity(src_fs);
+                if (identity.empty() || !source_is_as_recorded(src_fs, src_fmt, recorded) ||
+                    whole_file_hash(src_fs) != seen || (!seen.empty() && seen == recorded.src_hash)) {
+                    return stop_as_changed("it changed while takc read it");
+                }
+                int n = 1;
+                while (n < kDamagedNames && !is_missing(damaged_name(src_fs, n)) &&
+                       file_identity(damaged_name(src_fs, n)) != identity) {
+                    ++n;
+                }
+                kept = damaged_name(src_fs, n);
+                two_names = !is_missing(kept);
+                if (two_names && file_identity(kept) != identity) {
+                    return stop(Result::NotRestored, "there are too many damaged files beside it");
+                }
+                if (!two_names) {
+                    test_point("keep");
+                    ec = std::make_error_code(std::errc::not_supported);
+                    if (may_link_files()) std::filesystem::create_hard_link(src_fs, kept, ec);
+                    two_names = !ec;
+                    if (!two_names) rename_to_free_name(src_fs, kept, ec);
+                    named_here = !ec;
+                    // A second takc may be at the same original: the damaged file can have both names now, or its own
+                    // is that of the restored one already.
+                    if (named_here && file_identity(kept) != identity) {
+                        put_back();
+                        return stop_as_changed("it changed while takc read it");
+                    }
+                    if (!named_here) {
+                        if (file_identity(src_fs) != identity) return stop_as_changed("it changed while takc read it");
+                        two_names = file_identity(kept) == identity;
+                        if (!two_names) return stop(Result::NotRestored, "it cannot be renamed: " + ec.message());
+                    }
+                    test_point("kept");
+                }
+            }
+            // Only the damaged file is replaced, and that one has its other name already.
+            std::string const taken =
+                "another file has its name now; the damaged one is '" + utf8_from_path(kept.filename()) + "'";
+            if (two_names && file_identity(src_fs) == identity) {
+                std::filesystem::rename(temp_fs, src_fs, ec);
+            } else {
+                rename_to_free_name(temp_fs, src_fs, ec);
+                if (ec && !is_missing(src_fs)) return stop_as_changed(taken);
+            }
+            if (ec) {
+                if (named_here && (!two_names || file_identity(src_fs) == identity)) put_back();
+                return stop(Result::NotRestored, "it cannot be replaced; it may be in use");
+            }
+            temp.keep();
+            test_point("restored");
+            return stop(Result::Restored,
+                        "; the damaged file is now '" + utf8_from_path(kept.filename()) + "'" + tags_note);
         }
 
         // Runs the built-in whole-file integrity check for .flac, .tak, or .takx.
@@ -3134,6 +3429,12 @@ namespace takc_cli {
         recorded_src_keys.reserve(selected.size());
         for (const auto &rec : selected) recorded_src_keys.insert(rec.st.src_rel_key);
 
+        if (bool header_written = true;
+            opts.restore && !opts.dry_run && !append_to_folder_record(record_path, header_written, {})) {
+            std::cerr << "Error: cannot write to '" << utf8_from_path(record_path) << "'; nothing was restored.\n";
+            return 1;
+        }
+
         InterruptGuard const sig_guard;
 
         if (moved_root_fallback) {
@@ -3154,8 +3455,12 @@ namespace takc_cli {
         size_t differing = 0u;
         size_t lossy_copies = 0u;
         size_t not_compared = 0u;
+        size_t restored = 0u; // with --restore
+        size_t unopened = 0u;
         size_t processed = 0u;
+        bool can_put_back = false; // without --restore
         bool interrupted = false;
+        bool record_failed = false;
         bool any_copy_damaged = false;
 
         std::vector<size_t> missing_indices;
@@ -3170,16 +3475,70 @@ namespace takc_cli {
             progress.set_current(display_src);
 
             std::filesystem::path const src_fs = in_root / path_from_utf8(rec.src_rel);
+            std::filesystem::path const dst_fs =
+                out_root / path_from_utf8(st.dst_name.empty() ? rec.dst_key : st.dst_name);
             std::string const src_utf8 = utf8_from_path(src_fs);
-            takio::AudioFormat const src_fmt = source_format(src_utf8);
             bool const missing = !disk_file_keys.contains(st.src_rel_key) && is_missing(src_fs);
+            // What an ended restoration left: the damaged file under its other name, and nothing or the restored file
+            // under its own.
+            std::filesystem::path const kept = missing || (opts.restore && !has_recorded_facts(src_fs, st))
+                                                   ? find_damaged_original(src_fs, &st)
+                                                   : std::filesystem::path();
+            std::filesystem::path const damaged_fs = missing && !kept.empty() ? kept : src_fs;
+            takio::AudioFormat const src_fmt = source_format(src_utf8, utf8_from_path(damaged_fs));
 
+            auto const write_line = [&](const SourceState &state) {
+                bool header_written = true;
+                return append_to_folder_record(record_path, header_written,
+                                               state_content_line(state) + state_entry_line(rec.dst_key, state));
+            };
+            auto const record_restored = [&](const SourceState &state) {
+                ++restored;
+                progress.report_output((opts.dry_run ? "Would record: " : "Recorded: ") + display_src +
+                                       " (restored by an earlier run)");
+                if (!opts.dry_run && !write_line(state)) record_failed = true;
+            };
             auto const report_damaged = [&](const std::string &why, const SourceState &state, bool as_recorded) {
-                CopyVerdict const cv = inspect_copy_for_damaged_source(out_root, rec.dst_key, state, src_fs, src_utf8,
-                                                                       src_fmt, as_recorded, opts.threads);
+                CopyVerdict cv =
+                    inspect_copy_for_damaged_source(out_root, rec.dst_key, state, src_fs, utf8_from_path(damaged_fs),
+                                                    src_fmt, as_recorded, opts.restore, opts.threads);
                 if (cv.interrupted || g_folder_interrupted.load(std::memory_order_relaxed)) {
                     interrupted = true;
                     return;
+                }
+                if (opts.restore && cv.can_restore) {
+                    Restoration r;
+                    r.note = "its date or size is not the recorded one";
+                    if (as_recorded) {
+                        r = restore_original(src_fs, damaged_fs, src_fmt, dst_fs, state, opts, progress);
+                    }
+                    if (r.result == Restoration::Result::Interrupted) {
+                        interrupted = true;
+                        return;
+                    }
+                    if (r.result == Restoration::Result::AlreadyRestored) { // by a second takc, a moment ago
+                        record_restored(r.st);
+                        return;
+                    }
+                    if (r.result == Restoration::Result::Restored) {
+                        ++restored;
+                        std::string line = opts.dry_run ? "Would restore: " : "Restored: ";
+                        line += display_src;
+                        line += " (";
+                        line += why;
+                        line += r.note;
+                        line += ')';
+                        progress.report_output(line);
+                        if (!opts.dry_run) {
+                            test_point("record");
+                            if (!write_line(r.st)) record_failed = true;
+                            test_point("recorded");
+                        }
+                        return;
+                    }
+                    cv.note += "; not restored: " + r.note;
+                } else if (as_recorded && cv.can_restore) {
+                    can_put_back = true;
                 }
                 if (cv.copy_damaged) any_copy_damaged = true;
                 ++damaged;
@@ -3196,6 +3555,41 @@ namespace takc_cli {
                 }
             };
 
+            if (!missing && (opts.record || !st.src_hash.empty()) &&
+                (!can_open(src_fs) ||
+                 (st.sidecar_sig.starts_with("1:") && !is_missing(path_from_utf8(src_utf8 + "c")) &&
+                  !can_open(path_from_utf8(src_utf8 + "c"))))) {
+                ++unopened;
+                progress.report_output("Not checked: " + display_src +
+                                       " (cannot be opened; it may be in use, or you may not have permission)");
+                ++processed;
+                progress.advance(processed, damaged);
+                continue;
+            }
+            if (missing && !kept.empty()) {
+                report_damaged("only '" + utf8_from_path(kept.filename()) +
+                                   "' is there; its restoration was interrupted",
+                               st, true);
+                if (interrupted || record_failed) break;
+                ++processed;
+                progress.advance(processed, damaged);
+                continue;
+            }
+            if (!missing && !kept.empty()) {
+                Restoration const r = restore_original(src_fs, kept, src_fmt, dst_fs, st, opts, progress);
+                if (r.result == Restoration::Result::Interrupted) {
+                    interrupted = true;
+                    break;
+                }
+                if (r.result == Restoration::Result::AlreadyRestored) {
+                    record_restored(r.st);
+                    if (record_failed) break;
+                    ++processed;
+                    progress.advance(processed, damaged);
+                    continue;
+                }
+            }
+
             if (st.src_hash.empty()) {
                 if (missing) {
                     ++gone;
@@ -3204,27 +3598,22 @@ namespace takc_cli {
                     ++not_recorded;
                 } else {
                     test_point("compare");
-                    Comparison const c =
-                        compare_with_copy(src_fs, out_root / path_from_utf8(st.dst_name), st, opts.threads);
+                    Comparison const c = compare_with_copy(src_fs, dst_fs, st, opts.threads);
                     if (g_folder_interrupted.load(std::memory_order_relaxed)) {
                         interrupted = true;
                         break;
                     }
                     switch (c.result) {
-                    case Comparison::Result::Same: {
-                        bool header_written = true;
+                    case Comparison::Result::Same:
                         test_point("record");
-                        if (!append_to_folder_record(record_path, header_written,
-                                                     state_content_line(c.st) + state_entry_line(rec.dst_key, c.st))) {
-                            progress.finish(processed, damaged);
-                            std::cerr << "Error: cannot write to '" << utf8_from_path(record_path) << "'.\n";
-                            return 1;
+                        if (!write_line(c.st)) {
+                            record_failed = true;
+                            break;
                         }
                         test_point("recorded");
                         ++newly_recorded;
                         ++unchanged;
                         break;
-                    }
                     case Comparison::Result::Differs:
                         ++differing;
                         ++not_recorded;
@@ -3248,7 +3637,7 @@ namespace takc_cli {
                         progress.report_output("Not recorded: " + display_src + " (" + c.why + ")");
                         break;
                     }
-                    if (interrupted) break;
+                    if (interrupted || record_failed) break;
                 }
                 ++processed;
                 progress.advance(processed, damaged);
@@ -3283,7 +3672,7 @@ namespace takc_cli {
 
             if (cur_hash.empty()) {
                 report_damaged("cannot be read", st, as_recorded);
-                if (interrupted) break;
+                if (interrupted || record_failed) break;
                 ++processed;
                 progress.advance(processed, damaged);
                 continue;
@@ -3311,12 +3700,12 @@ namespace takc_cli {
                     progress.report_output("Changed: " + display_src + " (changed, its audio is intact)");
                 } else {
                     report_damaged(check_err.empty() ? "format check failed" : check_err, st, as_recorded);
-                    if (interrupted) break;
+                    if (interrupted || record_failed) break;
                 }
             } else {
                 if (as_recorded) {
                     report_damaged("content changed without a new date or size", st, as_recorded);
-                    if (interrupted) break;
+                    if (interrupted || record_failed) break;
                 } else {
                     ++changed;
                     progress.report_output("Changed: " + display_src +
@@ -3326,6 +3715,12 @@ namespace takc_cli {
 
             ++processed;
             progress.advance(processed, damaged);
+        }
+
+        if (record_failed) {
+            progress.finish(processed, damaged);
+            std::cerr << "Error: cannot write to '" << utf8_from_path(record_path) << "'.\n";
+            return 1;
         }
 
         // Match missing recorded sources against unrecorded audio files by size and MD5.
@@ -3435,10 +3830,18 @@ namespace takc_cli {
             std::cerr << "Interrupted: stopped before completing remaining files.\n";
         }
 
-        size_t const checked_recorded = unchanged + changed + damaged + moved + gone;
-        std::cout << "Sources: " << checked_recorded << " recorded (" << unchanged << " unchanged, " << changed
-                  << " changed, " << damaged << " damaged, " << moved << " moved, " << gone << " gone), " << new_files
-                  << " new, " << not_recorded << " not recorded\n";
+        size_t const checked_recorded = unchanged + restored + changed + damaged + moved + gone + unopened;
+        std::cout << "Sources: " << checked_recorded << " recorded (" << unchanged << " unchanged, ";
+        if (opts.restore) std::cout << restored << (opts.dry_run ? " to restore, " : " restored, ");
+        std::cout << changed << " changed, " << damaged << " damaged, " << moved << " moved, " << gone << " gone";
+        if (unopened > 0u) std::cout << ", " << unopened << " that cannot be opened";
+        std::cout << "), " << new_files << " new, " << not_recorded << " not recorded\n";
+        if (can_put_back) {
+            std::cout << "Note: to put damaged originals back from their copies, run:\n"
+                      << "  takc --verify --source " << quote_shell_path(in_root) << " --restore "
+                      << quote_shell_path(out_root) << "\n";
+        }
+        if (opts.dry_run) std::cout << "Dry run: nothing was written.\n";
         if (opts.record) {
             std::cout << "Compared with their copies: " << newly_recorded << " the same and now recorded, " << differing
                       << " different, " << lossy_copies << " with a lossy copy, " << not_compared << " not compared\n";
@@ -3451,7 +3854,10 @@ namespace takc_cli {
                 << quote_shell_path(out_root) << "\n";
         }
 
-        return (damaged == 0u && differing == 0u && !any_copy_damaged && scan_failures.empty() && !interrupted) ? 0 : 1;
+        return (damaged == 0u && differing == 0u && unopened == 0u && !any_copy_damaged && scan_failures.empty() &&
+                !interrupted)
+                   ? 0
+                   : 1;
     }
 
 } // namespace takc_cli

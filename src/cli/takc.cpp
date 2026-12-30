@@ -67,6 +67,9 @@ static void print_help(const char *prog_name) {
         << "                    against the record, and show how to restore damaged ones from the copy\n"
         << "  --record          With --source: compare the originals that takc 2.14.0 or older converted with\n"
         << "                    their copies, and record those that are the same. Converts nothing\n"
+        << "  --restore         With --source: put damaged originals back from their copies, if they are proven\n"
+        << "                    to be the same. Keeps each damaged file as <name>.damaged. Add --dry-run to\n"
+        << "                    see what it would do\n"
         << "  -tak, --tak, --compat, --format=tak   Use original TAK 2.3.3 compatible format (.tak / .takc)\n"
         << "  -x, -takx, --takx, --format=takx      Use TAK-X " << takx::kFormatVersionString
         << " (.takx / .takxc): bit-exact 8/16/24/32-bit int\n"
@@ -147,6 +150,7 @@ static void print_help(const char *prog_name) {
         << "                    Checks every recorded original in <music> against <library>/.takc_state.tsv\n"
         << "                    (in either direction), names changed, damaged, moved, and gone originals, and\n"
         << "                    prints how to restore damaged ones when the copy still holds the audio.\n"
+        << "                    With --restore, takc puts them back itself.\n"
         << "\n"
         << "Use '-' as input or output for binary stdin/stdout piping (specify -e, -d, -t, or -fi).\n"
         << "Exit codes: 0 on success, 1 on any error or declined overwrite, 2 on partial recovery (--recover).\n\n";
@@ -174,6 +178,7 @@ static int run_takc_main(int argc, char **argv) {
     std::string verify_source_dir;
     bool has_verify_source = false;
     bool record_sources = false;
+    bool restore_sources = false;
     bool force_encode = false;
     bool force_decode = false;
     bool explicit_decode = false;
@@ -220,6 +225,8 @@ static int run_takc_main(int argc, char **argv) {
             has_verify_source = true;
         } else if (arg == "--record") {
             record_sources = true;
+        } else if (arg == "--restore") {
+            restore_sources = true;
         } else if (arg.starts_with("--source=")) {
             verify_source_dir = arg.substr(9);
             if (verify_source_dir.empty()) {
@@ -548,8 +555,9 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
-    if (record_sources && !has_verify_source) {
-        std::cerr << "Error: --record can only be used with --verify --source <dir> and a converted folder.\n";
+    if ((record_sources || restore_sources) && !has_verify_source) {
+        std::cerr << "Error: " << (record_sources ? "--record" : "--restore")
+                  << " can only be used with --verify --source <dir> and a converted folder.\n";
         return 1;
     }
     if (has_verify_source) {
@@ -605,16 +613,18 @@ static int run_takc_main(int argc, char **argv) {
                 return 1;
             }
             if (verify_flag || test_only) {
-                if (want_file_info || force_encode || explicit_decode || recover_damaged || dry_run || prune ||
-                    !output_file.empty()) {
-                    std::cerr << "Error: folder verify (--verify / -t) takes a single folder, no output path, and no "
-                                 "--dry-run or --prune.\n";
+                if (want_file_info || force_encode || explicit_decode || recover_damaged ||
+                    (dry_run && (!restore_sources || record_sources)) || prune || !output_file.empty()) {
+                    std::cerr << "Error: folder verify (--verify / -t) takes a single folder, no output path, no "
+                                 "--prune, and --dry-run only with --restore.\n";
                     return 1;
                 }
                 FolderVerifyOptions vopts;
                 vopts.input_dir = input_file;
                 vopts.source_dir = verify_source_dir;
                 vopts.record = record_sources;
+                vopts.restore = restore_sources;
+                vopts.dry_run = dry_run;
                 vopts.threads = cfg.threads;
                 vopts.no_correction = no_correction;
                 vopts.require_correction = require_correction;
