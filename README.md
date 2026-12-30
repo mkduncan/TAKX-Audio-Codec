@@ -393,7 +393,7 @@ Without `--prune` a moved source is converted again and its old output stays, be
 takc --verify --source /path/to/music /path/to/library
 ```
 
-`takc --verify --source <music> <library>` reads every recorded source in `<music>` again and compares its MD5 with `<library>/.takc_state.tsv`. It writes and repairs nothing without [`--restore`](#putting-damaged-originals-back---restore), and works in both directions (`<music> -> <library>` and `<library> -> <flac_or_wav>`).
+`takc --verify --source <music> <library>` reads every recorded source in `<music>` again and compares its MD5 with `<library>/.takc_state.tsv`. It writes and repairs nothing without [`--restore`](#putting-damaged-originals-back---restore), and works in both directions (`<music> -> <library>` and `<library> -> <flac_or_wav>`). It checks as many files at once as `-tn` allows, at most eight, and reads from one of them at a time, so that a hard disk is not slowed down.
 
 How each source is classified:
 

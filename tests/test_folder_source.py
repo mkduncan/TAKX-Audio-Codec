@@ -787,6 +787,13 @@ def main() -> int:
             f"moved_diff={set(rep.moved.items())^set(want.moved.items())}, "
             f"gone_diff={rep.gone^want.gone}",
         )
+        for threads in ("-tn1", "-tn4"):
+            r_thr = run("--verify", threads, "--source", music200, lib200)
+            check(
+                (r_thr.returncode, r_thr.stdout, r_thr.stderr) == (r_mut.returncode, r_mut.stdout, r_mut.stderr),
+                f"the same report with {threads}",
+                f"rc={r_thr.returncode}, err={r_thr.stderr.strip()[:300]!r}",
+            )
         check(
             all(
                 (k in new_date) == ("copy holds the audio as it was at the last conversion" in rep.damaged[k])
