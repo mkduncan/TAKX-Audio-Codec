@@ -3259,8 +3259,7 @@ namespace takc_cli {
             bool other_width = false; // the copy was made with --pcm-bits
             auto const is_one_spot = [](const takio::WavDifference &diff) {
                 uint64_t const frame = static_cast<uint64_t>(diff.a.channels) * diff.a.bits_per_sample / 8u;
-                uint64_t const spot = diff.frames == 0u ? 0u : (diff.last - diff.first + 1u) * frame;
-                return spot < kOneSpot && spot * 2u <= diff.a.frames * frame;
+                return diff.spread < kOneSpot && diff.spread * 2u <= diff.a.frames * frame;
             };
             try {
                 if (dst_fmt == takio::AudioFormat::Takx && takx::TakxCodec::inspect_file(dst_utf8).is_lossy) {
@@ -3272,14 +3271,29 @@ namespace takc_cli {
             }
             try {
                 std::string const original = decode_to_wav(src_utf8, src_fmt, "0", threads, original_temp);
-                d = takio::compare_wav_samples(original, copy, &g_folder_interrupted, false, ignore_header_size);
-                if ((d.a.bits_per_sample != d.b.bits_per_sample || d.a.is_float != d.b.is_float) && !d.b.is_float &&
-                    d.a.channels == d.b.channels && d.a.sample_rate == d.b.sample_rate && d.a.frames == d.b.frames) {
+                d = takio::compare_wav_samples(original, copy, &g_folder_interrupted, nullptr, ignore_header_size);
+                takio::WavEncoding const says{d.a.bits_per_sample, d.a.is_float};
+                if (!d.b.is_float && says != takio::WavEncoding{d.b.bits_per_sample, false}) {
                     takio::WavDifference const as_converted =
-                        takio::compare_wav_samples(original, copy, &g_folder_interrupted, true, ignore_header_size);
+                        takio::compare_wav_samples(original, copy, &g_folder_interrupted, &says, ignore_header_size);
                     // Otherwise only the header of the original differs, which is damage.
-                    other_width = is_one_spot(as_converted) || !is_one_spot(d);
-                    if (other_width) d = as_converted;
+                    if (is_one_spot(as_converted) || !is_one_spot(d)) {
+                        d = as_converted;
+                        other_width = d.a.channels == d.b.channels && d.a.sample_rate == d.b.sample_rate &&
+                                      d.a.frames == d.b.frames;
+                    }
+                }
+                // A damaged header can say the wrong width.
+                for (auto const &is : {takio::WavEncoding{8u, false}, takio::WavEncoding{16u, false},
+                                       takio::WavEncoding{24u, false}, takio::WavEncoding{32u, false},
+                                       takio::WavEncoding{32u, true}, takio::WavEncoding{64u, true}}) {
+                    if (is_one_spot(d) || d.b.is_float) break;
+                    if (is == says) continue;
+                    takio::WavDifference const as_converted = takio::compare_wav_samples(
+                        original, copy, &g_folder_interrupted, &is, ignore_header_size, kOneSpot);
+                    if (!is_one_spot(as_converted)) continue;
+                    d = as_converted;
+                    other_width = false;
                 }
             } catch (const takio::FfmpegMissing &) {
                 return change;

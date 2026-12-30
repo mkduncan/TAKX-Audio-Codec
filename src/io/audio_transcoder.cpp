@@ -888,7 +888,8 @@ namespace takio {
     }
 
     WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
-                                      const std::atomic<bool> *cancel, bool convert_a, bool a_to_end) {
+                                      const std::atomic<bool> *cancel, const WavEncoding *a_is, bool a_to_end,
+                                      uint64_t most) {
         WavDifference d;
         uint64_t to_end_a = 0;
         uint64_t to_end_b = 0;
@@ -896,28 +897,35 @@ namespace takio {
         std::ifstream b = open_wav_samples(path_b, d.b, to_end_b);
         d.a_goes_on = d.a.frames != d.b.frames && to_end_a == d.b.frames;
         if (a_to_end && d.a_goes_on) d.a.frames = to_end_a;
-        if (convert_a && (d.b.is_float || d.a.channels != d.b.channels)) {
+        if (a_is != nullptr && d.b.is_float) {
             throw std::runtime_error("cannot compare " + path_a + " with " + path_b);
         }
-        size_t const frame_a = static_cast<size_t>(d.a.channels) * d.a.bits_per_sample / 8u;
+        AudioStreamHeader format_a = d.a;
+        if (a_is != nullptr) {
+            format_a.channels = d.b.channels;
+            format_a.bits_per_sample = a_is->bits;
+            format_a.is_float = a_is->is_float;
+        }
+        size_t const frame_a = static_cast<size_t>(format_a.channels) * format_a.bits_per_sample / 8u;
         size_t const frame_b = static_cast<size_t>(d.b.channels) * d.b.bits_per_sample / 8u;
-        size_t const frame = convert_a ? frame_b : frame_a;
-        uint64_t const frames =
-            convert_a ? std::min(d.a.frames, d.b.frames) : std::min(d.a.frames * frame_a, d.b.frames * frame_b) / frame;
+        size_t const frame = a_is != nullptr ? frame_b : frame_a;
+        uint64_t const bytes_a = d.a.frames * d.a.channels * (d.a.bits_per_sample / 8u);
+        uint64_t const frames = a_is != nullptr ? std::min(bytes_a / frame_a, d.b.frames)
+                                                : std::min(bytes_a, d.b.frames * frame_b) / frame;
         size_t const at_once = 65536u / std::max(frame_a, frame_b);
         DecodedAudio samples;
-        samples.channels = d.a.channels;
+        samples.channels = format_a.channels;
         std::vector<uint8_t> &buf_a = samples.wav_pcm;
         std::vector<uint8_t> buf_b(at_once * frame);
-        for (uint64_t at = 0; at < frames;) {
+        for (uint64_t at = 0; at < frames && (most == 0u || d.spread < most);) {
             if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");
             size_t const n = static_cast<size_t>(std::min<uint64_t>(at_once, frames - at));
             buf_a.resize(n * frame_a);
             a.read(reinterpret_cast<char *>(buf_a.data()), static_cast<std::streamsize>(n * frame_a));
             b.read(reinterpret_cast<char *>(buf_b.data()), static_cast<std::streamsize>(n * frame));
             if (!a || !b) throw std::runtime_error("cannot read " + (a ? path_b : path_a));
-            if (convert_a) {
-                samples.kind = pcm_kind_of(d.a);
+            if (a_is != nullptr) {
+                samples.kind = pcm_kind_of(format_a);
                 samples.num_frames = n;
                 convert_pcm_bits_in_place(samples, d.b.bits_per_sample);
             }
@@ -927,6 +935,7 @@ namespace takio {
                     if (d.frames++ == 0u) d.first = at + i;
                     d.last = at + i;
                 }
+                d.spread = d.frames == 0u ? 0u : (d.last - d.first + 1u) * frame_a;
             }
             at += n;
         }
