@@ -1614,6 +1614,7 @@ namespace takio {
         ifs.seekg(12);
         uint64_t frames = 0;
         uint64_t frame = 0;
+        uint64_t block = 0;
         std::optional<uint64_t> audio;
         for (;;) {
             uint8_t head[8]{};
@@ -1638,12 +1639,15 @@ namespace takio {
             } else if (std::memcmp(head, "SSND", 4) == 0 && size >= 8u) {
                 ifs.read(reinterpret_cast<char *>(body), 8);
                 uint64_t const before = 8u + static_cast<uint64_t>(rd_be32(body));
+                block = rd_be32(body + 4u);
                 audio = size - std::min<uint64_t>(before, size);
             }
             ifs.clear();
             ifs.seekg(next);
         }
-        return frame != 0u && audio && *audio / frame == frames;
+        if (frame == 0u || !audio || *audio / frame < frames) return false;
+        // The last block of a file that is written in blocks can hold padding.
+        return *audio - frames * frame < std::max(frame, block);
     }
 
 } // namespace takio

@@ -1674,6 +1674,14 @@ def main() -> int:
                 with_note(wi_src / f"{name}.wav", b"first take")
             for name in ("narrow", "single"):
                 write_aiff_16s(wi_src / f"{name}.aiff", de_pcm)
+            # Written in blocks of 512 bytes, the last one with padding
+            write_aiff_16s(wi_src / "padded.aiff", de_pcm)
+            data = (wi_src / "padded.aiff").read_bytes()
+            ssnd = data.index(b"SSND")
+            padding = -len(de_pcm) % 512
+            head = struct.pack(">III", 8 + len(de_pcm) + padding, 0, 512)
+            (wi_src / "padded.aiff").write_bytes(data[: ssnd + 4] + head + data[ssnd + 16 :] + bytes(padding))
+            with_note(wi_src / "padded.aiff", b"first take")
             # A program that wrote to a stream did not know the length.
             data = (wi_src / "long.wav").read_bytes()
             data = data[:12] + b"note\x0a\0\0\0first take" + data[12:40] + b"\xff" * 4 + data[44:]
@@ -1683,9 +1691,8 @@ def main() -> int:
             headers["float"] = {20: b"\x03\0"}
             headers["long"] = {40: (width * 2 * 88200 + 4).to_bytes(4, "little")}
             wi_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in headers}
-            for name in ("tagged", "silent", "open"):
-                at = (wi_src / f"{name}.wav").read_bytes().index(b"first take")
-                edit_file(wi_src / f"{name}.wav", at, b"other take")
+            for name in ("tagged.wav", "silent.wav", "open.wav", "padded.aiff"):
+                edit_file(wi_src / name, (wi_src / name).read_bytes().index(b"first take"), b"other take")
             whole = (wi_src / "flipped.wav").read_bytes()
             middle = 44 + (len(whole) - 44) // 2
             edit_file(wi_src / "flipped.wav", middle + 5, bytes([whole[middle + 5] ^ 0x40]))
@@ -1713,6 +1720,7 @@ def main() -> int:
                         "tagged.wav": "but not its audio",
                         "silent.wav": "but not its audio",
                         "open.wav": "but not its audio",
+                        "padded.aiff": "but not its audio",
                         "edited.wav": "of 88200 samples differ, from 0:00.000 to 0:01.499",
                         "noise16.wav": "88200 of 88200 samples differ",
                         "noise32.wav": f"{n_wide} of {n_wide} samples differ",
@@ -1733,7 +1741,7 @@ def main() -> int:
             r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
             check(
                 r_wi.returncode == 1
-                and parse_summary(r_wi.stdout)[:4] == (16, 6, 0, 10)
+                and parse_summary(r_wi.stdout)[:4] == (17, 7, 0, 10)
                 and (wi_lib / "flipped.takx").read_bytes() == wi_copy
                 and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers)
                 and all((wi_lib / f"{name}.takx").read_bytes() == copy for name, copy in aiff_copies.items()),
