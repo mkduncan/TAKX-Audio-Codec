@@ -3284,9 +3284,9 @@ namespace takc_cli {
                     }
                 }
                 // A damaged header can say the wrong width.
-                for (auto const &is : {takio::WavEncoding{8u, false}, takio::WavEncoding{16u, false},
-                                       takio::WavEncoding{24u, false}, takio::WavEncoding{32u, false},
-                                       takio::WavEncoding{32u, true}, takio::WavEncoding{64u, true}}) {
+                for (auto const &is :
+                     {takio::WavEncoding{8u, false}, takio::WavEncoding{16u, false}, takio::WavEncoding{24u, false},
+                      takio::WavEncoding{32u, false}, takio::WavEncoding{32u, true}, takio::WavEncoding{64u, true}}) {
                     if (is_one_spot(d) || d.b.is_float) break;
                     if (is == says) continue;
                     takio::WavDifference const as_converted = takio::compare_wav_samples(

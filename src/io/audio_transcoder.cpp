@@ -910,8 +910,8 @@ namespace takio {
         size_t const frame_b = static_cast<size_t>(d.b.channels) * d.b.bits_per_sample / 8u;
         size_t const frame = a_is != nullptr ? frame_b : frame_a;
         uint64_t const bytes_a = d.a.frames * d.a.channels * (d.a.bits_per_sample / 8u);
-        uint64_t const frames = a_is != nullptr ? std::min(bytes_a / frame_a, d.b.frames)
-                                                : std::min(bytes_a, d.b.frames * frame_b) / frame;
+        uint64_t const frames =
+            a_is != nullptr ? std::min(bytes_a / frame_a, d.b.frames) : std::min(bytes_a, d.b.frames * frame_b) / frame;
         size_t const at_once = 65536u / std::max(frame_a, frame_b);
         DecodedAudio samples;
         samples.channels = format_a.channels;
