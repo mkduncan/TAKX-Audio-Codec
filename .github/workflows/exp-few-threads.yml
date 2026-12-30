@@ -13,13 +13,15 @@ jobs:
       - run: |
           sudo apt-get update -q && sudo apt-get install -y -q gdb ninja-build
           sudo sysctl -w kernel.core_pattern=/tmp/core.%p kernel.core_uses_pid=0
-          cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build b --target takc
+          cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-g1 -DTAKX_BUILD_SHARED=ON && cmake --build b --target takc
       - run: |
           cat > t.py <<'PY'
           import resource, subprocess, sys, wave, random, array, glob, os
           takc = glob.glob("b/**/takc", recursive=True)[0]
-          r = random.Random(1); a = array.array("h", (int(8000 * r.random()) for _ in range(2 * 44100 * 4)))
-          w = wave.open("few.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(a.tobytes()); w.close()
+          sys.path.insert(0, "tests")
+          from test_tak_compat_extended import make_stereo16_pcm, write_wav
+          from pathlib import Path
+          write_wav(Path("few.wav"), make_stereo16_pcm(30000, 44100), 44100, 2, 16)
           subprocess.run([takc, "-e", "-tak", "-p0", "-fsl512", "-overwrite", "-q", "few.wav", "few.tak"], check=True)
           def dec(mib, n, core=False):
               def pre():
@@ -29,7 +31,7 @@ jobs:
               return subprocess.run([takc, "-d", f"-tn{n}", "-q", "few.tak", "o.wav"], capture_output=True, preexec_fn=pre)
           enough = next(m for m in range(16, 1024, 8) if dec(m, 1).returncode == 0)
           crashes = 0
-          for spare in range(8, 300, 4):
+          for spare in range(8, 160, 4):
               seen = {}
               for _ in range(6):
                   x = dec(enough + spare, 32, True)
@@ -39,6 +41,6 @@ jobs:
           print("crashes", crashes)
           for c in glob.glob("/tmp/core.*")[:3]:
               print(c, flush=True)
-              subprocess.run(["gdb", "-batch", "-ex", "bt 30", "-ex", "info threads", takc, c])
+              subprocess.run(["gdb", "-batch", "-ex", "bt 40", "-ex", "info threads", takc, c])
           PY
           python3 t.py
