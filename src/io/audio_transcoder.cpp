@@ -846,6 +846,65 @@ namespace takio {
         return out;
     }
 
+    // Opens an uncompressed WAV file at its first sample, and reads its format and number of samples.
+    static std::ifstream open_wav_samples(const std::string &path, AudioStreamHeader &format) {
+        if (!probe_pcm_container_header(path, AudioFormat::Wav, format)) {
+            throw std::runtime_error("no uncompressed WAV file: " + path);
+        }
+        std::ifstream file(path_from_utf8(path), std::ios::binary);
+        file.seekg(0, std::ios::end);
+        std::streamoff const end = file.tellg();
+        std::streamoff at = 12;
+        uint64_t ds64_size = 0;
+        for (;;) {
+            uint8_t head[24]{};
+            file.seekg(at);
+            file.read(reinterpret_cast<char *>(head), 8);
+            if (!file) throw std::runtime_error("no audio in " + path);
+            uint64_t size = rd_le32(head + 4u);
+            at += 8;
+            if (std::memcmp(head, "data", 4) == 0) {
+                if (size == 0xFFFFFFFFu && ds64_size != 0u) size = ds64_size;
+                size = std::min(size, static_cast<uint64_t>(end - at));
+                format.frames = size / (static_cast<uint64_t>(format.channels) * format.bits_per_sample / 8u);
+                return file;
+            }
+            if (std::memcmp(head, "ds64", 4) == 0 && size >= 16u) {
+                file.read(reinterpret_cast<char *>(head), 16);
+                ds64_size = rd_le64(head + 8u);
+            }
+            at += static_cast<std::streamoff>(size + (size & 1u));
+        }
+    }
+
+    WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
+                                      const std::atomic<bool> *cancel) {
+        WavDifference d;
+        std::ifstream a = open_wav_samples(path_a, d.a);
+        std::ifstream b = open_wav_samples(path_b, d.b);
+        size_t const frame = static_cast<size_t>(d.a.channels) * d.a.bits_per_sample / 8u;
+        size_t const frame_b = static_cast<size_t>(d.b.channels) * d.b.bits_per_sample / 8u;
+        uint64_t const frames = std::min(d.a.frames * frame, d.b.frames * frame_b) / frame;
+        std::vector<char> buf_a(65536u / frame * frame);
+        std::vector<char> buf_b(buf_a.size());
+        for (uint64_t at = 0; at < frames;) {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");
+            size_t const n = static_cast<size_t>(std::min<uint64_t>(buf_a.size() / frame, frames - at));
+            a.read(buf_a.data(), static_cast<std::streamsize>(n * frame));
+            b.read(buf_b.data(), static_cast<std::streamsize>(n * frame));
+            if (!a || !b) throw std::runtime_error("cannot read " + (a ? path_b : path_a));
+            if (std::memcmp(buf_a.data(), buf_b.data(), n * frame) != 0) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (std::memcmp(buf_a.data() + i * frame, buf_b.data() + i * frame, frame) == 0) continue;
+                    if (d.frames++ == 0u) d.first = at + i;
+                    d.last = at + i;
+                }
+            }
+            at += n;
+        }
+        return d;
+    }
+
     // Decodes the file that was just written and throws unless it holds the audio of `dec`. Hashes and frees that audio
     // first, so that two decoded copies are never in memory together.
     static void verify_written_audio(const std::string &path, AudioFormat fmt, DecodedAudio &dec,

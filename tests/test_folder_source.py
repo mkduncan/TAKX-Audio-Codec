@@ -7,6 +7,7 @@
   2. `takc --verify --source <music> <library>` in both directions against an oracle
      written from the rules in README.md, plus shell execution of printed restore commands
      on paths containing spaces, `'`, `$`, `&`, and Japanese letters.
+  3. A new date and the same size: damage in one spot is told from an edit.
 
 Works with an unpacked packaged takc: pass `--takc <path>` or set `TAKC_BIN`.
 Needs only the Python standard library (and ffmpeg on PATH for the FFmpeg checks).
@@ -704,14 +705,11 @@ def main() -> int:
                     want.damaged.add(rel)
                 elif off in (3, 4):
                     # Flip a byte in audio with NEW mtime:
-                    # .flac -> own check fails -> damaged; others -> changed since conversion
-                    if ext == ".flac":
-                        flip_byte_in_file(p, find_flac_audio_offset(p.read_bytes()), keep_mtime=False)
-                        want.damaged.add(rel)
-                        new_date.add(rel)
-                    else:
-                        flip_byte_in_file(p, len(p.read_bytes()) // 2, keep_mtime=False)
-                        want.changed_meta.add(rel)
+                    # .flac -> own check fails -> damaged; others -> only one sample differs from the copy -> damaged
+                    where = find_flac_audio_offset(p.read_bytes()) if ext == ".flac" else len(p.read_bytes()) // 2
+                    flip_byte_in_file(p, where, keep_mtime=False)
+                    want.damaged.add(rel)
+                    new_date.add(rel)
                 elif off in (5, 6):
                     # Retag FLAC (keep mtime on 5, new mtime on 6) -> audio intact -> changed_intact;
                     # For non-FLAC: edit content & change size (new audio) -> changed_meta
@@ -1459,6 +1457,157 @@ def main() -> int:
                 f"{name} is untouched and its audio of the last conversion lies beside it",
             )
         assert edited.read_bytes() == edited_bytes
+
+        # =====================================================================
+        print("\n=== 9. Damaged or edited? A new date, the same size, and no checks in the format ===")
+        # =====================================================================
+        de_src = work / "de_src"
+        de_lib = work / "de_lib"
+        second = 44100 * 4
+        de_pcm = make_pcm16_stereo(2 * 44100, 77)
+        quieter = b"".join(struct.pack("<h", v // 2) for (v,) in struct.iter_unpack("<h", de_pcm))
+        de_writers = {"wav": write_wav_16s, "aiff": write_aiff_16s, "caf": write_caf_16s, "au": write_au_16s}
+
+        def with_note(path: Path, note: bytes) -> None:
+            """Adds a chunk after the audio of a .wav or .aiff file."""
+            order = "little" if path.suffix == ".wav" else "big"
+            head = b"note" if path.suffix == ".wav" else b"ANNO"
+            data = path.read_bytes() + head + len(note).to_bytes(4, order) + note
+            path.write_bytes(data[:4] + (len(data) - 8).to_bytes(4, order) + data[8:])
+
+        def files_of(root: Path) -> dict[str, bytes]:
+            return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != RECORD}
+
+        for ext, write in de_writers.items():
+            (de_src / ext).mkdir(parents=True)
+            for name in ("flipped", "zeroed", "quieter", "shifted", "cut", "touched"):
+                write(de_src / f"{ext}/{name}.{ext}", de_pcm)
+            write(de_src / f"{ext}/short.{ext}", de_pcm[:400])
+        for ext in ("wav", "aiff"):
+            de_writers[ext](de_src / f"{ext}/tagged.{ext}", de_pcm)
+            with_note(de_src / f"{ext}/tagged.{ext}", b"first take")
+        write_wav_16s(de_src / "wav/rate.wav", de_pcm)
+        assert run("-e", "-x", "-p0", "-q", de_src, de_lib).returncode == 0
+        de_good = files_of(de_src)
+        de_copies = files_of(de_lib)
+
+        de_damaged: dict[str, str] = {}
+        de_changed: dict[str, str] = {}
+        for ext, write in de_writers.items():
+            for name, pcm, why in (
+                ("quieter", quieter, "of 88200 samples differ, from 0:00.000 to 0:01.999"),
+                ("shifted", de_pcm[: second // 2] + de_pcm[second:] + bytes(second // 2),
+                 "of 88200 samples differ, from 0:00.500 to 0:01.999"),
+                ("cut", de_pcm[:second], "changed since the conversion; convert it again"),
+                ("short", quieter[:400], "of 100 samples differ, from 0:00.000 to 0:00.002"),
+            ):
+                path = de_src / f"{ext}/{name}.{ext}"
+                times = path.stat()
+                write(path, pcm)
+                os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns + 5_000_000_000))
+                de_changed[f"{ext}/{name}.{ext}"] = why
+            flipped, zeroed, touched = (f"{ext}/{name}.{ext}" for name in ("flipped", "zeroed", "touched"))
+            middle = len(de_good[flipped]) - len(de_pcm) + second
+            for byte in (0, 401, 902):
+                edit_file(de_src / flipped, middle + byte, bytes([de_good[flipped][middle + byte] ^ 0x20]))
+            edit_file(de_src / zeroed, middle, bytes(4096))
+            edit_file(de_src / touched, 0, de_good[touched][:1])
+            de_damaged[flipped] = "3 of 88200 samples differ, from 0:01.000 to 0:01.005"
+            de_damaged[zeroed] = "1024 of 88200 samples differ, from 0:01.000 to 0:01.023"
+        for tagged in ("wav/tagged.wav", "aiff/tagged.aiff"):
+            edit_file(de_src / tagged, de_good[tagged].index(b"first take"), b"other take")
+            de_changed[tagged] = "but not its audio"
+        edit_file(de_src / "wav/rate.wav", 24, (48000).to_bytes(4, "little"))
+        de_damaged["wav/rate.wav"] = (
+            "it has 88200 samples of 16-bit 48000 Hz 2 ch, and its copy 88200 of 16-bit 44100 Hz 2 ch, although no sample differs"
+        )
+        de_edited = files_of(de_src)
+
+        def lines_of(stdout: str, word: str) -> dict[str, str]:
+            found = (ln[len(word) + 2 :].partition(" (") for ln in stdout.splitlines() if ln.startswith(word + ": "))
+            return {norm_rel(name): why.removesuffix(")") for name, _, why in found}
+
+        def as_wanted(got: dict[str, str], want: dict[str, str]) -> bool:
+            return got.keys() == want.keys() and all(want[k] in got[k] for k in want)
+
+        r_de = run("--verify", "--source", de_src, de_lib)
+        check(
+            r_de.returncode == 1 and as_wanted(lines_of(r_de.stdout, "Damaged"), de_damaged),
+            "flipped bytes, a zeroed block of 4 KiB and a new sample rate are damage, with how much differs and where",
+            f"rc={r_de.returncode}, {lines_of(r_de.stdout, 'Damaged')}",
+        )
+        check(
+            as_wanted(lines_of(r_de.stdout, "Changed"), de_changed),
+            "a new volume, a shift, a cut and new tags are edits; a new date alone is nothing",
+            f"{lines_of(r_de.stdout, 'Changed')}",
+        )
+        r_de = run("--verify", "--source", de_src, "--restore", de_lib)
+        de_not = lines_of(r_de.stdout, "Damaged")
+        check(
+            r_de.returncode == 1
+            and de_not.keys() == de_damaged.keys()
+            and all("not restored: its date or size is not the recorded one" in why for why in de_not.values())
+            and files_of(de_src) == de_edited,
+            "--restore leaves all of them alone",
+            f"rc={r_de.returncode}, {de_not}",
+        )
+        cmd = parse_verify_source_output(r_de.stdout).restore_cmds.get("wav/zeroed.wav", "")
+        rs = run_shell_command(cmd, takc_dir, work)
+        beside = de_src / "wav/zeroed.restored.wav"
+        check(
+            rs.returncode == 0 and beside.is_file() and beside.read_bytes() == de_good["wav/zeroed.wav"],
+            "the printed command writes the original beside the damaged .wav",
+            f"cmd={cmd!r}, err={rs.stderr.strip()[:200]!r}",
+        )
+        beside.unlink(missing_ok=True)
+
+        n_all, n_kept = len(de_good), len(de_damaged)
+        for label, r in (
+            ("--dry-run", run("-e", "-x", "-p0", "--dry-run", de_src, de_lib)),
+            ("a conversion", run("-e", "-x", "-p0", "-q", de_src, de_lib)),
+        ):
+            errors = [ln for ln in r.stderr.splitlines() if "kept existing output" in ln]
+            count = f"({n_all - n_kept} to convert, 0 to skip, {n_kept} to fail)" if label == "--dry-run" else (
+                f"({n_all - n_kept} converted, 0 skipped, {n_kept} failed)"
+            )
+            check(
+                r.returncode == 1
+                and count in r.stdout
+                and len(errors) == n_kept
+                and all(any(name in norm_rel(ln) and why in ln for ln in errors) for name, why in de_damaged.items()),
+                f"{label} names the {n_kept} files whose good copy stays, and takes all others",
+                f"rc={r.returncode}, out={r.stdout[-300:]!r}, err={r.stderr.strip()[-600:]!r}",
+            )
+        de_now = files_of(de_lib)
+        kept_copies = {Path(name).with_suffix(".takx").as_posix() for name in de_damaged}
+        check(
+            de_now.keys() == de_copies.keys()
+            and all(de_now[c] == de_copies[c] for c in kept_copies)
+            and all(de_now[c] != de_copies[c] for c in de_now if Path(c).stem in ("quieter", "shifted", "cut", "short")),
+            "their copies are as before, and those of the edited files are new",
+            f"{sorted(c for c in de_now if de_now[c] == de_copies[c])}",
+        )
+        check(
+            decode_to_pcm_md5(takc, de_lib / "au/quieter.takx", tmp_chk, "de_quieter") == hashlib.md5(quieter).hexdigest(),
+            "a new volume is in the new copy",
+        )
+
+        # The two ways that the message names to convert one of them all the same.
+        (de_lib / "au/zeroed.takx").unlink()
+        r_de = run("-e", "-x", "-p0", "-q", de_src, de_lib)
+        check(
+            r_de.returncode == 1
+            and parse_summary(r_de.stdout)[:4] == (n_all, 1, n_all - n_kept, n_kept - 1)
+            and (de_lib / "au/zeroed.takx").read_bytes() != de_copies["au/zeroed.takx"],
+            "without the old copy, the file is converted",
+            f"rc={r_de.returncode}, {parse_summary(r_de.stdout)[:4]}",
+        )
+        r_de = run("-e", "-x", "-p0", "-overwrite", "-q", de_src, de_lib)
+        check(
+            r_de.returncode == 0 and run("--verify", "--source", de_src, de_lib).returncode == 0,
+            "-overwrite converts all of them",
+            f"rc={r_de.returncode}, err={r_de.stderr.strip()[:300]!r}",
+        )
 
     print(f"\nSUMMARY [folder_source_suite]: PASS={counts['passed']}, FAIL={counts['failed']}, TOTAL={counts['passed'] + counts['failed']}")
     return 0 if counts["failed"] == 0 else 1

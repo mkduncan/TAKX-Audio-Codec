@@ -42,7 +42,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.15.0 A Converted Folder Follows Its Source, Several Files at Once, Cut-Off Tags (`V2150-01`–`V2150-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.16.0 Your Originals Are Safe Too (`V2160-01`–`V2160-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
-| 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-02`) | 2 | 2 | 0 | 0 | 0 | 0 |
+| 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 
 ---
 
@@ -52,6 +52,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 |---|---|---|---|---|---|
 | V2180-01 | `takc --verify --source <music> --restore <library>` makes a damaged original again from its copy and replaces it only when the new file is proven to be the same; the damaged file stays as `<name>.damaged` (`src/cli/takc_folder.cpp`) | `verified` | `a9e4c39` | `folder_restore_suite` (44 cases): 200 originals compared with the files before the damage, and a kill at each step | Lossy originals, those with a correction file, read-only files, and links are not restored |
 | V2180-02 | Missing memory is an error everywhere in the library and never ends the program; tables are made when a stream needs them; a `.tak` is decoded with the threads that start (`src/takx/`, `include/takx/`, `src/cli/takc_compat_decode.cpp`) | `verified` | `694a28d` | `library_memory_errors` refuses each allocation once (Linux and Windows x64: with the code of `a9e4c39` the program was ended there), `library_memory_size`, `tak_compat_extended` | On Windows the program was ended where the compiler built a lambda with a copy of the configuration in it |
+| V2180-03 | An original without checksums that has a new date and differs from its copy in one spot is treated as damaged, and its copy stays; other changes are described (`src/cli/takc_folder.cpp`, `src/io/audio_transcoder.cpp`) | `verified` | `TKX3COMMIT` | `folder_source_suite`, section 9: `.wav`, `.aiff`, `.caf`, and `.au`, each with nine changes | An edit of less than 64 KiB in one spot looks the same as damage; the message says so |
 
 ---
 
