@@ -1,0 +1,27 @@
+name: exp-several
+on:
+  push:
+    branches: [exp/2.18.0-several-originals]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - shell: bash
+        run: |
+          git worktree add ../old cd57c1b
+          for d in "$PWD" "$PWD/../old"; do
+            cmake -S "$d" -B "$d/b" -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+            cmake --build "$d/b" --config Release --target takc --parallel 4
+          done
+      - shell: bash
+        run: python3 .github/exp_several.py
