@@ -1384,7 +1384,7 @@ namespace takio::detail {
                 std::memcmp(hdr + 8u, "WAVE", 4) != 0) {
                 return false;
             }
-            for (int iter = 0; iter < 256; ++iter) {
+            for (;;) {
                 uint8_t chdr[8]{};
                 ifs.read(reinterpret_cast<char *>(chdr), 8);
                 if (ifs.gcount() != 8) return false;
@@ -1416,10 +1416,9 @@ namespace takio::detail {
                     return true;
                 }
                 uint64_t const skip = static_cast<uint64_t>(csz) + static_cast<uint64_t>(csz & 1u);
-                ifs.seekg(static_cast<std::streamoff>(skip), std::ios::cur);
+                if (skip != 0u) ifs.seekg(static_cast<std::streamoff>(skip), std::ios::cur);
                 if (!ifs) return false;
             }
-            return false;
         }
 
         if (fmt == AudioFormat::Wave64) {

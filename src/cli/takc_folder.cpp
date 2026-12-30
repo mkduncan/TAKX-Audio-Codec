@@ -3251,6 +3251,12 @@ namespace takc_cli {
             takio::TempWavGuard original_temp;
             std::string copy;
             takio::WavDifference d;
+            bool other_width = false; // the copy was made with --pcm-bits
+            auto const is_one_spot = [](const takio::WavDifference &diff) {
+                uint64_t const frame = static_cast<uint64_t>(diff.a.channels) * diff.a.bits_per_sample / 8u;
+                uint64_t const spot = diff.frames == 0u ? 0u : (diff.last - diff.first + 1u) * frame;
+                return spot < kOneSpot && spot * 2u <= diff.a.frames * frame;
+            };
             try {
                 if (dst_fmt == takio::AudioFormat::Takx && takx::TakxCodec::inspect_file(dst_utf8).is_lossy) {
                     return change;
@@ -3260,8 +3266,16 @@ namespace takc_cli {
                 return change;
             }
             try {
-                d = takio::compare_wav_samples(decode_to_wav(src_utf8, src_fmt, "0", threads, original_temp), copy,
-                                               &g_folder_interrupted);
+                std::string const original = decode_to_wav(src_utf8, src_fmt, "0", threads, original_temp);
+                d = takio::compare_wav_samples(original, copy, &g_folder_interrupted);
+                if ((d.a.bits_per_sample != d.b.bits_per_sample || d.a.is_float != d.b.is_float) && !d.b.is_float &&
+                    d.a.channels == d.b.channels && d.a.sample_rate == d.b.sample_rate && d.a.frames == d.b.frames) {
+                    takio::WavDifference const as_converted =
+                        takio::compare_wav_samples(original, copy, &g_folder_interrupted, true);
+                    // Otherwise only the header of the original differs, which is damage.
+                    other_width = is_one_spot(as_converted) || !is_one_spot(d);
+                    if (other_width) d = as_converted;
+                }
             } catch (const takio::FfmpegMissing &) {
                 return change;
             } catch (const std::exception &ex) {
@@ -3269,11 +3283,9 @@ namespace takc_cli {
                 change.text = std::string("it cannot be read any more (") + ex.what() + ")";
                 return change;
             }
-            uint64_t const frame = static_cast<uint64_t>(d.a.channels) * d.a.bits_per_sample / 8u;
-            uint64_t const spot = d.frames == 0u ? 0u : (d.last - d.first + 1u) * frame;
             std::string const now = format_stream_desc(d.a);
             std::string const before = format_stream_desc(d.b);
-            bool const same_header = now == before && d.a.frames == d.b.frames;
+            bool const same_header = (now == before && d.a.frames == d.b.frames) || other_width;
             if (!same_header) {
                 change.text = "it has " + std::to_string(d.a.frames) + " samples of " + now + ", and its copy " +
                               std::to_string(d.b.frames) + " of " + before;
@@ -3285,7 +3297,7 @@ namespace takc_cli {
                 std::string const last = format_time(d.last, d.a.sample_rate);
                 change.text += first == last ? "at " + first : "from " + first + " to " + last;
             }
-            if (spot >= kOneSpot || spot * 2u > d.a.frames * frame) {
+            if (!is_one_spot(d)) {
                 change.kind = AudioChange::Kind::Edited;
             } else {
                 change.kind = same_header && d.frames == 0u ? AudioChange::Kind::SameAudio : AudioChange::Kind::OneSpot;

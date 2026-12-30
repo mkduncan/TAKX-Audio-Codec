@@ -1640,6 +1640,75 @@ def main() -> int:
             f"rc={r_de.returncode}, err={r_de.stderr.strip()[:300]!r}",
         )
 
+        # A copy made with --pcm-bits never has the samples of the original as they are.
+        for bits, write in (("24", write_wav_16s), ("16", lambda path, _: write_wav_24s(path, 2 * 44100, 78))):
+            wi_src = work / f"to_{bits}"
+            wi_lib = work / f"to_{bits}_lib"
+            wi_src.mkdir()
+            for name in ("tagged", "flipped", "edited"):
+                write(wi_src / f"{name}.wav", de_pcm)
+            write_wav_16s(wi_src / "silent.wav", bytes(len(de_pcm)))
+            for name in ("tagged", "silent"):
+                with_note(wi_src / f"{name}.wav", b"first take")
+            assert run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib).returncode == 0
+            wi_copy = (wi_lib / "flipped.takx").read_bytes()
+            for name in ("tagged", "silent"):
+                at = (wi_src / f"{name}.wav").read_bytes().index(b"first take")
+                edit_file(wi_src / f"{name}.wav", at, b"other take")
+            whole = (wi_src / "flipped.wav").read_bytes()
+            middle = 44 + (len(whole) - 44) // 2
+            edit_file(wi_src / "flipped.wav", middle + 5, bytes([whole[middle + 5] ^ 0x40]))
+            edit_file(wi_src / "edited.wav", 44, bytes((len(whole) - 44) // 4 * 3))
+            r_wi = run("--verify", "--source", wi_src, wi_lib)
+            check(
+                r_wi.returncode == 1
+                and as_wanted(
+                    lines_of(r_wi.stdout, "Changed"),
+                    {
+                        "tagged.wav": "but not its audio",
+                        "silent.wav": "but not its audio",
+                        "edited.wav": "of 88200 samples differ, from 0:00.000 to 0:01.499",
+                    },
+                )
+                and as_wanted(
+                    lines_of(r_wi.stdout, "Damaged"), {"flipped.wav": "1 of 88200 samples differ, at 0:01.000"}
+                ),
+                f"a copy made with --pcm-bits={bits} is compared as if the original were converted again",
+                f"rc={r_wi.returncode}, {lines_of(r_wi.stdout, 'Changed')}, {lines_of(r_wi.stdout, 'Damaged')}",
+            )
+            r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
+            check(
+                r_wi.returncode == 1
+                and parse_summary(r_wi.stdout)[:4] == (4, 3, 0, 1)
+                and (wi_lib / "flipped.takx").read_bytes() == wi_copy,
+                f"with --pcm-bits={bits}, only the damaged original keeps its copy",
+                f"rc={r_wi.returncode}, {parse_summary(r_wi.stdout)[:4]}, err={r_wi.stderr.strip()[-300:]!r}",
+            )
+
+        # The format of a .wav may stand behind any number of other chunks.
+        ch_src = work / "chunks"
+        ch_lib = work / "chunks_lib"
+        ch_src.mkdir()
+        chunks = ch_src / "a.wav"
+        write_wav_16s(chunks, de_pcm)
+        data = chunks.read_bytes()
+        data = data[:12] + b"JUNK\x02\0\0\0ab" * 300 + data[12:] + b"note\x0a\0\0\0first take"
+        chunks.write_bytes(data[:4] + (len(data) - 8).to_bytes(4, "little") + data[8:])
+        assert run("-e", "-x", "-p0", "-q", ch_src, ch_lib).returncode == 0
+        edit_file(chunks, len(data) - 10, b"other take")
+        r_ch = run("--verify", "--source", ch_src, ch_lib)
+        check(
+            r_ch.returncode == 0 and as_wanted(lines_of(r_ch.stdout, "Changed"), {"a.wav": "but not its audio"}),
+            "new tags in a .wav with 300 chunks before its format are an edit",
+            f"rc={r_ch.returncode}, out={r_ch.stdout[-300:]!r}",
+        )
+        r_ch = run("-e", "-x", "-p0", "-q", ch_src, ch_lib)
+        check(
+            r_ch.returncode == 0 and parse_summary(r_ch.stdout)[1] == 1,
+            "and the file is converted again",
+            f"rc={r_ch.returncode}, {parse_summary(r_ch.stdout)[:4]}, err={r_ch.stderr.strip()[-300:]!r}",
+        )
+
     print(f"\nSUMMARY [folder_source_suite]: PASS={counts['passed']}, FAIL={counts['failed']}, TOTAL={counts['passed'] + counts['failed']}")
     return 0 if counts["failed"] == 0 else 1
 

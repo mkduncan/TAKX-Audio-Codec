@@ -877,22 +877,44 @@ namespace takio {
         }
     }
 
+    static PcmKind pcm_kind_of(const AudioStreamHeader &format) {
+        if (format.is_float) return format.bits_per_sample == 64u ? PcmKind::Float64 : PcmKind::Float32;
+        return format.bits_per_sample == 8u    ? PcmKind::Int8
+               : format.bits_per_sample == 16u ? PcmKind::Int16
+               : format.bits_per_sample == 24u ? PcmKind::Int24
+                                               : PcmKind::Int32;
+    }
+
     WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
-                                      const std::atomic<bool> *cancel) {
+                                      const std::atomic<bool> *cancel, bool convert_a) {
         WavDifference d;
         std::ifstream a = open_wav_samples(path_a, d.a);
         std::ifstream b = open_wav_samples(path_b, d.b);
-        size_t const frame = static_cast<size_t>(d.a.channels) * d.a.bits_per_sample / 8u;
+        if (convert_a && (d.b.is_float || d.a.channels != d.b.channels)) {
+            throw std::runtime_error("cannot compare " + path_a + " with " + path_b);
+        }
+        size_t const frame_a = static_cast<size_t>(d.a.channels) * d.a.bits_per_sample / 8u;
         size_t const frame_b = static_cast<size_t>(d.b.channels) * d.b.bits_per_sample / 8u;
-        uint64_t const frames = std::min(d.a.frames * frame, d.b.frames * frame_b) / frame;
-        std::vector<char> buf_a(65536u / frame * frame);
-        std::vector<char> buf_b(buf_a.size());
+        size_t const frame = convert_a ? frame_b : frame_a;
+        uint64_t const frames =
+            convert_a ? std::min(d.a.frames, d.b.frames) : std::min(d.a.frames * frame_a, d.b.frames * frame_b) / frame;
+        size_t const at_once = 65536u / std::max(frame_a, frame_b);
+        DecodedAudio samples;
+        samples.channels = d.a.channels;
+        std::vector<uint8_t> &buf_a = samples.wav_pcm;
+        std::vector<uint8_t> buf_b(at_once * frame);
         for (uint64_t at = 0; at < frames;) {
             if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");
-            size_t const n = static_cast<size_t>(std::min<uint64_t>(buf_a.size() / frame, frames - at));
-            a.read(buf_a.data(), static_cast<std::streamsize>(n * frame));
-            b.read(buf_b.data(), static_cast<std::streamsize>(n * frame));
+            size_t const n = static_cast<size_t>(std::min<uint64_t>(at_once, frames - at));
+            buf_a.resize(n * frame_a);
+            a.read(reinterpret_cast<char *>(buf_a.data()), static_cast<std::streamsize>(n * frame_a));
+            b.read(reinterpret_cast<char *>(buf_b.data()), static_cast<std::streamsize>(n * frame));
             if (!a || !b) throw std::runtime_error("cannot read " + (a ? path_b : path_a));
+            if (convert_a) {
+                samples.kind = pcm_kind_of(d.a);
+                samples.num_frames = n;
+                convert_pcm_bits_in_place(samples, d.b.bits_per_sample);
+            }
             if (std::memcmp(buf_a.data(), buf_b.data(), n * frame) != 0) {
                 for (size_t i = 0; i < n; ++i) {
                     if (std::memcmp(buf_a.data() + i * frame, buf_b.data() + i * frame, frame) == 0) continue;
