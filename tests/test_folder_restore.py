@@ -374,6 +374,44 @@ def main() -> int:
                     f"first {first.returncode} {out[-300:]!r} {err[-200:]!r}; second {output_of(second)}; then {output_of(r)}",
                 )
 
+        for links in (True, False):
+            damaged = set_up()
+            flag = work / f"go_new_{links}"
+            first = start("--verify", "--source", k_src, "--restore", k_lib, stop=f"wait:kept:{flag}", links=links)
+            deadline = time.monotonic() + 60
+            while not Path(str(flag) + ".reached").exists() and first.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            (k_src / "new").write_bytes(b"somebody else's file")
+            os.replace(k_src / "new", k_src / "a.wav")
+            flag.touch()
+            out, err = first.communicate()
+            check(
+                first.returncode == 1
+                and (k_src / "a.wav").read_bytes() == b"somebody else's file"
+                and (k_src / "a.wav.damaged").read_bytes() == damaged["a.wav"]
+                and "another file has its name now" in out
+                and is_whole(k_src / "b.flac", k_pcm["b.flac"])
+                and {p.name for p in k_src.iterdir()} == {*k_pcm, "a.wav.damaged", "b.flac.damaged"},
+                f"a file that gets the original's name meanwhile stays{'' if links else ', without hard links'}",
+                f"{first.returncode} {out[-500:]!r} {err[-200:]!r}",
+            )
+
+        set_up()
+        write_flac_with_blocks(k_src / "b.flac", k_pcm["b.flac"], [("TITLE", "B")], [], [])
+        data = bytearray((k_src / "b.flac").read_bytes())
+        data[21] &= 0xF0  # the lower 36 bits of the eight bytes at 18 are the number of samples
+        data[22:26] = bytes(4)
+        (k_src / "b.flac").write_bytes(data)
+        shutil.rmtree(k_lib)
+        convert("-e", "-x", "-p0", k_src, k_lib)
+        damage(k_src / "b.flac")
+        r = restore(k_src, k_lib)
+        check(
+            r.returncode == 0 and is_whole(k_src / "b.flac", k_pcm["b.flac"]) and "1 restored" in r.stdout,
+            "a .flac that does not say how many samples it has is restored",
+            output_of(r),
+        )
+
         damaged = set_up()
         both = [start("--verify", "--source", k_src, "--restore", k_lib) for _ in range(2)]
         for p in both:

@@ -2986,8 +2986,9 @@ namespace takc_cli {
                 }
             } else {
                 takio::AudioStreamHeader got;
+                // A .flac may leave its number of samples open.
                 if (!probe_any_audio_header(temp_utf8, src_fmt, got, lossy) || got.audio_md5 != want.audio_md5 ||
-                    got.frames != want.frames || got.channels != want.channels || got.sample_rate != want.sample_rate ||
+                    (want.frames != 0 && got.frames != want.frames) || got.channels != want.channels || got.sample_rate != want.sample_rate ||
                     got.bits_per_sample != want.bits_per_sample || got.is_float != want.is_float) {
                     return stop(Result::NotRestored, "the audio of the copy does not have the MD5 in its header");
                 }
@@ -2997,11 +2998,11 @@ namespace takc_cli {
             r.st.sample_hash = sample_source_hash(temp_fs, r.st.src_size);
 
             // Something else has the name now; is it the file that takc writes?
-            auto const stop_as_changed = [&](const char *note) {
+            auto const stop_as_changed = [&](std::string note) {
                 if (whole_file_hash(src_fs) == hash && read_mtime_ticks(src_fs, r.st.src_mtime_ticks)) {
                     return stop(Result::AlreadyRestored, {});
                 }
-                return stop(interrupted() ? Result::Interrupted : Result::NotRestored, note);
+                return stop(interrupted() ? Result::Interrupted : Result::NotRestored, std::move(note));
             };
             if (!in_place && !is_missing(src_fs)) return stop_as_changed("it was changed since");
             std::string const tags_note = no_tags ? "; without tags, which are not in a .wav copy" : "";
@@ -3059,9 +3060,16 @@ namespace takc_cli {
                     test_point("kept");
                 }
             }
-            try {
-                atomic_replace_file(temp_utf8, src_utf8);
-            } catch (const std::exception &) {
+            // Only the damaged file is replaced, and that one has its other name already.
+            std::string const taken =
+                "another file has its name now; the damaged one is '" + utf8_from_path(kept.filename()) + "'";
+            if (two_names && file_identity(src_fs) == identity) {
+                std::filesystem::rename(temp_fs, src_fs, ec);
+            } else {
+                rename_to_free_name(temp_fs, src_fs, ec);
+                if (ec && !is_missing(src_fs)) return stop_as_changed(taken);
+            }
+            if (ec) {
                 if (named_here && (!two_names || file_identity(src_fs) == identity)) put_back();
                 return stop(Result::NotRestored, "it cannot be replaced; it may be in use");
             }
