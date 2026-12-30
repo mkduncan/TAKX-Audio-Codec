@@ -74,8 +74,9 @@ namespace takx {
         std::string const tmp_corr_path = want_corr ? (corr_path + suffix) : std::string{};
 
         struct FileCleanupGuard {
-            std::string p1;
-            std::string p2;
+            // Made here: while an exception is thrown, there may be no memory for them.
+            std::filesystem::path p1;
+            std::filesystem::path p2;
             bool committed = false;
             ~FileCleanupGuard() noexcept {
                 if (!committed) {

@@ -531,33 +531,56 @@ def main() -> int:
             "D10: .tak decode uses unique temp name and preserves pre-existing <out>.tmp",
         )
 
-        # A .tak that is decoded with several threads needs none of them: with too little memory for all, it goes on
-        # with those that start. Each stack takes 8 MiB of addresses.
+        # A .tak that is decoded with several threads needs none of them: it goes on with those that start. When there
+        # is no memory for the work itself, that is an error, and no part of the output stays.
         if sys.platform == "linux":
             import resource
+
+            def threads_of_this_user() -> int:
+                count = 0
+                for process in Path("/proc").glob("[0-9]*"):
+                    try:
+                        if process.stat().st_uid == os.getuid():
+                            count += len(list((process / "task").iterdir()))
+                    except OSError:
+                        pass  # it has ended
+                return count
 
             few_wav, few_tak, few_out = tmp / "few.wav", tmp / "few.tak", tmp / "few_out.wav"
             write_wav(few_wav, pcm_multi, 44100, 2, 16)
             r_few = run_cmd([takc, "-e", "-tak", "-p0", "-fsl512", "-overwrite", "-q", str(few_wav), str(few_tak)])
 
-            def decode_within(mib: int, threads: int) -> subprocess.CompletedProcess[bytes]:
+            def decode_within(limit: int, value: int, threads: int) -> subprocess.CompletedProcess[bytes]:
                 few_out.unlink(missing_ok=True)
                 return subprocess.run(
                     [str(takc), "-d", f"-tn{threads}", "-q", str(few_tak), str(few_out)],
                     capture_output=True,
                     check=False,
-                    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (mib << 20, mib << 20)),
+                    preexec_fn=lambda: resource.setrlimit(limit, (value, resource.getrlimit(limit)[1])),
                 )
 
-            enough = next((mib for mib in range(16, 1024, 8) if decode_within(mib, 1).returncode == 0), 0)
             errors = []
-            for spare in range(16, 152, 8):
-                r_few = decode_within(enough + spare, 32)
+            for spare in (-1000, 2, 4, 8, 16):
+                r_few = decode_within(resource.RLIMIT_NPROC, max(1, threads_of_this_user() + spare), 32)
                 if r_few.returncode != 0 or few_out.read_bytes() != few_wav.read_bytes():
+                    errors.append(f"{spare} more: {r_few.returncode} {r_few.stderr[-120:]!r}")
+            check(not errors, "a .tak is decoded with the threads that start, however few", "; ".join(errors)[:600])
+
+            enough = next(
+                (mib for mib in range(16, 1024, 8) if decode_within(resource.RLIMIT_AS, mib << 20, 1).returncode == 0), 0
+            )
+            errors = []
+            for spare in range(-12, 160, 4):
+                r_few = decode_within(resource.RLIMIT_AS, (enough + spare) << 20, 32)
+                if r_few.returncode == 0:
+                    ok = few_out.read_bytes() == few_wav.read_bytes()
+                else:
+                    ok = r_few.returncode > 0 and not list(tmp.glob("few_out.wav*"))
+                if not ok:
                     errors.append(f"{enough} + {spare} MiB: {r_few.returncode} {r_few.stderr[-120:]!r}")
             check(
                 enough > 0 and not errors,
-                "a .tak is decoded with the threads that start, however few",
+                "a .tak that is decoded with too little memory gives an error and leaves no file",
                 "; ".join(errors)[:600],
             )
 

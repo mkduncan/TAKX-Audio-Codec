@@ -184,19 +184,19 @@ namespace takc_cli {
     // before the output stream so the stream is closed before the file is removed.
     class PartialOutputFile {
       public:
-        void track(std::string path) { path_ = std::move(path); }
+        void track(const std::string &path) { path_ = path_from_utf8(path); }
 
         void keep() { path_.clear(); }
 
         ~PartialOutputFile() {
             if (!path_.empty()) {
                 std::error_code ec;
-                std::filesystem::remove(path_from_utf8(path_), ec);
+                std::filesystem::remove(path_, ec);
             }
         }
 
       private:
-        std::string path_;
+        std::filesystem::path path_; // made at once: while an exception is thrown, there may be no memory for it
     };
 
     inline std::string make_sibling_temp_path(const std::string &dest_path) {

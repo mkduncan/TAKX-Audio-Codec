@@ -17,6 +17,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ### Fixed
 - **A `.tak` is decoded even if not all threads can be started.** 2.17.0 fixed this for everything else; decoding one `.tak` with several threads still ended with an error.
+- **When the memory runs out, the library reports it instead of ending the program.** It did not where frames are handed to the threads and where the encoder expands its predictors: a program that uses the library was ended there, also in single-threaded encoding. The temporary output file is removed in any case now. In `takc` this concerned `.tak` files too.
 
 ## [2.17.0] - 2026-12-29
 
