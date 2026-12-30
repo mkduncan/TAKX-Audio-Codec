@@ -1755,7 +1755,7 @@ def main() -> int:
         (fl_src / "empty.wav").write_bytes(b"RF64" + bytes([255] * 4) + data + b"first take")
         fl_libs = {"takx": work / "fields_takx", "tak": work / "fields_tak"}
         assert run("-e", "-x", "-p0", "-q", fl_src, fl_libs["takx"]).returncode == 0
-        assert run("-e", "-p0", "-q", fl_src, fl_libs["tak"]).returncode == 1  # .tak holds no empty file
+        assert run("-e", "-tak", "-p0", "-q", fl_src, fl_libs["tak"]).returncode == 1  # .tak holds no empty file
         edit_file(fl_src / "align.wav", 32, bytes([2, 0]))
         edit_file(fl_src / "guid.wav", 12 + 8 + 24 + 15, bytes([0]))
         edit_file(fl_src / "empty.wav", (fl_src / "empty.wav").stat().st_size - 10, b"other take")
