@@ -550,14 +550,17 @@ def main() -> int:
             write_wav(few_wav, pcm_multi, 44100, 2, 16)
             r_few = run_cmd([takc, "-e", "-tak", "-p0", "-fsl512", "-overwrite", "-q", str(few_wav), str(few_tak)])
 
-            def decode_within(limit: int, value: int, threads: int) -> subprocess.CompletedProcess[bytes]:
-                few_out.unlink(missing_ok=True)
+            def takc_within(limit: int, value: int, *args: str) -> subprocess.CompletedProcess[bytes]:
                 return subprocess.run(
-                    [str(takc), "-d", f"-tn{threads}", "-q", str(few_tak), str(few_out)],
+                    [str(takc), *args],
                     capture_output=True,
                     check=False,
                     preexec_fn=lambda: resource.setrlimit(limit, (value, resource.getrlimit(limit)[1])),
                 )
+
+            def decode_within(limit: int, value: int, threads: int) -> subprocess.CompletedProcess[bytes]:
+                few_out.unlink(missing_ok=True)
+                return takc_within(limit, value, "-d", f"-tn{threads}", "-q", str(few_tak), str(few_out))
 
             errors = []
             for spare in (-1000, 2, 4, 8, 16):
@@ -566,20 +569,22 @@ def main() -> int:
                     errors.append(f"{spare} more: {r_few.returncode} {r_few.stderr[-120:]!r}")
             check(not errors, "a .tak is decoded with the threads that start, however few", "; ".join(errors)[:600])
 
+            # Below the first limit, the system cannot even load the program.
+            loads = next((mib for mib in range(1, 256) if takc_within(resource.RLIMIT_AS, mib << 20, "-h").returncode == 0), 0)
             enough = next(
-                (mib for mib in range(16, 1024, 8) if decode_within(resource.RLIMIT_AS, mib << 20, 1).returncode == 0), 0
+                (mib for mib in range(loads, 1024) if decode_within(resource.RLIMIT_AS, mib << 20, 1).returncode == 0), 0
             )
             errors = []
-            for spare in range(-12, 160, 4):
-                r_few = decode_within(resource.RLIMIT_AS, (enough + spare) << 20, 32)
+            for mib in [*range(loads + 2, enough, 1), *range(enough, enough + 160, 4)]:
+                r_few = decode_within(resource.RLIMIT_AS, mib << 20, 32)
                 if r_few.returncode == 0:
                     ok = few_out.read_bytes() == few_wav.read_bytes()
                 else:
                     ok = r_few.returncode > 0 and not list(tmp.glob("few_out.wav*"))
                 if not ok:
-                    errors.append(f"{enough} + {spare} MiB: {r_few.returncode} {r_few.stderr[-120:]!r}")
+                    errors.append(f"{mib} MiB of {enough}: {r_few.returncode} {r_few.stderr[-120:]!r}")
             check(
-                enough > 0 and not errors,
+                0 < loads < enough and not errors,
                 "a .tak that is decoded with too little memory gives an error and leaves no file",
                 "; ".join(errors)[:600],
             )
