@@ -1673,12 +1673,16 @@ def main() -> int:
                 with_note(wi_src / f"{name}.wav", b"first take")
             for name in ("narrow", "single"):
                 write_aiff_16s(wi_src / f"{name}.aiff", de_pcm)
+            # A program that wrote to a stream did not know the length.
+            data = (wi_src / "long.wav").read_bytes()
+            data = data[:12] + b"note\x0a\0\0\0first take" + data[12:40] + b"\xff" * 4 + data[44:]
+            (wi_src / "open.wav").write_bytes(data[:4] + b"\xff" * 4 + data[8:])
             assert run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib).returncode == 0
             wi_copy = (wi_lib / "flipped.takx").read_bytes()
             headers["float"] = {20: b"\x03\0"}
             headers["long"] = {40: (width * 2 * 88200 + 4).to_bytes(4, "little")}
             wi_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in headers}
-            for name in ("tagged", "silent"):
+            for name in ("tagged", "silent", "open"):
                 at = (wi_src / f"{name}.wav").read_bytes().index(b"first take")
                 edit_file(wi_src / f"{name}.wav", at, b"other take")
             whole = (wi_src / "flipped.wav").read_bytes()
@@ -1707,6 +1711,7 @@ def main() -> int:
                     {
                         "tagged.wav": "but not its audio",
                         "silent.wav": "but not its audio",
+                        "open.wav": "but not its audio",
                         "edited.wav": "of 88200 samples differ, from 0:00.000 to 0:01.499",
                         "noise16.wav": "88200 of 88200 samples differ",
                         "noise32.wav": f"{n_wide} of {n_wide} samples differ",
@@ -1727,7 +1732,7 @@ def main() -> int:
             r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
             check(
                 r_wi.returncode == 1
-                and parse_summary(r_wi.stdout)[:4] == (14, 5, 0, 9)
+                and parse_summary(r_wi.stdout)[:4] == (15, 6, 0, 9)
                 and (wi_lib / "flipped.takx").read_bytes() == wi_copy
                 and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers)
                 and all((wi_lib / f"{name}.takx").read_bytes() == copy for name, copy in aiff_copies.items()),

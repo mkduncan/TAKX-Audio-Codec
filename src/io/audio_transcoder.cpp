@@ -866,7 +866,8 @@ namespace takio {
             uint64_t size = rd_le32(head + 4u);
             at += 8;
             if (std::memcmp(head, "data", 4) == 0) {
-                if (size == 0xFFFFFFFFu && ds64_size != 0u) size = ds64_size;
+                // A program that wrote to a stream did not know the length.
+                if (size == 0xFFFFFFFFu) size = ds64_size != 0u ? ds64_size : static_cast<uint64_t>(end - at);
                 uint64_t const frame = static_cast<uint64_t>(format.channels) * format.bits_per_sample / 8u;
                 to_end = static_cast<uint64_t>(end - at) / frame;
                 format.frames = std::min(size / frame, to_end);

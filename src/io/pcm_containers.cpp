@@ -1371,43 +1371,6 @@ namespace takio::detail {
             os.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
     }
 
-    bool aiff_header_fits_audio(const std::string &path) {
-        std::ifstream ifs(path_from_utf8(path), std::ios::binary);
-        ifs.seekg(12);
-        uint64_t frames = 0;
-        uint64_t frame = 0;
-        std::optional<uint64_t> audio;
-        for (;;) {
-            uint8_t head[8]{};
-            ifs.read(reinterpret_cast<char *>(head), 8);
-            if (ifs.gcount() != 8) break;
-            uint32_t const size = rd_be32(head + 4u);
-            std::streamoff const next = static_cast<std::streamoff>(ifs.tellg()) + size + (size & 1u);
-            uint8_t body[22]{};
-            if (std::memcmp(head, "COMM", 4) == 0 && size >= 18u) {
-                ifs.read(reinterpret_cast<char *>(body), std::min<std::streamsize>(size, 22));
-                std::string const kind =
-                    size < 22u ? "none" : to_lower_ascii(std::string(reinterpret_cast<const char *>(body + 18u), 4u));
-                uint64_t const bytes = kind == "ulaw" || kind == "alaw" ? 1u
-                                       : kind == "fl32"                 ? 4u
-                                       : kind == "fl64"                 ? 8u
-                                       : kind == "none" || kind == "twos" || kind == "sowt"
-                                           ? (rd_be16(body + 6u) + 7u) / 8u
-                                           : 0u;
-                if (bytes == 0u) return true;
-                frames = rd_be32(body + 2u);
-                frame = rd_be16(body) * bytes;
-            } else if (std::memcmp(head, "SSND", 4) == 0 && size >= 8u) {
-                ifs.read(reinterpret_cast<char *>(body), 8);
-                uint64_t const before = 8u + static_cast<uint64_t>(rd_be32(body));
-                audio = size - std::min<uint64_t>(before, size);
-            }
-            ifs.clear();
-            ifs.seekg(next);
-        }
-        return frame != 0u && audio && *audio / frame == frames;
-    }
-
     bool probe_pcm_container_header(const std::string &path, AudioFormat fmt, AudioStreamHeader &out) {
         out = AudioStreamHeader{};
         std::ifstream ifs(path_from_utf8(path), std::ios::binary);
@@ -1641,3 +1604,46 @@ namespace takio::detail {
     }
 
 } // namespace takio::detail
+
+namespace takio {
+
+    using namespace detail;
+
+    bool aiff_header_fits_audio(const std::string &path) {
+        std::ifstream ifs(path_from_utf8(path), std::ios::binary);
+        ifs.seekg(12);
+        uint64_t frames = 0;
+        uint64_t frame = 0;
+        std::optional<uint64_t> audio;
+        for (;;) {
+            uint8_t head[8]{};
+            ifs.read(reinterpret_cast<char *>(head), 8);
+            if (ifs.gcount() != 8) break;
+            uint32_t const size = rd_be32(head + 4u);
+            std::streamoff const next = static_cast<std::streamoff>(ifs.tellg()) + size + (size & 1u);
+            uint8_t body[22]{};
+            if (std::memcmp(head, "COMM", 4) == 0 && size >= 18u) {
+                ifs.read(reinterpret_cast<char *>(body), std::min<std::streamsize>(size, 22));
+                std::string const kind =
+                    size < 22u ? "none" : to_lower_ascii(std::string(reinterpret_cast<const char *>(body + 18u), 4u));
+                uint64_t const bytes = kind == "ulaw" || kind == "alaw" ? 1u
+                                       : kind == "fl32"                 ? 4u
+                                       : kind == "fl64"                 ? 8u
+                                       : kind == "none" || kind == "twos" || kind == "sowt"
+                                           ? (rd_be16(body + 6u) + 7u) / 8u
+                                           : 0u;
+                if (bytes == 0u) return true;
+                frames = rd_be32(body + 2u);
+                frame = rd_be16(body) * bytes;
+            } else if (std::memcmp(head, "SSND", 4) == 0 && size >= 8u) {
+                ifs.read(reinterpret_cast<char *>(body), 8);
+                uint64_t const before = 8u + static_cast<uint64_t>(rd_be32(body));
+                audio = size - std::min<uint64_t>(before, size);
+            }
+            ifs.clear();
+            ifs.seekg(next);
+        }
+        return frame != 0u && audio && *audio / frame == frames;
+    }
+
+} // namespace takio

@@ -3313,7 +3313,8 @@ namespace takc_cli {
                 if (d.a_goes_on) change.text += with_ihs;
             } else if (d.a_is_short) {
                 change.text = "its header gives more audio than there is" + with_ihs;
-            } else if (src_fmt == takio::AudioFormat::Aiff && !takio::aiff_header_fits_audio(src_utf8)) {
+            } else if (other_width && src_fmt == takio::AudioFormat::Aiff &&
+                       !takio::aiff_header_fits_audio(src_utf8)) {
                 change.text = "its header gives another amount of audio than there is";
             }
             bool const same_header = change.text.empty();
