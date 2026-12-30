@@ -1,0 +1,44 @@
+name: exp-few-threads
+on:
+  push:
+    branches: [exp/2.18.0-few-threads]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gdb ninja-build
+          sudo sysctl -w kernel.core_pattern=/tmp/core.%p kernel.core_uses_pid=0
+          cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build b --target takc
+      - run: |
+          cat > t.py <<'PY'
+          import resource, subprocess, sys, wave, random, array, glob, os
+          takc = glob.glob("b/**/takc", recursive=True)[0]
+          r = random.Random(1); a = array.array("h", (int(8000 * r.random()) for _ in range(2 * 44100 * 4)))
+          w = wave.open("few.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(a.tobytes()); w.close()
+          subprocess.run([takc, "-e", "-tak", "-p0", "-fsl512", "-overwrite", "-q", "few.wav", "few.tak"], check=True)
+          def dec(mib, n, core=False):
+              def pre():
+                  resource.setrlimit(resource.RLIMIT_AS, (mib << 20, mib << 20))
+                  if core: resource.setrlimit(resource.RLIMIT_CORE, (resource.RLIM_INFINITY,) * 2)
+              if os.path.exists("o.wav"): os.unlink("o.wav")
+              return subprocess.run([takc, "-d", f"-tn{n}", "-q", "few.tak", "o.wav"], capture_output=True, preexec_fn=pre)
+          enough = next(m for m in range(16, 1024, 8) if dec(m, 1).returncode == 0)
+          crashes = 0
+          for spare in range(8, 300, 4):
+              seen = {}
+              for _ in range(6):
+                  x = dec(enough + spare, 32, True)
+                  k = (x.returncode, x.stderr[-60:]); seen[k] = seen.get(k, 0) + 1
+                  crashes += x.returncode < 0
+              print(enough, spare, seen)
+          print("crashes", crashes)
+          for c in glob.glob("/tmp/core.*")[:3]:
+              print(c, flush=True)
+              subprocess.run(["gdb", "-batch", "-ex", "bt 30", "-ex", "info threads", takc, c])
+          PY
+          python3 t.py
