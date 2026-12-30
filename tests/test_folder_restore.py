@@ -274,7 +274,7 @@ def main() -> int:
             for p in src.rglob("*.restored.*"):
                 p.unlink()
 
-            for rel in [*want_not, *edited]:
+            for rel in {*want_not, *edited}:
                 (src / rel).unlink()
             r = restore(src, lib)
             check(
