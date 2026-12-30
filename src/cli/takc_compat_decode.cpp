@@ -1499,7 +1499,7 @@ namespace takc_cli {
         return out;
     }
 
-    StreamInfo check_tak_header(const std::string &tak_path) {
+    StreamInfo check_tak_header(const std::string &tak_path, std::string *md5_out) {
         std::ifstream ifs(tak_path, std::ios::binary | std::ios::ate);
         if (!ifs) throw std::runtime_error("cannot open input file: " + tak_path);
         auto const size = static_cast<uint64_t>(ifs.tellg());
@@ -1508,6 +1508,7 @@ namespace takc_cli {
         std::string err;
         if (!parse_metadata_stream(ifs, size, md, err, true)) throw std::runtime_error("invalid TAK file: " + err);
         if (!md.has_stream_info || md.audio_start >= size) throw std::runtime_error("invalid TAK file: no audio");
+        if (md5_out != nullptr) *md5_out = md.has_md5 ? hex16(md.md5) : std::string();
         return md.stream_info;
     }
 
