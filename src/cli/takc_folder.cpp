@@ -3306,20 +3306,27 @@ namespace takc_cli {
             }
             std::string const now = format_stream_desc(d.a);
             std::string const before = format_stream_desc(d.b);
-            bool const same_header = (now == before && d.a.frames == d.b.frames) || other_width;
-            if (!same_header) {
+            std::string const with_ihs = " (made with -ihs? Then give -ihs here, too)";
+            if ((now != before || d.a.frames != d.b.frames) && !other_width) {
                 change.text = "it has " + std::to_string(d.a.frames) + " samples of " + now + ", and its copy " +
                               std::to_string(d.b.frames) + " of " + before;
-                if (d.a_goes_on) change.text += " (made with -ihs? Then give -ihs here, too)";
-                change.text += d.frames == 0u ? ", although no sample differs" : "; ";
+                if (d.a_goes_on) change.text += with_ihs;
+            } else if (d.a_is_short) {
+                change.text = "its header gives more audio than there is" + with_ihs;
+            } else if (src_fmt == takio::AudioFormat::Aiff && !takio::aiff_header_fits_audio(src_utf8)) {
+                change.text = "its header gives another amount of audio than there is";
             }
+            bool const same_header = change.text.empty();
+            if (!same_header) change.text += d.frames == 0u ? ", although no sample differs" : "; ";
             if (d.frames != 0u) {
                 change.text += std::to_string(d.frames) + " of " + std::to_string(d.a.frames) + " samples differ, ";
                 std::string const first = format_time(d.first, d.a.sample_rate);
                 std::string const last = format_time(d.last, d.a.sample_rate);
                 change.text += first == last ? "at " + first : "from " + first + " to " + last;
             }
-            if (!is_one_spot(d)) {
+            // The file is as large as before. A program that writes another format seldom gets the same size, but
+            // damage to a header always does.
+            if (!is_one_spot(d) && same_header) {
                 change.kind = AudioChange::Kind::Edited;
             } else {
                 change.kind = same_header && d.frames == 0u ? AudioChange::Kind::SameAudio : AudioChange::Kind::OneSpot;

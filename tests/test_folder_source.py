@@ -1653,7 +1653,7 @@ def main() -> int:
                 "width": {32: b"\x02\0", 34: b"\x08\0"},
                 "short": {40: (width * 2 * 60000).to_bytes(4, "little")},
             }
-            for name in ("tagged", "flipped", "edited", *headers):
+            for name in ("tagged", "flipped", "edited", "long", *headers):
                 write(wi_src / f"{name}.wav", de_pcm)
             write_wav_16s(wi_src / "silent.wav", bytes(len(de_pcm)))
             # Faint noise in place of silence. Read as floating point, it would be silence, too.
@@ -1671,9 +1671,12 @@ def main() -> int:
                     (wi_src / f"{name}.wav").write_bytes(b"RIFF" + len(data).to_bytes(4, "little") + data)
             for name in ("tagged", "silent"):
                 with_note(wi_src / f"{name}.wav", b"first take")
+            for name in ("narrow", "single"):
+                write_aiff_16s(wi_src / f"{name}.aiff", de_pcm)
             assert run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib).returncode == 0
             wi_copy = (wi_lib / "flipped.takx").read_bytes()
             headers["float"] = {20: b"\x03\0"}
+            headers["long"] = {40: (width * 2 * 88200 + 4).to_bytes(4, "little")}
             wi_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in headers}
             for name in ("tagged", "silent"):
                 at = (wi_src / f"{name}.wav").read_bytes().index(b"first take")
@@ -1691,6 +1694,11 @@ def main() -> int:
             for name, fields in headers.items():
                 for at, value in fields.items():
                     edit_file(wi_src / f"{name}.wav", at, value)
+            # Its header gives the number of samples, too, so another width or number of channels leaves some over.
+            comm = (wi_src / "narrow.aiff").read_bytes().index(b"COMM") + 8
+            edit_file(wi_src / "narrow.aiff", comm + 6, b"\0\x08")
+            edit_file(wi_src / "single.aiff", comm, b"\0\x01")
+            aiff_copies = {name: (wi_lib / f"{name}.takx").read_bytes() for name in ("narrow", "single")}
             r_wi = run("--verify", "--source", wi_src, wi_lib)
             check(
                 r_wi.returncode == 1
@@ -1709,6 +1717,8 @@ def main() -> int:
                     {
                         "flipped.wav": "1 of 88200 samples differ, at 0:01.000",
                         **{f"{name}.wav": "although no sample differs" for name in headers},
+                        "narrow.aiff": "its header gives another amount of audio than there is; ",
+                        "single.aiff": "88200 samples of ",
                     },
                 ),
                 f"a copy made with --pcm-bits={bits} is compared as if the original were converted again",
@@ -1717,9 +1727,10 @@ def main() -> int:
             r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
             check(
                 r_wi.returncode == 1
-                and parse_summary(r_wi.stdout)[:4] == (11, 5, 0, 6)
+                and parse_summary(r_wi.stdout)[:4] == (14, 5, 0, 9)
                 and (wi_lib / "flipped.takx").read_bytes() == wi_copy
-                and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers),
+                and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers)
+                and all((wi_lib / f"{name}.takx").read_bytes() == copy for name, copy in aiff_copies.items()),
                 f"with --pcm-bits={bits}, only the damaged originals keep their copies",
                 f"rc={r_wi.returncode}, {parse_summary(r_wi.stdout)[:4]}, err={r_wi.stderr.strip()[-300:]!r}",
             )
