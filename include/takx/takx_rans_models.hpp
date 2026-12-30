@@ -20,6 +20,8 @@ namespace takx {
             std::array<uint16_t, kParamSyms> freqs{};
             std::array<uint16_t, kParamSyms> cdfs{};
             std::array<uint16_t, kParamSyms> cost_q6{};
+            // Packed slot: bits [0..7] = sym, [8..19] = freq-1, [20..31] = bias (slot - cdf)
+            std::array<uint32_t, kParamProbScale> dec_slots{};
         };
 
         // Precomputed exact normalized frequencies (sum = 4096) for 4 Generalized-Gaussian shapes
@@ -188,6 +190,8 @@ namespace takx {
         };
 
         inline const std::array<std::array<ParamGgdModel, 16>, 4> &get_param_ggd_bank() noexcept {
+            // Construct directly in static storage (~1.06 MiB) to avoid blowing
+            // Windows MSVC's 1 MiB default thread stack during lazy initialization.
             struct BankHolder {
                 std::array<std::array<ParamGgdModel, 16>, 4> bank{};
                 BankHolder() noexcept {
@@ -202,6 +206,11 @@ namespace takx {
                                 double const bits = 12.0 - takx::det::det_log2(static_cast<double>(f)) +
                                                     static_cast<double>(s < 44u ? kParamExtraBitsTable[s] : 20u);
                                 pm.cost_q6[s] = static_cast<uint16_t>(takx::det::round_bounded_i64(bits * 64.0));
+                                uint32_t const base_slot =
+                                    static_cast<uint32_t>(s) | ((static_cast<uint32_t>(f) - 1u) << 8);
+                                for (uint32_t j = 0; j < f; ++j) {
+                                    pm.dec_slots[cum + j] = base_slot | (j << 20);
+                                }
                                 cum += f;
                             }
                         }
@@ -212,12 +221,8 @@ namespace takx {
             return kHolder.bank;
         }
 
-        // The tables of the decoder take 192 or 256 KiB for each shape. Each is made when a stream first needs it,
-        // so that a program pays only for what it decodes, and throws std::bad_alloc when there is no memory left.
-        // They are never freed: a thread may still decode while the program ends.
-        //
-        // Packed slot: bits [0..7] = sym, [8..19] = freq-1, [20..31] = bias (slot - cdf)
-        inline const std::array<std::array<uint32_t, kParamProbScale>, 16> &get_param_ggd_dec_slots(int shape) {
+        inline const std::array<std::array<uint32_t, kParamProbScale>, 16> &
+        get_param_ggd_dec_slots(int shape) noexcept {
             using ShapeSlots = std::array<std::array<uint32_t, kParamProbScale>, 16>;
             struct SlotHolder {
                 ShapeSlots slots{};
@@ -238,20 +243,20 @@ namespace takx {
             };
             switch (shape & 3) {
             case 0: {
-                static const SlotHolder *const h = new SlotHolder(0);
-                return h->slots;
+                static const SlotHolder h(0);
+                return h.slots;
             }
             case 1: {
-                static const SlotHolder *const h = new SlotHolder(1);
-                return h->slots;
+                static const SlotHolder h(1);
+                return h.slots;
             }
             case 2: {
-                static const SlotHolder *const h = new SlotHolder(2);
-                return h->slots;
+                static const SlotHolder h(2);
+                return h.slots;
             }
             default: {
-                static const SlotHolder *const h = new SlotHolder(3);
-                return h->slots;
+                static const SlotHolder h(3);
+                return h.slots;
             }
             }
         }
@@ -341,7 +346,7 @@ namespace takx {
 
         // Packed slot (32-bit, 8 KiB per scale):
         // bits [0..4] = sym (0..24), bits [5..15] = freq - 1 (0..2047), bits [16..26] = bias (0..2047)
-        inline const std::array<std::array<uint32_t, kFastProbScale>, 24> &get_fast_ggd_dec_slots(int shape) {
+        inline const std::array<std::array<uint32_t, kFastProbScale>, 24> &get_fast_ggd_dec_slots(int shape) noexcept {
             using ShapeSlots = std::array<std::array<uint32_t, kFastProbScale>, 24>;
             struct SlotHolder {
                 ShapeSlots slots{};
@@ -362,36 +367,36 @@ namespace takx {
             };
             switch (shape & 7) {
             case 0: {
-                static const SlotHolder *const h = new SlotHolder(0);
-                return h->slots;
+                static const SlotHolder h(0);
+                return h.slots;
             }
             case 1: {
-                static const SlotHolder *const h = new SlotHolder(1);
-                return h->slots;
+                static const SlotHolder h(1);
+                return h.slots;
             }
             case 2: {
-                static const SlotHolder *const h = new SlotHolder(2);
-                return h->slots;
+                static const SlotHolder h(2);
+                return h.slots;
             }
             case 3: {
-                static const SlotHolder *const h = new SlotHolder(3);
-                return h->slots;
+                static const SlotHolder h(3);
+                return h.slots;
             }
             case 4: {
-                static const SlotHolder *const h = new SlotHolder(4);
-                return h->slots;
+                static const SlotHolder h(4);
+                return h.slots;
             }
             case 5: {
-                static const SlotHolder *const h = new SlotHolder(5);
-                return h->slots;
+                static const SlotHolder h(5);
+                return h.slots;
             }
             case 6: {
-                static const SlotHolder *const h = new SlotHolder(6);
-                return h->slots;
+                static const SlotHolder h(6);
+                return h.slots;
             }
             default: {
-                static const SlotHolder *const h = new SlotHolder(7);
-                return h->slots;
+                static const SlotHolder h(7);
+                return h.slots;
             }
             }
         }

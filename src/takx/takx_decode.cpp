@@ -965,8 +965,6 @@ namespace takx {
                 try {
                     DecodedFrameJobResult dj = decode_rec();
                     consume_decoded(std::move(dj));
-                } catch (const std::bad_alloc &) {
-                    throw; // says nothing about the frame
                 } catch (const std::exception &ex) {
                     emit_silence(f_start, f_n, std::string("frame decode error: ") + ex.what());
                 }
