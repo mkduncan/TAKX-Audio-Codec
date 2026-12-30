@@ -506,6 +506,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-30 | `51d3606` (never merged) | `exp-several` ([52697693154](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52697693154)) | PASS | Several originals at once, 400 files of half a minute, four threads: 2.7 times as fast on Windows, 3.3 times on Linux |
 | 2026-12-30 | `87e96d1` (`PR #125`) | `Build & Test` ([52701001247](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52701001247)), `Ref Compat` ([52701001323](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52701001323)), `Corpus` ([52701001554](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52701001554)), `CodeQL` ([52701001233](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52701001233)) | PASS | `folder_source_suite` 124 of 124; coverage of the table in the README. No macOS machine came for two jobs at the first attempt |
 | 2026-12-30 | `95006d4` (never merged) | `exp-damaged` ([52702657716](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52702657716)) | FAIL | Originals with one damaged spot: one expectation of the test was wrong on every system (`0dc442c`), all other cases passed |
+| 2026-12-30 | `9cb8e3c`, `bdb1edc` (`PR #126`, draft) | `Build & Test` ([52710594411](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52710594411), [52715943883](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52715943883)) | `3/3` PASS | Quick checks |
 
 ---
 

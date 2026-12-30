@@ -118,7 +118,7 @@ static void print_help(const char *prog_name) {
         << "  -tt k=v           Add metadata tag item (APEv2 for .tak, native CRC-32 TagMeta for .takx)\n"
         << "  -tn#              Number of threads (0/Auto/Max = auto [default], 1..64; also parallelizes TAK-X "
            "decode)\n"
-        << "  -ihs              Ignore header size (for streaming unknown lengths)\n"
+        << "  -ihs              Ignore header size (for streaming unknown lengths); also with --verify --source\n"
         << "  -v                Verify the encode: decode it and compare the PCM\n"
         << "  -fi               Show file information for a .tak/.takx (and adjacent .takc/.takxc) without decoding\n"
         << "  -version          Print the program version\n"
@@ -625,6 +625,7 @@ static int run_takc_main(int argc, char **argv) {
                 vopts.record = record_sources;
                 vopts.restore = restore_sources;
                 vopts.dry_run = dry_run;
+                vopts.ignore_header_size = cfg.ignore_header_size;
                 vopts.threads = cfg.threads;
                 vopts.no_correction = no_correction;
                 vopts.require_correction = require_correction;

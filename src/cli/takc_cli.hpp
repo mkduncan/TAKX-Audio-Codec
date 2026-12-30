@@ -1012,6 +1012,7 @@ namespace takc_cli {
         bool record = false;    // --record: compare the sources without an MD5 there with their copies, and record them
         bool restore = false;   // --restore: put damaged sources back from their copies
         bool dry_run = false;   // with --restore
+        bool ignore_header_size = false; // -ihs: the library was made with it
         int threads = 0;
         bool no_correction = false;
         bool require_correction = false;

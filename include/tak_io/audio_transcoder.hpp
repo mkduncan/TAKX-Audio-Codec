@@ -140,6 +140,7 @@ namespace takio {
 
     // Where the samples of two uncompressed WAV files differ, as far as both go. Reads both side by side, so that
     // neither is in memory. With `convert_a`, the samples of A first get the integer format of B, as with --pcm-bits.
+    // With `a_to_end`, the length in A's header does not count when B was made with -ihs.
     // Throws std::runtime_error when one cannot be read, or soon after `cancel` becomes true.
     struct WavDifference {
         AudioStreamHeader a;
@@ -147,9 +148,11 @@ namespace takio {
         uint64_t frames = 0; // that differ
         uint64_t first = 0;  // of them
         uint64_t last = 0;
+        bool a_goes_on = false; // B has the samples up to the end of file A, and not as many as A's header gives
     };
     WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
-                                      const std::atomic<bool> *cancel = nullptr, bool convert_a = false);
+                                      const std::atomic<bool> *cancel = nullptr, bool convert_a = false,
+                                      bool a_to_end = false);
 
     // Reads basic stream parameters from the header of a natively supported audio container without decoding audio.
     // Returns false if the format is not natively inspectable or the header cannot be read.

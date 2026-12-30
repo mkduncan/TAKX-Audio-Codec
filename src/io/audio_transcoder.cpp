@@ -846,8 +846,9 @@ namespace takio {
         return out;
     }
 
-    // Opens an uncompressed WAV file at its first sample, and reads its format and number of samples.
-    static std::ifstream open_wav_samples(const std::string &path, AudioStreamHeader &format) {
+    // Opens an uncompressed WAV file at its first sample, and reads its format and number of samples. `to_end` counts
+    // those up to the end of the file.
+    static std::ifstream open_wav_samples(const std::string &path, AudioStreamHeader &format, uint64_t &to_end) {
         if (!probe_pcm_container_header(path, AudioFormat::Wav, format)) {
             throw std::runtime_error("no uncompressed WAV file: " + path);
         }
@@ -865,8 +866,9 @@ namespace takio {
             at += 8;
             if (std::memcmp(head, "data", 4) == 0) {
                 if (size == 0xFFFFFFFFu && ds64_size != 0u) size = ds64_size;
-                size = std::min(size, static_cast<uint64_t>(end - at));
-                format.frames = size / (static_cast<uint64_t>(format.channels) * format.bits_per_sample / 8u);
+                uint64_t const frame = static_cast<uint64_t>(format.channels) * format.bits_per_sample / 8u;
+                to_end = static_cast<uint64_t>(end - at) / frame;
+                format.frames = std::min(size / frame, to_end);
                 return file;
             }
             if (std::memcmp(head, "ds64", 4) == 0 && size >= 16u) {
@@ -886,10 +888,14 @@ namespace takio {
     }
 
     WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
-                                      const std::atomic<bool> *cancel, bool convert_a) {
+                                      const std::atomic<bool> *cancel, bool convert_a, bool a_to_end) {
         WavDifference d;
-        std::ifstream a = open_wav_samples(path_a, d.a);
-        std::ifstream b = open_wav_samples(path_b, d.b);
+        uint64_t to_end_a = 0;
+        uint64_t to_end_b = 0;
+        std::ifstream a = open_wav_samples(path_a, d.a, to_end_a);
+        std::ifstream b = open_wav_samples(path_b, d.b, to_end_b);
+        d.a_goes_on = d.a.frames != d.b.frames && to_end_a == d.b.frames;
+        if (a_to_end && d.a_goes_on) d.a.frames = to_end_a;
         if (convert_a && (d.b.is_float || d.a.channels != d.b.channels)) {
             throw std::runtime_error("cannot compare " + path_a + " with " + path_b);
         }

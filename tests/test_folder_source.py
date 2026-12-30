@@ -1685,6 +1685,48 @@ def main() -> int:
                 f"rc={r_wi.returncode}, {parse_summary(r_wi.stdout)[:4]}, err={r_wi.stderr.strip()[-300:]!r}",
             )
 
+        # A length that the program did not know when it wrote the header, as a stream has it, and converted with -ihs.
+        ih_src = work / "stream"
+        ih_lib = work / "stream_lib"
+        ih_src.mkdir()
+        for name in ("tagged", "flipped"):
+            write_wav_16s(ih_src / f"{name}.wav", de_pcm)
+            data = (ih_src / f"{name}.wav").read_bytes()
+            data = data[:12] + b"note\x0a\0\0\0first take" + data[12:40] + bytes(4) + data[44:]
+            (ih_src / f"{name}.wav").write_bytes(data[:4] + (len(data) - 8).to_bytes(4, "little") + data[8:])
+        assert run("-e", "-x", "-p0", "-q", "-ihs", ih_src, ih_lib).returncode == 0
+        ih_copies = {name: (ih_lib / f"{name}.takx").read_bytes() for name in ("tagged", "flipped")}
+        edit_file(ih_src / "tagged.wav", (ih_src / "tagged.wav").read_bytes().index(b"first take"), b"other take")
+        whole = (ih_src / "flipped.wav").read_bytes()
+        edit_file(ih_src / "flipped.wav", len(whole) // 2, bytes([whole[len(whole) // 2] ^ 0x40]))
+        r_ih = run("--verify", "--source", ih_src, "-ihs", ih_lib)
+        check(
+            r_ih.returncode == 1
+            and as_wanted(lines_of(r_ih.stdout, "Changed"), {"tagged.wav": "but not its audio"})
+            and as_wanted(lines_of(r_ih.stdout, "Damaged"), {"flipped.wav": "1 of 88200 samples differ"}),
+            "-ihs: the audio of a changed original goes on to the end of the file",
+            f"rc={r_ih.returncode}, {lines_of(r_ih.stdout, 'Changed')}, {lines_of(r_ih.stdout, 'Damaged')}",
+        )
+        r_ih = run("--verify", "--source", ih_src, ih_lib)
+        check(
+            r_ih.returncode == 1
+            and as_wanted(
+                lines_of(r_ih.stdout, "Damaged"),
+                {"tagged.wav": "Then give -ihs here, too", "flipped.wav": "Then give -ihs here, too"},
+            ),
+            "without it, the length in the header may be the damage, and the message names the option",
+            f"rc={r_ih.returncode}, {lines_of(r_ih.stdout, 'Damaged')}",
+        )
+        r_ih = run("-e", "-x", "-p0", "-q", "-ihs", ih_src, ih_lib)
+        check(
+            r_ih.returncode == 1
+            and parse_summary(r_ih.stdout)[:4] == (2, 1, 0, 1)
+            and (ih_lib / "tagged.takx").read_bytes() != ih_copies["tagged"]
+            and (ih_lib / "flipped.takx").read_bytes() == ih_copies["flipped"],
+            "and a conversion with -ihs keeps the copy of the damaged original only",
+            f"rc={r_ih.returncode}, {parse_summary(r_ih.stdout)[:4]}, err={r_ih.stderr.strip()[-300:]!r}",
+        )
+
         # The format of a .wav may stand behind any number of other chunks.
         ch_src = work / "chunks"
         ch_lib = work / "chunks_lib"
