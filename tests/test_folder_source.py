@@ -1727,6 +1727,52 @@ def main() -> int:
             f"rc={r_ih.returncode}, {parse_summary(r_ih.stdout)[:4]}, err={r_ih.stderr.strip()[-300:]!r}",
         )
 
+        # A .tak file does not tell that it is lossy. In a short sound between silence, what it lost is in one spot.
+        lo_src = work / "lossy"
+        lo_lib = work / "lossy_lib"
+        lo_src.mkdir()
+        burst = bytearray(len(de_pcm))
+        rng = random.Random(79)
+        for at in range(len(burst) // 2, len(burst) // 2 + 8000, 2):
+            burst[at : at + 2] = rng.randrange(-9000, 9000).to_bytes(2, "little", signed=True)
+        for name in ("tagged", "flipped"):
+            write_wav_16s(lo_src / f"{name}.wav", bytes(burst))
+            with_note(lo_src / f"{name}.wav", b"first take")
+
+        def change_lossy_sources() -> None:
+            for name in ("tagged", "flipped"):
+                edit_file(lo_src / f"{name}.wav", (lo_src / f"{name}.wav").read_bytes().index(b"first take"), b"other take")
+            edit_file(lo_src / "flipped.wav", 44 + len(burst) // 2 + 5, bytes([burst[len(burst) // 2 + 5] ^ 0x40]))
+
+        assert run("-e", "-tak", "-p0", "-q", "-lossy0", lo_src, lo_lib).returncode == 0
+        change_lossy_sources()
+        r_lo = run("--verify", "--source", lo_src, lo_lib)
+        hint = "made with -lossy? Then this is what it lost"
+        check(
+            as_wanted(lines_of(r_lo.stdout, "Damaged"), {"tagged.wav": hint, "flipped.wav": hint}),
+            "a difference to a .tak that may be lossy is reported with that reason",
+            f"rc={r_lo.returncode}, {lines_of(r_lo.stdout, 'Changed')}, {lines_of(r_lo.stdout, 'Damaged')}",
+        )
+        r_lo = run("-e", "-tak", "-p0", "-q", "-lossy0", lo_src, lo_lib)
+        check(
+            r_lo.returncode == 0 and parse_summary(r_lo.stdout)[1] == 2,
+            "and with -lossy, both originals are converted again",
+            f"rc={r_lo.returncode}, {parse_summary(r_lo.stdout)[:4]}, err={r_lo.stderr.strip()[-300:]!r}",
+        )
+        for name in ("tagged", "flipped"):
+            write_wav_16s(lo_src / f"{name}.wav", bytes(burst))
+            with_note(lo_src / f"{name}.wav", b"first take")
+        assert run("-e", "-tak", "-p0", "-q", "-overwrite", lo_src, lo_lib).returncode == 0
+        change_lossy_sources()
+        r_lo = run("--verify", "--source", lo_src, lo_lib)
+        check(
+            as_wanted(lines_of(r_lo.stdout, "Changed"), {"tagged.wav": "but not its audio"})
+            and as_wanted(lines_of(r_lo.stdout, "Damaged"), {"flipped.wav": "1 of 88200 samples differ"})
+            and hint not in r_lo.stdout,
+            "but not for a .tak that gives back the original",
+            f"rc={r_lo.returncode}, {lines_of(r_lo.stdout, 'Changed')}, {lines_of(r_lo.stdout, 'Damaged')}",
+        )
+
         # The format of a .wav may stand behind any number of other chunks.
         ch_src = work / "chunks"
         ch_lib = work / "chunks_lib"

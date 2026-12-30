@@ -12,6 +12,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -1970,9 +1971,10 @@ namespace takc_cli {
             Kind kind = Kind::Unknown;
             std::string text; // OneSpot, Edited: how much differs, and where
         };
+        // `lossy` says whether the copy was made with -lossy, if that is known: a .tak file does not tell.
         AudioChange compare_changed_audio(const std::filesystem::path &src_fs, takio::AudioFormat src_fmt,
                                           const std::filesystem::path &dst_fs, const SourceState &recorded, int threads,
-                                          bool ignore_header_size);
+                                          bool ignore_header_size, std::optional<bool> lossy);
 
         // Why a changed source must not replace the output that was made from it before: only one spot of its audio
         // differs, and that output is still as takc wrote it. Empty when it may. `hash` is the source's source_hash(),
@@ -1989,8 +1991,10 @@ namespace takc_cli {
             }
             if (hash.empty()) hash = source_hash(e);
             if (hash == st.src_hash) return {};
+            std::optional<bool> lossy;
+            if (st.cfg_hash == run.cfg_hash) lossy = run.opts.cfg.lossy_quality >= 0;
             AudioChange const change = compare_changed_audio(e.src_fs, e.in_fmt, e.dest_fs, st, run.opts.cfg.threads,
-                                                             run.opts.cfg.ignore_header_size);
+                                                             run.opts.cfg.ignore_header_size, lossy);
             if (change.kind != AudioChange::Kind::OneSpot) return {};
             return "source has a new date, and " + change.text +
                    ": it was damaged, or edited in one spot; kept existing output. If you edited it, delete that "
@@ -3232,13 +3236,13 @@ namespace takc_cli {
 
         AudioChange compare_changed_audio(const std::filesystem::path &src_fs, takio::AudioFormat src_fmt,
                                           const std::filesystem::path &dst_fs, const SourceState &recorded, int threads,
-                                          bool ignore_header_size) {
+                                          bool ignore_header_size, std::optional<bool> lossy) {
             // Damage lies within a sector or a cluster; an edit is seldom so small. In a short file, a change of
             // everything is an edit all the same.
             constexpr uint64_t kOneSpot = 64u << 10;
             AudioChange change;
             std::error_code ec;
-            if (!is_restorable_pcm_or_flac_format(src_fmt) || src_fmt == takio::AudioFormat::Flac ||
+            if (lossy.value_or(false) || !is_restorable_pcm_or_flac_format(src_fmt) || src_fmt == takio::AudioFormat::Flac ||
                 std::filesystem::file_size(src_fs, ec) != recorded.src_size || ec ||
                 std::filesystem::symlink_status(dst_fs, ec).type() != std::filesystem::file_type::regular ||
                 std::filesystem::file_size(dst_fs, ec) != recorded.dst_size || ec || recorded.dst_hash.empty() ||
@@ -3303,6 +3307,10 @@ namespace takc_cli {
                 change.kind = AudioChange::Kind::Edited;
             } else {
                 change.kind = same_header && d.frames == 0u ? AudioChange::Kind::SameAudio : AudioChange::Kind::OneSpot;
+            }
+            if (change.kind == AudioChange::Kind::OneSpot && d.frames != 0u && dst_fmt == takio::AudioFormat::Tak &&
+                !lossy && !copy_gives_back_wav(dst_utf8, dst_fmt, recorded.src_hash, threads)) {
+                change.text += " (made with -lossy? Then this is what it lost)";
             }
             return change;
         }
@@ -3948,7 +3956,7 @@ namespace takc_cli {
                     if (interrupted || record_failed) break;
                 } else {
                     AudioChange const change =
-                        compare_changed_audio(src_fs, src_fmt, dst_fs, st, opts.threads, opts.ignore_header_size);
+                        compare_changed_audio(src_fs, src_fmt, dst_fs, st, opts.threads, opts.ignore_header_size, std::nullopt);
                     if (g_folder_interrupted.load(std::memory_order_relaxed)) {
                         interrupted = true;
                         break;
