@@ -7,6 +7,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-30
+
+> **A damaged original is put back with one command.** `takc --verify --source <music> --restore <library>` makes it again from its copy, and replaces it only when the new file is proven to be the same. And a `.wav` that was damaged no longer replaces its good copy when its date has changed, too. Programs that use the library get an error instead of a crash when the memory runs out.
+
 ### Added
 - **`takc --verify --source <music> --restore <library>`** puts damaged originals back from their copies. An original is replaced only when the new file is proven to be the same: byte for byte for `.wav` and other files without checksums, sample for sample for `.flac`, `.tak`, and `.takx`. The damaged file stays beside it as `<name>.damaged`, and with `--dry-run` nothing is written. Until now `takc` only printed a command for each file.
 
@@ -564,7 +568,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.18.0...HEAD
+[2.18.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...v2.18.0
 [2.17.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...v2.17.0
 [2.16.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.15.0...v2.16.0
 [2.15.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.14.0...v2.15.0
