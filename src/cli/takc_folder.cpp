@@ -3666,21 +3666,21 @@ namespace takc_cli {
         bool record_failed = false;
         bool any_copy_damaged = false;
 
-        HashesAhead ahead(
-            selected.size(), thread_count(opts.threads),
-            [&](size_t i, std::mutex &reading, const std::atomic<bool> &stop) {
-                HashesAhead::Original original;
-                const SourceState &st = selected[i].st;
-                if (st.src_hash.empty() || stop) return original;
-                std::filesystem::path const file = in_root / path_from_utf8(selected[i].src_rel);
-                std::string const name = utf8_from_path(file);
-                std::string const sig = compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
-                original.facts = source_facts(file, sig);
-                original.hash =
-                    whole_file_hash(file, sig.starts_with("1:") ? path_from_utf8(name + "c") : std::filesystem::path(),
-                                    &reading, &stop);
-                return original;
-            });
+        HashesAhead ahead(selected.size(), thread_count(opts.threads),
+                          [&](size_t i, std::mutex &reading, const std::atomic<bool> &stop) {
+                              HashesAhead::Original original;
+                              const SourceState &st = selected[i].st;
+                              if (st.src_hash.empty() || stop) return original;
+                              std::filesystem::path const file = in_root / path_from_utf8(selected[i].src_rel);
+                              std::string const name = utf8_from_path(file);
+                              std::string const sig =
+                                  compute_source_sidecar_sig(name, source_format(name), st.sidecar_sig == "0");
+                              original.facts = source_facts(file, sig);
+                              original.hash = whole_file_hash(
+                                  file, sig.starts_with("1:") ? path_from_utf8(name + "c") : std::filesystem::path(),
+                                  &reading, &stop);
+                              return original;
+                          });
 
         std::vector<size_t> missing_indices;
         for (size_t idx = 0u; idx < selected.size(); ++idx) {
