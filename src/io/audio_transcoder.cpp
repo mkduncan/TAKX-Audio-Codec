@@ -847,19 +847,23 @@ namespace takio {
     }
 
     // Opens an uncompressed WAV file at its first sample, and reads its format and number of samples. `to_end` counts
-    // those up to the end of the file. `is_short`: the header gives more.
+    // those up to the end of the file. `is_short`: the header gives more. `misfits`: it gives another size of a sample.
     static std::ifstream open_wav_samples(const std::string &path, AudioStreamHeader &format, uint64_t &to_end,
-                                          bool &is_short) {
+                                          bool &is_short, bool &misfits) {
         if (!probe_pcm_container_header(path, AudioFormat::Wav, format)) {
             throw std::runtime_error("no uncompressed WAV file: " + path);
         }
         std::ifstream file(path_from_utf8(path), std::ios::binary);
         file.seekg(0, std::ios::end);
         std::streamoff const end = file.tellg();
+        uint8_t head[24]{};
+        file.seekg(0);
+        file.read(reinterpret_cast<char *>(head), 4);
+        bool const is_rf64 = std::memcmp(head, "RF64", 4) == 0;
+        uint64_t const frame = static_cast<uint64_t>(format.channels) * format.bits_per_sample / 8u;
         std::streamoff at = 12;
-        uint64_t ds64_size = 0;
+        std::optional<uint64_t> ds64_size;
         for (;;) {
-            uint8_t head[24]{};
             file.seekg(at);
             file.read(reinterpret_cast<char *>(head), 8);
             if (!file) throw std::runtime_error("no audio in " + path);
@@ -867,16 +871,18 @@ namespace takio {
             at += 8;
             if (std::memcmp(head, "data", 4) == 0) {
                 // A program that wrote to a stream did not know the length.
-                if (size == 0xFFFFFFFFu) size = ds64_size != 0u ? ds64_size : static_cast<uint64_t>(end - at);
-                uint64_t const frame = static_cast<uint64_t>(format.channels) * format.bits_per_sample / 8u;
+                if (size == 0xFFFFFFFFu) size = ds64_size.value_or(static_cast<uint64_t>(end - at));
                 to_end = static_cast<uint64_t>(end - at) / frame;
                 format.frames = std::min(size / frame, to_end);
                 is_short = size > static_cast<uint64_t>(end - at);
                 return file;
             }
-            if (std::memcmp(head, "ds64", 4) == 0 && size >= 16u) {
+            if (is_rf64 && std::memcmp(head, "ds64", 4) == 0 && size >= 28u) {
                 file.read(reinterpret_cast<char *>(head), 16);
                 ds64_size = rd_le64(head + 8u);
+            } else if (std::memcmp(head, "fmt ", 4) == 0) {
+                file.read(reinterpret_cast<char *>(head), 16);
+                misfits = rd_le16(head + 12u) != frame;
             }
             at += static_cast<std::streamoff>(size + (size & 1u));
         }
@@ -897,8 +903,9 @@ namespace takio {
         uint64_t to_end_a = 0;
         uint64_t to_end_b = 0;
         bool b_is_short = false;
-        std::ifstream a = open_wav_samples(path_a, d.a, to_end_a, d.a_is_short);
-        std::ifstream b = open_wav_samples(path_b, d.b, to_end_b, b_is_short);
+        bool b_misfits = false;
+        std::ifstream a = open_wav_samples(path_a, d.a, to_end_a, d.a_is_short, d.a_misfits);
+        std::ifstream b = open_wav_samples(path_b, d.b, to_end_b, b_is_short, b_misfits);
         if (a_to_end) d.a_is_short = false;
         d.a_goes_on = d.a.frames != d.b.frames && to_end_a == d.b.frames;
         if (a_to_end && d.a_goes_on) d.a.frames = to_end_a;

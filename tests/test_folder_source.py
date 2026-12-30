@@ -1651,6 +1651,7 @@ def main() -> int:
                 "rate": {24: (48000).to_bytes(4, "little")},
                 "mono": {22: b"\x01\0", 32: bytes([width, 0])},
                 "width": {32: b"\x02\0", 34: b"\x08\0"},
+                "align": {32: b"\x02\0"},
                 "short": {40: (width * 2 * 60000).to_bytes(4, "little")},
             }
             for name in ("tagged", "flipped", "edited", "long", *headers):
@@ -1732,12 +1733,45 @@ def main() -> int:
             r_wi = run("-e", "-x", "-p0", "-q", f"--pcm-bits={bits}", wi_src, wi_lib)
             check(
                 r_wi.returncode == 1
-                and parse_summary(r_wi.stdout)[:4] == (15, 6, 0, 9)
+                and parse_summary(r_wi.stdout)[:4] == (16, 6, 0, 10)
                 and (wi_lib / "flipped.takx").read_bytes() == wi_copy
                 and all((wi_lib / f"{name}.takx").read_bytes() == wi_copies[name] for name in headers)
                 and all((wi_lib / f"{name}.takx").read_bytes() == copy for name, copy in aiff_copies.items()),
                 f"with --pcm-bits={bits}, only the damaged originals keep their copies",
                 f"rc={r_wi.returncode}, {parse_summary(r_wi.stdout)[:4]}, err={r_wi.stderr.strip()[-300:]!r}",
+            )
+
+        # Fields of a header that say nothing about the samples. Without them, the file cannot be converted again.
+        fl_src = work / "fields"
+        fl_src.mkdir()
+        subformat = bytes([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113])
+        write_wav_16s(fl_src / "align.wav", de_pcm)
+        fmt = struct.pack("<HHIIHHHHI", 0xFFFE, 2, 44100, 44100 * 4, 4, 16, 22, 16, 3) + subformat
+        data = b"WAVEfmt " + len(fmt).to_bytes(4, "little") + fmt + b"data" + len(de_pcm).to_bytes(4, "little") + de_pcm
+        (fl_src / "guid.wav").write_bytes(b"RIFF" + len(data).to_bytes(4, "little") + data)
+        # No audio at all, and a note behind it
+        data = b"WAVEds64" + struct.pack("<IQQQI", 28, 0, 0, 0, 0) + b"fmt " + struct.pack("<I", 16) + fmt[:16]
+        data = data.replace(fmt[:2], bytes([1, 0]), 1) + b"data" + bytes([255] * 4) + b"note" + struct.pack("<I", 10)
+        (fl_src / "empty.wav").write_bytes(b"RF64" + bytes([255] * 4) + data + b"first take")
+        fl_libs = {"takx": work / "fields_takx", "tak": work / "fields_tak"}
+        assert run("-e", "-x", "-p0", "-q", fl_src, fl_libs["takx"]).returncode == 0
+        assert run("-e", "-p0", "-q", fl_src, fl_libs["tak"]).returncode == 1  # .tak holds no empty file
+        edit_file(fl_src / "align.wav", 32, bytes([2, 0]))
+        edit_file(fl_src / "guid.wav", 12 + 8 + 24 + 15, bytes([0]))
+        edit_file(fl_src / "empty.wav", (fl_src / "empty.wav").stat().st_size - 10, b"other take")
+        for kind, lib in fl_libs.items():
+            r_fl = run("--verify", "--source", fl_src, lib)
+            check(
+                r_fl.returncode == 1
+                and as_wanted(
+                    lines_of(r_fl.stdout, "Changed"), {"empty.wav": "but not its audio"} if kind == "takx" else {}
+                )
+                and as_wanted(
+                    lines_of(r_fl.stdout, "Damaged"),
+                    {name: "its header is damaged, although no sample differs" for name in ("align.wav", "guid.wav")},
+                ),
+                f"a header that cannot be converted any more is damage, and an empty file has none (.{kind})",
+                f"rc={r_fl.returncode}, {lines_of(r_fl.stdout, 'Changed')}, {lines_of(r_fl.stdout, 'Damaged')}",
             )
 
         # A length that the program did not know when it wrote the header, as a stream has it, and converted with -ihs.

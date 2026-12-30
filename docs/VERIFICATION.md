@@ -510,6 +510,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-30 | `c3fa17d` (`PR #126`, draft) | `Build & Test` ([52736768560](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52736768560)) | FAIL | Quick checks. A new test failed with GCC and MSVC: to find the width that a damaged header hides, `--verify --source` took silence as proof, and faint noise is silence, too, when it is read as floating point. Now the sound must be the same (`dbbce77`) |
 | 2026-12-30 | `a7a4272` (`PR #126`, draft) | `Build & Test` ([52741322852](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52741322852)) | PASS | Quick checks |
 | 2026-12-30 | `c6275b2` (`PR #126`, draft) | `Build & Test` ([52745824250](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52745824250)) | FAIL | Quick checks. `takc` did not link: a new function was defined in another namespace than declared. No test ran |
+| 2026-12-30 | `079c62f` (`PR #126`, draft) | `Build & Test` ([52747720858](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52747720858)) | PASS | Quick checks |
 
 ---
 

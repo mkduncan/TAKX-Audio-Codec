@@ -3234,6 +3234,30 @@ namespace takc_cli {
             return std::to_string(ms / 60000u) + ':' + rest.substr(1u, 2u) + '.' + rest.substr(3u);
         }
 
+        // Whether an encoder takes a .wav file as it is, as far as its header tells.
+        bool is_taken_as_it_is(const std::filesystem::path &wav, bool ignore_header_size) {
+            auto const takes = [&](auto const &check) {
+                std::ifstream file(wav, std::ios::binary);
+                try {
+                    check(file);
+                    return true;
+                } catch (const std::exception &) {
+                    return false;
+                }
+            };
+            return takes([&](std::istream &is) {
+                       takx::TakxConfig cfg;
+                       cfg.ignore_header_size = ignore_header_size;
+                       takx::TakxCodec::check_wav_input(is, std::filesystem::file_size(wav), cfg);
+                   }) ||
+                   takes([&](std::istream &is) {
+                       takenc::EncoderConfig cfg;
+                       cfg.ignore_header_size = ignore_header_size;
+                       cfg.lossy_quality = 0; // so that it takes floating-point samples
+                       takenc::Encoder::check_wav_input(is, cfg);
+                   });
+        }
+
         AudioChange compare_changed_audio(const std::filesystem::path &src_fs, takio::AudioFormat src_fmt,
                                           const std::filesystem::path &dst_fs, const SourceState &recorded, int threads,
                                           bool ignore_header_size, std::optional<bool> lossy) {
@@ -3255,6 +3279,7 @@ namespace takc_cli {
             takio::TempWavGuard copy_temp;
             takio::TempWavGuard original_temp;
             std::string copy;
+            std::string original;
             takio::WavDifference d;
             bool other_width = false; // the copy was made with --pcm-bits
             auto const is_one_spot = [](const takio::WavDifference &diff) {
@@ -3270,7 +3295,7 @@ namespace takc_cli {
                 return change;
             }
             try {
-                std::string const original = decode_to_wav(src_utf8, src_fmt, "0", threads, original_temp);
+                original = decode_to_wav(src_utf8, src_fmt, "0", threads, original_temp);
                 d = takio::compare_wav_samples(original, copy, &g_folder_interrupted, nullptr, ignore_header_size);
                 takio::WavEncoding const says{d.a.bits_per_sample, d.a.is_float};
                 if (!d.b.is_float && says != takio::WavEncoding{d.b.bits_per_sample, false}) {
@@ -3313,6 +3338,9 @@ namespace takc_cli {
                 if (d.a_goes_on) change.text += with_ihs;
             } else if (d.a_is_short) {
                 change.text = "its header gives more audio than there is" + with_ihs;
+            } else if (d.a_misfits ||
+                       (original == src_utf8 && !other_width && !is_taken_as_it_is(src_fs, ignore_header_size))) {
+                change.text = "its header is damaged";
             } else if (other_width && src_fmt == takio::AudioFormat::Aiff && !takio::aiff_header_fits_audio(src_utf8)) {
                 change.text = "its header gives another amount of audio than there is";
             }
