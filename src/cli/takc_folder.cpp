@@ -2988,8 +2988,9 @@ namespace takc_cli {
                 takio::AudioStreamHeader got;
                 // A .flac may leave its number of samples open.
                 if (!probe_any_audio_header(temp_utf8, src_fmt, got, lossy) || got.audio_md5 != want.audio_md5 ||
-                    (want.frames != 0 && got.frames != want.frames) || got.channels != want.channels || got.sample_rate != want.sample_rate ||
-                    got.bits_per_sample != want.bits_per_sample || got.is_float != want.is_float) {
+                    (want.frames != 0 && got.frames != want.frames) || got.channels != want.channels ||
+                    got.sample_rate != want.sample_rate || got.bits_per_sample != want.bits_per_sample ||
+                    got.is_float != want.is_float) {
                     return stop(Result::NotRestored, "the audio of the copy does not have the MD5 in its header");
                 }
             }
