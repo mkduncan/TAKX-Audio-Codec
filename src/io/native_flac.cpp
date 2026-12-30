@@ -787,6 +787,16 @@ namespace takio::detail {
         return out;
     }
 
+    static std::string hex_bytes(const uint8_t *bytes, size_t n) {
+        static constexpr char kDigits[] = "0123456789abcdef";
+        std::string text;
+        for (size_t i = 0; i < n; ++i) {
+            text.push_back(kDigits[bytes[i] >> 4]);
+            text.push_back(kDigits[bytes[i] & 0x0Fu]);
+        }
+        return text;
+    }
+
     bool probe_flac_header(const std::string &path, AudioStreamHeader &out) {
         out = AudioStreamHeader{};
         std::ifstream ifs(path_from_utf8(path), std::ios::binary);
@@ -822,6 +832,10 @@ namespace takio::detail {
         out.channels = ch;
         out.bits_per_sample = (bps <= 8u) ? 8u : ((bps <= 16u) ? 16u : ((bps <= 24u) ? 24u : 32u));
         out.is_float = false;
+        if (std::any_of(buf + 26, buf + 42, [](uint8_t b) { return b != 0u; })) {
+            out.frames = x & 0xFFFFFFFFFULL;
+            out.audio_md5 = hex_bytes(buf + 26, 16u);
+        }
         return true;
     }
 

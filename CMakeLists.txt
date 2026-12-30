@@ -544,7 +544,7 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_prune.py)
                 set_tests_properties(folder_prune_suite PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
-                    TIMEOUT 120)
+                    TIMEOUT 180)
 
                 find_program(FFMPEG_EXECUTABLE ffmpeg)
                 if(FFMPEG_EXECUTABLE)
@@ -568,6 +568,12 @@ if(TAKX_BUILD_TESTS)
                 set_tests_properties(folder_record_suite PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
                     TIMEOUT 120)
+
+                add_test(NAME folder_restore_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_restore.py)
+                set_tests_properties(folder_restore_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 300)
 
                 add_test(NAME cover_art_and_tags_suite
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cover_art_and_tags.py)

@@ -959,8 +959,9 @@ namespace takc_cli {
                   StreamHashCapture *hashes = nullptr);
     std::map<std::string, std::string> extract_tak_ape_tags(const std::string &tak_path);
     bool tak_file_has_wave_meta(const std::string &tak_path);
-    // Throws when the metadata in front of the audio is damaged.
-    takdecomp::StreamInfo check_tak_header(const std::string &tak_path);
+    // Throws when the metadata in front of the audio is damaged. `md5_out` receives the MD5 of the audio, or nothing
+    // when the file stores none.
+    takdecomp::StreamInfo check_tak_header(const std::string &tak_path, std::string *md5_out = nullptr);
 
     // --- takc_compat_encode.cpp ---
     int verify_encoded(const std::string &input_file, const std::string &tak_file, bool ignore_header_size,
@@ -1009,6 +1010,8 @@ namespace takc_cli {
         std::string input_dir;
         std::string source_dir; // --source <music>: verify recorded sources against <input_dir>/.takc_state.tsv
         bool record = false;    // --record: compare the sources without an MD5 there with their copies, and record them
+        bool restore = false;   // --restore: put damaged sources back from their copies
+        bool dry_run = false;   // with --restore
         int threads = 0;
         bool no_correction = false;
         bool require_correction = false;

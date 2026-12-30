@@ -7,6 +7,13 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Added
+- **`takc --verify --source <music> --restore <library>`** puts damaged originals back from their copies. An original is replaced only when the new file is proven to be the same: byte for byte for `.wav` and other files without checksums, sample for sample for `.flac`, `.tak`, and `.takx`. The damaged file stays beside it as `<name>.damaged`, and with `--dry-run` nothing is written. Until now `takc` only printed a command for each file.
+
+### Changed
+- **`takc --verify --source` no longer calls a file damaged that it cannot open.** When another program has it open, or its permissions forbid it, the line now begins with `Not checked:`, and there is no command that would replace the file. The exit code is still `1`.
+- **`--prune` keeps the output of a missing original when `<name>.damaged` lies in its place.** It may be the only good copy.
+
 ## [2.17.0] - 2026-12-29
 
 > **A music library from an older version can now be protected without converting it again.** `takc --verify --source <music> --record <library>` compares every original with its copy and records those that match; from then on, `takc --verify --source` finds the ones that get damaged. And the holes of 2.16.0 are closed through which a damaged original could still replace a good copy.
