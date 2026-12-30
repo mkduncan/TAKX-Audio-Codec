@@ -939,8 +939,8 @@ namespace takio {
             }
             for (size_t i = 1; a_is != nullptr && i < n; ++i) {
                 uint8_t const *const now = buf_b.data() + i * frame;
-                d.same += std::memcmp(now, now - frame, frame) != 0 &&
-                          std::memcmp(now, buf_a.data() + i * frame, frame) == 0;
+                d.same +=
+                    std::memcmp(now, now - frame, frame) != 0 && std::memcmp(now, buf_a.data() + i * frame, frame) == 0;
             }
             at += n;
         }
