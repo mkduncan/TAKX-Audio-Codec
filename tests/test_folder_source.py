@@ -1546,7 +1546,11 @@ def main() -> int:
         check(
             r_de.returncode == 1
             and de_not.keys() == de_damaged.keys()
-            and all("not restored: its date or size is not the recorded one" in why for why in de_not.values())
+            and all(
+                ("a different audio format" if "/rate" in name else "not restored: its date or size is not the recorded one")
+                in why
+                for name, why in de_not.items()
+            )
             and files_of(de_src) == de_edited,
             "--restore leaves all of them alone",
             f"rc={r_de.returncode}, {de_not}",
