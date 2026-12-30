@@ -1,0 +1,29 @@
+name: exp-damaged
+on:
+  push:
+    branches: [exp/2.18.0-damaged]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build b --config Release --target takc --parallel 4
+      - shell: bash
+        run: |
+          T=$(find b -type f \( -name takc -o -name takc.exe \) | head -1)
+          for t in source restore record convert prune; do
+            s=$(date +%s); python3 tests/test_folder_$t.py --takc "$T" > $t.txt 2>&1 && r=ok || r=FAILED
+            echo "== $t: $r in $(( $(date +%s) - s )) s"; grep -a "FAIL\|passed\|PASS=" $t.txt | tail -n 40
+          done
+          sed -n '/=== 9/,$p' source.txt
+          ! grep -aq "FAIL" source.txt
