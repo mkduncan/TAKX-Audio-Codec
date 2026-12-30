@@ -3483,6 +3483,12 @@ namespace takc_cli {
                 return append_to_folder_record(record_path, header_written,
                                                state_content_line(state) + state_entry_line(rec.dst_key, state));
             };
+            auto const record_restored = [&](const SourceState &state) {
+                ++restored;
+                progress.report_output((opts.dry_run ? "Would record: " : "Recorded: ") + display_src +
+                                       " (restored by an earlier run)");
+                if (!opts.dry_run && !write_line(state)) record_failed = true;
+            };
             auto const report_damaged = [&](const std::string &why, const SourceState &state, bool as_recorded) {
                 CopyVerdict cv =
                     inspect_copy_for_damaged_source(out_root, rec.dst_key, state, src_fs, utf8_from_path(damaged_fs),
@@ -3499,6 +3505,10 @@ namespace takc_cli {
                     }
                     if (r.result == Restoration::Result::Interrupted) {
                         interrupted = true;
+                        return;
+                    }
+                    if (r.result == Restoration::Result::AlreadyRestored) { // by a second takc, a moment ago
+                        record_restored(r.st);
                         return;
                     }
                     if (r.result == Restoration::Result::Restored) {
@@ -3563,13 +3573,8 @@ namespace takc_cli {
                     break;
                 }
                 if (r.result == Restoration::Result::AlreadyRestored) {
-                    ++restored;
-                    progress.report_output((opts.dry_run ? "Would record: " : "Recorded: ") + display_src +
-                                           " (restored by an earlier run)");
-                    if (!opts.dry_run && !write_line(r.st)) {
-                        record_failed = true;
-                        break;
-                    }
+                    record_restored(r.st);
+                    if (record_failed) break;
                     ++processed;
                     progress.advance(processed, damaged);
                     continue;
