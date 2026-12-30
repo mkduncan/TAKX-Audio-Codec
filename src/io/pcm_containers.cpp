@@ -1388,11 +1388,12 @@ namespace takio::detail {
                 ifs.read(reinterpret_cast<char *>(body), std::min<std::streamsize>(size, 22));
                 std::string const kind =
                     size < 22u ? "none" : to_lower_ascii(std::string(reinterpret_cast<const char *>(body + 18u), 4u));
-                uint64_t const bytes = kind == "ulaw" || kind == "alaw"                       ? 1u
-                                       : kind == "fl32"                                       ? 4u
-                                       : kind == "fl64"                                       ? 8u
-                                       : kind == "none" || kind == "twos" || kind == "sowt" ? (rd_be16(body + 6u) + 7u) / 8u
-                                                                                              : 0u;
+                uint64_t const bytes = kind == "ulaw" || kind == "alaw" ? 1u
+                                       : kind == "fl32"                 ? 4u
+                                       : kind == "fl64"                 ? 8u
+                                       : kind == "none" || kind == "twos" || kind == "sowt"
+                                           ? (rd_be16(body + 6u) + 7u) / 8u
+                                           : 0u;
                 if (bytes == 0u) return true;
                 frames = rd_be32(body + 2u);
                 frame = rd_be16(body) * bytes;

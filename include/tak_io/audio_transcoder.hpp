@@ -156,9 +156,9 @@ namespace takio {
         uint64_t frames = 0; // that differ
         uint64_t first = 0;  // of them
         uint64_t last = 0;
-        uint64_t same = 0;      // With `a_is`: frames that do not differ, but are not as the one before them
-        uint64_t spread = 0;    // Bytes of A from the first to the last of them
-        bool a_goes_on = false; // B has the samples up to the end of file A, and not as many as A's header gives
+        uint64_t same = 0;       // With `a_is`: frames that do not differ, but are not as the one before them
+        uint64_t spread = 0;     // Bytes of A from the first to the last of them
+        bool a_goes_on = false;  // B has the samples up to the end of file A, and not as many as A's header gives
         bool a_is_short = false; // A's header gives more audio than the file has. No conversion takes it without -ihs
     };
     WavDifference compare_wav_samples(const std::string &path_a, const std::string &path_b,
