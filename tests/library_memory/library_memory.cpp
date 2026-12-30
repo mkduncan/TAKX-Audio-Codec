@@ -17,17 +17,24 @@ namespace {
 
 } // namespace
 
-void *operator new(size_t size) {
+// GCC takes a free() that it has inlined for one that does not belong to the new.
+#ifdef _MSC_VER
+    #define NOT_INLINED __declspec(noinline)
+#else
+    #define NOT_INLINED __attribute__((noinline))
+#endif
+
+NOT_INLINED void *operator new(size_t size) {
     void *const p = size < g_refuse_from ? std::malloc(size > 0 ? size : 1) : nullptr;
     if (p == nullptr) throw std::bad_alloc();
     return p;
 }
 
-void operator delete(void *p) noexcept {
+NOT_INLINED void operator delete(void *p) noexcept {
     std::free(p);
 }
 
-void operator delete(void *p, size_t /*size*/) noexcept {
+NOT_INLINED void operator delete(void *p, size_t /*size*/) noexcept {
     std::free(p);
 }
 
