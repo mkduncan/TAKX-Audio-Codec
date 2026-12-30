@@ -138,8 +138,8 @@ namespace takio {
     };
     WavSamples read_wav_samples(const std::string &input_path);
 
-    // Where the samples of two uncompressed WAV files differ, as far as both go. Reads both side by side, so that neither
-    // is in memory. Throws std::runtime_error when one cannot be read, or soon after `cancel` becomes true.
+    // Where the samples of two uncompressed WAV files differ, as far as both go. Reads both side by side, so that
+    // neither is in memory. Throws std::runtime_error when one cannot be read, or soon after `cancel` becomes true.
     struct WavDifference {
         AudioStreamHeader a;
         AudioStreamHeader b;

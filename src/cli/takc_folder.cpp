@@ -1975,8 +1975,8 @@ namespace takc_cli {
                                           int threads);
 
         // Why a changed source must not replace the output that was made from it before: only one spot of its audio
-        // differs, and that output is still as takc wrote it. Empty when it may. `hash` is the source's source_hash(), or
-        // empty when it was not taken yet.
+        // differs, and that output is still as takc wrote it. Empty when it may. `hash` is the source's source_hash(),
+        // or empty when it was not taken yet.
         std::string reason_to_keep_output(const FolderRun &run, const FolderEntry &e, std::string hash) {
             auto const known = run.state.find(e.rel_dest_key);
             if (known == run.state.end()) return {};
@@ -1989,11 +1989,11 @@ namespace takc_cli {
             }
             if (hash.empty()) hash = source_hash(e);
             if (hash == st.src_hash) return {};
-            AudioChange const change =
-                compare_changed_audio(e.src_fs, e.in_fmt, e.dest_fs, st, run.opts.cfg.threads);
+            AudioChange const change = compare_changed_audio(e.src_fs, e.in_fmt, e.dest_fs, st, run.opts.cfg.threads);
             if (change.kind != AudioChange::Kind::OneSpot) return {};
             return "source has a new date, and " + change.text +
-                   ": it was damaged, or edited in one spot; kept existing output. If you edited it, delete that output "
+                   ": it was damaged, or edited in one spot; kept existing output. If you edited it, delete that "
+                   "output "
                    "and convert again. If not, --verify --source <in> <out> prints the command that brings it back";
         }
 
@@ -3929,9 +3929,8 @@ namespace takc_cli {
                         break;
                     }
                     if (change.kind == AudioChange::Kind::OneSpot) {
-                        report_damaged("it has a new date, and " + change.text +
-                                           ": damaged, or edited in one spot",
-                                       st, false);
+                        report_damaged("it has a new date, and " + change.text + ": damaged, or edited in one spot", st,
+                                       false);
                         if (interrupted || record_failed) break;
                     } else {
                         ++changed;
