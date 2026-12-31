@@ -39,7 +39,7 @@ for p in FILES:
 print(f"{'setting':34s}" + "".join(f"{p[:11]:>12s}" for p in W), flush=True)
 F = "RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_PICK0=1"; N = F + " RX_QCC=4"; L = N + " RX_LEAN=1"; Q = L + " RX_LEANQ=1"; D = Q + " RX_LEANFD=1"; H = D + " RX_LEANSH=1"
 C = H + " RX_NLMS0=1 RX_FRAME=16384 RX_LEANP=32 RX_LEANC="
-S = [("release", rel, ""), ("fit, released stereo", fast, F), ("short", fast, L), ("short, residual, difference", fast, D), ("  + shape", fast, H)] + [(f"  + planner {k}", fast, H + f" RX_LEANFB={k}") for k in (1, 2, 3, 4)]
+S = [("release", rel, ""), ("short", fast, L), ("  + shape", fast, H)] + [(f"  + planner {k}", fast, H + f" RX_LEANFB={k}") for k in (1, 2, 3)]
 H += " RX_LEANFB=2"; C = C.replace("RX_LEANSH=1", "RX_LEANSH=1 RX_LEANFB=2")
 S += [("stage " + n, fast, C + c) for n, c in (("32", "1:3:1:3"), ("128", "3:3"), ("256+32+16", "4:3,1:3,0:3:0"), ("512+128+32+16", "5:3,3:3,1:3,0:3:0"))]
 base = None

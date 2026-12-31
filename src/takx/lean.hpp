@@ -823,7 +823,8 @@ namespace takx::detail::lean {
     }
 
     // Empty result: the caller takes the released path.
-    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24) {
+    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24, bool plain = false) {
+        bool unusual = false;
         std::vector<uint8_t> none;
         if (n < 1024 || !takx::simd::cpu_supports_avx2()) return none;
         thread_local Work W;
@@ -962,6 +963,7 @@ namespace takx::detail::lean {
             tk(3);
         }
         // Order in the frame: channel 0 first, but for mode 2 channel 1 (R) first.
+        if (plain) mode = 0;
         static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
         size_t const cap = static_cast<size_t>(n) * 16 + 4096;
         if (W.out.size() < cap) W.out.resize(cap);
@@ -1040,6 +1042,7 @@ namespace takx::detail::lean {
             int shape = RX(LEANS, 5);
             size_t e = entropy(r, n, shape, p, W.tmp, tk);
             if (e == 0) return none;
+            unusual |= RX(LEANFB, 0) != 0 && std::abs(shape - 5) >= RX(LEANFB, 0);
             if (std::vector<uint8_t> const o = planned(r, n, shape, e); !o.empty()) {
                 std::memcpy(p, o.data(), o.size());
                 e = o.size();
@@ -1047,7 +1050,10 @@ namespace takx::detail::lean {
             put_le(lenp, static_cast<uint32_t>(e), 4);
             p += e;
         }
-        return std::vector<uint8_t>(W.out.data(), p);
+        std::vector<uint8_t> const res_out(W.out.data(), p);
+        if (!plain && unusual && mode != 0)
+            if (std::vector<uint8_t> alt = encode_stereo(pcm, n, s24, true); !alt.empty() && alt.size() < res_out.size()) return alt;
+        return res_out;
     }
 } // namespace takx::detail::lean
 #pragma GCC pop_options
