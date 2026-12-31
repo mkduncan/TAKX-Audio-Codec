@@ -9,7 +9,7 @@ jobs:
     name: "${{ matrix.spec }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round1, round1b ] } }
+    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round2, round3 ] } }
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,3 +24,14 @@ jobs:
           cmake --build build --parallel --target takc
           mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
       - run: python3 research/ablate.py $PWD/build/bin/takc $(realpath $(find t/takx -type f -name takc | head -1)) research/${{ matrix.spec }}.txt
+      - if: matrix.spec == 'round2'
+        run: |
+          ls work | head -40
+          for w in work/03*.wav work/07*.wav work/12*.wav; do
+            echo "== $w"
+            for v in "RX_LEAN=1" "RX_LEAN=1 RX_LEANN=1" "RX_LEAN=0"; do
+              env $v RX_LPROF=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx
+              env $v perf --version > /dev/null 2>&1 || true
+              for i in 1 2 3 4 5; do /usr/bin/time -f "$v %U+%S s %M KiB" env $v build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx; done
+            done
+          done

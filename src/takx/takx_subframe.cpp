@@ -143,7 +143,13 @@ namespace takx::detail {
                 std::vector<double> E0;
                 compute_windowed_parcor_multi(est_x, est_len, top_order, RX(WIN0, 0), gs, qs0, &E0);
                 rx_pick_orders(orders, gs, qs0, E0, len, RX(PICK0, 0));
-                for (size_t g = 0; g < gs.size(); ++g) families.push_back(ParcorFamily{gs[g], std::move(qs0[g])});
+                if (RX(BURG0, 0) != 1)
+                    for (size_t g = 0; g < gs.size(); ++g) families.push_back(ParcorFamily{gs[g], std::move(qs0[g])});
+                if (RX(BURG0, 0) != 0) {
+                    ParcorFamily b0{0u, {}};
+                    compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, b0.q, nullptr, nullptr);
+                    families.push_back(std::move(b0));
+                }
             } else if (RX(FAM, 0) != 0) {
                 std::vector<uint8_t> gs{static_cast<uint8_t>(RX(GA, 1))};
                 if (RX(GB, -1) >= 0) gs.push_back(static_cast<uint8_t>(RX(GB, -1)));
@@ -162,13 +168,22 @@ namespace takx::detail {
                 }
             } else if (preset == 1) {
                 ParcorFamily burg0{0u, {}};
-                compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, nullptr, nullptr);
+                if (RX(PICK1, 0) > 0) {
+                    std::vector<uint8_t> const gs{0u};
+                    std::vector<std::vector<int32_t>> qb(1);
+                    std::vector<double> Eb;
+                    compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, qb[0], &Eb, nullptr);
+                    rx_pick_orders(orders, gs, qb, Eb, len, RX(PICK1, 0));
+                    burg0.q = std::move(qb[0]);
+                } else {
+                    compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, nullptr, nullptr);
+                }
                 families.push_back(std::move(burg0));
 
                 ParcorFamily yw0{0u, {}};
                 yw0.grid = static_cast<uint8_t>(RX(GRID1, 0));
-                compute_windowed_parcor(est_x, est_len, top_order, RX(WIN1, 0), yw0.grid, yw0.q);
-                families.push_back(std::move(yw0));
+                if (RX(NOYW, 0) == 0) compute_windowed_parcor(est_x, est_len, top_order, RX(WIN1, 0), yw0.grid, yw0.q);
+                if (RX(NOYW, 0) == 0) families.push_back(std::move(yw0));
             } else {
                 // Stage 1 MDL pruning of ALL orders > 0 via fast Yule-Walker energy before running Burg.
                 std::array<uint8_t, 2> const yw_grids{0u, 3u};
@@ -2121,6 +2136,36 @@ namespace takx::detail {
     // SIMD-accelerated order-16 shift-left Burg segmented L1 channel bit estimator.
     double quick_channel_cost(const int64_t *x, int len) {
         if (len < 32) return rans::estimate_residual_bits(x, len);
+        if (RX(QCC, 0) == 1 || RX(QCC, 0) == 2) {
+            // Fixed differences of order 1 to 3, smallest mean magnitude for each 64 (1) or for all samples (2).
+            double bits = 48.0;
+            int const seg = RX(QCC, 0) == 1 ? 64 : len;
+            for (int s0 = 3; s0 < len; s0 += seg) {
+                int const s1 = std::min(len, s0 + seg);
+                int64_t s[4]{};
+                for (int i = s0; i < s1; ++i) {
+                    int64_t const d1 = x[i] - x[i - 1];
+                    int64_t const d2 = d1 - x[i - 1] + x[i - 2];
+                    int64_t const d3 = d2 - x[i - 1] + 2 * x[i - 2] - x[i - 3];
+                    s[0] += std::abs(x[i]); s[1] += std::abs(d1); s[2] += std::abs(d2); s[3] += std::abs(d3);
+                }
+                double const ma = static_cast<double>(std::min(std::min(s[0], s[1]), std::min(s[2], s[3]))) / static_cast<double>(s1 - s0);
+                bits += static_cast<double>(s1 - s0) * ((ma < 0.25) ? (ma * 4.4 + 0.12) : (takx::det::det_log2(ma + 0.32) + 2.40));
+            }
+            return bits;
+        }
+        if (RX(QCC, 0) >= 3) {
+            // Energy of the windowed autocorrelation at order 8 (3) or 16 (4); 5: 16 without a window.
+            int const o = RX(QCC, 0) == 3 ? 8 : 16;
+            std::vector<uint8_t> const gs{0u};
+            std::vector<std::vector<int32_t>> q;
+            std::vector<double> E;
+            compute_windowed_parcor_multi(x, len, o, RX(QCC, 0) == 5 ? 0 : 1, gs, q, &E);
+            double e = 1e30;
+            for (double v : E) e = std::min(e, v);
+            if (e >= 1e29) return 8.0;
+            return static_cast<double>(len) * std::max(0.1, 0.5 * takx::det::det_log2(std::max(e, 0.02)) + 2.05) + 48.0;
+        }
         thread_local std::vector<double> tl_fb;
         size_t const len_u = static_cast<size_t>(len);
         size_t stride = (len_u + size_t{15}) & ~size_t{15};

@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: MIT
+// Experiment only: a short encoder path for 16-bit stereo at preset 0. Same bitstream, written for int16/int32/float
+// buffers: window -> autocorrelation of L, R, M, S -> Levinson-Durbin on the quantised coefficients -> stereo mode and
+// order from the energies -> one residual for each channel -> optional 32-tap NLMS stage -> rANS.
+#pragma once
+#include "takx/rx.hpp"
+#include "takx/takx_rans_encode.hpp"
+#include "takx_predictor_internal.hpp"
+#include <cstdio>
+#include <cstring>
+#include <immintrin.h>
+#include <vector>
+#include <x86intrin.h>
+
+#pragma GCC push_options
+#pragma GCC target("avx2,bmi2")
+
+namespace takx::detail::lean {
+
+    struct Prof {
+        uint64_t t[8]{};
+        ~Prof() {
+            static const char *const n[8] = {"split", "window+ac", "levinson", "residual", "nlms", "ent fwd", "rans", "pack"};
+            if (RX(LPROF, 0) == 0) return;
+            uint64_t s = 1;
+            for (uint64_t v : t) s += v;
+            for (int i = 0; i < 8; ++i)
+                std::fprintf(stderr, "lean %-10s %5.1f%% %8.2f Mcycles\n", n[i], 100.0 * static_cast<double>(t[i]) / static_cast<double>(s),
+                             static_cast<double>(t[i]) / 1e6);
+            std::fprintf(stderr, "lean narrow %llu wide %llu\n", static_cast<unsigned long long>(narrow), static_cast<unsigned long long>(wide));
+        }
+        uint64_t narrow = 0, wide = 0;
+    };
+    inline Prof g_prof;
+    struct Tick {
+        uint64_t t0 = __rdtsc();
+        void operator()(int i) {
+            if (RX(LPROF, 0) == 0) return;
+            uint64_t const t1 = __rdtsc();
+            g_prof.t[i] += t1 - t0;
+            t0 = t1;
+        }
+    };
+
+    struct EncSym {
+        uint64_t rcp;
+        uint32_t xmax;
+        uint32_t bias;
+        uint32_t cmpl;
+        uint32_t pad;
+    };
+    struct Tables {
+        EncSym e[8][24][32]{};
+        uint16_t tok[256]{}; // symbol | extra bits << 8
+        Tables() {
+            const auto &bank = rans::get_fast_ggd_bank();
+            for (size_t sh = 0; sh < 8; ++sh)
+                for (size_t sc = 0; sc < 24; ++sc)
+                    for (size_t s = 0; s < 25; ++s) {
+                        uint32_t const f = bank[sh][sc].freqs[s], b = bank[sh][sc].cdfs[s];
+                        EncSym &x = e[sh][sc][s];
+                        x.xmax = f << 21;
+                        x.cmpl = 2048u - f;
+                        x.rcp = (f == 1) ? ~0ULL : ~0ULL / f + 1ULL;
+                        x.bias = (f == 1) ? b + 2047u : b;
+                    }
+            for (uint32_t q = 0; q < 256; ++q) {
+                if (q < 16) {
+                    tok[q] = static_cast<uint16_t>(q);
+                } else {
+                    uint32_t const lg = 31u - static_cast<uint32_t>(__builtin_clz(q)); // 4..7
+                    tok[q] = static_cast<uint16_t>((16u + 2u * (lg - 4u) + ((q >> (lg - 1u)) & 1u)) | ((lg - 1u) << 8));
+                }
+            }
+        }
+    };
+    inline const Tables &tables() {
+        static const Tables t;
+        return t;
+    }
+    inline __m256i ld(const void *p) { return _mm256_loadu_si256(static_cast<const __m256i *>(p)); }
+    inline void sto(void *p, __m256i v) { _mm256_storeu_si256(static_cast<__m256i *>(p), v); }
+
+    inline __m256d up(__m256 p, __m256 q) {
+        return _mm256_add_pd(
+            _mm256_add_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(p)), _mm256_cvtps_pd(_mm256_extractf128_ps(p, 1))),
+            _mm256_add_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(q)), _mm256_cvtps_pd(_mm256_extractf128_ps(q, 1))));
+    }
+
+    // Sums in blocks of 256 samples in float (fixed lanes), then in double: the same on every processor without FMA.
+    inline void autocorr(const float *x, int n, int P, double *r) {
+        for (int g = 0; g <= P; g += 4) {
+            __m256d s0 = _mm256_setzero_pd(), s1 = s0, s2 = s0, s3 = s0;
+            const float *y = x - g;
+            for (int b = 0; b < n; b += 256) {
+                int const e = std::min(n, b + 256);
+                __m256 a0 = _mm256_setzero_ps(), a1 = a0, a2 = a0, a3 = a0, c0 = a0, c1 = a0, c2 = a0, c3 = a0;
+                for (int i = b; i < e; i += 16) {
+                    __m256 const u = _mm256_loadu_ps(x + i), v = _mm256_loadu_ps(x + i + 8);
+                    a0 = _mm256_add_ps(a0, _mm256_mul_ps(u, _mm256_loadu_ps(y + i)));
+                    a1 = _mm256_add_ps(a1, _mm256_mul_ps(u, _mm256_loadu_ps(y + i - 1)));
+                    a2 = _mm256_add_ps(a2, _mm256_mul_ps(u, _mm256_loadu_ps(y + i - 2)));
+                    a3 = _mm256_add_ps(a3, _mm256_mul_ps(u, _mm256_loadu_ps(y + i - 3)));
+                    c0 = _mm256_add_ps(c0, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 8)));
+                    c1 = _mm256_add_ps(c1, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 7)));
+                    c2 = _mm256_add_ps(c2, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 6)));
+                    c3 = _mm256_add_ps(c3, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 5)));
+                }
+                s0 = _mm256_add_pd(s0, up(a0, c0));
+                s1 = _mm256_add_pd(s1, up(a1, c1));
+                s2 = _mm256_add_pd(s2, up(a2, c2));
+                s3 = _mm256_add_pd(s3, up(a3, c3));
+            }
+            alignas(32) double t[4];
+            __m256d const s[4] = {s0, s1, s2, s3};
+            for (int k = 0; k < 4 && g + k <= P; ++k) {
+                _mm256_store_pd(t, s[k]);
+                r[g + k] = (t[0] + t[1]) + (t[2] + t[3]);
+            }
+        }
+    }
+
+    constexpr int kMaxP = 32;
+    struct Fit {
+        int32_t q[kMaxP + 1]{};
+        int order = 0;
+        double bits = 0.0;
+    };
+
+    inline void levinson(double *r, int n, int P, uint8_t grid, Fit &f) {
+        f.order = 0;
+        double p[kMaxP + 1]{}, pn[kMaxP + 1]{};
+        double const n_d = static_cast<double>(n);
+        if (r[0] <= 1e-9) {
+            f.bits = 0.0;
+            return;
+        }
+        r[0] *= 1.000000001;
+        double err = r[0];
+        p[0] = 1.0;
+        double best = 0.5 * takx::det::det_log2(std::max(1e-3, err / n_d) + 0.02) * n_d;
+        int hdr = 0;
+        for (int m = 1; m <= P; ++m) {
+            double c = 0.0;
+            for (int i = 0; i < m; ++i) {
+                double s = 0.0;
+                for (int j = 0; j < m; ++j) s += p[j] * r[std::abs(m - i - j)];
+                c += p[i] * s;
+            }
+            double const k = std::clamp(-c / err, -0.99985, 0.99985);
+            int32_t const qc = quant_parcor_code(m - 1, k, grid);
+            f.q[m - 1] = qc;
+            double const kq = static_cast<double>(dequant_parcor_q15(m - 1, qc, grid)) * (1.0 / 32768.0);
+            for (int j = 0; j <= m; ++j) pn[j] = p[j] + kq * p[m - j];
+            std::memcpy(p, pn, sizeof(double) * static_cast<size_t>(m + 1));
+            err = err * (1.0 + kq * kq) + 2.0 * kq * c;
+            int const g0 = (m - 1) & ~3;
+            uint32_t mx = 0;
+            for (int j = g0; j < m; ++j) mx |= static_cast<uint32_t>(f.q[j] < 0 ? ~f.q[j] : f.q[j]);
+            int const w = mx == 0 ? 2 : 33 - __builtin_clz(mx);
+            int const gb = ((parcor_code_limit(g0, grid) <= 127) ? 3 : 4) + 4 * w;
+            double const bits =
+                0.5 * takx::det::det_log2(std::max(1e-3, err / n_d) + 0.02) * n_d + static_cast<double>(hdr + gb);
+            if ((m & 3) == 0) hdr += gb;
+            if (bits < best) {
+                best = bits;
+                f.order = m;
+            }
+        }
+        f.bits = best;
+    }
+
+    // Exact Q20 Levinson-Durbin expansion of the format. False when a value leaves the range of this path.
+    inline bool expand(const Fit &f, uint8_t grid, int qbits, int32_t *c_rev, int32_t (*prog)[kMaxP]) {
+        int64_t a[kMaxP]{};
+        int const P = f.order, sh = 20 - qbits;
+        int64_t const rd = 1LL << (sh - 1);
+        for (int m = 0; m < P; ++m) {
+            int64_t const K = dequant_parcor_q15(m, f.q[m], grid);
+            for (int j = 0; j < m / 2; ++j) {
+                int64_t const aj = a[j], am = a[m - 1 - j];
+                a[j] = aj + ((K * am + 16384) >> 15);
+                a[m - 1 - j] = am + ((K * aj + 16384) >> 15);
+                if (std::abs(a[j]) > (1LL << 46) || std::abs(a[m - 1 - j]) > (1LL << 46)) return false;
+            }
+            if ((m & 1) != 0) a[m / 2] += (K * a[m / 2] + 16384) >> 15;
+            a[m] = K * 32;
+            int const ord = m + 1;
+            for (int j = 0; j < ord; ++j) {
+                int64_t const v = -((a[j] + rd) >> sh);
+                if (std::abs(v) > 16777215) return false;
+                prog[ord][ord - 1 - j] = static_cast<int32_t>(v);
+            }
+        }
+        if (P > 0) std::memcpy(c_rev, prog[P], sizeof(int32_t) * static_cast<size_t>(P));
+        return true;
+    }
+
+    inline void residual(const int32_t *x, int n, int P, const int32_t *c, const int32_t (*prog)[kMaxP], int qbits,
+                         int64_t peak, int32_t *r) {
+        int64_t const bias = 1LL << (qbits - 1);
+        if (P == 0) {
+            std::memcpy(r, x, sizeof(int32_t) * static_cast<size_t>(n));
+            return;
+        }
+        r[0] = x[0];
+        for (int i = 1; i < std::min(P, n); ++i) {
+            int64_t s = bias;
+            for (int j = 0; j < i; ++j) s += static_cast<int64_t>(prog[i][j]) * x[j];
+            r[i] = static_cast<int32_t>(x[i] - (s >> qbits));
+        }
+        int64_t l1 = 0;
+        for (int j = 0; j < P; ++j) l1 += std::abs(c[j]);
+        int i = P;
+        __m128i const vs = _mm_cvtsi32_si128(qbits);
+        if (l1 * peak + bias < 0x7FFFFFFFLL) {
+            ++g_prof.narrow;
+            __m256i const vb = _mm256_set1_epi32(static_cast<int>(bias));
+            for (; i + 16 <= n; i += 16) {
+                __m256i s0 = vb, s1 = vb;
+                const int32_t *h = x + i - P;
+                for (int j = 0; j < P; ++j) {
+                    __m256i const cj = _mm256_set1_epi32(c[j]);
+                    s0 = _mm256_add_epi32(s0, _mm256_mullo_epi32(cj, ld(h + j)));
+                    s1 = _mm256_add_epi32(s1, _mm256_mullo_epi32(cj, ld(h + j + 8)));
+                }
+                sto(r + i, _mm256_sub_epi32(ld(x + i), _mm256_sra_epi32(s0, vs)));
+                sto(r + i + 8, _mm256_sub_epi32(ld(x + i + 8), _mm256_sra_epi32(s1, vs)));
+            }
+        } else {
+            ++g_prof.wide;
+            __m256i const vb = _mm256_set1_epi64x(bias);
+            for (; i + 8 <= n; i += 8) {
+                __m256i s0 = vb, s1 = vb; // even and odd samples
+                const int32_t *h = x + i - P;
+                for (int j = 0; j < P; ++j) {
+                    __m256i const cj = _mm256_set1_epi32(c[j]);
+                    __m256i const v = ld(h + j);
+                    s0 = _mm256_add_epi64(s0, _mm256_mul_epi32(cj, v));
+                    s1 = _mm256_add_epi64(s1, _mm256_mul_epi32(cj, _mm256_srli_epi64(v, 32)));
+                }
+                // The prediction fits 32 bits: a logical shift gives the right low half.
+                s0 = _mm256_srl_epi64(s0, vs);
+                s1 = _mm256_slli_epi64(_mm256_srl_epi64(s1, vs), 32);
+                sto(r + i, _mm256_sub_epi32(ld(x + i), _mm256_blend_epi32(s0, s1, 0xAA)));
+            }
+        }
+        for (; i < n; ++i) {
+            int64_t s = bias;
+            for (int j = 0; j < P; ++j) s += static_cast<int64_t>(c[j]) * x[i - P + j];
+            r[i] = static_cast<int32_t>(x[i] - (s >> qbits));
+        }
+    }
+
+    inline __m128i dot4(__m256i w0, __m256i w1, const int16_t *p) {
+        __m256i s[4];
+        for (int k = 0; k < 4; ++k)
+            s[k] = _mm256_add_epi32(_mm256_madd_epi16(w0, ld(p + k)), _mm256_madd_epi16(w1, ld(p + k + 16)));
+        __m256i const t = _mm256_hadd_epi32(_mm256_hadd_epi32(s[0], s[1]), _mm256_hadd_epi32(s[2], s[3]));
+        return _mm_add_epi32(_mm256_castsi256_si128(t), _mm256_extracti128_si256(t, 1));
+    }
+
+    // One 32-tap stage, batch of 8, mu code 3, Huber code 4, regularisation code 3 (the first candidate of preset 1).
+    inline int nlms32(const int32_t *in, int n, int32_t *out, int16_t *reg) {
+        constexpr int T = 32;
+        int64_t sum_abs = 0;
+        int32_t peak = 0;
+        int const step = n > 4096 ? 2 : 1;
+        int cnt = 0;
+        for (int i = 0; i < n; i += step, ++cnt) {
+            int32_t const a = std::abs(in[i]);
+            sum_abs += a;
+            peak = std::max(peak, a);
+        }
+        double const target = std::max(static_cast<double>(sum_abs) / static_cast<double>(cnt) * 8.0, static_cast<double>(peak) * 0.25);
+        int const sh = target <= 1.0 ? -6 : std::clamp(takx::det::ceil_log2_pos(target) - 12, -8, 24);
+        if (sh >= 15) return 99;
+        std::memset(reg, 0, T * sizeof(int16_t));
+        {
+            __m256i const lo = _mm256_set1_epi32(-16383), hi = _mm256_set1_epi32(16383);
+            __m128i const vsh = _mm_cvtsi32_si128(sh >= 0 ? sh : -sh);
+            int i = 0;
+            for (; i + 16 <= n; i += 16) {
+                __m256i a = ld(in + i), b = ld(in + i + 8);
+                a = sh >= 0 ? _mm256_sra_epi32(a, vsh) : _mm256_sll_epi32(a, vsh);
+                b = sh >= 0 ? _mm256_sra_epi32(b, vsh) : _mm256_sll_epi32(b, vsh);
+                a = _mm256_min_epi32(_mm256_max_epi32(a, lo), hi);
+                b = _mm256_min_epi32(_mm256_max_epi32(b, lo), hi);
+                sto(reg + T + i, _mm256_permute4x64_epi64(_mm256_packs_epi32(a, b), 0xD8));
+            }
+            for (; i < n; ++i) reg[T + i] = scale_reg16_bi(in[i], sh);
+        }
+        std::memset(reg + T + n, 0, 48 * sizeof(int16_t));
+        alignas(32) int16_t w[T]{};
+        uint64_t E = 0;
+        int64_t ema = 256;
+        uint64_t const eps = 16ULL << 3;
+        int const rsh = 15 - sh;
+        int64_t const rnd = 1LL << (rsh - 1), mu = kHuberMu[3];
+        __m256i const one = _mm256_set1_epi16(1);
+        for (int i = 0; i < n; i += 8) {
+            int const c8 = std::min(8, n - i);
+            uint64_t const Eb = (E >> 6) + eps;
+            int const bw = 64 - __builtin_clzll(Eb);
+            int64_t const inv = mu * kRecipQ15[(Eb >> (bw - 5)) & 15u];
+            int64_t const th = std::max<int64_t>(4, (ema * 12) >> 6);
+            __m256i const w0 = ld(w), w1 = ld(w + 16);
+            __m256i const la = _mm256_add_epi32(_mm256_madd_epi16(_mm256_abs_epi16(w0), one), _mm256_madd_epi16(_mm256_abs_epi16(w1), one));
+            __m128i l4 = _mm_add_epi32(_mm256_castsi256_si128(la), _mm256_extracti128_si256(la, 1));
+            l4 = _mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0x4E));
+            l4 = _mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0xB1));
+            int64_t dots[8]{};
+            const int16_t *h = reg + i;
+            if (_mm_cvtsi128_si32(l4) < 131072) { // sum |w| * 16383 < 2^31
+                sto(dots, _mm256_cvtepi32_epi64(dot4(w0, w1, h)));
+                sto(dots + 4, _mm256_cvtepi32_epi64(dot4(w0, w1, h + 4)));
+            } else {
+                for (int k = 0; k < c8; ++k) {
+                    int64_t s = 0;
+                    for (int j = 0; j < T; ++j) s += static_cast<int64_t>(w[j]) * h[k + j];
+                    dots[k] = s;
+                }
+            }
+            int64_t as = 0;
+            int16_t g[8]{};
+            int any = 0;
+            for (int k = 0; k < c8; ++k) {
+                int64_t const rv = in[i + k] - ((dots[k] + rnd) >> rsh);
+                out[i + k] = static_cast<int32_t>(rv);
+                int64_t const rs = scale_err_bi(rv, sh);
+                as += std::abs(rs);
+                int64_t const rc = std::clamp(rs, -th, th);
+                g[k] = static_cast<int16_t>(std::clamp<int64_t>((rc * inv) >> bw, -4096, 4096));
+                if (rc == 0) g[k] = 0;
+                any |= g[k];
+                int64_t const xo = h[k], xi = h[T + k];
+                E += static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+            }
+            if (c8 == 8) ema = (ema * 3 + (as << 1) + 2) >> 2;
+            if (any != 0) {
+                __m256i d0 = _mm256_setzero_si256(), d1 = d0;
+                for (int k = 0; k < c8; ++k) {
+                    __m256i const gk = _mm256_set1_epi16(g[k]);
+                    d0 = _mm256_add_epi16(d0, _mm256_mulhrs_epi16(gk, ld(h + k)));
+                    d1 = _mm256_add_epi16(d1, _mm256_mulhrs_epi16(gk, ld(h + k + 16)));
+                }
+                __m256i const cl = _mm256_set1_epi16(16384), cm = _mm256_set1_epi16(-16384);
+                sto(w, _mm256_max_epi16(_mm256_min_epi16(_mm256_adds_epi16(w0, d0), cl), cm));
+                sto(w + 16, _mm256_max_epi16(_mm256_min_epi16(_mm256_adds_epi16(w1, d1), cl), cm));
+            }
+        }
+        return sh;
+    }
+
+    inline void put_le(uint8_t *&p, uint32_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) *p++ = static_cast<uint8_t>(v >> (8 * i));
+    }
+
+    struct Bits {
+        uint64_t acc = 0;
+        unsigned nb = 0;
+        uint8_t *x = nullptr;
+        inline void put(uint64_t v, unsigned c) {
+            acc |= v << nb;
+            nb += c;
+            std::memcpy(x, &acc, 8);
+            x += nb >> 3;
+            acc >>= nb & ~7u;
+            nb &= 7u;
+        }
+    };
+
+    inline uint32_t rstep(uint32_t s, const EncSym &e, uint16_t *&w) {
+        uint32_t const c = s >= e.xmax ? 1u : 0u;
+        w[-1] = static_cast<uint16_t>(s);
+        w -= c;
+        s >>= (c << 4);
+        unsigned long long hi = 0;
+        (void)_mulx_u64(s, e.rcp, &hi);
+        return s + e.bias + static_cast<uint32_t>(hi) * e.cmpl;
+    }
+
+    // Residual block of mode 5, modulation 0. Returns the number of bytes, 0 when this path cannot code it.
+    inline size_t entropy(const int32_t *r, int n, int shape, uint8_t *dst, std::vector<uint8_t> &tmp, Tick &tk) {
+        const Tables &T = tables();
+        constexpr int SL = 128;
+        int const segs = (n + SL - 1) / SL;
+        if (segs > 512) return 0;
+        size_t const need = static_cast<size_t>(n) * 14 + 4096;
+        if (tmp.size() < need) tmp.resize(need);
+        uint8_t *const xbase = tmp.data();
+        uint16_t *const rend = reinterpret_cast<uint16_t *>(tmp.data() + ((need - 64) & ~size_t{1}));
+        thread_local std::vector<uint16_t> idx_v;
+        if (idx_v.size() < static_cast<size_t>(n)) idx_v.resize(static_cast<size_t>(n));
+        uint16_t *const idx = idx_v.data();
+        Bits B;
+        B.x = xbase;
+        uint8_t scale[512];
+        int prev = -1;
+        int const hyst = RX(LEANH, 1);
+        __m256i const z = _mm256_setzero_si256(), lo32 = _mm256_set1_epi64x(0xFFFFFFFFLL);
+        for (int b = 0; b < segs; ++b) {
+            int const s0 = b * SL, s1 = std::min(n, s0 + SL);
+            __m256i sum = z, mxv = z;
+            int i = s0;
+            alignas(32) uint32_t a[SL];
+            for (; i + 8 <= s1; i += 8) {
+                __m256i const v = _mm256_abs_epi32(ld(r + i));
+                sto(a + (i - s0), v);
+                sum = _mm256_add_epi64(sum, _mm256_add_epi64(_mm256_and_si256(v, lo32), _mm256_srli_epi64(v, 32)));
+                mxv = _mm256_max_epu32(mxv, v);
+            }
+            alignas(32) uint64_t t4[4];
+            alignas(32) uint32_t t8[8];
+            sto(t4, sum);
+            sto(t8, mxv);
+            uint64_t s = t4[0] + t4[1] + t4[2] + t4[3];
+            uint32_t mx = 0;
+            for (uint32_t const v : t8) mx = std::max(mx, v);
+            for (; i < s1; ++i) {
+                a[i - s0] = static_cast<uint32_t>(std::abs(r[i]));
+                s += a[i - s0];
+                mx = std::max(mx, a[i - s0]);
+            }
+            int m = rans::fast_mu_to_center_m(static_cast<double>(s) / static_cast<double>(s1 - s0));
+            if (prev >= 0 && std::abs(m - prev) <= hyst) m = prev;
+            prev = m;
+            scale[b] = static_cast<uint8_t>(m);
+            int kb = 0, li = 0;
+            rans::fast_mode_to_kb_lut(m, kb, li);
+            uint32_t const base = static_cast<uint32_t>(li) << 5;
+            uint32_t const km = (1u << kb) - 1u;
+            unsigned const kbu = static_cast<unsigned>(kb);
+            if ((mx >> kb) < 256u) {
+                for (i = s0; i < s1; ++i) {
+                    uint32_t const v = a[i - s0], q = v >> kb;
+                    uint32_t const t = T.tok[q];
+                    idx[i] = static_cast<uint16_t>(base | (t & 0xFFu));
+                    unsigned const eb = t >> 8;
+                    uint64_t bits = q & ((1u << eb) - 1u);
+                    bits |= static_cast<uint64_t>(v & km) << eb;
+                    bits |= static_cast<uint64_t>(static_cast<uint32_t>(r[i]) >> 31) << (eb + kbu);
+                    B.put(bits, eb + kbu + (v != 0 ? 1u : 0u));
+                }
+            } else {
+                for (i = s0; i < s1; ++i) {
+                    uint32_t const v = a[i - s0], q = v >> kb;
+                    if (q < 256u) {
+                        uint32_t const t = T.tok[q];
+                        idx[i] = static_cast<uint16_t>(base | (t & 0xFFu));
+                        B.put(q & ((1u << (t >> 8)) - 1u), t >> 8);
+                    } else {
+                        unsigned const bw = 32u - static_cast<unsigned>(__builtin_clz(q));
+                        idx[i] = static_cast<uint16_t>(base | 24u);
+                        B.put(bw - 1u, 6);
+                        B.put(q, bw);
+                    }
+                    B.put(v & km, kbu);
+                    if (v != 0) B.put(static_cast<uint32_t>(r[i]) >> 31, 1);
+                }
+            }
+        }
+        size_t const xbytes = static_cast<size_t>(B.x - xbase) + ((B.nb + 7) >> 3);
+        tk(5);
+        uint32_t st[4] = {65536u, 65536u, 65536u, 65536u};
+        uint16_t *w = rend;
+        const EncSym *const E = &T.e[shape][0][0];
+        int i = n - 1;
+        for (; i >= 0 && (i & 3) != 3; --i) st[i & 3] = rstep(st[i & 3], E[idx[i]], w);
+        uint32_t a0 = st[0], a1 = st[1], a2 = st[2], a3 = st[3];
+        for (; i >= 3; i -= 4) {
+            a3 = rstep(a3, E[idx[i]], w);
+            a2 = rstep(a2, E[idx[i - 1]], w);
+            a1 = rstep(a1, E[idx[i - 2]], w);
+            a0 = rstep(a0, E[idx[i - 3]], w);
+        }
+        tk(6);
+        if (reinterpret_cast<uint8_t *>(w) < xbase + xbytes + 16) return 0;
+        uint8_t *p = dst;
+        *p++ = static_cast<uint8_t>(rans::ResidualMode::FastRans16);
+        *p++ = static_cast<uint8_t>(shape | (3 << 3));
+        uint8_t *const meta = p;
+        Bits M;
+        M.x = p + 2;
+        M.put(scale[0], 8);
+        for (int b = 1; b < segs; ++b) {
+            int const d = static_cast<int>(scale[b]) - static_cast<int>(scale[b - 1]), ad = std::abs(d);
+            uint64_t const ng = d < 0 ? 1u : 0u;
+            if (d == 0) M.put(1, 1);
+            else if (ad == 1) M.put(2 | (ng << 2), 3);
+            else if (ad == 2) M.put(4 | (ng << 3), 4);
+            else if (ad <= 6) M.put(8 | (ng << 4) | (static_cast<uint64_t>(ad - 3) << 5), 7);
+            else M.put(static_cast<uint64_t>(scale[b]) << 4, 12);
+        }
+        p = M.x + ((M.nb + 7) >> 3);
+        size_t const mb = static_cast<size_t>(p - meta - 2);
+        meta[0] = static_cast<uint8_t>(mb);
+        meta[1] = static_cast<uint8_t>(mb >> 8);
+        put_le(p, static_cast<uint32_t>(rend - w), 3);
+        put_le(p, a0, 4);
+        put_le(p, a1, 4);
+        put_le(p, a2, 4);
+        put_le(p, a3, 4);
+        size_t const wb = static_cast<size_t>(rend - w) * 2;
+        std::memcpy(p, w, wb);
+        p += wb;
+        std::memcpy(p, xbase, xbytes);
+        p += xbytes;
+        tk(7);
+        return static_cast<size_t>(p - dst);
+    }
+
+    struct Work {
+        std::vector<int32_t> sig[4], res, res2;
+        std::vector<float> fx, win;
+        std::vector<int16_t> reg;
+        std::vector<uint8_t> tmp, out;
+        int win_n = 0;
+    };
+
+    // Empty result: the caller takes the released path.
+    inline std::vector<uint8_t> encode_s16_stereo(const uint8_t *pcm, int n) {
+        std::vector<uint8_t> none;
+        if (n < 1024 || !takx::simd::cpu_supports_avx2()) return none;
+        thread_local Work W;
+        Tick tk;
+        int const P = std::min(kMaxP, RX(LEANP, 16)), qbits = 13;
+        uint8_t const grid = static_cast<uint8_t>(RX(LEANG, 0));
+        size_t const pad = 64, sz = static_cast<size_t>(n) + 2 * pad;
+        for (auto &v : W.sig) v.resize(sz);
+        W.res.resize(sz);
+        W.res2.resize(sz);
+        W.fx.resize(sz);
+        int32_t *L = W.sig[0].data() + pad, *R = W.sig[1].data() + pad, *M = W.sig[2].data() + pad, *S = W.sig[3].data() + pad;
+        const int16_t *in = reinterpret_cast<const int16_t *>(pcm);
+        __m256i orv = _mm256_setzero_si256(), pk = orv;
+        int i = 0;
+        uint32_t orr = 0;
+        int64_t peak = 0;
+        for (; i + 8 <= n; i += 8) {
+            __m256i const v = ld(in + 2 * i);
+            __m256i const l = _mm256_srai_epi32(_mm256_slli_epi32(v, 16), 16), rr = _mm256_srai_epi32(v, 16);
+            __m256i const s = _mm256_sub_epi32(l, rr), m = _mm256_add_epi32(rr, _mm256_srai_epi32(s, 1));
+            sto(L + i, l);
+            sto(R + i, rr);
+            sto(M + i, m);
+            sto(S + i, s);
+            orv = _mm256_or_si256(orv, v);
+            pk = _mm256_max_epi32(pk, _mm256_max_epi32(_mm256_abs_epi32(s), _mm256_max_epi32(_mm256_abs_epi32(l), _mm256_abs_epi32(rr))));
+        }
+        alignas(32) uint32_t t8[8];
+        sto(t8, orv);
+        for (uint32_t const v : t8) orr |= v | (v >> 16);
+        sto(t8, pk);
+        for (uint32_t const v : t8) peak = std::max<int64_t>(peak, v);
+        for (; i < n; ++i) {
+            L[i] = in[2 * i];
+            R[i] = in[2 * i + 1];
+            S[i] = L[i] - R[i];
+            M[i] = R[i] + (S[i] >> 1);
+            orr |= static_cast<uint32_t>(L[i]) | static_cast<uint32_t>(R[i]);
+            peak = std::max(peak, std::max<int64_t>(std::abs(S[i]), std::max(std::abs(L[i]), std::abs(R[i]))));
+        }
+        if ((orr & 1u) == 0u) return none; // silence or unused low bits
+        tk(0);
+        if (W.win_n != n) {
+            W.win_n = n;
+            W.win.assign(sz, 0.0f);
+            int const edge = std::max(2, n / RX(LEANW, 10));
+            double const st = takx::det::kPi / static_cast<double>(edge);
+            for (int k = 0; k < n; ++k) {
+                double w = 1.0;
+                if (k < edge) w = 0.5 * (1.0 - takx::det::det_cos(st * static_cast<double>(k)));
+                else if (k >= n - edge) w = 0.5 * (1.0 - takx::det::det_cos(st * static_cast<double>(n - 1 - k)));
+                W.win[static_cast<size_t>(k)] = static_cast<float>(w);
+            }
+        }
+        Fit fit[4];
+        for (int s = 0; s < 4; ++s) {
+            const int32_t *x = W.sig[s].data() + pad;
+            float *f = W.fx.data();
+            std::memset(f, 0, pad * sizeof(float));
+            f += pad;
+            for (int k = 0; k < n; k += 8) _mm256_storeu_ps(f + k, _mm256_mul_ps(_mm256_cvtepi32_ps(ld(x + k)), _mm256_loadu_ps(W.win.data() + k)));
+            std::memset(f + n, 0, pad * sizeof(float));
+            double r[kMaxP + 4]{};
+            autocorr(f, n, P, r);
+            tk(1);
+            levinson(r, n, P, grid, fit[s]);
+            tk(2);
+        }
+        double const cost[4] = {fit[0].bits + fit[1].bits, fit[0].bits + fit[3].bits, fit[1].bits + fit[3].bits, fit[2].bits + fit[3].bits};
+        int mode = 0;
+        for (int m = 1; m < 4; ++m)
+            if (cost[m] < cost[mode]) mode = m;
+        // Order in the frame: channel 0 first, but for mode 2 channel 1 (R) first.
+        static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
+        size_t const cap = static_cast<size_t>(n) * 16 + 4096;
+        if (W.out.size() < cap) W.out.resize(cap);
+        uint8_t *p = W.out.data();
+        *p++ = 0;
+        *p++ = static_cast<uint8_t>(mode);
+        *p++ = 0; // no post filter
+        bool const nl = RX(LEANN, 0) != 0;
+        if (nl) W.reg.resize(sz + 64);
+        for (int c = 0; c < 2; ++c) {
+            int const s = kSig[mode][c];
+            int32_t *x = W.sig[s].data() + pad;
+            if (mode == 1 && c == 1)
+                for (int k = 0; k < n; ++k) x[k] = -x[k]; // R - L
+            Fit &f = fit[s];
+            while (f.order > 0 && f.q[f.order - 1] == 0) --f.order;
+            int32_t cr[kMaxP], prog[kMaxP + 1][kMaxP];
+            if (!expand(f, grid, qbits, cr, prog)) return none;
+            int32_t *r = W.res.data() + pad;
+            residual(x, n, f.order, cr, prog, qbits, peak, r);
+            tk(3);
+            *p++ = 0;
+            if (nl) {
+                int32_t *r2 = W.res2.data() + pad;
+                int const sh = nlms32(r, n, r2, W.reg.data());
+                if (sh == 99) return none;
+                HuberNlmsStage const st{1u, 3u, 1u, false, static_cast<int8_t>(sh), 4u, 3u};
+                std::vector<uint8_t> hb;
+                serialize_huber_stage(st, hb);
+                *p++ = 0x81;
+                for (uint8_t const v : hb) *p++ = v;
+                r = r2;
+                tk(4);
+            } else {
+                *p++ = 0;
+            }
+            *p++ = grid;
+            std::vector<int32_t> const qv(f.q, f.q + f.order);
+            std::vector<uint8_t> pk2;
+            pack_parcor_codes(qv, grid, pk2);
+            std::memcpy(p, pk2.data(), pk2.size());
+            p += pk2.size();
+            uint8_t *lenp = p;
+            p += 4;
+            size_t const e = entropy(r, n, RX(LEANS, 5), p, W.tmp, tk);
+            if (e == 0) return none;
+            put_le(lenp, static_cast<uint32_t>(e), 4);
+            p += e;
+        }
+        return std::vector<uint8_t>(W.out.data(), p);
+    }
+} // namespace takx::detail::lean
+#pragma GCC pop_options
