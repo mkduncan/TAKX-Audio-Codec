@@ -1,0 +1,31 @@
+name: Research top end 2
+on:
+  push:
+    branches: [ exp/research-top2 ]
+permissions:
+  contents: read
+jobs:
+  top:
+    name: Least squares against -p4m
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: lscpu | grep -E "Model name|^CPU\(s\)"
+      - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg python3-numpy
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+      - run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel --target takc
+          g++ -std=c++20 -O3 -march=x86-64-v3 -ffast-math -fno-finite-math-only -Iinclude research/oracle.cpp -o oracle build/lib/libtakx_core.a -lpthread
+      - run: |
+          sudo apt-get install -y -q g++-14 > /dev/null
+          git clone -q https://github.com/slmdev/sac sac && git -C sac checkout -q 28bc29675f2bca534c6d5b17b0bebe09481772c3
+          python3 research/patch_sac.py sac/src && make -C sac CXX=g++-14 -j4 2>&1 | tail -3
+      - run: timeout 1900 python3 research/sacpart.py $PWD/build/bin/takc $PWD/oracle $PWD/sac/sac research/sac1.txt 01,02,03,07,09,11,08,10,12,13
+      - if: always()
+        run: timeout 1200 python3 research/top.py $PWD/build/bin/takc $PWD/oracle research/round2.txt 01,02,03,07,09,11,08,10,12,13

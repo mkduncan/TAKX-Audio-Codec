@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
 #include "takx_predictor_internal.hpp"
+#include <cstdio>
+#include <cstdlib>
 
 namespace takx::detail {
 
@@ -837,6 +839,15 @@ namespace takx::detail {
                                            ? planar_out[static_cast<size_t>(p_ch)].data()
                                            : nullptr;
             rans::decode_residuals(res_span, dst.data(), n_samples, par_final);
+            { // Experiment only: write every decoded residual block to a file.
+                static std::FILE *const rx_f = (std::getenv("RX_DUMP") != nullptr) ? std::fopen(std::getenv("RX_DUMP"), "wb") : nullptr;
+                if (rx_f != nullptr) {
+                    int32_t const h[3] = {ch, n_samples, p_ch};
+                    (void)std::fwrite(h, 4, 3, rx_f);
+                    (void)std::fwrite(dst.data(), 8, static_cast<size_t>(n_samples), rx_f);
+                    std::fflush(rx_f);
+                }
+            }
 
             for (int i = 0; i < n_samples; ++i) {
                 if (exceeds_safety_limit(dst[static_cast<size_t>(i)], kSampleSafetyLimit)) {
