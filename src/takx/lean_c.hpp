@@ -244,7 +244,24 @@ namespace takx::detail::lean_c {
         for (int i = 0; i < bytes; ++i) p.push_back(static_cast<uint8_t>(v >> (8 * i)));
     }
 
-    inline std::vector<uint8_t> entropy(const int32_t *r, int n, int shape) {
+    // The shape of the distribution with the smallest cost, from the counts of (scale, symbol).
+    inline int best_shape(const uint32_t (*cnt)[32]) {
+        const auto &bank = rans::get_fast_ggd_bank();
+        uint64_t best = ~uint64_t{0};
+        int sh = 0;
+        for (int k = 0; k < 8; ++k) {
+            uint64_t c = 0;
+            for (size_t l = 0; l < 24; ++l)
+                for (size_t s = 0; s < 25; ++s) c += static_cast<uint64_t>(cnt[l][s]) * bank[static_cast<size_t>(k)][l].cost_q6[s];
+            if (c < best) {
+                best = c;
+                sh = k;
+            }
+        }
+        return sh;
+    }
+
+    inline std::vector<uint8_t> entropy(const int32_t *r, int n, int &shape) {
         std::vector<uint8_t> none;
         constexpr int SL = 128;
         int const segs = (n + SL - 1) / SL;
@@ -287,6 +304,11 @@ namespace takx::detail::lean_c {
             }
         }
         B.end();
+        if (RX(LEANSH, 0) != 0) {
+            uint32_t cnt[24][32]{};
+            for (size_t i = 0; i < static_cast<size_t>(n); ++i) ++cnt[sc[i]][sym[i]];
+            shape = best_shape(cnt);
+        }
         uint32_t st[4] = {65536u, 65536u, 65536u, 65536u};
         std::vector<uint16_t> w;
         for (int i = n - 1; i >= 0; --i) {
@@ -323,7 +345,18 @@ namespace takx::detail::lean_c {
         return o;
     }
 
-    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24) {
+    // Unusual distributions: the released planner chooses the scales by their cost. Empty when the block at hand is smaller.
+    inline std::vector<uint8_t> planned(const int32_t *r, int n, int shape, size_t have) {
+        int const d = RX(LEANFB, 0);
+        if (d == 0 || std::abs(shape - 5) < d) return {};
+        std::vector<int64_t> const v(r, r + n);
+        std::vector<uint8_t> o = rans::encode_residuals(v.data(), n, 1);
+        if (o.size() >= have) o.clear();
+        return o;
+    }
+
+    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24, bool plain = false) {
+        bool unusual = false;
         std::vector<uint8_t> none;
         if (n < 1024) return none;
         int const P = std::min(kMaxP, RX(LEANP, 16)), qbits = 13;
@@ -360,6 +393,7 @@ namespace takx::detail::lean_c {
             win[static_cast<size_t>(k)] = w;
         }
         Fit fit[4], fitd[4];
+        double rd[4][kMaxP + 4]{};
         int fd = 0;
         bool const try_fd = RX(LEANFD, 0) != 0;
         for (int pass = 0; pass < 2; ++pass) {
@@ -369,13 +403,13 @@ namespace takx::detail::lean_c {
             double r[kMaxP + 4]{};
             autocorr(fx.data() + 64, n, P + 1, r);
             if (try_fd && pass == 0) {
-                double d[kMaxP + 4]{};
                 steep |= s < 2 && r[1] > 0.95 * r[0];
-                diff_acf(r, P, d);
-                if (steep) levinson(d, n, P, grid, fitd[s]);
+                diff_acf(r, P, rd[s]);
             }
             levinson(r, n, P, grid, fit[s]);
         }
+        if (pass == 0 && steep)
+            for (int s = 0; s < 4; ++s) levinson(rd[s], n, P, grid, fitd[s]);
         if (pass == 1 || !steep || pair_cost(fitd) + 0.002 * static_cast<double>(n) + 16.0 >= pair_cost(fit)) break;
         fd = 1;
         for (size_t k = un - 1; k >= 1; --k) {
@@ -406,6 +440,7 @@ namespace takx::detail::lean_c {
             for (int m = 0; m < 4; ++m)
                 if (c2[m] < c2[mode]) mode = m;
         }
+        if (plain) mode = 0;
         static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
         std::vector<uint8_t> o{static_cast<uint8_t>(fd << 5), static_cast<uint8_t>(mode), 0};
         std::vector<int16_t> reg;
@@ -447,11 +482,17 @@ namespace takx::detail::lean_c {
             std::vector<uint8_t> pk2;
             pack_parcor_codes(qv, grid, pk2);
             o.insert(o.end(), pk2.begin(), pk2.end());
-            std::vector<uint8_t> const e = entropy(res.data(), n, RX(LEANS, 5));
+            int shape = RX(LEANS, 5);
+            std::vector<uint8_t> e = entropy(res.data(), n, shape);
             if (e.empty()) return none;
+            unusual |= RX(LEANFB, 0) != 0 && std::abs(shape - 5) >= RX(LEANFB, 0);
+            if (std::vector<uint8_t> o = planned(res.data(), n, shape, e.size()); !o.empty()) e.swap(o);
             put_le(o, static_cast<uint32_t>(e.size()), 4);
             o.insert(o.end(), e.begin(), e.end());
         }
-        return o;
+        std::vector<uint8_t> const &res_out = o;
+        if (!plain && unusual && mode != 0)
+            if (std::vector<uint8_t> alt = encode_stereo(pcm, n, s24, true); !alt.empty() && alt.size() < res_out.size()) return alt;
+        return res_out;
     }
 } // namespace takx::detail::lean_c
