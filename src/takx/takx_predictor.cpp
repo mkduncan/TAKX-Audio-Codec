@@ -60,7 +60,7 @@ namespace takx::detail {
             };
 
             std::vector<uint8_t> fd_list = {0u};
-            if (preset >= 1 && RX(NOFD, 0) < 2 && n_samples >= 64) fd_list.push_back(1u);
+            if ((preset >= 1 || RX(FD0, 0) != 0) && RX(NOFD, 0) < 2 && n_samples >= 64) fd_list.push_back(1u);
             if (preset >= 2 && RX(NOFD, 0) < 1 && n_samples >= 128) fd_list.push_back(2u);
 
             int const per_fd_keep_base = (RX(KEEP, 0) > 0) ? RX(KEEP, 0) : ((preset == 0) ? 1 : ((preset == 1) ? 2 : 3));
