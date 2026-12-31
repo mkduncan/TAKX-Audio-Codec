@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
 #include "takx_predictor_internal.hpp"
+#include "takx/rx.hpp"
 #include <type_traits>
 
 namespace takx::detail {
@@ -8348,7 +8349,7 @@ namespace takx::detail {
                             0.5 - 0.5 * takx::det::det_cos(inv_n * static_cast<double>(i));
                     }
                 } else {
-                    int const edge = std::max(2, len / 10);
+                    int const edge = std::max(2, len / (win_mode == 1 ? 10 : win_mode == 3 ? 4 : win_mode == 4 ? 20 : 2));
                     double const inv_e = kPi / static_cast<double>(edge);
                     for (int i = 0; i < len; ++i) {
                         double tap = 1.0;
@@ -8375,7 +8376,42 @@ namespace takx::detail {
         if (E_by_order_out != nullptr) {
             (*E_by_order_out)[0] = r[0] / static_cast<double>(len);
         }
-        r[0] *= 1.000001;
+        {
+            int const wnc = RX(WNC, 6);
+            if (wnc == 6) r[0] *= 1.000001;
+            else if (wnc == 7) r[0] *= 1.0000001;
+            else if (wnc == 8) r[0] *= 1.00000001;
+            else if (wnc == 9) r[0] *= 1.000000001;
+            else if (wnc == 12) r[0] *= 1.000000000001;
+        }
+        if (RX(SCHUR, 0) != 0) {
+            // Closed loop: each reflection coefficient is optimal for the quantised ones before it.
+            for (size_t gi = 0; gi < grids.size(); ++gi) {
+                std::vector<double> p(static_cast<size_t>(max_order) + 1, 0.0), pn(p);
+                p[0] = 1.0;
+                double err = r[0];
+                for (int m = 1; m <= max_order; ++m) {
+                    double c = 0.0;
+                    for (int i = 0; i < m; ++i) {
+                        double s = 0.0;
+                        for (int j = 0; j < m; ++j) s += p[static_cast<size_t>(j)] * r[std::abs(m - i - j)];
+                        c += p[static_cast<size_t>(i)] * s;
+                    }
+                    if (err <= 1e-18) break;
+                    double const k = std::clamp(-c / err, -0.99985, 0.99985);
+                    if (!std::isfinite(k)) break;
+                    int32_t const qc = quant_parcor_code(m - 1, k, grids[gi]);
+                    qs_out[gi][static_cast<size_t>(m - 1)] = qc;
+                    double const kq = static_cast<double>(dequant_parcor_q15(m - 1, qc, grids[gi])) / 32768.0;
+                    pn = p;
+                    for (int j = 1; j <= m; ++j) pn[static_cast<size_t>(j)] = p[static_cast<size_t>(j)] + kq * p[static_cast<size_t>(m - j)];
+                    p = pn;
+                    err = err * (1.0 + kq * kq) + 2.0 * kq * c;
+                    if (E_by_order_out != nullptr && gi == 0) (*E_by_order_out)[static_cast<size_t>(m)] = std::max(1e-12, err / static_cast<double>(len));
+                }
+            }
+            return;
+        }
 
         thread_local std::vector<double> tl_a;
         thread_local std::vector<double> tl_a_prev;

@@ -60,10 +60,10 @@ namespace takx::detail {
             };
 
             std::vector<uint8_t> fd_list = {0u};
-            if (preset >= 1 && n_samples >= 64) fd_list.push_back(1u);
-            if (preset >= 2 && n_samples >= 128) fd_list.push_back(2u);
+            if (preset >= 1 && RX(NOFD, 0) < 2 && n_samples >= 64) fd_list.push_back(1u);
+            if (preset >= 2 && RX(NOFD, 0) < 1 && n_samples >= 128) fd_list.push_back(2u);
 
-            int const per_fd_keep_base = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3);
+            int const per_fd_keep_base = (RX(KEEP, 0) > 0) ? RX(KEEP, 0) : ((preset == 0) ? 1 : ((preset == 1) ? 2 : 3));
             int const max_per_mode = 1;
 
             ChannelPlanCache ch_cache;
@@ -118,10 +118,10 @@ namespace takx::detail {
                 }
 
                 // Modes 4, 5, 6, and 7 (Q13 Delay-FIR up to 31 taps, 3-step lifting, and piecewise M-S+FIR).
-                if (preset >= 1 && (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 6)) {
+                if ((preset >= 1 || RX(FIR0, 0) != 0) && RX(NOFIR, 0) == 0 && (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 6)) {
                     int const max_d = (preset >= 3) ? kMaxDecorrDelay : ((preset == 2) ? 8 : 4);
                     std::vector<int> tap_list;
-                    if (preset == 1)
+                    if (preset <= 1)
                         tap_list = {1, 5};
                     else if (preset == 2)
                         tap_list = {1, 5, 9, 15};
@@ -129,6 +129,11 @@ namespace takx::detail {
                         tap_list = {1, 5, 9, 15, 23};
                     else
                         tap_list = {1, 5, 9, 15, 23, 31};
+                    if (RX(TAPS, 0) == 1) tap_list = {5};
+                    if (RX(TAPS, 0) == 2) tap_list = {1, 9};
+                    if (RX(TAPS, 0) == 3) tap_list = {9};
+                    if (RX(TAPS, 0) == 4) tap_list = {1, 5};
+                    if (preset == 0) tap_list = (RX(FIR0, 0) == 1) ? std::vector<int>{1} : (RX(FIR0, 0) == 2) ? std::vector<int>{5} : std::vector<int>{1, 5};
                     std::vector<std::vector<int64_t>> ms_pair = {M, diff_lr};
 
                     // Hoist Burg-10 whitening ONCE per direction instead of repeating for every tap count.
@@ -198,7 +203,7 @@ namespace takx::detail {
                     }
 
                     // Mode 6: 3-Step Generalized Reversible Stereo Lifting
-                    if (preset >= 2) {
+                    if (preset >= 2 && RX(NO67, 0) == 0) {
                         auto try_lifting = [&](int t1, int t2, int t3, int md) {
                             if (cfg.max_decode_taps > 0 && (t1 + t2 + t3) > cfg.max_decode_taps) return;
                             DecorrEdge e1, e2, e3;

@@ -1,0 +1,21 @@
+name: Research outliers
+on:
+  push:
+    branches: [ exp/research-outliers ]
+permissions:
+  contents: read
+jobs:
+  wild:
+    name: Files that lose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONUNBUFFERED: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: lscpu | grep -E "Model name|^CPU\(s\)"
+      - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg
+      - run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel --target takc
+          mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+          python3 research/outliers.py $(realpath $(find t/takx -type f -name takc | head -1)) $PWD/build/bin/takc
