@@ -1,0 +1,25 @@
+name: Research profile
+on:
+  push:
+    branches: [ exp/research-profile ]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: lscpu | grep -E "Model name|^CPU\(s\)|L1d|L2|L3"
+      - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg linux-tools-azure linux-tools-generic
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+      - run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-g1 -fno-omit-frame-pointer -fno-inline-functions-called-once -fno-inline-small-functions" -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --parallel --target takc
+          mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          python3 research/profile.py $PWD/build/bin/takc $(realpath $(find t/takx -type f -name takc | head -1))
