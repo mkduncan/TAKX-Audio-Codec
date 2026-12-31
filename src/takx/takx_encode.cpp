@@ -227,6 +227,7 @@ namespace takx {
         if (RX(VTAB, 0) != 0 && can_seek_in && !is_lossy && (wav.format == SampleFormat::Int16 || wav.format == SampleFormat::Int24)) {
             auto const saved = wav_in.tellg();
             vtab = detail::ValueTable::find(wav_in, wav.data_bytes, wav.format == SampleFormat::Int16 ? 2 : 3, vtab_payload);
+            if (vtab != nullptr && wav.channels == 2 && RX(VTABT, 1) != 0 && !vtab->pays(wav_in, static_cast<std::streamoff>(saved), wav.data_bytes, vtab_payload.size())) vtab = nullptr;
             wav_in.clear();
             wav_in.seekg(saved, std::ios::beg);
             if (vtab != nullptr) hdr_info.flags |= detail::kFlagHasValueTable;

@@ -2,6 +2,7 @@
 // Experiment only: one table of the sample values that a stream uses. When audio was multiplied after it had been rounded, most values
 // never occur; the frames then hold the number of a value in the table (0 = the first value that is not negative) instead of the value.
 #pragma once
+#include "lean_c.hpp"
 #include "takx/det_math.hpp"
 #include "takx/takx_rans_decode.hpp"
 #include "takx/takx_rans_encode.hpp"
@@ -170,6 +171,31 @@ namespace takx::detail {
             payload = t->serialize();
             if (static_cast<double>(payload.size()) > gain) return nullptr;
             return t;
+        }
+
+        // Codes 32 frames, spread over the stream, with and without the table: gaps near zero alone do not prove that a table pays.
+        bool pays(std::istream &in, std::streamoff start, uint64_t data_bytes, size_t payload) const {
+            constexpr int N = 16384, K = 32;
+            uint64_t const block = static_cast<uint64_t>(bytes) * 2u, frames = data_bytes / block;
+            if (frames < static_cast<uint64_t>(N)) return true;
+            auto code = [this](const std::vector<uint8_t> &x) {
+                return lean_c::encode_stereo(x.data(), N, bytes == 3).size();
+            };
+            std::vector<uint8_t> raw(static_cast<size_t>(block) * N);
+            double without = 0.0, with = 0.0;
+            for (int j = 0; j < K; ++j) {
+                uint64_t const at = (frames - N) * static_cast<uint64_t>(j) / (K - 1);
+                in.clear();
+                in.seekg(start + static_cast<std::streamoff>(at * block), std::ios::beg);
+                in.read(reinterpret_cast<char *>(raw.data()), static_cast<std::streamsize>(raw.size()));
+                if (static_cast<size_t>(in.gcount()) != raw.size()) break;
+                size_t const a = code(raw), b = code(number(raw));
+                if (a == 0 || b == 0) continue;
+                without += static_cast<double>(a);
+                with += static_cast<double>(b);
+            }
+            double const scale = static_cast<double>(frames) / (static_cast<double>(N) * K);
+            return with * std::max(1.0, scale) + static_cast<double>(payload) < 0.997 * without * std::max(1.0, scale);
         }
     };
 } // namespace takx::detail
