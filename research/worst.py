@@ -11,7 +11,7 @@ H = {"User-Agent": "lossless-audio-statistics/1.0"}
 P0 = "RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_QCC=4 RX_PICK0=1"; P1 = "RX_KEEP=1 RX_NOFD=2 RX_NOYW=1 RX_NODIFF=1 RX_TAPS=1 RX_PICK1=2"
 P2 = "RX_NOFD=2 RX_NODIFF=1 RX_NOFINE=1 RX_NODSH=1 RX_NOPOL=1 RX_NOCOV=1 RX_NOIRLS=1 RX_TAPS=4 RX_KEEP=2 RX_WIN2=1"
 P4 = "RX_NOFD=2 RX_NODIFF=1 RX_NOFINE=1 RX_NODSH=1 RX_NOPOL=1 RX_NOIRLS=1 RX_NOCOV=1 RX_KEEP=2 RX_TAPS=4"
-FILES = ["ShadowsDoNotDwell", "ys-376", "ys-379", "ys-652", "unfound17", "VB01_Vate", "va-a-tribute-to-the-exorcist", "TPZ24", "UN0247", "wendale-abbey", "UN0292", "Utopia_989"]
+FILES = ["02-27-21-hr-2", "ShadowsDoNotDwell", "ys-376", "ys-379", "ys-652", "unfound17", "VB01_Vate", "va-a-tribute-to-the-exorcist", "TPZ24", "UN0247", "wendale-abbey", "UN0292", "Utopia_989"]
 def get(u, t=60):
     for k in range(3):
         try: return json.load(urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=t))
