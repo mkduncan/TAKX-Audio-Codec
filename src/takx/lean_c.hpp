@@ -355,7 +355,7 @@ namespace takx::detail::lean_c {
         return o;
     }
 
-    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24, bool plain = false) {
+    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24, int force = -1) {
         bool unusual = false;
         std::vector<uint8_t> none;
         if (n < 1024) return none;
@@ -454,7 +454,7 @@ namespace takx::detail::lean_c {
             for (int m = 0; m < 4; ++m)
                 if (c2[m] < c2[mode]) mode = m;
         }
-        if (plain) mode = 0;
+        if (force >= 0) mode = force;
         static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
         std::vector<uint8_t> o{static_cast<uint8_t>(fd << 5), static_cast<uint8_t>(mode), 0};
         std::vector<int16_t> reg;
@@ -509,8 +509,11 @@ namespace takx::detail::lean_c {
             o.insert(o.end(), e.begin(), e.end());
         }
         std::vector<uint8_t> const &res_out = o;
-        if (!plain && unusual && mode != 0)
-            if (std::vector<uint8_t> alt = encode_stereo(pcm, n, s24, true); !alt.empty() && alt.size() < res_out.size()) return alt;
-        return res_out;
+        if (force >= 0 || !unusual) return res_out;
+        std::vector<uint8_t> best_out = res_out;
+        for (int m = 0; m < 4; ++m)
+            if (m != mode)
+                if (std::vector<uint8_t> alt = encode_stereo(pcm, n, s24, m); !alt.empty() && alt.size() < best_out.size()) best_out.swap(alt);
+        return best_out;
     }
 } // namespace takx::detail::lean_c
