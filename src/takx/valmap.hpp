@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Experiment only: audio that was multiplied by a gain after it had been rounded to integers uses only every g-th value.
-// Each channel of a frame may carry a step: value = clamp(sign(k) * floor(|k| * g + c), lo, hi), c = 1/2 or 0 (mode 2: floor for
-// negative values too). The frame then holds k. Integer arithmetic: g is a 32.32 fixed-point number.
+// Each channel of a frame may carry a step: value = clamp(sign(k) * floor(|k| * g + c), lo, hi) + e, c = 1/2 or 0 (mode 2: floor for
+// negative values too), |e| <= w for audio that was rounded twice or got a little noise. The frame then holds (2w + 1) k + e.
+// Integer arithmetic: g is a 32.32 fixed-point number.
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdint>
+#include <climits>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -15,10 +19,17 @@ namespace takx::detail::valmap {
     __extension__ typedef __int128 i128;
     struct Map {
         uint8_t mode = 0; // 0 none, 1 nearest, 2 floor, 3 towards zero
+        uint8_t w = 0;    // values on each side of a lattice point
         uint64_t g = 0;
         int32_t lo = 0, hi = 0;
     };
-    inline int64_t apply(const Map &m, int64_t k) noexcept {
+    inline int64_t apply(const Map &m, int64_t y) noexcept {
+        int64_t k = y, e = 0;
+        if (m.w != 0) {
+            int64_t const s = 2 * m.w + 1, b = y + m.w;
+            k = b >= 0 ? b / s : -((-b + s - 1) / s);
+            e = b - k * s - m.w;
+        }
         int64_t v = 0;
         int64_t const g = static_cast<int64_t>(m.g);
         if (m.mode == 2) {
@@ -28,17 +39,18 @@ namespace takx::detail::valmap {
             int64_t const a = static_cast<int64_t>((static_cast<i128>(k < 0 ? -k : k) * g + c) >> 32);
             v = k < 0 ? -a : a;
         }
-        return std::clamp<int64_t>(v, m.lo, m.hi);
+        return std::clamp<int64_t>(v + e, m.lo, m.hi);
     }
     struct Iv {
         double a, b;
     };
-    // Every g for which each magnitude in u (ascending, > 0) is reached. off = lower end of [v - x, v - x + 1).
-    inline std::vector<Iv> steps(const std::vector<int64_t> &u, double x, double gmin, double gmax) {
+    // Every g for which each magnitude in u (ascending, > 0) is reached. [v - x, v - x + 1), widened by w on each side.
+    inline std::vector<Iv> steps(const std::vector<int64_t> &u, double x, double gmin, double gmax, int w = 0) {
         std::vector<Iv> s{{gmin, gmax}}, t;
         for (int64_t const v : u) {
             t.clear();
-            double const l = static_cast<double>(v) - x, h = l + 1.0;
+            if (v <= w) continue;
+            double const l = static_cast<double>(v - w) - x, h = l + 1.0 + 2.0 * w;
             for (Iv const &i : s) {
                 int64_t const k0 = std::max<int64_t>(1, static_cast<int64_t>(std::floor(l / i.b)));
                 int64_t const k1 = static_cast<int64_t>(std::ceil(h / i.a));
@@ -58,6 +70,26 @@ namespace takx::detail::valmap {
     inline bool to_k(const Map &m, const std::vector<int64_t> &x, std::vector<int64_t> &k) {
         double const inv = 4294967296.0 / static_cast<double>(m.g);
         k.resize(x.size());
+        if (m.w != 0) {
+            Map p = m;
+            p.w = 0;
+            p.lo = INT32_MIN;
+            p.hi = INT32_MAX;
+            int64_t const s = 2 * m.w + 1;
+            for (size_t i = 0; i < x.size(); ++i) {
+                int64_t const c = static_cast<int64_t>(std::floor(static_cast<double>(x[i]) * inv));
+                bool ok = false;
+                for (int64_t q = c - 1; q <= c + 1 && !ok; ++q) {
+                    int64_t const e = x[i] - apply(p, q);
+                    if (e >= -m.w && e <= m.w) {
+                        k[i] = q * s + e;
+                        ok = true;
+                    }
+                }
+                if (!ok || apply(m, k[i]) != x[i]) return false;
+            }
+            return true;
+        }
         for (size_t i = 0; i < x.size(); ++i) {
             int64_t const c = static_cast<int64_t>(std::floor(static_cast<double>(x[i]) * inv));
             int64_t r = c;
@@ -71,25 +103,50 @@ namespace takx::detail::valmap {
         return true;
     }
 
+    // Are fewer values used than samples of ordinary audio would hit? One pass, a few cycles for each sample.
+    inline bool gaps(const std::vector<int64_t> &x) {
+        thread_local std::vector<int64_t> s;
+        thread_local std::vector<uint64_t> bits;
+        s.clear();
+        size_t const st = std::max<size_t>(1, x.size() / 2048);
+        for (size_t i = 0; i < x.size(); i += st) s.push_back(x[i] < 0 ? -x[i] : x[i]);
+        std::nth_element(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(s.size() / 2), s.end());
+        int64_t const q = std::max<int64_t>(8, s[s.size() / 2]);
+        bits.assign(static_cast<size_t>((2 * q + 64) >> 6), 0);
+        uint64_t const span = static_cast<uint64_t>(2 * q);
+        size_t n = 0;
+        for (int64_t const v : x) {
+            uint64_t const i = static_cast<uint64_t>(v + q);
+            if (i <= span) {
+                bits[i >> 6] |= 1ULL << (i & 63);
+                ++n;
+            }
+        }
+        size_t d = 0;
+        for (uint64_t const b : bits) d += static_cast<size_t>(__builtin_popcountll(b));
+        double const cells = static_cast<double>(2 * q + 1), per = static_cast<double>(n) / cells;
+        return n >= 64 && static_cast<double>(d) < 0.97 * cells * (1.0 - std::exp(-0.6 * per));
+    }
+
     struct Hint {
         Map m[32];
     };
 
+    inline int &dbg() {
+        thread_local int d = 0;
+        return d;
+    }
     // Finds the step of one channel. prev: the step of the frame before, tried first.
     inline Map find(const std::vector<int64_t> &x, Map prev, std::vector<int64_t> &k) {
         Map none;
         int64_t lo = 0, hi = 0;
-        uint8_t seen[65]{};
         for (int64_t const v : x) {
             lo = std::min(lo, v);
             hi = std::max(hi, v);
-            int64_t const a = v < 0 ? -v : v;
-            if (a <= 64) seen[a] = 1;
         }
-        if (hi - lo < 8 || hi > 8388607 || lo < -8388608) return none;
-        int have = 0;
-        for (int i = 1; i <= 64; ++i) have += seen[i];
-        if (have == 64) return none; // no step above 1.016
+        if (hi - lo < 8 || hi > 8388607 || lo < -8388608 || x.size() < 256) return none;
+        if (!gaps(x)) return none;
+        dbg() = 1;
         if (prev.mode != 0) {
             prev.lo = static_cast<int32_t>(lo);
             prev.hi = static_cast<int32_t>(hi);
@@ -116,22 +173,34 @@ namespace takx::detail::valmap {
         };
         double const gmin = 1.02;
         double gmax = 0.0;
+        auto top = [&](int w) { // the first value away from zero belongs to k = 1 or more
+            for (int64_t const v : both)
+                if (v > w) return static_cast<double>(v + w) * 2.0 + 2.0;
+            return 0.0;
+        };
+        static int const maxw = std::getenv("RX_VMW") != nullptr ? std::atoi(std::getenv("RX_VMW")) : 3;
+        int w0 = 0;
         // A few hundred values are enough to exclude a step in ordinary audio.
         if (x.size() >= 4096) {
             collect(x.size() / 512);
             if (both.empty()) return none;
-            gmax = static_cast<double>(both[0]) * 2.0 + 2.0;
-            if (steps(both, 0.5, gmin, gmax).empty() && steps(both, 0.0, gmin, gmax).empty() &&
-                (steps(pos, 0.0, gmin, gmax).empty() || steps(neg, 1.0, gmin, gmax).empty()))
-                return none;
+            for (; w0 <= maxw; ++w0) {
+                double const g0 = std::max(gmin, 2.0 * w0 + 1.5);
+                gmax = top(w0);
+                if (gmax <= g0) continue;
+                if (!steps(both, 0.5, g0, gmax, w0).empty() || !steps(both, 0.0, g0, gmax, w0).empty()) break;
+                if (w0 == 0 && !steps(pos, 0.0, g0, gmax).empty() && !steps(neg, 1.0, g0, gmax).empty()) break;
+            }
+            if (w0 > maxw) return none;
         }
         collect(1);
         if (pos.size() + neg.size() < 24) return none;
-        gmax = static_cast<double>(both[0]) * 2.0 + 2.0;
-        auto fin = [&](uint8_t mode, const std::vector<Iv> &s) -> bool {
+        gmax = top(0);
+        auto fin = [&](uint8_t mode, const std::vector<Iv> &s, int w = 0) -> bool {
             for (size_t q = s.size(); q-- > 0;) { // the largest steps come last or first: take each, longest step wins below
                 Map m;
                 m.mode = mode;
+                m.w = static_cast<uint8_t>(w);
                 m.g = static_cast<uint64_t>(std::llround((s[q].a + s[q].b) * 0.5 * 4294967296.0));
                 m.lo = static_cast<int32_t>(lo);
                 m.hi = static_cast<int32_t>(hi);
@@ -156,7 +225,13 @@ namespace takx::detail::valmap {
             for (Iv const &a : p)
                 for (Iv const &b : n)
                     if (std::max(a.a, b.a) < std::min(a.b, b.b)) both_iv.push_back({std::max(a.a, b.a), std::min(a.b, b.b)});
-        (void)fin(2, by_step(std::move(both_iv)));
+        if (fin(2, by_step(std::move(both_iv)))) return none;
+        for (int w = std::max(1, w0); w <= maxw; ++w) {
+            double const g0 = 2.0 * w + 1.5;
+            gmax = top(w);
+            if (gmax <= g0) continue;
+            if (fin(1, by_step(steps(both, 0.5, g0, gmax, w)), w)) return none;
+        }
         return none;
     }
 
@@ -171,7 +246,23 @@ namespace takx::detail::valmap {
         std::vector<std::vector<int64_t>> ks(planar.size());
         bool any = false;
         for (size_t c = 0; c < planar.size(); ++c) {
+            dbg() = 0;
             Map m = find(planar[c], hint.m[c], ks[c]);
+            static bool const show = std::getenv("RX_VMDBG") != nullptr;
+            if (show) {
+                std::fprintf(stderr, "VM ch %zu n %zu candidate %d mode %d w %d step %.6f", c, planar[c].size(), dbg(), m.mode, m.w, static_cast<double>(m.g) / 4294967296.0);
+                if (dbg() != 0 && m.mode == 0) {
+                    std::vector<int64_t> u;
+                    for (int64_t const v : planar[c])
+                        if (v != 0) u.push_back(v < 0 ? -v : v);
+                    std::sort(u.begin(), u.end());
+                    u.erase(std::unique(u.begin(), u.end()), u.end());
+                    std::fprintf(stderr, " values %zu:", u.size());
+                    for (size_t i = 0; i < u.size() && i < 24; ++i) std::fprintf(stderr, " %lld", static_cast<long long>(u[i]));
+                }
+                std::fprintf(stderr, "
+");
+            }
             if (m.mode == 0 && c > 0 && maps[0].mode != 0) {
                 Map t = maps[0];
                 t.lo = -8388608;
@@ -185,7 +276,7 @@ namespace takx::detail::valmap {
         out.push_back(0x80);
         for (size_t c = 0; c < planar.size(); ++c) {
             hint.m[c] = maps[c];
-            out.push_back(maps[c].mode);
+            out.push_back(static_cast<uint8_t>(maps[c].mode | (maps[c].w << 2)));
             if (maps[c].mode == 0) continue;
             put64(out, maps[c].g, 8);
             put64(out, static_cast<uint32_t>(maps[c].lo), 4);
@@ -205,8 +296,10 @@ namespace takx::detail::valmap {
         };
         maps.assign(static_cast<size_t>(channels), Map{});
         for (Map &m : maps) {
-            m.mode = static_cast<uint8_t>(get(1));
-            if (m.mode > 3) throw std::runtime_error("TAK-X invalid value map");
+            uint8_t const h = static_cast<uint8_t>(get(1));
+            m.mode = h & 3u;
+            m.w = h >> 2;
+            if (h > 15) throw std::runtime_error("TAK-X invalid value map");
             if (m.mode == 0) continue;
             m.g = get(8);
             m.lo = static_cast<int32_t>(static_cast<uint32_t>(get(4)));

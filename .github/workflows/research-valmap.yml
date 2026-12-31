@@ -25,4 +25,5 @@ jobs:
       - run: |
           R=$(realpath $(find t/takx -type f -name takc | head -1))
           python3 research/standings.py --out s.json --jobs 4 --tool takc=$R --tool takc_new=$PWD/build/bin/takc --keys takx_p0,new_p0,takx_p2,new_p2,takx_p4m,new_p4m --rounds 5 --time-tracks 03,07,09,12,10 --time-keys takx_p0,new_p0,takx_p2,new_p2
+          for t in 20 12 11 07 17; do echo "== track $t"; RX_VMDBG=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $(find work* -name "$t*.wav" | head -1) /tmp/a.takx 2> /tmp/dbg; grep -c "^VM" /tmp/dbg; sort /tmp/dbg | cut -d' ' -f2-3,6- | awk '{k=$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$10; print k}' | cut -c1-60 | sort | uniq -c | sort -rn | head -12; grep "values" /tmp/dbg | awk 'NR%9==1' | cut -c1-230 | head -12; done
           python3 research/kinds.py k.json "takc=$R,takc_new=$PWD/build/bin/takc" takx_p0,new_p0,takx_p2,new_p2,takx_p4m,new_p4m
