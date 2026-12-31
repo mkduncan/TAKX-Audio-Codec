@@ -9,7 +9,7 @@ jobs:
     name: "${{ matrix.spec }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round8, round7 ] } }
+    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ timing9 ] } }
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +35,6 @@ jobs:
         run: |
           python3 research/timing.py research/${{ matrix.spec }}.txt 5 new=$PWD/build/bin/takc rel=$(cat t/rel) flac=$PWD/bench_tools/bin/flac
           for w in work/excerpts/03*.wav work/excerpts/12*.wav; do
-            for c in "" "RX_LEANC=1:3:1:3" "RX_LEANC=4:2" "RX_LEANC=4:2,1:3" "RX_LEANC=4:2,1:3,0:3:0"; do echo "== $w $c"
+            for c in "" "RX_LEANC=1:3:1:3" "RX_LEANC=4:3" "RX_LEANC=5:3,3:3" "RX_LEANC=5:3,3:3,1:3,0:3:0"; do echo "== $w $c"
             env $(cat research/lean_env.txt) $c RX_LPROF=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx; done
           done

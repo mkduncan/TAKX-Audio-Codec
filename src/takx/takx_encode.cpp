@@ -7,7 +7,11 @@
 #include "takx_codec_internal.hpp"
 
 #include "takx/rx.hpp"
+#include "lean_c.hpp"
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__)
+#define RX_AVX2_PATH 1
 #include "lean.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -426,7 +430,13 @@ namespace takx {
                     encoded = detail::encode_float64_frame(bits, n, cfg, &job.stats);
                 } else {
                     if (RX(LEAN, 0) != 0 && cfg.preset == 0 && (fmt == SampleFormat::Int16 || fmt == SampleFormat::Int24) && ch == 2)
-                        encoded = detail::lean::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                    {
+#ifdef RX_AVX2_PATH
+                        if (takx::simd::cpu_supports_avx2()) encoded = detail::lean::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                        else
+#endif
+                            encoded = detail::lean_c::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                    }
                     std::vector<std::vector<int64_t>> planar;
                     if (encoded.empty()) unpack_pcm_int(raw.data(), fmt, ch, n, planar);
                     static int const probe = RX(PROBE, 0), probe_t = RX(PROBET, 3);

@@ -28,9 +28,9 @@ namespace takx::detail::lean {
             for (int i = 0; i < 8; ++i)
                 std::fprintf(stderr, "lean %-10s %5.1f%% %8.2f Mcycles\n", n[i], 100.0 * static_cast<double>(t[i]) / static_cast<double>(s),
                              static_cast<double>(t[i]) / 1e6);
-            std::fprintf(stderr, "lean narrow %llu wide %llu\n", static_cast<unsigned long long>(narrow), static_cast<unsigned long long>(wide));
+            std::fprintf(stderr, "lean slow samples %llu narrow %llu wide %llu\n", static_cast<unsigned long long>(slow), static_cast<unsigned long long>(narrow), static_cast<unsigned long long>(wide));
         }
-        uint64_t narrow = 0, wide = 0;
+        uint64_t narrow = 0, wide = 0, slow = 0;
     };
     inline Prof g_prof;
     struct Tick {
@@ -428,13 +428,13 @@ namespace takx::detail::lean {
         int64_t ema = 256, mu = kHuberMu[mu_code];
         uint64_t const eps = 16ULL << reg_code;
         int const rsh = 15 - sh;
-        __m256i const one = _mm256_set1_epi16(1), vrnd = _mm256_set1_epi32(1 << (rsh - 1)), z = _mm256_setzero_si256();
+        __m256i const vrnd = _mm256_set1_epi32(1 << (rsh - 1)), z = _mm256_setzero_si256();
         __m128i const vrsh = _mm_cvtsi32_si128(rsh), vsh = _mm_cvtsi32_si128(sh >= 0 ? sh : -sh);
         __m256i const e_lo = _mm256_set1_epi32(-65535), e_hi = _mm256_set1_epi32(65535);
         __m256i const cl = _mm256_set1_epi16(16384), cm = _mm256_set1_epi16(-16384);
         __m256i const bias = _mm256_set1_epi64x(1LL << 48), g_lo = _mm256_set1_epi64x(-4096), g_hi = _mm256_set1_epi64x(4096);
         __m256i over = z;
-        int32_t l1 = 0;
+        double w2 = 0.0; // upper bound of the sum of w * w
         for (int i = 0; i < n; i += 8) {
             int const c8 = std::min(8, n - i);
             uint64_t const Eb = (E >> 6) + eps;
@@ -442,7 +442,13 @@ namespace takx::detail::lean {
             int64_t const inv = mu * kRecipQ15[(Eb >> (bw - 5)) & 15u];
             int64_t const th = std::max<int64_t>(4, (ema * 12) >> 6);
             const int16_t *h = reg + i;
-            if (c8 < 8 || l1 >= 130000) { // rare: exact 64-bit sums, one sample at a time
+            // |dot| <= |w| |x| (Cauchy-Schwarz): below 2^31 the wrapped 32-bit sums are exact.
+            __m128i const xo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(h)), xi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(h + T));
+            __m128i e4 = _mm_hadd_epi32(_mm_madd_epi16(xi, xi), _mm_madd_epi16(xo, xo));
+            e4 = _mm_hadd_epi32(e4, e4);
+            int64_t const e_in = _mm_cvtsi128_si32(e4), e_out = _mm_extract_epi32(e4, 1);
+            if (c8 < 8 || w2 * static_cast<double>(E + static_cast<uint64_t>(e_in)) > 4.4e18) { // rare: exact 64-bit sums, one sample at a time
+                g_prof.slow += static_cast<uint64_t>(c8);
                 int64_t as = 0;
                 int16_t g[8]{};
                 int any = 0;
@@ -462,13 +468,14 @@ namespace takx::detail::lean {
                 }
                 if (c8 == 8) ema = (ema * 3 + (as << 1) + 2) >> 2;
                 if (any != 0) {
-                    l1 = 0;
+                    int64_t q2 = 0;
                     for (int j = 0; j < T; ++j) {
                         int32_t d = 0;
                         for (int k = 0; k < c8; ++k) d += (static_cast<int32_t>(h[k + j]) * g[k] + 16384) >> 15;
                         w[j] = static_cast<int16_t>(std::clamp<int32_t>(w[j] + d, -16384, 16384));
-                        l1 += std::abs(w[j]);
+                        q2 += static_cast<int64_t>(w[j]) * w[j];
                     }
+                    w2 = static_cast<double>(q2);
                 }
                 continue;
             }
@@ -509,11 +516,7 @@ namespace takx::detail::lean {
             };
             __m256i const ge = shr(_mm256_mul_epi32(rc, vi)), go = shr(_mm256_mul_epi32(_mm256_srli_epi64(rc, 32), vi));
             __m256i const g32 = _mm256_blend_epi32(ge, _mm256_slli_epi64(go, 32), 0xAA);
-            __m128i const xo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(h)), xi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(h + T));
-            __m128i const eo = _mm_madd_epi16(xo, xo), ei = _mm_madd_epi16(xi, xi);
-            __m128i e4 = _mm_hadd_epi32(ei, eo);
-            e4 = _mm_hadd_epi32(e4, e4);
-            E += static_cast<uint64_t>(static_cast<int64_t>(_mm_cvtsi128_si32(e4))) - static_cast<uint64_t>(static_cast<int64_t>(_mm_extract_epi32(e4, 1)));
+            E += static_cast<uint64_t>(e_in) - static_cast<uint64_t>(e_out);
             ema = (ema * 3 + (as << 1) + 2) >> 2;
             if (_mm256_testz_si256(g32, g32) == 0) {
                 alignas(16) int16_t g[8];
@@ -530,11 +533,11 @@ namespace takx::detail::lean {
                     __m256i const wb = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + 16 * b));
                     __m256i const nw = _mm256_max_epi16(_mm256_min_epi16(_mm256_adds_epi16(wb, _mm256_add_epi16(d, d2)), cl), cm);
                     _mm256_store_si256(reinterpret_cast<__m256i *>(w + 16 * b), nw);
-                    la = _mm256_add_epi32(la, _mm256_madd_epi16(_mm256_abs_epi16(nw), one));
+                    la = _mm256_add_epi32(la, _mm256_srli_epi32(_mm256_madd_epi16(nw, nw), 8));
                 }
                 __m128i l4 = _mm_add_epi32(_mm256_castsi256_si128(la), _mm256_extracti128_si256(la, 1));
                 l4 = _mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0x4E));
-                l1 = _mm_cvtsi128_si32(_mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0xB1)));
+                w2 = static_cast<double>(_mm_cvtsi128_si32(_mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0xB1))) + 8 * NB) * 256.0;
             }
         }
         return _mm256_testz_si256(over, _mm256_set1_epi32(static_cast<int>(0xC0000000u))) != 0;
@@ -763,7 +766,7 @@ namespace takx::detail::lean {
     }
 
     struct Work {
-        std::vector<int32_t> sig[4], res, res2, res3, par;
+        std::vector<int32_t> sig[4], res, res2, res3, par, r4[4];
         std::vector<double> fx, win;
         std::vector<int16_t> reg;
         std::vector<uint8_t> tmp, out;
@@ -867,6 +870,24 @@ namespace takx::detail::lean {
         int mode = 0;
         for (int m = 1; m < 4; ++m)
             if (cost[m] < cost[mode]) mode = m;
+        // The energies say nothing about where in the frame the error lies: compare the residuals themselves.
+        bool const by_res = RX(LEANQ, 0) != 0;
+        if (by_res) {
+            double e4[4];
+            for (int s = 0; s < 4; ++s) {
+                int32_t cr[kMaxP], prog[kMaxP + 1][kMaxP];
+                Fit &f = fit[s];
+                while (f.order > 0 && f.q[f.order - 1] == 0) --f.order;
+                if (!expand(f, grid, qbits, cr, prog)) return none;
+                W.r4[s].resize(sz);
+                residual(W.sig[s].data() + pad, n, f.order, cr, prog, qbits, peak, W.r4[s].data() + pad);
+                e4[s] = est_bits(W.r4[s].data() + pad, n) + 6.0 * static_cast<double>(f.order);
+            }
+            double const c2[4] = {e4[0] + e4[1], e4[0] + e4[3], e4[1] + e4[3], e4[2] + e4[3]};
+            for (int m = 0; m < 4; ++m)
+                if (c2[m] < c2[mode]) mode = m;
+            tk(3);
+        }
         // Order in the frame: channel 0 first, but for mode 2 channel 1 (R) first.
         static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
         size_t const cap = static_cast<size_t>(n) * 16 + 4096;
@@ -892,7 +913,8 @@ namespace takx::detail::lean {
             int32_t cr[kMaxP], prog[kMaxP + 1][kMaxP];
             if (!expand(f, grid, qbits, cr, prog)) return none;
             int32_t *r = W.res.data() + pad;
-            residual(x, n, f.order, cr, prog, qbits, peak, r);
+            if (by_res && !(mode == 1 && c == 1)) r = W.r4[s].data() + pad;
+            else residual(x, n, f.order, cr, prog, qbits, peak, r);
             tk(3);
             *p++ = 0;
             if (nl) {

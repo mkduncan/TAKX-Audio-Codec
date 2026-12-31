@@ -49,3 +49,9 @@ for g, ids in groups.items():
         note = "" if len(I) == len(ids) else f"  ({len(I)} tracks)"
         print(f"{name:26s} {100*sum(B[name, i] for i in I)/n:7.3f} {st.median(e):8.2f} [{min(e):.2f}-{max(e):.2f}] {st.median(e)/fe:9.3f} {n/1e6/st.median(e):7.1f} "
               f"{st.median(d):8.2f} [{min(d):.2f}-{max(d):.2f}] {st.median(d)/fd:9.3f} {n/1e6/st.median(d):7.1f} {M[name]/1024:8.1f}{note}", flush=True)
+
+print(chr(10) + "PER TRACK, % against p1_release (p1), p2_release (p2)")
+names = [r[0] for r in rows]
+for t in T:
+    i = t["id"]
+    print(i[:26].ljust(27) + " ".join(f"{n}:{100*(B[n, i]/B['p1_release', i]-1):+.2f}/{100*(B[n, i]/B['p2_release', i]-1):+.2f}" for n in names if (n, i) in B and n not in ("p1_release", "p2_release")))
