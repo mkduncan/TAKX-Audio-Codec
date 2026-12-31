@@ -6,6 +6,7 @@
 #include "takx/det_math.hpp"
 #include "takx/simd_primitives.hpp"
 #include "takx/takx_rans_models.hpp"
+#include "takx/rx.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -1505,6 +1506,7 @@ namespace takx {
                 return out;
             }
 
+            if (RX(ENT, -1) >= 0) preset = RX(ENT, -1);
             enum class WinnerKind { Fast16, Rans1Ctx, Rice };
             WinnerKind best_kind = WinnerKind::Rans1Ctx;
             uint64_t best_q6 = UINT64_MAX;
@@ -1557,7 +1559,7 @@ namespace takx {
             };
 
             if (preset == 0) {
-                best_fast = plan_fast_rans16(res, len, 3, 5, 0u, abs_r.data(), nz_cnt, nullptr);
+                best_fast = plan_fast_rans16(res, len, 3, RX(SHAPE0, 5), 0u, abs_r.data(), nz_cnt, nullptr);
                 best_q6 = best_fast.est_q6;
                 best_kind = WinnerKind::Fast16;
                 if (len < 256) {
