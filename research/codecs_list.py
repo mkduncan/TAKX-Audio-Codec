@@ -47,11 +47,11 @@ def build(tools):
         d = Path(tools["ofr"])
         x = ".exe" if NT else ""
         for l in ("0", "2", "5", "8", "10", "max"):
-            S["ofr_" + l] = (lambda i, o, l=l: [str(d / ("ofr" + x)), "--encode", "--preset", l, "--overwrite", "--silent", "--output", str(o), str(i)],
-                             lambda i, o: [str(d / ("ofr" + x)), "--decode", "--overwrite", "--silent", "--output", str(o), str(i)], ".ofr", None,
+            S["ofr_" + l] = (lambda i, o, l=l: [str(d / ("ofr" + x)), "--encode", "--preset", l, "--overwrite", "--silent", str(i), "--output", str(o)],
+                             lambda i, o: [str(d / ("ofr" + x)), "--decode", "--overwrite", "--silent", str(i), "--output", str(o)], ".ofr", None,
                              lambda t: ints(t) and t["channels"] <= 2)
-            S["off_" + l] = (lambda i, o, l=l: [str(d / ("off" + x)), "--encode", "--preset", l, "--overwrite", "--silent", "--output", str(o), str(i)],
-                             lambda i, o: [str(d / ("off" + x)), "--decode", "--overwrite", "--silent", "--output", str(o), str(i)], ".off", None,
+            S["off_" + l] = (lambda i, o, l=l: [str(d / ("off" + x)), "--encode", "--preset", l, "--overwrite", "--silent", str(i), "--output", str(o)],
+                             lambda i, o: [str(d / ("off" + x)), "--decode", "--overwrite", "--silent", str(i), "--output", str(o)], ".off", None,
                              lambda t: not ints(t) and t["channels"] <= 2)
     if "sac" in tools:
         s = tools["sac"]

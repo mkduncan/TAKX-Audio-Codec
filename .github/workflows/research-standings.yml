@@ -45,7 +45,7 @@ jobs:
             --tool flac=$PWD/bench_tools/bin/flac --tool wavpack=$PWD/bench_tools/bin/wavpack --tool wvunpack=$PWD/bench_tools/bin/wvunpack \
             --tool mac=$PWD/bench_tools/bin/mac --tool ofr=$(realpath $(dirname $(grep -E "/ofr$" t/list | head -1))) \
             --tool sac=$PWD/t/sac/src/sac --tool tak=$PWD/bench_tools/tak233/Takc.exe --tool halac=$(realpath $(grep halac_avx2.exe t/list | head -1)) \
-            --keys takx_p0,takx_p1,takx_p2,takx_p3,takx_p4,takx_p4m,flac_0,flac_2,flac_5,flac_8,wv-f,wv-h,wv-hhx4,mac_c1000,mac_c2000,mac_c3000,mac_c4000,mac_c5000,ofr_0,ofr_2,ofr_5,ofr_8,ofr_10,ofr_max,off_2,off_10,tak_p0,tak_p1,tak_p2,tak_p3,tak_p4m,halac_0,halac_1,halac_2,halac_3,halac_4,halac_5,halac_6,halac_7,halac_8,halac_9,sac_normal,sac_high \
+            --keys ofr_0,ofr_2,ofr_5,ofr_8,ofr_10,ofr_max,off_0,off_2,off_10 \
             --rounds 3 --time-keys takx_p4m,takx_p4,takx_p2,mac_c4000,mac_c5000,wv-hhx4,ofr_0,ofr_2,ofr_5,ofr_10,ofr_max
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
