@@ -1,0 +1,31 @@
+name: Research used values
+on:
+  push:
+    branches: [ exp/research-codes ]
+permissions:
+  contents: read
+jobs:
+  corpus:
+    name: Corpus 2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash tools/ci_apt_install.sh python3-numpy ffmpeg flac curl
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+      - run: mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+      - run: python3 research/codes.py $(realpath $(find t/takx -type f -name takc | head -1)) $(command -v flac)
+  prevalence:
+    name: Prevalence in public lossless files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash tools/ci_apt_install.sh python3-numpy ffmpeg curl
+      - run: mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+      - run: python3 research/prevalence.py $(realpath $(find t/takx -type f -name takc | head -1)) 50
