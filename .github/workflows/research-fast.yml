@@ -9,12 +9,12 @@ jobs:
     name: "${{ matrix.spec }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round4, timing ] } }
+    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round5, timing5 ] } }
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: lscpu | grep -E "Model name|^CPU\(s\)"
-      - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg
+      - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg linux-tools-azure linux-tools-generic
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_tools
@@ -29,19 +29,20 @@ jobs:
           cmake --build build --parallel --target takc
           mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
           realpath $(find t/takx -type f -name takc | head -1) > t/rel
-      - if: matrix.spec != 'timing'
-        run: python3 research/ablate.py $PWD/build/bin/takc $(cat t/rel) research/${{ matrix.spec }}.txt
-      - if: matrix.spec == 'round4'
+      - if: matrix.spec == 'round5'
+        run: python3 research/ablate.py $PWD/build/bin/takc $(cat t/rel) research/round5.txt
+      - if: matrix.spec == 'timing5'
         run: |
-          for w in work/excerpts/03*.wav work/excerpts/07*.wav; do
-            echo "== $w"
-            for v in "RX_LEAN=1" "RX_LEAN=1 RX_LEANN=1"; do
-              echo "-- $v"; env $v RX_LPROF=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx
-              ls -l /tmp/a.takx $w | awk '{print $5}'
-              for i in 1 2 3 4 5; do /usr/bin/time -f "%U+%S s %M KiB" env $v build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx; done
-            done
+          python3 research/timing.py research/timing5.txt 5 new=$PWD/build/bin/takc rel=$(cat t/rel) flac=$PWD/bench_tools/bin/flac
+          . research/env.sh
+          for w in work/excerpts/03*.wav work/excerpts/12*.wav; do
+            echo "== $w"; env $P0 RX_LPROF=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx
+            for i in 1 2 3; do /usr/bin/time -f "p0 new %M KiB" env $P0 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx; done
+            for p in p0 p1 p2 p4m; do for n in 1 4; do /usr/bin/time -f "release $p -tn$n %M KiB, %e s" $(cat t/rel) -e -x -$p -tn$n -overwrite -q $w /tmp/a.takx; done; done
+            /usr/bin/time -f "release decode -tn1 %M KiB, %e s" $(cat t/rel) -d -tn1 -overwrite -q /tmp/a.takx /tmp/a.wav
           done
-      - if: matrix.spec == 'timing'
-        run: |
-          python3 research/timing.py research/timing.txt 5 new=$PWD/build/bin/takc rel=$(cat t/rel) flac=$PWD/bench_tools/bin/flac
-          TR=01,03,07,09,11,12,13,14 python3 research/timing.py research/timing4.txt 3 new=$PWD/build/bin/takc rel=$(cat t/rel) flac=$PWD/bench_tools/bin/flac
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          for k in "p1 $P1" "p2 $P2"; do set -- $k; p=$1; shift
+            echo "== profile of the new $p"; env "$@" perf record -q -F 2000 -o /tmp/perf build/bin/takc -e -x -$p -tn1 -overwrite -q $(ls work/excerpts/12*.wav | head -1) /tmp/a.takx 2>/dev/null
+            perf report -i /tmp/perf --stdio --no-children -g none 2>/dev/null | grep -v "^#" | grep "%" | cut -c1-150 | head -16
+          done

@@ -1,0 +1,9 @@
+flac_5 | flac |  | -5
+flac_8 | flac |  | -8
+p0_release | rel |  | -p0
+p0_lean | new | RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_QCC=4 RX_PICK0=1 RX_LEAN=1 | -p0
+p0_lean_nlms | new | RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_QCC=4 RX_PICK0=1 RX_NLMS0=1 RX_NL1=1 RX_LEAN=1 RX_LEANN=1 | -p0
+p1_release | rel |  | -p1
+p1_fast | new | RX_KEEP=1 RX_NOFD=2 RX_NOYW=1 RX_NODIFF=1 RX_TAPS=1 RX_PICK1=2 | -p1
+p2_release | rel |  | -p2
+p2_fast | new | RX_NOFD=2 RX_NODIFF=1 RX_NOFINE=1 RX_NODSH=1 RX_NOPOL=1 RX_NOCOV=1 RX_NOIRLS=1 RX_TAPS=4 RX_KEEP=2 RX_WIN2=1 | -p2

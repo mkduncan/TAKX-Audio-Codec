@@ -505,7 +505,7 @@ namespace takx::detail::lean {
     };
 
     // Empty result: the caller takes the released path.
-    inline std::vector<uint8_t> encode_s16_stereo(const uint8_t *pcm, int n) {
+    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24) {
         std::vector<uint8_t> none;
         if (n < 1024 || !takx::simd::cpu_supports_avx2()) return none;
         thread_local Work W;
@@ -519,13 +519,34 @@ namespace takx::detail::lean {
         W.fx.resize(sz);
         int32_t *L = W.sig[0].data() + pad, *R = W.sig[1].data() + pad, *M = W.sig[2].data() + pad, *S = W.sig[3].data() + pad;
         const int16_t *in = reinterpret_cast<const int16_t *>(pcm);
+        auto at24 = [pcm](int k) {
+            const uint8_t *q = pcm + 3 * static_cast<ptrdiff_t>(k);
+            return static_cast<int32_t>((static_cast<uint32_t>(q[0]) << 8) | (static_cast<uint32_t>(q[1]) << 16) | (static_cast<uint32_t>(q[2]) << 24)) >> 8;
+        };
         __m256i orv = _mm256_setzero_si256(), pk = orv;
         int i = 0;
         uint32_t orr = 0;
         int64_t peak = 0;
-        for (; i + 8 <= n; i += 8) {
-            __m256i const v = ld(in + 2 * i);
-            __m256i const l = _mm256_srai_epi32(_mm256_slli_epi32(v, 16), 16), rr = _mm256_srai_epi32(v, 16);
+        __m256i const u24 = _mm256_setr_epi8(-1, 0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1, 0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11);
+        __m256i const de = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
+        for (; i + (s24 ? 16 : 8) <= n; i += 8) {
+            __m256i v, l, rr;
+            if (s24) {
+                auto four = [&](const uint8_t *q) {
+                    __m256i const w = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(q))),
+                                                              _mm_loadu_si128(reinterpret_cast<const __m128i *>(q + 12)), 1);
+                    return _mm256_permutevar8x32_epi32(_mm256_srai_epi32(_mm256_shuffle_epi8(w, u24), 8), de);
+                };
+                const uint8_t *q = pcm + 6 * static_cast<ptrdiff_t>(i);
+                __m256i const a = four(q), b = four(q + 24);
+                l = _mm256_permute2x128_si256(a, b, 0x20);
+                rr = _mm256_permute2x128_si256(a, b, 0x31);
+                v = _mm256_or_si256(l, rr);
+            } else {
+                v = ld(in + 2 * i);
+                l = _mm256_srai_epi32(_mm256_slli_epi32(v, 16), 16);
+                rr = _mm256_srai_epi32(v, 16);
+            }
             __m256i const s = _mm256_sub_epi32(l, rr), m = _mm256_add_epi32(rr, _mm256_srai_epi32(s, 1));
             sto(L + i, l);
             sto(R + i, rr);
@@ -536,12 +557,12 @@ namespace takx::detail::lean {
         }
         alignas(32) uint32_t t8[8];
         sto(t8, orv);
-        for (uint32_t const v : t8) orr |= v | (v >> 16);
+        for (uint32_t const v : t8) orr |= s24 ? v : (v | (v >> 16));
         sto(t8, pk);
         for (uint32_t const v : t8) peak = std::max<int64_t>(peak, v);
         for (; i < n; ++i) {
-            L[i] = in[2 * i];
-            R[i] = in[2 * i + 1];
+            L[i] = s24 ? at24(2 * i) : in[2 * i];
+            R[i] = s24 ? at24(2 * i + 1) : in[2 * i + 1];
             S[i] = L[i] - R[i];
             M[i] = R[i] + (S[i] >> 1);
             orr |= static_cast<uint32_t>(L[i]) | static_cast<uint32_t>(R[i]);

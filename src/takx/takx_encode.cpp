@@ -425,8 +425,8 @@ namespace takx {
                     unpack_pcm_float64(raw.data(), ch, n, bits);
                     encoded = detail::encode_float64_frame(bits, n, cfg, &job.stats);
                 } else {
-                    if (RX(LEAN, 0) != 0 && cfg.preset == 0 && fmt == SampleFormat::Int16 && ch == 2)
-                        encoded = detail::lean::encode_s16_stereo(raw.data(), n);
+                    if (RX(LEAN, 0) != 0 && cfg.preset == 0 && (fmt == SampleFormat::Int16 || fmt == SampleFormat::Int24) && ch == 2)
+                        encoded = detail::lean::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
                     std::vector<std::vector<int64_t>> planar;
                     if (encoded.empty()) unpack_pcm_int(raw.data(), fmt, ch, n, planar);
                     if (encoded.empty())
