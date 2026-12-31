@@ -1135,7 +1135,8 @@ namespace takio {
                     break;
                 case AudioFormat::Flac:
                     write_flac_stream(os, dec, opts.preset,
-                                      opts.copy_tags ? tags : std::map<std::string, std::string>{}, opts.cancel);
+                                      opts.copy_tags ? tags : std::map<std::string, std::string>{}, opts.cancel,
+                                      opts.progress);
                     break;
                 default:
                     throw std::runtime_error("Internal error: unhandled native output format");

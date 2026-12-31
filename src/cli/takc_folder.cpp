@@ -214,6 +214,30 @@ namespace takc_cli {
                 }
             }
 
+            [[nodiscard]] bool enabled() const { return enabled_; }
+
+            // The time left is estimated from the work: the bytes of the files to convert or check, without those
+            // that are skipped. What is known of it changes with each decision about a file.
+            void change_work(uint64_t before, uint64_t after) {
+                std::lock_guard<std::mutex> const lk(mu_);
+                work_ = work_ - before + after;
+            }
+
+            // A file with `work` bytes is at `share`. Called from any thread. `file` only tells files apart.
+            void tell_share(const void *file, uint64_t work, double share) {
+                if (!enabled_) return;
+                std::lock_guard<std::mutex> const lk(mu_);
+                if (!work_start_) work_start_ = std::chrono::steady_clock::now();
+                running_[file] = static_cast<double>(work) * std::clamp(share, 0.0, 1.0);
+            }
+
+            void finish_work(const void *file, uint64_t work) {
+                if (!enabled_) return;
+                std::lock_guard<std::mutex> const lk(mu_);
+                running_.erase(file);
+                work_done_ += work;
+            }
+
             void advance(size_t done, size_t failed) {
                 if (!enabled_) return;
                 std::lock_guard<std::mutex> const lk(mu_);
@@ -309,16 +333,25 @@ namespace takc_cli {
             void emit_locked() {
                 auto const now = std::chrono::steady_clock::now();
                 long long const elapsed_s = std::chrono::duration_cast<std::chrono::seconds>(now - start_).count();
-                int const pct = (total_ > 0u) ? static_cast<int>((static_cast<uint64_t>(done_) * 100u) / total_) : 100;
-                char prefix[128]{};
-                int prefix_len = 0;
-                if (failed_ > 0u) {
-                    prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds %zu fail] ", mode_,
-                                               done_, total_, pct, elapsed_s, failed_);
-                } else {
-                    prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds] ", mode_, done_,
-                                               total_, pct, elapsed_s);
+                double share = total_ > 0u ? static_cast<double>(done_) / static_cast<double>(total_) : 1.0;
+                char left[32]{};
+                if (work_ > 0u) {
+                    double work_done = static_cast<double>(work_done_);
+                    for (const auto &[file, bytes] : running_) work_done += bytes;
+                    share = std::min(work_done / static_cast<double>(work_), 1.0);
+                    double const worked_s =
+                        work_start_ ? std::chrono::duration<double>(now - *work_start_).count() : 0.0;
+                    if (worked_s >= 1.0 && share > 0.0) {
+                        auto const left_s = static_cast<long long>(std::llround(worked_s / share - worked_s));
+                        std::snprintf(left, sizeof(left), ", %lld:%02lld left", left_s / 60, left_s % 60);
+                    }
                 }
+                int const pct = static_cast<int>(share * 100.0);
+                char fails[32]{};
+                if (failed_ > 0u) std::snprintf(fails, sizeof(fails), " %zu fail", failed_);
+                char prefix[160]{};
+                int prefix_len = std::snprintf(prefix, sizeof(prefix), "[%s %zu/%zu %3d%% %llds%s%s] ", mode_, done_,
+                                               total_, pct, elapsed_s, left, fails);
                 if (prefix_len < 0) prefix_len = 0;
                 size_t const max_cols = 78u;
                 size_t const pcols = static_cast<size_t>(prefix_len);
@@ -372,6 +405,24 @@ namespace takc_cli {
             size_t last_width_ = 0u;
             std::string current_;
             std::chrono::steady_clock::time_point last_emit_;
+            uint64_t work_ = 0u;
+            uint64_t work_done_ = 0u;
+            std::map<const void *, double> running_; // how many bytes of these files are done
+            std::optional<std::chrono::steady_clock::time_point> work_start_;
+        };
+
+        // The work on one file by a run that takes one after another.
+        class FileWork {
+          public:
+            FileWork(FolderProgressReporter &progress, uint64_t work) : progress_(progress), work_(work) { tell(0.0); }
+            ~FileWork() { progress_.finish_work(this, work_); }
+            FileWork(const FileWork &) = delete;
+            FileWork &operator=(const FileWork &) = delete;
+            void tell(double share) { progress_.tell_share(this, work_, share); }
+
+          private:
+            FolderProgressReporter &progress_;
+            uint64_t work_;
         };
 
         bool is_temp_artifact_name(const std::string &filename) {
@@ -840,6 +891,7 @@ namespace takc_cli {
             std::string src_name;
             takio::AudioFormat in_fmt = takio::AudioFormat::Unknown;
             uint64_t src_size = 0;
+            uint64_t work = 0; // see FolderProgressReporter::change_work()
             // Set by decide_folder_file(), before the source is read.
             bool have_src_mtime = false;
             long long src_mtime_ticks = 0;
@@ -1353,6 +1405,16 @@ namespace takc_cli {
             bool is_orig_wav = false;
             bool direct_source = false;
 
+            auto const tell_from = [&progress, &e](double from, double to) {
+                return [&progress, &e, from, to](double share) {
+                    progress.tell_share(&e, e.work, from + (to - from) * share);
+                };
+            };
+            // Which part of the time the encoder takes; the check of the new file takes the rest.
+            static constexpr double kEncodePart[] = {0.6, 0.75, 0.88, 0.95, 0.98};
+            double const encoded = kEncodePart[std::clamp(eff_cfg.preset, 0, 4)];
+            tell_from(0.0, 1.0)(0.0);
+
             if (e.in_fmt == takio::AudioFormat::Tak && opts.use_takx) {
                 temp_in.path = takio::make_unique_temp_path("_fxtak.wav");
                 is_orig_wav = tak_file_has_wave_meta(e.src_utf8);
@@ -1450,6 +1512,7 @@ namespace takc_cli {
             // verify_encoded() captures the final .tak digest sequentially right below.
             enc_cap.want_output = hashes.want_output && opts.use_takx;
             enc_cap.direct_output = true;
+            enc_cap.progress = tell_from(0.0, encoded);
 
             int enc_rc = 0;
             if (opts.use_takx) {
@@ -1475,6 +1538,9 @@ namespace takc_cli {
                 vopts.verify_md5 = true;
                 vopts.threads = eff_cfg.threads;
                 vopts.ignore_correction = true;
+                vopts.progress = [tell = tell_from(encoded, 1.0)](uint64_t done, uint64_t total) {
+                    if (total > 0u) tell(static_cast<double>(done) / static_cast<double>(total));
+                };
                 if (hashes.output_hash.empty()) {
                     std::filesystem::path const tmp_fs = path_from_utf8(tmp_dest);
                     std::error_code sz_ec;
@@ -1527,8 +1593,12 @@ namespace takc_cli {
         // a new .flac file is decoded and compared.
         // `warning` receives a line about parts of the source that are ignored or missing.
         bool decode_folder_file(const FolderConvertOptions &opts, const FolderEntry &e, const std::string &tmp_dest,
-                                std::string &warning, StreamHashCapture &hashes) {
+                                std::string &warning, StreamHashCapture &hashes, FolderProgressReporter &progress) {
             bool const is_takx = is_takx_source(e);
+            // Reading a file is a small part of the work when a .flac file has to be made and checked.
+            double const decoded = opts.decode_to == takio::AudioFormat::Wav ? 1.0 : 0.2;
+            auto const tell = [&progress, &e](double share) { progress.tell_share(&e, e.work, share); };
+            tell(0.0);
             auto const decode_to_wav = [&](const std::string &wav_path, StreamHashCapture &cap) {
                 int const rc = is_takx ? do_takx_decode(e.src_utf8, wav_path, false, true, opts.no_correction, {},
                                                         opts.require_correction, opts.cfg.threads, {}, false, &warning,
@@ -1540,6 +1610,7 @@ namespace takc_cli {
                 if (rc != 0) throw std::runtime_error("decode failed");
             };
             if (opts.decode_to == takio::AudioFormat::Wav && opts.topts.target_pcm_bits == 0) {
+                hashes.progress = tell;
                 decode_to_wav(tmp_dest, hashes); // restores the header and the other chunks of the original too
                 return true;
             }
@@ -1553,6 +1624,7 @@ namespace takc_cli {
             dec_cap.want_sample = hashes.want_sample;
             dec_cap.want_output = false;
             dec_cap.direct_output = true;
+            dec_cap.progress = [tell, decoded](double share) { tell(decoded * share); };
             decode_to_wav(temp_wav.path, dec_cap);
             hashes.source_hash = std::move(dec_cap.source_hash);
             hashes.sample_hash = std::move(dec_cap.sample_hash);
@@ -1566,6 +1638,7 @@ namespace takc_cli {
             topts.copy_tags = true; // --no-tags is about the tags of the source, which `tags` then lacks
             topts.verify_output = true;
             topts.cancel = &g_folder_interrupted;
+            topts.progress = [tell, decoded](double share) { tell(decoded + (0.85 - decoded) * share); };
             topts.output_md5_out = hashes.want_output ? &hashes.output_hash : nullptr;
             takio::encode_wav_to_foreign(temp_wav.path, tmp_dest, opts.decode_to, topts, tags);
             return true;
@@ -1664,7 +1737,7 @@ namespace takc_cli {
                                               source_hash, std::cref(e));
                 }
 
-                if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages, hashes)
+                if (!(decoding ? decode_folder_file(opts, e, tmp_dest, out.messages, hashes, progress)
                                : encode_folder_file(opts, e, tmp_dest, progress, hashes))) {
                     return out;
                 }
@@ -2201,6 +2274,19 @@ namespace takc_cli {
         auto const report_progress = [&]() {
             progress.advance(converted + retagged + skipped + failures.size(), failures.size());
         };
+        auto const change_work = [&progress](FolderEntry &e, uint64_t work) {
+            progress.change_work(e.work, work);
+            e.work = work;
+        };
+        for (auto &e : entries) {
+            if (!progress.enabled()) break;
+            auto const known = opts.cfg.overwrite ? run.state.end() : run.state.find(e.rel_dest_key);
+            long long mtime = 0;
+            bool const will_skip = known != run.state.end() && known->second.src_size == e.src_size &&
+                                   known->second.cfg_hash == run.cfg_hash && read_mtime_ticks(e.src_fs, mtime) &&
+                                   mtime == known->second.src_mtime_ticks;
+            change_work(e, will_skip ? 0u : e.src_size);
+        }
         auto const fail = [&](const FolderEntry &e, const std::string &msg) {
             progress.report_error("Error [" + e.rel_utf8 + "]: " + msg);
             failures.push_back({e.rel_utf8, msg});
@@ -2349,6 +2435,7 @@ namespace takc_cli {
                 ConvertedFile file = job.result.get();
                 if (!job.decision.retag.empty() && !file.retagged &&
                     !g_folder_interrupted.load(std::memory_order_relaxed)) {
+                    change_work(*job.entry, e.src_size);
                     file = convert_folder_file(opts, e, job.tmp_dest, progress);
                 }
                 if (file.retagged) test_point("retagged");
@@ -2373,6 +2460,7 @@ namespace takc_cli {
                         fail(e, ex.what());
                     }
                 }
+                progress.finish_work(&e, e.work);
             }
             jobs.pop_front();
         };
@@ -2428,6 +2516,8 @@ namespace takc_cli {
             }
 
             bool const convert = decision.action == FolderAction::Convert && !opts.dry_run;
+            // Where only the tags are new, the audio is decoded and copied: little work.
+            change_work(e, !convert ? 0u : decision.retag.empty() ? e.src_size : e.src_size / 10u);
             auto const too_much_audio = [&]() {
                 uint64_t in_flight = 0;
                 for (const auto &job : jobs) in_flight += job.running() ? job.decision.pcm_bytes : 0u;
@@ -2444,9 +2534,11 @@ namespace takc_cli {
                 job.tmp_dest = make_sibling_temp_path(e.dest_utf8);
                 job.tmp_guard.track(job.tmp_dest);
                 if (!decision.retag.empty()) {
-                    job.result = start_beside([&shared_opts, &e, copy_hash = decision.retag, tmp_dest = job.tmp_dest] {
-                        return retag_copy(shared_opts, e, copy_hash, tmp_dest);
-                    });
+                    job.result = start_beside(
+                        [&shared_opts, &e, &progress, copy_hash = decision.retag, tmp_dest = job.tmp_dest] {
+                            progress.tell_share(&e, e.work, 0.0);
+                            return retag_copy(shared_opts, e, copy_hash, tmp_dest);
+                        });
                 } else if (at_once > 1u && opts.decode_to == takio::AudioFormat::Flac) {
                     job.result = start_beside([&shared_opts, &e, &progress, tmp_dest = job.tmp_dest] {
                         return convert_folder_file(shared_opts, e, tmp_dest, progress);
@@ -2584,6 +2676,7 @@ namespace takc_cli {
         bool interrupted = false;
 
         FolderProgressReporter progress("verify", entries.size(), !opts.quiet && is_stdout_tty());
+        for (const auto &e : entries) progress.change_work(0u, e.src_size);
 
         for (const auto &e : entries) {
             if (g_folder_interrupted.load(std::memory_order_relaxed)) {
@@ -2592,6 +2685,7 @@ namespace takc_cli {
             }
 
             progress.set_current(e.rel_utf8);
+            FileWork work(progress, e.src_size);
 
             try {
                 bool const is_takx = (e.fmt == takio::AudioFormat::Takx) || takx::TakxCodec::is_takx_file(e.src_utf8);
@@ -2602,6 +2696,9 @@ namespace takc_cli {
                     vopts.threads = opts.threads;
                     vopts.ignore_correction = opts.no_correction;
                     vopts.require_correction = opts.require_correction;
+                    vopts.progress = [&work](uint64_t done, uint64_t total) {
+                        if (total > 0u) work.tell(static_cast<double>(done) / static_cast<double>(total));
+                    };
                     uint64_t const ignored = takx::TakxCodec::decode_file(e.src_utf8, {}, vopts).info.trailing_bytes;
                     if (ignored > 0u) {
                         progress.report_error(trailing_bytes_warning(ignored) + " (" + e.rel_utf8 + ").");
@@ -3326,6 +3423,7 @@ namespace takc_cli {
                 return stream ? static_cast<int64_t>(size) : -1;
             };
             std::vector<takx_tag_sized> list;
+            list.reserve(tags.size());
             for (const auto &[key, value] : tags) {
                 list.push_back({key.data(), key.size(), value.data(), value.size()});
             }
@@ -3967,6 +4065,7 @@ namespace takc_cli {
         }
 
         FolderProgressReporter progress("verify", selected.size(), !opts.quiet && is_stdout_tty());
+        for (const auto &rec : selected) progress.change_work(0u, rec.st.src_size);
 
         size_t unchanged = 0u;
         size_t changed = 0u;
@@ -4014,6 +4113,7 @@ namespace takc_cli {
             const SourceState &st = rec.st;
             std::string const display_src = shown_name(rec.src_rel);
             progress.set_current(display_src);
+            FileWork const work(progress, st.src_size);
 
             std::filesystem::path const src_fs = in_root / path_from_utf8(rec.src_rel);
             std::filesystem::path const dst_fs =

@@ -565,16 +565,17 @@ namespace takio::detail {
             if (lower == "date" && is_ape) name = "Year";
             out.try_emplace(name, value);
         }
-        for (std::string const position : {"track", "disc"}) {
-            std::string const number = parts[position + "number"];
-            std::string const total = parts[position + "total"];
+        for (bool const is_track : {true, false}) {
+            std::string const number = parts[is_track ? "tracknumber" : "discnumber"];
+            std::string const total = parts[is_track ? "tracktotal" : "disctotal"];
             bool const joined = !number.empty() && !total.empty() &&
                                 number.find_first_of(std::string_view("/\0", 2u)) == std::string::npos;
             if (!number.empty()) {
-                std::string const name = position == "track" ? "Track" : "Disc";
-                out.try_emplace(is_ape ? name : position, joined ? number + "/" + total : number);
+                std::string value = number;
+                if (joined) value.append("/").append(total);
+                out.try_emplace(is_track ? (is_ape ? "Track" : "track") : (is_ape ? "Disc" : "disc"), std::move(value));
             }
-            if (!total.empty() && !joined) out.try_emplace(position == "track" ? "TRACKTOTAL" : "DISCTOTAL", total);
+            if (!total.empty() && !joined) out.try_emplace(is_track ? "TRACKTOTAL" : "DISCTOTAL", total);
         }
         return out;
     }
@@ -835,7 +836,7 @@ namespace takio::detail {
             return info;
         }
         info.ok = true;
-        for (const auto &[name, stream] : info.probe.at("streams").items) {
+        for (const auto &stream : info.probe.at("streams").items) {
             if (stream.at("codec_type").text != "audio") continue;
             auto const number = [&stream](std::string_view key) -> int {
                 std::string const &s = stream.at(key).text;

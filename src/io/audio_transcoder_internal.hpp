@@ -232,10 +232,11 @@ namespace takio::detail {
     };
 
     struct Json {
-        std::string text;                                // of a string, number, or word
-        std::vector<std::pair<std::string, Json>> items; // of an object, or of an array with empty names
+        std::string name;        // in an object
+        std::string text;        // of a string, number, or word
+        std::vector<Json> items; // of an object or an array
 
-        const Json &at(std::string_view name) const; // an empty value when there is none
+        const Json &at(std::string_view key) const; // an empty value when there is none
     };
 
     struct ProbedAudioInfo {
@@ -290,7 +291,8 @@ namespace takio::detail {
                                    size_t expected_bytes = 0, bool check_declared_samples = false);
     bool probe_flac_header(const std::string &path, AudioStreamHeader &out);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
-                           const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel = nullptr);
+                           const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel = nullptr,
+                           const std::function<void(double)> &progress = nullptr);
     // Copies a .flac file with `tags` in place of its own metadata; the bytes of the audio stay as they are.
     void copy_flac_with_tags(std::istream &is, std::ostream &os, const std::map<std::string, std::string> &tags);
 

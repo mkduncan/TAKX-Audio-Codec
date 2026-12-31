@@ -116,6 +116,10 @@ jobs:
           python3 tests/test_flac_cuesheet.py --takc ./${{ matrix.takc_bin }} --require-metaflac
           python3 tests/test_foreign_tags.py --takc ./${{ matrix.takc_bin }} --require-ffmpeg --require-mutagen
 
+      - name: Measure the time left that a folder run shows
+        if: ${{ matrix.run_job && matrix.name == 'Linux x64 (GCC)' }}
+        run: python3 tests/test_file_progress.py --takc ./${{ matrix.takc_bin }} --estimate
+
       - name: Record the originals of a library that the published takc 2.14.0 converted
         if: ${{ matrix.run_job && matrix.name == 'Linux x64 (GCC)' }}
         env:

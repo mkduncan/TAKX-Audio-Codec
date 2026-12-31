@@ -159,7 +159,8 @@ namespace takc_cli {
 
             auto const t0 = std::chrono::steady_clock::now();
             std::optional<ProgressLine> progress(std::in_place, !quiet);
-            xcfg.progress = progress->callback<uint64_t>();
+            xcfg.progress = hashes != nullptr && hashes->progress ? share_callback<uint64_t>(*hashes)
+                                                                  : progress->callback<uint64_t>();
             takx::TakxEncodeResult res;
             if (from_stdin || to_stdout) {
                 PartialOutputFile out_guard;
@@ -456,7 +457,8 @@ namespace takc_cli {
 
             auto const t0 = std::chrono::steady_clock::now();
             std::optional<ProgressLine> progress(std::in_place, !quiet);
-            opts.progress = progress->callback<uint64_t>();
+            opts.progress = hashes != nullptr && hashes->progress ? share_callback<uint64_t>(*hashes)
+                                                                  : progress->callback<uint64_t>();
             if (cancel != nullptr) {
                 opts.progress = [cancel, show = std::move(opts.progress)](uint64_t done, uint64_t total) {
                     if (cancel->load(std::memory_order_relaxed)) throw std::runtime_error("interrupted");

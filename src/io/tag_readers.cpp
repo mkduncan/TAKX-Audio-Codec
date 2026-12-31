@@ -1394,7 +1394,8 @@ namespace takio::detail {
                             name = string();
                             expect(':');
                         }
-                        out.items.emplace_back(std::move(name), value(depth + 1));
+                        out.items.push_back(value(depth + 1));
+                        out.items.back().name = std::move(name);
                         more = peek() == ',';
                         if (more) ++pos_;
                     }
@@ -1418,10 +1419,10 @@ namespace takio::detail {
         };
     } // namespace
 
-    const Json &Json::at(std::string_view name) const {
+    const Json &Json::at(std::string_view key) const {
         static const Json kNone;
-        for (const auto &[key, item] : items) {
-            if (key == name) return item;
+        for (const auto &item : items) {
+            if (item.name == key) return item;
         }
         return kNone;
     }
@@ -1467,23 +1468,23 @@ namespace takio::detail {
                                   const std::function<std::vector<uint8_t>(const std::string &)> &read_picture) {
         TagCollector out;
         auto const add_all = [&out](const Json &tags) {
-            for (const auto &[key, value] : tags.items) {
-                std::string const lower = to_lower_ascii(key);
+            for (const auto &tag : tags.items) {
+                std::string const lower = to_lower_ascii(tag.name);
                 if (lower == "encoder" || lower == "major_brand" || lower == "minor_version" ||
                     lower == "compatible_brands") {
                     continue; // about the file, not the music
                 }
-                out.add_named(key, {value.text});
+                out.add_named(tag.name, {tag.text});
             }
         };
         add_all(probe.at("format").at("tags"));
         out.next_source();
-        for (const auto &[name, stream] : probe.at("streams").items) {
+        for (const auto &stream : probe.at("streams").items) {
             if (stream.at("codec_type").text != "audio") continue;
             add_all(stream.at("tags"));
             break;
         }
-        for (const auto &[name, stream] : probe.at("streams").items) {
+        for (const auto &stream : probe.at("streams").items) {
             if (stream.at("disposition").at("attached_pic").text != "1") continue;
             Json const &about = stream.at("tags");
             out.add_picture(picture_type_of(about.at("comment").text), "", about.at("title").text,

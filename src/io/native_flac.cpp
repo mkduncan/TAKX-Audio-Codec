@@ -1250,7 +1250,8 @@ namespace takio::detail {
     }
 
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
-                           const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel) {
+                           const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel,
+                           const std::function<void(double)> &progress) {
         if (src_a.channels == 0u || src_a.channels > 8u || src_a.sample_rate == 0u || src_a.sample_rate > 655350u) {
             throw std::runtime_error("FLAC supports 1..8 channels and sample rates up to 655350 Hz");
         }
@@ -1342,6 +1343,7 @@ namespace takio::detail {
             uint32_t const n = static_cast<uint32_t>(std::min<uint64_t>(kBlockSize, a.num_frames - pos));
             if (n == 0u) break;
             throw_if_cancelled(cancel);
+            if (progress) progress(static_cast<double>(pos) / static_cast<double>(a.num_frames));
             for (uint16_t c = 0; c < a.channels; ++c) {
                 ch_s[c].resize(n);
                 for (uint32_t i = 0; i < n; ++i) {

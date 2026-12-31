@@ -318,7 +318,15 @@ namespace takc_cli {
         std::string source_hash;
         std::string sample_hash;
         std::string output_hash;
+        std::function<void(double)> progress; // gets the share of the file that is done
     };
+
+    // For an encoder or decoder that counts samples in T. `hashes` has to outlive the callback.
+    template <typename T> std::function<void(T, T)> share_callback(const StreamHashCapture &hashes) {
+        return [&tell = hashes.progress](T done, T total) {
+            if (total > 0) tell(static_cast<double>(done) / static_cast<double>(total));
+        };
+    }
 
     // Two-lane FIFO MD5 pairer: pairs 64-byte blocks from an input stream (lane 0) and an output stream (lane 1)
     // through takenc::MD5::transform_pair_blocks() so both digests share the serial round latency on one core.
