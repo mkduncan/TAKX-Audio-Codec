@@ -17,7 +17,7 @@ When the optional FFmpeg bridge (`--backend=auto` or `--backend=ffmpeg`) is invo
   - C++ unit regression tests covering crafted `.takx`, `.takxc`, `.tak` (including 32-bit Win32 wrap checks for `res_len = 0xFFFFFFFF` and `TKST cnt = 0x40000001`), `.wav`/RF64, `.aiff`, `.w64`, `.caf`, `.flac`, and `.qoa` inputs, plus failure-path file cleanup guards;
   - `tests/conformance/` malformed vectors (`111` invalid vectors covering `R8.1`–`R8.96`) asserting exit code `1` and expected error diagnostics;
   - `tests/test_sanitizers.py` structured header/length mutations, truncation cuts, and CRC-recomputed bit-flip mutations across `.takx`, `.takxc`, `.tak`, `.takc`, `.wav`, RF64, `.w64`, `.aiff`, `.caf`, `.au`, `.flac`, and `.qoa`;
-  - Four libFuzzer targets under `tests/fuzz/` (`fuzz_takx_decode`, `fuzz_takxc_decode`, `fuzz_tak_decode`, `fuzz_io_containers`) with `29` committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds, CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode`, `-fsanitize=fuzzer-no-link` library instrumentation, and portable CTest corpus replay.
+  - Seven libFuzzer targets under `tests/fuzz/` (`fuzz_takx_decode`, `fuzz_takxc_decode`, `fuzz_tak_decode`, `fuzz_io_containers`, `fuzz_tags`, `fuzz_takx_encode`, `fuzz_takx_c_decode`) with `109` committed regression, container, and concatenated `.takx`+`.takxc` hybrid-pair seeds, CRC-repairing `LLVMFuzzerCustomMutator` on `fuzz_takx_decode` and `fuzz_takxc_decode`, `-fsanitize=fuzzer-no-link` library instrumentation, and portable CTest corpus replay.
 
 ## Supported Versions
 

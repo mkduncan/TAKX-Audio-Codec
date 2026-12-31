@@ -1045,11 +1045,13 @@ static int run_takc_main(int argc, char **argv) {
                                          takio::is_standard_uncompressed_wav_file(input_file);
 
             if (direct_stdin_wav || direct_file_wav) {
+                takenc::EncoderConfig eff_cfg = cfg;
+                if (direct_file_wav) merge_extracted_tags(eff_cfg.ape_tags, takio::read_wav_tags(input_file, topts));
                 if (use_takx) {
-                    ret = do_takx_encode(input_file, output_file, cfg, takx_no_pitch, takx_no_sparse, takx_no_nlms,
+                    ret = do_takx_encode(input_file, output_file, eff_cfg, takx_no_pitch, takx_no_sparse, takx_no_nlms,
                                          takx_no_adaptive, quiet);
                 } else {
-                    ret = do_encode(input_file, output_file, cfg, quiet);
+                    ret = do_encode(input_file, output_file, eff_cfg, quiet);
                 }
             } else {
                 if (cfg.require_exact_file) {

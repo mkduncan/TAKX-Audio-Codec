@@ -493,16 +493,16 @@ def run_self_test() -> int:
 
     # Fuzz seed and corpus-replay count drift self-tests.
     sample_counts = {
-        "seeds_by_target": {"takx": 5, "takxc": 5, "tak": 2, "io": 17, "takx_encode": 30, "takx_c": 32},
-        "total_seeds": 91,
-        "replays_by_target": {"takx": 163, "takxc": 146, "tak": 17, "io": 136, "takx_encode": 30, "takx_c": 195},
-        "total_replays": 687,
+        "seeds_by_target": {"takx": 5, "takxc": 5, "tak": 2, "io": 17, "tags": 17, "takx_encode": 30, "takx_c": 32},
+        "total_seeds": 108,
+        "replays_by_target": {"takx": 163, "takxc": 146, "tak": 17, "io": 136, "tags": 17, "takx_encode": 30, "takx_c": 195},
+        "total_replays": 704,
     }
     valid_fuzz_readme = (
-        "| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `687` corpus replays | CTest | "
-        "6 libFuzzer targets with 91 committed seeds (30 encoder seeds, and 32 C-API/tag-rewrite seeds), "
-        "deterministic corpus replay (`163`/`146`/`17`/`136`/`30`/`195`) |\n"
-        "- **Fuzzing scope:** Six libFuzzer targets with 91 committed regression, container, and encoder seeds.\n"
+        "| `tests/fuzz/` + `tests/test_sanitizers.py` | `35` (`336` fuzz streams) + `704` corpus replays | CTest | "
+        "7 libFuzzer targets with 108 committed seeds (30 encoder seeds, and 32 C-API/tag-rewrite seeds), "
+        "deterministic corpus replay (`163`/`146`/`17`/`136`/`17`/`30`/`195`) |\n"
+        "- **Fuzzing scope:** Seven libFuzzer targets with 108 committed regression, container, and encoder seeds.\n"
     )
     def _fuzz_errs(txt: str) -> list[str]:
         fe: list[str] = []
@@ -524,17 +524,17 @@ def run_self_test() -> int:
         ("fuzz_counts_valid_ok", _fuzz_errs(valid_fuzz_readme), lambda e: len(e) == 0),
         (
             "fuzz_counts_wrong_total_seeds_rejected",
-            _fuzz_errs(valid_fuzz_readme.replace("with 91 committed seeds", "with 79 committed seeds")),
-            lambda e: any("79" in m and "91" in m for m in e),
+            _fuzz_errs(valid_fuzz_readme.replace("with 108 committed seeds", "with 79 committed seeds")),
+            lambda e: any("79" in m and "108" in m for m in e),
         ),
         (
             "fuzz_counts_wrong_scope_seeds_rejected",
-            _fuzz_errs(valid_fuzz_readme.replace("with 91 committed regression", "with 69 committed regression")),
-            lambda e: any("69" in m and "91" in m for m in e),
+            _fuzz_errs(valid_fuzz_readme.replace("with 108 committed regression", "with 69 committed regression")),
+            lambda e: any("69" in m and "108" in m for m in e),
         ),
         (
             "fuzz_counts_wrong_replays_rejected",
-            _fuzz_errs(valid_fuzz_readme.replace("`687` corpus replays", "`675` corpus replays").replace("/`195`)", "/`183`)")),
+            _fuzz_errs(valid_fuzz_readme.replace("`704` corpus replays", "`675` corpus replays").replace("/`195`)", "/`183`)")),
             lambda e: len(e) == 2 and any("675" in m for m in e) and any("183" in m for m in e),
         ),
         ("fuzz_counts_replay_log_ok", _replay_log_errs(good_replay_log), lambda e: len(e) == 0),
@@ -1422,7 +1422,7 @@ def check_fuzz_harness_licenses(errors: list[str]) -> None:
             errors.append(f"Fuzz harness {src_rel} links '{libs}' -> expected SPDX '{expected}', got '{spdx}'")
 
 
-FUZZ_REPLAY_TARGETS = ("takx", "takxc", "tak", "io", "takx_encode", "takx_c")
+FUZZ_REPLAY_TARGETS = ("takx", "takxc", "tak", "io", "tags", "takx_encode", "takx_c")
 
 
 def _count_files_recursive(path: Path) -> int:
@@ -1496,9 +1496,9 @@ def check_fuzz_counts(readme: str, counts: dict, errors: list[str]) -> None:
     elif int(m_c.group(1)) != exp_c:
         errors.append(f"README.md C-API/tag-rewrite seeds count ({m_c.group(1)}) != takx_c ({exp_c})")
 
-    m_tup = re.search(r"deterministic corpus replay \((`\d+`(?:/`\d+`){5})\)", readme)
+    m_tup = re.search(r"deterministic corpus replay \((`\d+`(?:/`\d+`){6})\)", readme)
     if not m_tup:
-        errors.append("README.md missing deterministic corpus replay 6-target tuple")
+        errors.append("README.md missing deterministic corpus replay 7-target tuple")
     elif m_tup.group(1) != exp_tuple:
         errors.append(f"README.md deterministic corpus replay tuple ({m_tup.group(1)}) != expected ({exp_tuple})")
 
@@ -1523,7 +1523,7 @@ def update_readme_fuzz_counts(readme_path: Path, counts: dict) -> None:
     txt = re.sub(r"\d+(\s+encoder seeds\b)", rf"{exp_enc}\1", txt, count=1)
     txt = re.sub(r"(and\s+)\d+(\s+C-API/tag-rewrite seeds\b)", rf"\g<1>{exp_c}\2", txt, count=1)
     txt = re.sub(
-        r"(deterministic corpus replay \()`\d+`(?:/`\d+`){5}(\))",
+        r"(deterministic corpus replay \()`\d+`(?:/`\d+`){6}(\))",
         rf"\g<1>{exp_tuple}\2",
         txt,
         count=1,

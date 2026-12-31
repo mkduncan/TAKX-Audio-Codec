@@ -502,6 +502,19 @@ namespace takio::detail {
 
     } // namespace
 
+    bool store_flac_picture(std::map<std::string, std::string> &tags, std::span<const uint8_t> block) {
+        if (block.size() > kMaxFlacPictureRawBytes) return false;
+        std::string const text = base64_encode(block);
+        auto const it = tags.find("METADATA_BLOCK_PICTURE");
+        if (it == tags.end()) {
+            tags.emplace("METADATA_BLOCK_PICTURE", text);
+            return true;
+        }
+        if (text.size() + 1u > kMaxTagValueBytes - it->second.size()) return false;
+        it->second += '\0' + text;
+        return true;
+    }
+
     // Validates exact RFC 9639 section 8.7 METADATA_BLOCK_CUESHEET framing without overflow.
     bool is_valid_flac_cuesheet_block(std::span<const uint8_t> data) noexcept {
         if (data.size() < 396u || data.size() > kMaxFlacPictureRawBytes) return false;
@@ -835,6 +848,8 @@ namespace takio::detail {
         if (std::any_of(buf + 26, buf + 42, [](uint8_t b) { return b != 0u; })) {
             out.frames = x & 0xFFFFFFFFFULL;
             out.audio_md5 = hex_bytes(buf + 26, 16u);
+            // FLAC hashes signed samples of 8 bits, and samples of 12 or 20 bits without the shift.
+            out.md5_as_wav = bps == 16u || bps == 24u || bps == 32u;
         }
         return true;
     }
@@ -1125,7 +1140,114 @@ namespace takio::detail {
             return best_bw;
         }
 
+        // The metadata blocks after STREAMINFO, the last of them marked as the last. Empty when there are no tags.
+        std::vector<uint8_t> flac_tag_blocks(const std::map<std::string, std::string> &tags) {
+            struct MetaBlock {
+                uint8_t type = 0u;
+                std::vector<uint8_t> payload;
+            };
+            std::vector<std::string> vc_entries;
+            std::vector<uint8_t> cuesheet_block;
+            std::vector<std::vector<uint8_t>> picture_blocks;
+            for (const auto &[k, v] : tags) {
+                if (k.empty() || k.find('=') != std::string::npos) continue;
+                bool const is_pic = ieq_ascii(k, "METADATA_BLOCK_PICTURE");
+                bool const is_cue = ieq_ascii(k, "METADATA_BLOCK_CUESHEET");
+                for (const auto &part : split_multivalue(v)) {
+                    if (is_pic) {
+                        std::vector<uint8_t> raw_pic;
+                        FlacPicture picture;
+                        if (base64_decode(part, raw_pic) && parse_flac_picture_block(raw_pic, picture)) {
+                            picture_blocks.push_back(std::move(raw_pic));
+                            continue;
+                        }
+                    } else if (is_cue) {
+                        std::vector<uint8_t> raw_cue;
+                        if (base64_decode(part, raw_cue) && is_valid_flac_cuesheet_block(raw_cue)) {
+                            if (cuesheet_block.empty()) {
+                                cuesheet_block = std::move(raw_cue);
+                            }
+                            continue;
+                        }
+                    }
+                    std::string entry;
+                    entry.reserve(k.size() + 1u + part.size());
+                    entry.append(k);
+                    entry.push_back('=');
+                    entry.append(part);
+                    vc_entries.push_back(std::move(entry));
+                }
+            }
+
+            std::vector<MetaBlock> blocks;
+            if (!vc_entries.empty()) {
+                std::vector<uint8_t> vc;
+                const char *vendor = "takc";
+                push_le32(vc, 4u);
+                vc.insert(vc.end(), vendor, vendor + 4);
+                push_le32(vc, static_cast<uint32_t>(vc_entries.size()));
+                for (const auto &entry : vc_entries) {
+                    push_le32(vc, static_cast<uint32_t>(entry.size()));
+                    vc.insert(vc.end(), entry.begin(), entry.end());
+                }
+                if (vc.size() > kMaxFlacMetaBlockBytes) {
+                    throw std::runtime_error("FLAC VORBIS_COMMENT block exceeds 16 MiB metadata limit");
+                }
+                blocks.push_back({4u, std::move(vc)});
+            }
+            if (!cuesheet_block.empty()) {
+                if (cuesheet_block.size() > kMaxFlacMetaBlockBytes) {
+                    throw std::runtime_error("FLAC CUESHEET block exceeds 16 MiB metadata limit");
+                }
+                blocks.push_back({5u, std::move(cuesheet_block)});
+            }
+            for (auto &pic : picture_blocks) {
+                if (pic.size() > kMaxFlacMetaBlockBytes) {
+                    throw std::runtime_error("FLAC PICTURE block exceeds 16 MiB metadata limit");
+                }
+                blocks.push_back({6u, std::move(pic)});
+            }
+
+            std::vector<uint8_t> out;
+            for (size_t bi = 0u; bi < blocks.size(); ++bi) {
+                bool const is_last = (bi + 1u == blocks.size());
+                out.push_back(static_cast<uint8_t>((is_last ? 0x80u : 0x00u) | (blocks[bi].type & 0x7Fu)));
+                push_be24(out, static_cast<uint32_t>(blocks[bi].payload.size()));
+                out.insert(out.end(), blocks[bi].payload.begin(), blocks[bi].payload.end());
+            }
+            return out;
+        }
+
     } // namespace
+
+    void copy_flac_with_tags(std::istream &is, std::ostream &os, const std::map<std::string, std::string> &tags) {
+        uint8_t head[8]{};
+        is.read(reinterpret_cast<char *>(head), 8);
+        if (!is || std::memcmp(head, "fLaC", 4) != 0 || (head[4] & 0x7Fu) != 0u || rd_be24(head + 5u) != 34u) {
+            throw std::runtime_error("no .flac file");
+        }
+        std::vector<char> stream_info(34u);
+        is.read(stream_info.data(), 34);
+        for (bool last = (head[4] & 0x80u) != 0u; !last && is;) {
+            uint8_t block[4]{};
+            is.read(reinterpret_cast<char *>(block), 4);
+            last = (block[0] & 0x80u) != 0u;
+            is.seekg(static_cast<std::streamoff>(rd_be24(block + 1u)), std::ios::cur);
+        }
+        if (!is) throw std::runtime_error("the .flac file ends early");
+
+        std::vector<uint8_t> const blocks = flac_tag_blocks(tags);
+        head[4] = blocks.empty() ? 0x80u : 0x00u;
+        os.write(reinterpret_cast<const char *>(head), 8);
+        os.write(stream_info.data(), 34);
+        os.write(reinterpret_cast<const char *>(blocks.data()), static_cast<std::streamsize>(blocks.size()));
+        std::vector<char> buf(1u << 20);
+        while (is && os) {
+            is.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+            os.write(buf.data(), is.gcount());
+        }
+        if (!is.eof() || !os) throw std::runtime_error("cannot copy the audio of the .flac file");
+    }
 
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel) {
@@ -1165,73 +1287,8 @@ namespace takio::detail {
         hdr.insert(hdr.end(), {'f', 'L', 'a', 'C'});
 
         // Metadata Block 0: STREAMINFO (34 bytes)
-        struct MetaBlock {
-            uint8_t type = 0u;
-            std::vector<uint8_t> payload;
-        };
-        std::vector<std::string> vc_entries;
-        std::vector<uint8_t> cuesheet_block;
-        std::vector<std::vector<uint8_t>> picture_blocks;
-        for (const auto &[k, v] : tags) {
-            if (k.empty() || k.find('=') != std::string::npos) continue;
-            bool const is_pic = ieq_ascii(k, "METADATA_BLOCK_PICTURE");
-            bool const is_cue = ieq_ascii(k, "METADATA_BLOCK_CUESHEET");
-            for (const auto &part : split_multivalue(v)) {
-                if (is_pic) {
-                    std::vector<uint8_t> raw_pic;
-                    FlacPicture picture;
-                    if (base64_decode(part, raw_pic) && parse_flac_picture_block(raw_pic, picture)) {
-                        picture_blocks.push_back(std::move(raw_pic));
-                        continue;
-                    }
-                } else if (is_cue) {
-                    std::vector<uint8_t> raw_cue;
-                    if (base64_decode(part, raw_cue) && is_valid_flac_cuesheet_block(raw_cue)) {
-                        if (cuesheet_block.empty()) {
-                            cuesheet_block = std::move(raw_cue);
-                        }
-                        continue;
-                    }
-                }
-                std::string entry;
-                entry.reserve(k.size() + 1u + part.size());
-                entry.append(k);
-                entry.push_back('=');
-                entry.append(part);
-                vc_entries.push_back(std::move(entry));
-            }
-        }
-
-        std::vector<MetaBlock> extra_blocks;
-        if (!vc_entries.empty()) {
-            std::vector<uint8_t> vc;
-            const char *vendor = "takc";
-            push_le32(vc, 4u);
-            vc.insert(vc.end(), vendor, vendor + 4);
-            push_le32(vc, static_cast<uint32_t>(vc_entries.size()));
-            for (const auto &entry : vc_entries) {
-                push_le32(vc, static_cast<uint32_t>(entry.size()));
-                vc.insert(vc.end(), entry.begin(), entry.end());
-            }
-            if (vc.size() > kMaxFlacMetaBlockBytes) {
-                throw std::runtime_error("FLAC VORBIS_COMMENT block exceeds 16 MiB metadata limit");
-            }
-            extra_blocks.push_back({4u, std::move(vc)});
-        }
-        if (!cuesheet_block.empty()) {
-            if (cuesheet_block.size() > kMaxFlacMetaBlockBytes) {
-                throw std::runtime_error("FLAC CUESHEET block exceeds 16 MiB metadata limit");
-            }
-            extra_blocks.push_back({5u, std::move(cuesheet_block)});
-        }
-        for (auto &pic : picture_blocks) {
-            if (pic.size() > kMaxFlacMetaBlockBytes) {
-                throw std::runtime_error("FLAC PICTURE block exceeds 16 MiB metadata limit");
-            }
-            extra_blocks.push_back({6u, std::move(pic)});
-        }
-
-        hdr.push_back(extra_blocks.empty() ? 0x80u : 0x00u);
+        std::vector<uint8_t> const tag_blocks = flac_tag_blocks(tags);
+        hdr.push_back(tag_blocks.empty() ? 0x80u : 0x00u);
         push_be24(hdr, 34u);
         push_be16(hdr, min_bs);
         push_be16(hdr, max_bs);
@@ -1242,13 +1299,7 @@ namespace takio::detail {
                               (static_cast<uint64_t>((bps - 1u) & 0x1Fu) << 36) | (a.num_frames & 0xFFFFFFFFFULL);
         push_be64(hdr, si_x);
         hdr.insert(hdr.end(), md5_dig.begin(), md5_dig.end());
-
-        for (size_t bi = 0u; bi < extra_blocks.size(); ++bi) {
-            bool const is_last = (bi + 1u == extra_blocks.size());
-            hdr.push_back(static_cast<uint8_t>((is_last ? 0x80u : 0x00u) | (extra_blocks[bi].type & 0x7Fu)));
-            push_be24(hdr, static_cast<uint32_t>(extra_blocks[bi].payload.size()));
-            hdr.insert(hdr.end(), extra_blocks[bi].payload.begin(), extra_blocks[bi].payload.end());
-        }
+        hdr.insert(hdr.end(), tag_blocks.begin(), tag_blocks.end());
         os.write(reinterpret_cast<const char *>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
 
         uint8_t sr_code = 0u;

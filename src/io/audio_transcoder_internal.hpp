@@ -21,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -32,6 +33,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace takio::detail {
@@ -220,6 +222,22 @@ namespace takio::detail {
         std::string warning;                       // what is wrong with the file although all of its audio is here
     };
 
+    // The tags of a file under the names that FLAC files use, with several values of one key as in DecodedAudio.
+    struct ForeignTags {
+        std::map<std::string, std::string> tags;
+        std::map<std::string, size_t> fields_left_out; // by the names that the file has for them, and how often
+        std::vector<size_t> dropped_picture_sizes;     // pictures that exceed the tag limits
+
+        bool empty() const noexcept { return tags.empty() && fields_left_out.empty() && dropped_picture_sizes.empty(); }
+    };
+
+    struct Json {
+        std::string text;                                // of a string, number, or word
+        std::vector<std::pair<std::string, Json>> items; // of an object, or of an array with empty names
+
+        const Json &at(std::string_view name) const; // an empty value when there is none
+    };
+
     struct ProbedAudioInfo {
         bool ok = false;
         std::string codec_name;
@@ -227,7 +245,7 @@ namespace takio::detail {
         int bits_per_raw_sample = 0;
         int sample_rate = 0;
         int channels = 0;
-        std::map<std::string, std::string> tags;
+        Json probe; // all that ffprobe says
     };
 
     // --- pcm_containers.cpp ---
@@ -264,6 +282,8 @@ namespace takio::detail {
     };
     bool parse_flac_picture_block(std::span<const uint8_t> block, FlacPicture &out) noexcept;
     bool base64_decode(std::string_view text, std::vector<uint8_t> &out);
+    // Adds a valid picture block to `tags`. Returns false when the pictures of the file would exceed the tag limits.
+    bool store_flac_picture(std::map<std::string, std::string> &tags, std::span<const uint8_t> block);
     // Both throw soon after `cancel` becomes true. `expected_bytes`: the size of the audio, when it is known.
     // When `check_declared_samples` is true, a non-zero STREAMINFO sample total must match decoded samples.
     DecodedAudio decode_flac_bytes(const uint8_t *data, size_t size, const std::atomic<bool> *cancel = nullptr,
@@ -271,6 +291,19 @@ namespace takio::detail {
     bool probe_flac_header(const std::string &path, AudioStreamHeader &out);
     void write_flac_stream(std::ostream &os, const DecodedAudio &src_a, int preset,
                            const std::map<std::string, std::string> &tags, const std::atomic<bool> *cancel = nullptr);
+    // Copies a .flac file with `tags` in place of its own metadata; the bytes of the audio stay as they are.
+    void copy_flac_with_tags(std::istream &is, std::ostream &os, const std::map<std::string, std::string> &tags);
+
+    // --- tag_readers.cpp ---
+    // Reads the tags of a WAV, RF64, AIFF, CAF, Ogg, MP4 or DSF file, and ID3v2 and APE tags of every other one.
+    ForeignTags read_foreign_tags(std::istream &is);
+    // `read_picture` gets the index of a stream and returns the bytes of the picture in it.
+    ForeignTags tags_from_ffprobe(const Json &probe,
+                                  const std::function<std::vector<uint8_t>(const std::string &)> &read_picture);
+    Json parse_json(std::string_view text); // throws std::runtime_error
+    // Moves the tags to `out`, and names those that are not kept in one warning.
+    void take_foreign_tags(ForeignTags &&found, const std::string &input_path, const TranscodeOptions &opts,
+                           std::map<std::string, std::string> &out);
 
     // --- ffmpeg_bridge.cpp ---
     std::vector<uint8_t> slurp_file_or_stdin(const std::string &path);
@@ -283,6 +316,9 @@ namespace takio::detail {
     bool patch_tags_in_file(const std::string &path, AudioFormat fmt, const std::map<std::string, std::string> &tags,
                             size_t &pictures_left_out);
     ProbedAudioInfo probe_with_ffprobe(const std::string &path);
+    // The tags of a file that FFmpeg decodes. FFmpeg joins several values of one field or takes only the first, so its
+    // own answer counts only where there is no reader for the format.
+    ForeignTags read_tags_beside_ffmpeg(const std::string &path, const ProbedAudioInfo &probed);
     bool is_lossy_codec_name(const std::string &cn);
     // One silent sample in the format that ffmpeg_decode_to_wav() would write. Throws when it would refuse the file.
     DecodedAudio probe_ffmpeg_output(const std::string &input_path, AudioFormat in_fmt, const TranscodeOptions &opts);

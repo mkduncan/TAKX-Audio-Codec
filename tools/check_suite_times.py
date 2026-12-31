@@ -17,7 +17,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIMIT_RE = re.compile(r"set_tests_properties\((folder_[a-z]+_suite) PROPERTIES[^)]*\bTIMEOUT (\d+)\)")
+LIMIT_RE = re.compile(r"set_tests_properties\(((?:folder_[a-z]+|foreign_tags)_suite) PROPERTIES[^)]*\bTIMEOUT (\d+)\)")
 MAX_SHARE = 1.0 / 3.0
 
 # Build & Test run 52204522644, macOS ARM64: decoding passed with 1.15 s left of the 180 s it had then
@@ -65,8 +65,8 @@ def self_test(limits: dict[str, float]) -> int:
         cases = "".join(f'<testcase name="{n}" classname="{n}" time="{t}" status="{status}"/>' for n, t in durations.items())
         return f'<?xml version="1.0" encoding="UTF-8"?><testsuite name="x">{cases}</testsuite>'
 
-    assert set(limits) == {*RUN_52267274445_MACOS_INTEL, "folder_record_suite", "folder_restore_suite"}, f"limits found for {sorted(limits)}"
-    limits = {name: limits[name] for name in RUN_52267274445_MACOS_INTEL}  # neither run had the newest suite
+    assert set(limits) == {*RUN_52267274445_MACOS_INTEL, "folder_record_suite", "folder_restore_suite", "folder_retag_suite", "foreign_tags_suite"}, f"limits found for {sorted(limits)}"
+    limits = {name: limits[name] for name in RUN_52267274445_MACOS_INTEL}  # neither run had the newer suites
     slow = check(read_durations(junit(RUN_52204522644_MACOS_ARM64)), limits)
     assert len(slow) == 2 and slow[0].startswith("folder_decode_suite took 178.8"), slow
     assert slow[1] == "folder_source_suite did not run", slow

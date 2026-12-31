@@ -87,6 +87,7 @@ ALL_FUZZ_TARGETS = (
     "fuzz_takx_c_decode",
     "fuzz_tak_decode",
     "fuzz_io_containers",
+    "fuzz_tags",
 )
 MIN_FUZZ_SECONDS = 600
 MIN_ENCODE_FUZZ_SECONDS = 1800
@@ -478,6 +479,7 @@ def required_fuzz_targets_for_paths(changed_paths: list[str]) -> dict[str, list[
                     "fuzz_takxc_decode",
                     "fuzz_takx_c_decode",
                     "fuzz_io_containers",
+                    "fuzz_tags",
                 ),
                 p,
             )
@@ -493,6 +495,10 @@ def required_fuzz_targets_for_paths(changed_paths: list[str]) -> dict[str, list[
             )
         elif p.startswith("include/tak_decoder/") or p.startswith("src/tak_compat/"):
             add(("fuzz_tak_decode",), p)
+        elif p == "src/io/tag_readers.cpp":
+            add(("fuzz_tags",), p)
+        elif p == "src/io/audio_transcoder_internal.hpp":
+            add(("fuzz_io_containers", "fuzz_tags"), p)
         elif p.startswith("include/tak_io/") or p.startswith("src/io/"):
             add(("fuzz_io_containers",), p)
         elif p.startswith("tests/fuzz/fuzz_") and p.endswith(".cpp"):
@@ -2132,6 +2138,18 @@ def run_self_test() -> int:
         lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_io_containers",), dec_secs=600, base_id=48000000057),
         True,
         changed_files=["src/io/native_flac.cpp"],
+    )
+    run_case(
+        "tag_readers_changed_600s_ok",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_tags",), dec_secs=600, base_id=48000000059),
+        True,
+        changed_files=["src/io/tag_readers.cpp"],
+    )
+    run_case(
+        "tag_readers_changed_fuzz_io_only_rejected",
+        lambda ro, r, e, ar, d, t, f: _add_fuzz_targets(r, e, ar, d, f, ("fuzz_io_containers",), dec_secs=600, base_id=48000000060),
+        False,
+        changed_files=["src/io/tag_readers.cpp"],
     )
     run_case(
         "io_changed_121s_rejected",

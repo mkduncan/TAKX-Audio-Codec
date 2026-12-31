@@ -43,7 +43,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.16.0 Your Originals Are Safe Too (`V2160-01`–`V2160-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
-| 2.19.0 Tags and Covers Are Kept (`V2190-01`) | 1 | 0 | 1 | 0 | 0 | 0 |
+| 2.19.0 Tags and Covers Are Kept (`V2190-01`–`V2190-03`) | 3 | 0 | 3 | 0 | 0 | 0 |
 
 ---
 
@@ -52,6 +52,8 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | V2190-01 | An edit of one tag leaves every other one byte for byte as it was, also with several values: `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` (C interface 1.3.0), used by `takx_tag` and the Python package (`src/takx/takx_c.cpp`, `tools/takx_tag.c`, `bindings/python/`) | `implemented` | — | `takx_tag_suite` (3 artists, 2 pictures, a text of 100 lines), `python_bindings_suite`, `c_api_self_test` | The older functions keep their behaviour: their strings end at the first NUL |
+| V2190-02 | A folder run writes only the tags of a copy anew when the audio of its changed source is proven to be the same, also for `-d -f=flac` (`src/cli/takc_folder.cpp`, `src/io/native_flac.cpp`) | `implemented` | — | `folder_retag_suite`: audio frames and tags compared with a fresh conversion, a kill at each step, a full disk, damaged sources | Sources whose header names no MD5, and `.flac` with 12 or 20 bits, are converted again |
+| V2190-03 | Tags and pictures come over from every format that is read, with every value and line, and what cannot be kept is named (`src/io/tag_readers.cpp`, `src/io/ffmpeg_bridge.cpp`) | `implemented` | — | `foreign_tags_suite` (against `mutagen` in CI), `fuzz_corpus_replay_tags`, `fuzz_tags` | FFmpeg reads `.wma`, `.mka`, and ID3v1, and joins several values of one field |
 
 ---
 

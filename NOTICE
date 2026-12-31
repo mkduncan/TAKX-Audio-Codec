@@ -24,6 +24,7 @@ and script files carry `SPDX-License-Identifier: MIT` and a copyright notice):
   `tests/c_api/`, `tests/conformance/`, `tests/fuzz/fuzz_takx_decode.cpp`,
   `tests/fuzz/fuzz_takxc_decode.cpp`, `tests/fuzz/fuzz_takx_encode.cpp`,
   `tests/fuzz/fuzz_takx_c_decode.cpp`, `tests/fuzz/fuzz_io_containers.cpp`,
+  `tests/fuzz/fuzz_tags.cpp`,
   `tests/fuzz/fuzz_replay_main.cpp`, `tests/reference_decoder.py`,
   `tests/test_c_api.py`, `tests/test_conformance.py`, `tests/test_takx.py`,
   `tests/test_multiformat.py`, `tests/test_sanitizers.py`, `tests/run_all.py`,

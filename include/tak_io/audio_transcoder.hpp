@@ -121,8 +121,9 @@ namespace takio {
         uint16_t channels = 0;
         uint16_t bits_per_sample = 0;
         bool is_float = false;
-        uint64_t frames = 0;   // with audio_md5 only, and in WavDifference
-        std::string audio_md5; // of all samples, as the header stores it; empty when it stores none
+        uint64_t frames = 0;     // with audio_md5 only, and in WavDifference
+        std::string audio_md5;   // of all samples, as the header stores it; empty when it stores none
+        bool md5_as_wav = false; // audio_md5 is that of the samples as a .wav file holds them, as in WavSamples
     };
 
     // Verifies a FLAC file through the built-in RFC 9639 reader (frame CRCs and STREAMINFO MD5).
@@ -137,6 +138,16 @@ namespace takio {
         std::string md5;
     };
     WavSamples read_wav_samples(const std::string &input_path);
+
+    // Decodes a .flac file with the built-in reader, and gives its samples as if they were in a .wav file, and its tags
+    // as decode_foreign_to_wav() does. Throws when anything in it is damaged that the reader can notice.
+    WavSamples read_flac_samples(const std::string &input_path, const TranscodeOptions &opts,
+                                 std::map<std::string, std::string> &extracted_tags_out);
+
+    // Writes a copy of a .flac file that this library wrote, with `tags` instead of its own; the audio is copied as it
+    // is. Throws std::runtime_error on an I/O error, or when the tags do not fit.
+    void write_flac_with_tags(const std::string &input_path, const std::string &output_path,
+                              const std::map<std::string, std::string> &tags);
 
     struct WavEncoding {
         uint16_t bits = 0;
@@ -180,6 +191,9 @@ namespace takio {
     void decode_foreign_to_wav(const std::string &input_path, const TranscodeOptions &opts, TempWavGuard &temp_wav_out,
                                std::string &effective_wav_path_out, bool &is_original_wav_out,
                                std::map<std::string, std::string> &extracted_tags_out);
+
+    // The tags that decode_foreign_to_wav() gives for a .wav file. For a file that an encoder can take as it is.
+    std::map<std::string, std::string> read_wav_tags(const std::string &input_path, const TranscodeOptions &opts);
 
     // The first samples of a file as a small WAV file, in the format that decode_foreign_to_wav() would write.
     // Throws when that function would refuse the file, as far as the start of the file tells. Reads all of a file only

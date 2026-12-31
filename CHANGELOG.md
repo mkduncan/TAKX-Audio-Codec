@@ -7,14 +7,20 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
-### Fixed
-- **`takx_tag` keeps every value of every tag.** Until now an edit of one tag cut all others down to their first value: a second artist was gone, and so was a second picture. This concerns `takx_tag`, `rewrite_tags` of the Python package, and `takx_rewrite_tags()` of the C interface in every version since 2.10.0, for `.takx` files with several values of one key. `takc` writes such files from `.flac` since 2.13.0, and from a `.tak` with several values since 2.10.0. What an edit removed cannot be found again in the `.takx` file; convert the original once more. `takx_encoder_add_tag()` (since 2.8.0) and `Encoder.add_tag` of the Python package had the same limit.
-
 ### Added
+- **New tags reach a library without converting the files again.** When only the tags or covers of a `.flac`, `.takx`, or `.tak` file changed, a folder run decodes it once to prove that its audio is that of the copy, and writes only the copy's tags anew. The audio of the copy is not touched. This also works for `-d -f=flac`. The summary and `--dry-run` count such files as `retagged`. When the audio is not the same, the rules for a damaged original apply, as in 2.18.0.
+- **Tags and covers of every format.** `takc` now reads the tags of `.wav`, `.aiff`, and `.caf` files (ID3, `LIST INFO`, text chunks), and those of `.mp3`, `.ogg`, `.opus`, `.m4a`, `.wv`, `.ape`, `.tta`, and `.dsf` files itself, with every value, every line, and every picture with its type. Until now `.wav` and `.aiff` files gave no tags, and the others gave one line of each field, several values as one, and no pictures. What cannot be kept is named in one warning for each file.
+- **Fuzz target `fuzz_tags`** for the tag readers. It runs with the other six before each release.
 - **`takx_tag --add KEY=VALUE`** gives a tag one more value. `--set` replaces all values, as before.
 - **C interface 1.3.0:** `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` take and give the length of each key and value, so a value may hold a NUL. The older functions are as they were, and their descriptions say what they lose. `takx_rewrite_tags()` cannot know that a value came back shortened: use the new function for files that may hold several values of a key.
 
+### Fixed
+- **An `.m4a` made from a `.takx` or `.tak` lost the album artist and the numbers of track and disc** when these had the names that FLAC files use, and in an `.mp3` they were in fields that players do not look for. Now both get the fields that players know, and so do `.wma`, `.wv`, and `.tta` files. The lyrics of an `.mp3` are in the frame for lyrics.
+- **`takx_tag` keeps every value of every tag.** Until now an edit of one tag cut all others down to their first value: a second artist was gone, and so was a second picture. This concerns `takx_tag`, `rewrite_tags` of the Python package, and `takx_rewrite_tags()` of the C interface in every version since 2.10.0, for `.takx` files with several values of one key. `takc` writes such files from `.flac` since 2.13.0, and from a `.tak` with several values since 2.10.0. What an edit removed cannot be found again in the `.takx` file; convert the original once more. `takx_encoder_add_tag()` (since 2.8.0) and `Encoder.add_tag` of the Python package had the same limit.
+
 ### Changed behaviour
+- **Tags from other formats have the names of FLAC files.** `album_artist` becomes `ALBUMARTIST`, `track=3/12` becomes `TRACKNUMBER=3` and `TRACKTOTAL=12`, and `publisher` becomes `ORGANIZATION`. This holds for files that are converted from now on; existing `.takx` files stay as they are.
+- **`.wav` and `.aiff` files with tags give `.takx` files with tags.** The decoded `.wav` is still the same, byte for byte. `--no-tags` leaves them out.
 - **`takx_tag` prints one line for each value** (`ARTIST=One`, `ARTIST=Two`) when it lists the tags and with `--get`. Until now it printed all values in one line with NUL bytes between them.
 
 ## [2.18.0] - 2026-12-30
