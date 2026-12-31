@@ -6,6 +6,12 @@
 #include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
 
+#include "takx/rx.hpp"
+#include "lean_c.hpp"
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__)
+#define RX_AVX2_PATH 1
+#include "lean.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -33,6 +39,7 @@ namespace takx {
         int compute_base_frame_samples(int preset, bool max_compression, uint32_t sample_rate,
                                        SampleFormat fmt) noexcept {
             int const p = std::clamp(preset, 0, 4);
+            if (RX(FRAME, 0) > 0) return RX(FRAME, 0);
             int base = (p == 0) ? 8192 : ((p == 1) ? 12288 : ((p == 2) ? 16384 : (max_compression ? 49152 : 32768)));
             if (sample_rate > 96000u)
                 base = (p >= 3) ? 24576 : std::min(65536, (base * 3) / 2);
@@ -422,8 +429,35 @@ namespace takx {
                     unpack_pcm_float64(raw.data(), ch, n, bits);
                     encoded = detail::encode_float64_frame(bits, n, cfg, &job.stats);
                 } else {
+                    if (RX(LEAN, 0) != 0 && cfg.preset == 0 && (fmt == SampleFormat::Int16 || fmt == SampleFormat::Int24) && ch == 2)
+                    {
+#ifdef RX_AVX2_PATH
+                        if (takx::simd::cpu_supports_avx2()) encoded = detail::lean::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                        else
+#endif
+                            encoded = detail::lean_c::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                    }
                     std::vector<std::vector<int64_t>> planar;
-                    unpack_pcm_int(raw.data(), fmt, ch, n, planar);
+                    if (encoded.empty()) unpack_pcm_int(raw.data(), fmt, ch, n, planar);
+                    static int const probe = RX(PROBE, 0), probe_t = RX(PROBET, 3);
+                    if (encoded.empty() && probe > 0) {
+                        static int idx = 0;
+                        static bool use_full = false;
+                        if (idx++ % probe == 0) {
+                            auto copy = planar;
+                            encoded = detail::encode_int_frame(copy, n, cfg, &job.stats);
+                            rx_full = true;
+                            auto full = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                            rx_full = false;
+                            use_full = full.size() * 1000u < encoded.size() * static_cast<size_t>(1000 - probe_t);
+                            if (full.size() < encoded.size()) encoded = std::move(full);
+                        } else {
+                            rx_full = use_full;
+                            encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                            rx_full = false;
+                        }
+                    }
+                    if (encoded.empty())
                     encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
                 }
 

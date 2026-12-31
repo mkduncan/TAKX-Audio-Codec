@@ -1,0 +1,51 @@
+name: Research bytes on several systems
+on:
+  push:
+    branches: [ exp/research-bytes ]
+permissions:
+  contents: read
+jobs:
+  hashes:
+    name: "${{ matrix.os }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 45
+    strategy: { fail-fast: false, max-parallel: 2, matrix: { os: [ ubuntu-24.04, windows-2025, ubuntu-24.04-arm ] } }
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONUNBUFFERED: "1" }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+          enableCrossOsArchive: true
+      - if: runner.os == 'Linux'
+        run: |
+          lscpu | grep -E "Model name|^CPU\(s\)"
+          bash tools/ci_apt_install.sh cmake ninja-build g++ clang flac
+      - if: runner.os == 'Windows'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools_win64
+          key: bench-tools-win2025-v1-f2c1c765-40d26992
+      - name: Build and compare
+        run: |
+          B="-DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF"
+          mkdir -p t/takx
+          case "${{ matrix.os }}" in
+            ubuntu-24.04) A=takx-linux-x64.tar.gz; L="ubuntu x64" ;;
+            ubuntu-24.04-arm) A=takx-linux-arm64.tar.gz; L="ubuntu arm64" ;;
+            windows-2025) A=takx-windows-x64.zip; L="windows MSVC" ;;
+          esac
+          gh release download v2.18.0 -p "$A" -D t/takx
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd t/takx && 7z x -y $A > /dev/null); R=$(find t/takx -name takc.exe | head -1); F=bench_tools_win64/bin/flac.exe
+            cmake -B b $B > /dev/null && cmake --build b --config Release --parallel --target takc | tail -3; N=$(find b -name takc.exe | head -1)
+            python research/hashes.py "$L" "$(realpath $N)" "$(realpath $R)" "$(realpath $F)"
+          else
+            tar -C t/takx -xzf t/takx/$A; R=$(realpath $(find t/takx -type f -name takc | head -1))
+            for c in g++ clang++; do
+              CXX=$c CC=$([ $c = g++ ] && echo gcc || echo clang) cmake -B b_$c -G Ninja $B > /dev/null && cmake --build b_$c --parallel --target takc | tail -3
+              python3 research/hashes.py "$L $([ $c = g++ ] && echo GCC || echo Clang) $($c -dumpversion)" $PWD/b_$c/bin/takc $R $(which flac)
+            done
+          fi
