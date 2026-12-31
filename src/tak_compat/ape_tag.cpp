@@ -84,6 +84,20 @@ namespace takenc {
         return out;
     }
 
+    uint64_t ApeTagReader::size_at_end(std::istream &is) {
+        is.clear();
+        is.seekg(0, std::ios::end);
+        auto const file_size = static_cast<uint64_t>(is.tellg());
+        uint8_t footer[32]{};
+        if (!is || file_size < sizeof(footer)) return 0u;
+        is.seekg(-32, std::ios::end);
+        is.read(reinterpret_cast<char *>(footer), sizeof(footer));
+        uint32_t const flags = read_le32(footer + 20);
+        if (!is || std::memcmp(footer, "APETAGEX", 8) != 0 || (flags & 0x20000000u) != 0u) return 0u;
+        uint64_t const size = read_le32(footer + 12) + ((flags & 0x80000000u) != 0u ? 32ull : 0ull);
+        return size <= file_size ? size : 0u;
+    }
+
     ApeTag ApeTagReader::read_from_stream(std::istream &is) {
         ApeTag tag;
         is.clear();

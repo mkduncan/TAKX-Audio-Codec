@@ -444,6 +444,30 @@ namespace takio {
            << "    mp2, wma         MPEG Layer II (.mp2) / Windows Media     [Read / Write: FFmpeg bridge]\n";
     }
 
+    static void print_tags(std::ostream &os, const std::map<std::string, std::string> &tags) {
+        if (tags.empty()) return;
+        os << "Tags:                 " << tags.size() << " item(s)\n";
+        for (const auto &[k, v] : tags) {
+            std::string const lk = to_lower_ascii(k);
+            bool const is_pic = (lk == "metadata_block_picture");
+            bool const is_cue = (lk == "metadata_block_cuesheet");
+            size_t pos = 0u;
+            while (true) {
+                size_t const nul = v.find('\0', pos);
+                std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
+                if (is_pic) {
+                    os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
+                } else if (is_cue) {
+                    os << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
+                } else {
+                    os << "  " << k << " = " << part << "\n";
+                }
+                if (nul == std::string::npos) break;
+                pos = nul + 1u;
+            }
+        }
+    }
+
     int print_foreign_file_info(const std::string &input_path, AudioFormat in_fmt, std::ostream &os) {
         try {
             if (input_path == "-") {
@@ -491,29 +515,11 @@ namespace takio {
                    << "Samples:              " << dec.num_frames << " (" << std::fixed << std::setprecision(3) << dur
                    << " s)\n"
                    << "File size:            " << fsize << " bytes\n";
-                if (!dec.tags.empty()) {
-                    os << "Tags:                 " << dec.tags.size() << " item(s)\n";
-                    for (const auto &[k, v] : dec.tags) {
-                        std::string const lk = to_lower_ascii(k);
-                        bool const is_pic = (lk == "metadata_block_picture");
-                        bool const is_cue = (lk == "metadata_block_cuesheet");
-                        size_t pos = 0u;
-                        while (true) {
-                            size_t const nul = v.find('\0', pos);
-                            std::string const part =
-                                (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
-                            if (is_pic) {
-                                os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
-                            } else if (is_cue) {
-                                os << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
-                            } else {
-                                os << "  " << k << " = " << part << "\n";
-                            }
-                            if (nul == std::string::npos) break;
-                            pos = nul + 1u;
-                        }
-                    }
+                if (in_fmt != AudioFormat::Flac) {
+                    std::ifstream file(path_from_utf8(input_path), std::ios::binary);
+                    dec.tags = read_foreign_tags(file).tags;
                 }
+                print_tags(os, dec.tags);
                 return 0;
             }
             ProbedAudioInfo const pr = probe_with_ffprobe(input_path);
@@ -529,28 +535,7 @@ namespace takio {
             else if (!pr.sample_fmt.empty())
                 os << " (" << pr.sample_fmt << ")";
             os << "\nFile size:            " << fsize << " bytes\n";
-            if (!pr.tags.empty()) {
-                os << "Tags:                 " << pr.tags.size() << " item(s)\n";
-                for (const auto &[k, v] : pr.tags) {
-                    std::string const lk = to_lower_ascii(k);
-                    bool const is_pic = (lk == "metadata_block_picture");
-                    bool const is_cue = (lk == "metadata_block_cuesheet");
-                    size_t pos = 0u;
-                    while (true) {
-                        size_t const nul = v.find('\0', pos);
-                        std::string const part = (nul == std::string::npos) ? v.substr(pos) : v.substr(pos, nul - pos);
-                        if (is_pic) {
-                            os << "  " << k << " = <embedded picture: " << part.size() << " byte(s) base64>\n";
-                        } else if (is_cue) {
-                            os << "  " << k << " = <embedded cuesheet: " << part.size() << " byte(s) base64>\n";
-                        } else {
-                            os << "  " << k << " = " << part << "\n";
-                        }
-                        if (nul == std::string::npos) break;
-                        pos = nul + 1u;
-                    }
-                }
-            }
+            print_tags(os, read_tags_beside_ffmpeg(input_path, pr).tags);
             return 0;
         } catch (const std::exception &e) {
             std::cerr << "Error: " << e.what() << "\n";
@@ -734,6 +719,28 @@ namespace takio {
         return std::move(wav).str();
     }
 
+    std::map<std::string, std::string> read_wav_tags(const std::string &input_path, const TranscodeOptions &opts) {
+        std::map<std::string, std::string> out;
+        std::ifstream file(path_from_utf8(input_path), std::ios::binary);
+        if (opts.copy_tags) take_foreign_tags(read_foreign_tags(file), input_path, opts, out);
+        return out;
+    }
+
+    // Names the pictures that are too large to be stored.
+    static void warn_about_dropped_pictures(const std::string &input_path, const DecodedAudio &dec,
+                                            const TranscodeOptions &opts) {
+        if (!opts.copy_tags || dec.dropped_picture_sizes.empty()) return;
+        std::ostringstream wmsg;
+        wmsg << "Warning: " << dec.dropped_picture_sizes.size() << " embedded picture(s) in '" << input_path
+             << "' not stored (size: ";
+        for (size_t wi = 0; wi < dec.dropped_picture_sizes.size(); ++wi) {
+            if (wi > 0u) wmsg << ", ";
+            wmsg << dec.dropped_picture_sizes[wi] << " bytes";
+        }
+        wmsg << "); the pictures of one file may take up 12 MiB together.";
+        emit_warning(opts, wmsg.str());
+    }
+
     void decode_foreign_to_wav(const std::string &input_path, const TranscodeOptions &opts, TempWavGuard &temp_wav_out,
                                std::string &effective_wav_path_out, bool &is_original_wav_out,
                                std::map<std::string, std::string> &extracted_tags_out) {
@@ -744,6 +751,7 @@ namespace takio {
             is_standard_uncompressed_wav_file(input_path)) {
             effective_wav_path_out = input_path;
             is_original_wav_out = true;
+            extracted_tags_out = read_wav_tags(input_path, opts);
             return;
         }
 
@@ -787,18 +795,20 @@ namespace takio {
 
             if (!fallback_ffmpeg) {
                 if (!dec.warning.empty()) emit_warning(opts, "Warning: '" + input_path + "': " + dec.warning + ".");
-                if (opts.copy_tags && !dec.dropped_picture_sizes.empty()) {
-                    std::ostringstream wmsg;
-                    wmsg << "Warning: " << dec.dropped_picture_sizes.size() << " embedded picture(s) in '" << input_path
-                         << "' not stored (size: ";
-                    for (size_t wi = 0; wi < dec.dropped_picture_sizes.size(); ++wi) {
-                        if (wi > 0u) wmsg << ", ";
-                        wmsg << dec.dropped_picture_sizes[wi] << " bytes";
-                    }
-                    wmsg << "); the pictures of one file may take up 12 MiB together.";
-                    emit_warning(opts, wmsg.str());
-                }
+                warn_about_dropped_pictures(input_path, dec, opts);
                 if (opts.copy_tags) extracted_tags_out = dec.tags;
+                if (opts.copy_tags && (in_fmt == AudioFormat::Wav || in_fmt == AudioFormat::Rf64 ||
+                                       in_fmt == AudioFormat::Aiff || in_fmt == AudioFormat::Caf)) {
+                    std::ifstream file;
+                    std::istringstream piped;
+                    if (input_path == "-") {
+                        piped.str(std::string(preloaded.begin(), preloaded.end()));
+                    } else {
+                        file.open(path_from_utf8(input_path), std::ios::binary);
+                    }
+                    std::istream &is = input_path == "-" ? static_cast<std::istream &>(piped) : file;
+                    take_foreign_tags(read_foreign_tags(is), input_path, opts, extracted_tags_out);
+                }
                 convert_for_target(dec, opts);
                 write_canonical_wav_file(temp_wav_out.path, dec);
                 return;
@@ -832,9 +842,7 @@ namespace takio {
         return md5;
     }
 
-    WavSamples read_wav_samples(const std::string &input_path) {
-        auto const bytes = slurp_file_or_stdin(input_path);
-        DecodedAudio const dec = read_wav_bytes_any(bytes.data(), bytes.size());
+    static WavSamples describe_samples(const DecodedAudio &dec) {
         WavSamples out;
         out.format.valid = true;
         out.format.sample_rate = dec.sample_rate;
@@ -844,6 +852,33 @@ namespace takio {
         out.frames = dec.num_frames;
         out.md5 = pcm_md5(dec).to_hex();
         return out;
+    }
+
+    WavSamples read_wav_samples(const std::string &input_path) {
+        auto const bytes = slurp_file_or_stdin(input_path);
+        return describe_samples(read_wav_bytes_any(bytes.data(), bytes.size()));
+    }
+
+    WavSamples read_flac_samples(const std::string &input_path, const TranscodeOptions &opts,
+                                 std::map<std::string, std::string> &extracted_tags_out) {
+        auto const bytes = slurp_file_or_stdin(input_path);
+        DecodedAudio dec =
+            decode_flac_bytes(bytes.data(), bytes.size(), opts.cancel, 0u, /*check_declared_samples=*/true);
+        if (!dec.warning.empty()) throw std::runtime_error(dec.warning);
+        warn_about_dropped_pictures(input_path, dec, opts);
+        extracted_tags_out.clear();
+        if (opts.copy_tags) extracted_tags_out = std::move(dec.tags);
+        return describe_samples(dec);
+    }
+
+    void write_flac_with_tags(const std::string &input_path, const std::string &output_path,
+                              const std::map<std::string, std::string> &tags) {
+        std::ifstream is(path_from_utf8(input_path), std::ios::binary);
+        std::ofstream os(path_from_utf8(output_path), std::ios::binary | std::ios::trunc);
+        if (!is || !os) throw std::runtime_error("cannot open " + (is ? output_path : input_path));
+        copy_flac_with_tags(is, os, tags);
+        os.close();
+        if (!os) throw std::runtime_error("cannot write " + output_path);
     }
 
     // Opens an uncompressed WAV file at its first sample, and reads its format and number of samples. `to_end` counts
@@ -1100,7 +1135,8 @@ namespace takio {
                     break;
                 case AudioFormat::Flac:
                     write_flac_stream(os, dec, opts.preset,
-                                      opts.copy_tags ? tags : std::map<std::string, std::string>{}, opts.cancel);
+                                      opts.copy_tags ? tags : std::map<std::string, std::string>{}, opts.cancel,
+                                      opts.progress);
                     break;
                 default:
                     throw std::runtime_error("Internal error: unhandled native output format");

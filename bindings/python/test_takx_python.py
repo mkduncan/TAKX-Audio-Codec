@@ -147,6 +147,36 @@ def main() -> int:
             assert dec.trailing_bytes == 0
         passed += 1
 
+        # Tags with several values are written, read, and kept when another tag changes
+        several = {"ARTIST": "One\0Two\0Three", "LYRICS": "\n".join(f"Line {i}" for i in range(100)), "TITLE": "Old"}
+        many_path = tmp / "py_many.takx"
+        with takx.Encoder(
+            many_path, sample_format=info.sample_format, channels=info.channels, sample_rate=info.sample_rate, preset=0
+        ) as enc:
+            for key, value in several.items():
+                enc.add_tag(key, value)
+            enc.write_frames(full_pcm)
+        with takx.Decoder(many_path) as dec:
+            tags = dec.tags
+        assert tags == several, tags
+        takx.rewrite_tags(many_path, tmp / "py_edited.takx", tags | {"TITLE": "New"})
+        with takx.Decoder(tmp / "py_edited.takx") as dec:
+            assert dec.tags == several | {"TITLE": "New"}, dec.tags
+            assert dec.read_all() == full_pcm
+        passed += 1
+
+        # A library without the functions that take lengths refuses such a tag instead of cutting it
+        class OldLibrary:
+            pass
+
+        assert takx._sized_tag(OldLibrary(), "ARTIST", "One").value_len == 3
+        try:
+            takx._sized_tag(OldLibrary(), "ARTIST", "One\0Two")
+            raise AssertionError("an old library got a tag that it cuts")
+        except RuntimeError as err:
+            assert "several values" in str(err), err
+        passed += 1
+
         # Two joined files: the first one is decoded, and its tags are not rewritten
         joined = tmp / "py_joined.takx"
         joined.write_bytes(enc_path.read_bytes() + rw_path.read_bytes())

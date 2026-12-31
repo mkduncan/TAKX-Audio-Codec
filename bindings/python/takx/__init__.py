@@ -107,6 +107,24 @@ class _TagEntry(ctypes.Structure):
     ]
 
 
+class _TagSized(ctypes.Structure):
+    _fields_ = [
+        ("key", ctypes.c_char_p),
+        ("key_len", ctypes.c_size_t),
+        ("value", ctypes.c_char_p),
+        ("value_len", ctypes.c_size_t),
+    ]
+
+
+def _sized_tag(lib: ctypes.CDLL, key: str, value: str) -> _TagSized:
+    """The tag for the C functions that take lengths. Older libraries stop at the first NUL, so they cannot get it."""
+    k = key.encode("utf-8")
+    v = value.encode("utf-8")
+    if (b"\0" in k or b"\0" in v) and not hasattr(lib, "takx_rewrite_tags_sized"):
+        raise RuntimeError(f"Tag {key!r} has several values, which the loaded libtakx cannot store (requires C API >= 1.3.0)")
+    return _TagSized(k, len(k), v, len(v))
+
+
 @dataclass(frozen=True)
 class StreamInfo:
     format_version: int
@@ -209,6 +227,16 @@ def _configure_lib(lib: ctypes.CDLL) -> ctypes.CDLL:
             ctypes.c_size_t,
         ]
         lib.takx_rewrite_tags.restype = ctypes.c_int
+    if hasattr(lib, "takx_rewrite_tags_sized"):
+        lib.takx_encoder_add_tag_sized.argtypes = [ctypes.c_void_p, ctypes.POINTER(_TagSized)]
+        lib.takx_encoder_add_tag_sized.restype = ctypes.c_int
+        lib.takx_rewrite_tags_sized.argtypes = [
+            ctypes.POINTER(_DecoderCallbacks),
+            ctypes.POINTER(_EncoderCallbacks),
+            ctypes.POINTER(_TagSized),
+            ctypes.c_size_t,
+        ]
+        lib.takx_rewrite_tags_sized.restype = ctypes.c_int
     return lib
 
 
@@ -377,6 +405,7 @@ class Decoder:
 
     @property
     def tags(self) -> dict[str, str]:
+        """All tags. A tag with several values has a NUL (chr(0)) between each two: tags["ARTIST"].split(chr(0))."""
         out: dict[str, str] = {}
         count = int(self._lib.takx_decoder_get_tag_count(self._handle))
         for i in range(count):
@@ -482,7 +511,12 @@ class Encoder:
             raise
 
     def add_tag(self, key: str, value: str) -> None:
-        _check(self._lib, self._lib.takx_encoder_add_tag(self._handle, key.encode("utf-8"), value.encode("utf-8")))
+        """Sets a tag. Join several values of one key with chr(0)."""
+        tag = _sized_tag(self._lib, key, value)
+        if hasattr(self._lib, "takx_encoder_add_tag_sized"):
+            _check(self._lib, self._lib.takx_encoder_add_tag_sized(self._handle, ctypes.byref(tag)))
+        else:
+            _check(self._lib, self._lib.takx_encoder_add_tag(self._handle, tag.key, tag.value))
 
     def write_frames(self, pcm: bytes | bytearray | memoryview) -> None:
         raw = bytes(pcm)
@@ -532,6 +566,10 @@ def rewrite_tags(
     *,
     library_path: str | os.PathLike[str] | None = None,
 ) -> None:
+    """Writes `src_path` with `tags` instead of its own to `dst_path`; the audio frames are copied as they are.
+
+    To change one tag, start from Decoder.tags. Join several values of one key with chr(0).
+    """
     lib = load_library(library_path)
     if not hasattr(lib, "takx_rewrite_tags"):
         raise RuntimeError("Loaded libtakx does not export takx_rewrite_tags (requires C API >= 1.1.0)")
@@ -544,16 +582,20 @@ def rewrite_tags(
             pass  # takx_rewrite_tags reports what is wrong with the stream
         if trailing:
             raise TakxError(-3, f"{trailing} byte(s) follow the end of the stream and would be lost")
-    encoded = [(k.encode("utf-8"), v.encode("utf-8")) for k, v in tags.items()]
-    arr_t = _TagEntry * len(encoded)
-    arr = arr_t(*(_TagEntry(k, v) for k, v in encoded))
+    sized = [_sized_tag(lib, k, v) for k, v in tags.items()]
+    if hasattr(lib, "takx_rewrite_tags_sized"):
+        rewrite = lib.takx_rewrite_tags_sized
+        arr = (_TagSized * len(sized))(*sized)
+    else:
+        rewrite = lib.takx_rewrite_tags
+        arr = (_TagEntry * len(sized))(*(_TagEntry(t.key, t.value) for t in sized))
     with open(src_path, "rb") as fin, open(dst_path, "wb") as fout:
         rcb = _make_read_cb(fin)
         wcb = _make_write_cb(fout)
         null_seek = ctypes.cast(None, _SEEK_FN)
         icb = _DecoderCallbacks(rcb, null_seek, None)
         ocb = _EncoderCallbacks(wcb, null_seek, None)
-        _check(lib, lib.takx_rewrite_tags(ctypes.byref(icb), ctypes.byref(ocb), arr if encoded else None, len(encoded)))
+        _check(lib, rewrite(ctypes.byref(icb), ctypes.byref(ocb), arr if sized else None, len(sized)))
 
 
 __all__ = [

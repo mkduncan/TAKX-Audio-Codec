@@ -304,12 +304,14 @@ def parse_verify_summary(stdout_text: str) -> tuple[int, int, int, int, int]:
     )
 
 
-def is_clean_3line_summary(stdout_text: str) -> bool:
+def is_clean_3line_summary(stdout_text: str, left_out: int = 0) -> bool:
+    """Three lines, and a fourth when files were left out."""
     if "\r" in stdout_text or "[OK]" in stdout_text:
         return False
     lines = stdout_text.strip().splitlines()
     return (
-        len(lines) == 3
+        len(lines) == (4 if left_out else 3)
+        and lines[3:] == ([f"Left out: {left_out}"] if left_out else [])
         and lines[0].startswith("Files: ")
         and lines[1].startswith("Bytes: ")
         and lines[2].startswith("Failures: ")
@@ -710,8 +712,8 @@ def main() -> int:
         r1 = run_takc(takc, ["-e", "-x", "-p2", str(src_root), str(out_root)])
         check(r1.returncode == 0, "initial 200-file folder convert exits 0", r1.stderr.strip()[:200])
         check(
-            is_clean_3line_summary(r1.stdout),
-            "non-TTY convert stdout contains only 3-line summary",
+            is_clean_3line_summary(r1.stdout, left_out=1),
+            "non-TTY convert stdout contains only 3-line summary and that cover.txt was left out",
             repr(r1.stdout[:200]),
         )
         tot, conv, skip, fail_cnt, b_before, b_after = parse_summary(r1.stdout)
@@ -791,8 +793,8 @@ def main() -> int:
         r2 = run_takc(takc, ["-e", "-x", "-p2", str(src_root), str(out_root)])
         check(r2.returncode == 0, "second run exits 0")
         check(
-            is_clean_3line_summary(r2.stdout),
-            "non-TTY second run stdout contains only 3-line summary",
+            is_clean_3line_summary(r2.stdout, left_out=1),
+            "non-TTY second run stdout contains only 3-line summary and that cover.txt was left out",
             repr(r2.stdout[:200]),
         )
         tot2, conv2, skip2, fail2, _, _ = parse_summary(r2.stdout)

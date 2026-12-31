@@ -273,6 +273,20 @@ namespace {
             if (takx_rewrite_tags(&rcb, &wcb, &bad_null, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
             if (takx_rewrite_tags(&rcb, &wcb, &bad_null_key, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
             if (takx_rewrite_tags(&rcb, &wcb, nullptr, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+
+            takx_tag_sized const no_key{nullptr, 1u, "v", 1u};
+            takx_tag_sized const empty_key{"TITLE", 0u, "v", 1u};
+            takx_tag_sized const no_value{"TITLE", 5u, nullptr, 1u};
+            std::array<takx_tag_sized, 2> const twice{{{"TITLE", 5u, "a", 1u}, {"TITLE", 5u, "b", 1u}}};
+            if (takx_rewrite_tags_sized(nullptr, &wcb, nullptr, 0u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&bad_rcb, &wcb, nullptr, 0u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, nullptr, nullptr, 0u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, &bad_wcb, nullptr, 0u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, &wcb, nullptr, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, &wcb, &no_key, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, &wcb, &empty_key, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, &wcb, &no_value, 1u) != TAKX_ERR_INVALID_ARG) std::abort();
+            if (takx_rewrite_tags_sized(&rcb, &wcb, twice.data(), twice.size()) != TAKX_ERR_INVALID_ARG) std::abort();
         }
 
         static const char *const kKeys[8] = {
@@ -513,6 +527,36 @@ namespace {
                 }
             }
             takx_decoder_close(vdec);
+        }
+
+        // The same with lengths: each value gets NULs, as a tag with several values has them, and keeps them.
+        std::vector<takx_tag_sized> sized;
+        sized.reserve(expected_map.size() + 1u);
+        for (auto &kv : expected_map) {
+            for (size_t i = 3u; i < kv.second.size(); i += 5u) kv.second[i] = '\0';
+            sized.push_back(takx_tag_sized{kv.first.data(), kv.first.size(), kv.second.data(), kv.second.size()});
+        }
+        MemReader smr{data, stream_len, 0u};
+        MemWriter smw{};
+        takx_decoder_callbacks srcb{mem_read, allow_seek ? mem_seek : nullptr, &smr};
+        takx_encoder_callbacks swcb{mem_write, nullptr, &smw};
+        if (takx_rewrite_tags_sized(&srcb, &swcb, sized.empty() ? nullptr : sized.data(), sized.size()) != TAKX_OK) {
+            std::abort();
+        }
+        MemReader svr{smw.buf.data(), smw.buf.size(), 0u};
+        takx_decoder_callbacks svcb{mem_read, mem_seek, &svr};
+        takx_decoder *sdec = nullptr;
+        if (takx_decoder_open(&svcb, &vopts, &sdec) == TAKX_OK && sdec != nullptr) {
+            if (takx_decoder_get_tag_count(sdec) != sized.size()) std::abort();
+            for (size_t i = 0u; i < sized.size(); ++i) {
+                takx_tag_sized got{};
+                if (takx_decoder_get_tag_sized(sdec, i, &got) != TAKX_OK || got.key_len != sized[i].key_len ||
+                    got.value_len != sized[i].value_len || std::memcmp(got.key, sized[i].key, got.key_len) != 0 ||
+                    (got.value_len > 0u && std::memcmp(got.value, sized[i].value, got.value_len) != 0)) {
+                    std::abort();
+                }
+            }
+            takx_decoder_close(sdec);
         }
     }
 

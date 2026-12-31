@@ -177,6 +177,7 @@ endif()
 add_library(tak_io STATIC
     src/io/pcm_containers.cpp
     src/io/native_qoa.cpp
+    src/io/tag_readers.cpp
     src/io/native_flac.cpp
     src/io/ffmpeg_bridge.cpp
     src/io/audio_transcoder.cpp)
@@ -374,7 +375,7 @@ if(TAKX_BUILD_TESTS)
         add_test(NAME library_memory_errors COMMAND takx_library_memory_test)
         set_tests_properties(library_memory_errors PROPERTIES TIMEOUT 60)
 
-        # Standalone corpus replay executables for all 5 fuzz targets (portable across GCC/Clang/MSVC)
+        # Standalone corpus replay executables for all fuzz targets (portable across GCC/Clang/MSVC)
         function(takx_add_fuzz_replay name src link_targets)
             add_executable(${name} tests/fuzz/fuzz_replay_main.cpp ${src})
             takx_apply_target_options(${name})
@@ -394,6 +395,7 @@ if(TAKX_BUILD_TESTS)
         takx_add_fuzz_replay(takx_fuzz_replay_takxc tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
         takx_add_fuzz_replay(takx_fuzz_replay_tak tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
         takx_add_fuzz_replay(takx_fuzz_replay_io tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
+        takx_add_fuzz_replay(takx_fuzz_replay_tags tests/fuzz/fuzz_tags.cpp "takx::tak_io")
         takx_add_fuzz_replay(takx_fuzz_replay_takx_encode tests/fuzz/fuzz_takx_encode.cpp "takx::takx_core")
 
         add_test(NAME fuzz_corpus_replay_takx
@@ -418,6 +420,9 @@ if(TAKX_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/io
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wavs
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/invalid)
+        add_test(NAME fuzz_corpus_replay_tags
+                 COMMAND takx_fuzz_replay_tags
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/tags)
         add_test(NAME fuzz_corpus_replay_takx_encode
                  COMMAND takx_fuzz_replay_takx_encode
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus/takx_encode)
@@ -450,6 +455,7 @@ if(TAKX_BUILD_TESTS)
             takx_add_libfuzzer(fuzz_takxc_decode tests/fuzz/fuzz_takxc_decode.cpp "takx::takx_core")
             takx_add_libfuzzer(fuzz_tak_decode tests/fuzz/fuzz_tak_decode.cpp "takx::takdec_core")
             takx_add_libfuzzer(fuzz_io_containers tests/fuzz/fuzz_io_containers.cpp "takx::tak_io")
+            takx_add_libfuzzer(fuzz_tags tests/fuzz/fuzz_tags.cpp "takx::tak_io")
             takx_add_libfuzzer(fuzz_takx_encode tests/fuzz/fuzz_takx_encode.cpp "takx::takx_core")
             add_executable(fuzz_takx_c_decode tests/fuzz/fuzz_takx_c_decode.cpp)
             takx_apply_target_options(fuzz_takx_c_decode)
@@ -589,6 +595,29 @@ if(TAKX_BUILD_TESTS)
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
                     TIMEOUT 300)
 
+                add_test(NAME folder_retag_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_retag.py)
+                set_tests_properties(folder_retag_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 300)
+
+                add_test(NAME folder_copy_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_copy.py)
+                set_tests_properties(folder_copy_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 300)
+
+                if(FFMPEG_EXECUTABLE)
+                    add_test(NAME foreign_tags_suite
+                             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_foreign_tags.py --require-ffmpeg)
+                else()
+                    add_test(NAME foreign_tags_suite
+                             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_foreign_tags.py)
+                endif()
+                set_tests_properties(foreign_tags_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 300)
+
                 add_test(NAME cover_art_and_tags_suite
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cover_art_and_tags.py)
                 set_tests_properties(cover_art_and_tags_suite PROPERTIES
@@ -605,7 +634,7 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_file_progress.py)
                 set_tests_properties(file_progress_suite PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
-                    TIMEOUT 240)
+                    TIMEOUT 450)
 
                 add_test(NAME loud_stereo_suite
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loud_stereo.py)

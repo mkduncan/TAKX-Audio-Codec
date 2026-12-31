@@ -318,7 +318,15 @@ namespace takc_cli {
         std::string source_hash;
         std::string sample_hash;
         std::string output_hash;
+        std::function<void(double)> progress; // gets the share of the file that is done
     };
+
+    // For an encoder or decoder that counts samples in T. `hashes` has to outlive the callback.
+    template <typename T> std::function<void(T, T)> share_callback(const StreamHashCapture &hashes) {
+        return [&tell = hashes.progress](T done, T total) {
+            if (total > 0) tell(static_cast<double>(done) / static_cast<double>(total));
+        };
+    }
 
     // Two-lane FIFO MD5 pairer: pairs 64-byte blocks from an input stream (lane 0) and an output stream (lane 1)
     // through takenc::MD5::transform_pair_blocks() so both digests share the serial round latency on one core.
@@ -995,8 +1003,9 @@ namespace takc_cli {
         bool use_takx = true;
         takio::AudioFormat decode_to = takio::AudioFormat::Unknown; // Flac or Wav: convert .tak/.takx files back
         bool dry_run = false;
-        bool prune = false;     // move and delete the outputs of moved and deleted sources
-        bool prune_all = false; // also when most sources are gone
+        bool prune = false;       // move and delete the outputs of moved and deleted sources
+        bool prune_all = false;   // also when most sources are gone
+        bool copy_others = false; // copy lossy music, covers, cue sheets, logs and playlists as they are
         bool takx_no_pitch = false;
         bool takx_no_sparse = false;
         bool takx_no_nlms = false;

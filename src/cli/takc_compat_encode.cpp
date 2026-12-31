@@ -275,7 +275,9 @@ namespace takc_cli {
         try {
             takenc::EncodeResult result;
             std::optional<ProgressLine> progress_line(std::in_place, !quiet);
-            takenc::ProgressCallback const progress = progress_line->callback<int64_t>();
+            takenc::ProgressCallback const progress = hashes != nullptr && hashes->progress
+                                                          ? share_callback<int64_t>(*hashes)
+                                                          : progress_line->callback<int64_t>();
             if (!from_stdin && !to_stdout && hashes != nullptr && !eff_cfg.write_correction &&
                 (hashes->want_source || hashes->want_output)) {
                 std::optional<SharedDualMd5> dual_md5;

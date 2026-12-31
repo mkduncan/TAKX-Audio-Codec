@@ -542,6 +542,10 @@ jobs:
             (cd /tmp && python3 "$repo_dir/tests/test_folder_source.py" --takc "$sdk/takc" --require-ffmpeg)
             (cd /tmp && python3 "$repo_dir/tests/test_folder_record.py" --takc "$sdk/takc" --require-ffmpeg)
             (cd /tmp && python3 "$repo_dir/tests/test_folder_restore.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_retag.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_retag.py" --takc "$sdk/takc" --speed)
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_copy.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_foreign_tags.py" --takc "$sdk/takc" --require-ffmpeg --require-mutagen)
           elif [ "${{ matrix.asset }}" = "takx-macos-arm64" ] || [ "${{ matrix.asset }}" = "takx-macos-intel" ]; then
             rm -rf /tmp/takx_cover_venv /tmp/prev_rel_pkg
             python3 -m venv /tmp/takx_cover_venv
@@ -578,10 +582,17 @@ jobs:
               (cd /tmp && python3 "$repo_dir/tests/test_folder_source.py" --takc "$sdk/takc" --require-ffmpeg)
               (cd /tmp && python3 "$repo_dir/tests/test_folder_record.py" --takc "$sdk/takc" --require-ffmpeg)
               (cd /tmp && python3 "$repo_dir/tests/test_folder_restore.py" --takc "$sdk/takc")
+              (cd /tmp && python3 "$repo_dir/tests/test_folder_retag.py" --takc "$sdk/takc")
+              (cd /tmp && python3 "$repo_dir/tests/test_folder_retag.py" --takc "$sdk/takc" --speed)
+              (cd /tmp && python3 "$repo_dir/tests/test_folder_copy.py" --takc "$sdk/takc")
+              (cd /tmp && /tmp/takx_cover_venv/bin/python "$repo_dir/tests/test_foreign_tags.py" --takc "$sdk/takc" --require-ffmpeg --require-mutagen)
             else
               (cd /tmp && python3 "$repo_dir/tests/test_folder_source.py" --takc "$sdk/takc")
               (cd /tmp && python3 "$repo_dir/tests/test_folder_record.py" --takc "$sdk/takc")
               (cd /tmp && python3 "$repo_dir/tests/test_folder_restore.py" --takc "$sdk/takc")
+              (cd /tmp && python3 "$repo_dir/tests/test_folder_retag.py" --takc "$sdk/takc")
+              (cd /tmp && python3 "$repo_dir/tests/test_folder_copy.py" --takc "$sdk/takc")
+              (cd /tmp && python3 "$repo_dir/tests/test_foreign_tags.py" --takc "$sdk/takc")
             fi
           else
             (cd /tmp && python3 "$repo_dir/tests/test_cover_art_and_tags.py" --takc "$sdk/takc")
@@ -591,6 +602,9 @@ jobs:
             (cd /tmp && python3 "$repo_dir/tests/test_folder_source.py" --takc "$sdk/takc")
             (cd /tmp && python3 "$repo_dir/tests/test_folder_record.py" --takc "$sdk/takc")
             (cd /tmp && python3 "$repo_dir/tests/test_folder_restore.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_retag.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_folder_copy.py" --takc "$sdk/takc")
+            (cd /tmp && python3 "$repo_dir/tests/test_foreign_tags.py" --takc "$sdk/takc")
           fi
 
       - name: Package & Verify Extracted Archive SDK (Windows)
@@ -702,6 +716,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "packaged takc check of recording older libraries failed" }
             python (Join-Path $repoDir "tests\test_folder_restore.py") --takc "$sdk\takc.exe"
             if ($LASTEXITCODE -ne 0) { throw "packaged takc check of restoring damaged originals failed" }
+            python (Join-Path $repoDir "tests\test_folder_retag.py") --takc "$sdk\takc.exe"
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc check of new tags in a library failed" }
+            python (Join-Path $repoDir "tests\test_folder_retag.py") --takc "$sdk\takc.exe" --speed
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc check of new tags in a library failed" }
+            python (Join-Path $repoDir "tests\test_folder_copy.py") --takc "$sdk\takc.exe"
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc check of copies of other files failed" }
+            & "$coverVenv\Scripts\python.exe" (Join-Path $repoDir "tests\test_foreign_tags.py") --takc "$sdk\takc.exe" --require-ffmpeg --require-mutagen
+            if ($LASTEXITCODE -ne 0) { throw "packaged takc check of the tags of other formats failed" }
           } finally {
             Pop-Location
           }

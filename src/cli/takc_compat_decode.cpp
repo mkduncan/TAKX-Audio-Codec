@@ -1031,6 +1031,10 @@ namespace takc_cli {
 
         for (;;) {
             if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return 1;
+            if (hashes != nullptr && hashes->progress && hashes->expected_source_size > 0u) {
+                hashes->progress(static_cast<double>(main_reader.total_consumed()) /
+                                 static_cast<double>(hashes->expected_source_size));
+            }
             main_reader.ensure();
             std::span<const uint8_t> const audio = main_reader.available();
             if (audio.empty()) break;

@@ -35,9 +35,17 @@ with takx.Encoder(
     enc.add_tag("TITLE", "Example")
     enc.write_frames(pcm)
 
-# Rewrite tags without re-encoding audio frames (requires C API >= 1.1.0):
-takx.rewrite_tags("output.takx", "retagged.takx", {"TITLE": "Updated"})
+# Change a tag without re-encoding audio frames (requires C API >= 1.1.0). The new file gets exactly the tags that
+# you pass, so start from those it has:
+with takx.Decoder("output.takx") as dec:
+    tags = dec.tags
+tags["TITLE"] = "Updated"
+takx.rewrite_tags("output.takx", "retagged.takx", tags)
 ```
+
+A tag with several values, such as two artists, has a NUL between each two: `tags["ARTIST"].split(chr(0))` gives them,
+and `tags["ARTIST"] = chr(0).join(["One", "Two"])` sets them (C API >= 1.3.0; 2.18.0 and older kept only the first
+value when they wrote tags).
 
 Bytes after the end of the stream, such as a second stream, are not decoded. `Decoder.trailing_bytes` tells how many
 there are, and `rewrite_tags` raises an error instead of leaving them out (both need C API >= 1.2.0).

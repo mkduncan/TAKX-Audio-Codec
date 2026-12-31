@@ -252,9 +252,11 @@ namespace takio::detail {
                               const std::vector<EmbeddedPicture> &pictures) {
             std::map<std::string, std::vector<std::string>> std_frames;
             std::map<std::string, std::vector<std::string>> custom_frames;
+            bool has_lyrics = false;
             for (const auto &[k, v] : tags) {
                 std::string const lk = to_lower_ascii(strip_nul_bytes(k));
                 if (lk.empty() || is_binary_block_tag(lk)) continue;
+                has_lyrics = has_lyrics || lk == "lyrics";
                 auto parts = split_multivalue_tag_parts(v);
                 if (parts.size() < 2u) continue;
                 std::string const fid = id3v24_frame_id_for_key(lk);
@@ -264,7 +266,7 @@ namespace takio::detail {
                     custom_frames.try_emplace(lk, std::move(parts));
                 }
             }
-            if (std_frames.empty() && custom_frames.empty() && pictures.empty()) return false;
+            if (std_frames.empty() && custom_frames.empty() && pictures.empty() && !has_lyrics) return false;
 
             size_t const tag_end = id3.size();
             std::vector<uint8_t> body;
@@ -275,6 +277,7 @@ namespace takio::detail {
                 if (id3[pos] == 0u) break; // padding
                 if (tag_end - pos < 10u) return false;
                 std::string const fid(reinterpret_cast<const char *>(id3.data() + pos), 4u);
+                std::string new_fid = fid;
                 uint32_t frame_sz = 0u;
                 if (!decode_synchsafe_u32(id3.data() + pos + 4u, frame_sz)) return false;
                 if (static_cast<size_t>(frame_sz) > tag_end - pos - 10u) return false;
@@ -300,7 +303,13 @@ namespace takio::detail {
                             std::string const desc = to_lower_ascii(std::string(reinterpret_cast<const char *>(p_begin),
                                                                                 static_cast<size_t>(d_end - p_begin)));
                             auto const cit = custom_frames.find(desc);
-                            if (cit != custom_frames.end()) {
+                            if (desc == "uslt" && has_lyrics) {
+                                // FFmpeg puts lyrics into a field of its own instead of the frame for them.
+                                new_fid = "USLT";
+                                new_payload = {0x03u, 'X', 'X', 'X', 0u}; // UTF-8, language unknown, no title
+                                new_payload.insert(new_payload.end(), d_end + 1, p_end);
+                                replaced = true;
+                            } else if (cit != custom_frames.end()) {
                                 new_payload.push_back(0x03u);
                                 new_payload.insert(new_payload.end(), p_begin, d_end);
                                 new_payload.push_back(0u);
@@ -314,8 +323,7 @@ namespace takio::detail {
                 if (replaced && new_payload.size() < kMaxSynchsafeSize) {
                     uint8_t fsz_enc[4]{};
                     encode_synchsafe_u32(static_cast<uint32_t>(new_payload.size()), fsz_enc);
-                    body.insert(body.end(), id3.begin() + static_cast<std::ptrdiff_t>(pos),
-                                id3.begin() + static_cast<std::ptrdiff_t>(pos + 4u));
+                    body.insert(body.end(), new_fid.begin(), new_fid.end());
                     body.insert(body.end(), fsz_enc, fsz_enc + 4u);
                     body.push_back(flags0);
                     body.push_back(flags1);
@@ -534,6 +542,43 @@ namespace takio::detail {
             return false;
         }
     } // namespace
+
+    // Tags of a .takx file have the names of FLAC files. Players find them in another format only by the names that
+    // this has, which FFmpeg writes for its own names.
+    static std::map<std::string, std::string> names_for_ffmpeg(const std::map<std::string, std::string> &tags,
+                                                               AudioFormat fmt) {
+        if (fmt == AudioFormat::Vorbis || fmt == AudioFormat::Opus || fmt == AudioFormat::Flac) return tags;
+        bool const is_ape = fmt == AudioFormat::WavPack || fmt == AudioFormat::Tta; // written as they are given
+        std::map<std::string, std::string> out;
+        std::map<std::string, std::string> parts; // of "3/12"
+        for (const auto &[key, value] : tags) {
+            std::string const lower = to_lower_ascii(key);
+            std::string name = key;
+            if (lower == "tracknumber" || lower == "tracktotal" || lower == "discnumber" || lower == "disctotal") {
+                parts.try_emplace(lower, value);
+                continue;
+            }
+            if (lower == "albumartist") name = is_ape ? "Album Artist" : "album_artist";
+            if (lower == "organization") name = is_ape ? "Publisher" : "publisher";
+            if (lower == "encodedby" && !is_ape) name = "encoded_by";
+            if (lower == "lyrics" && !is_ape) name = "lyrics";
+            if (lower == "date" && is_ape) name = "Year";
+            out.try_emplace(name, value);
+        }
+        for (bool const is_track : {true, false}) {
+            std::string const number = parts[is_track ? "tracknumber" : "discnumber"];
+            std::string const total = parts[is_track ? "tracktotal" : "disctotal"];
+            bool const joined = !number.empty() && !total.empty() &&
+                                number.find_first_of(std::string_view("/\0", 2u)) == std::string::npos;
+            if (!number.empty()) {
+                std::string value = number;
+                if (joined) value.append("/").append(total);
+                out.try_emplace(is_track ? (is_ape ? "Track" : "track") : (is_ape ? "Disc" : "disc"), std::move(value));
+            }
+            if (!total.empty() && !joined) out.try_emplace(is_track ? "TRACKTOTAL" : "DISCTOTAL", total);
+        }
+        return out;
+    }
 
     bool patch_tags_in_file(const std::string &path, AudioFormat fmt, const std::map<std::string, std::string> &tags,
                             size_t &pictures_left_out) {
@@ -771,54 +816,56 @@ namespace takio::detail {
 
     ProbedAudioInfo probe_with_ffprobe(const std::string &path) {
         ProbedAudioInfo info;
-        std::vector<std::string> args = {"ffprobe",
-                                         "-v",
-                                         "error",
-                                         "-select_streams",
-                                         "a:0",
-                                         "-show_entries",
-                                         "stream=codec_name,sample_fmt,bits_per_raw_sample,sample_rate,channels",
-                                         "-show_entries",
-                                         "format_tags:stream_tags",
-                                         "-of",
-                                         "default=noprint_wrappers=1",
-                                         path};
+        // JSON keeps the line ends of a tag. The messages of ffprobe would come between it.
+        std::vector<std::string> args = {
+            "ffprobe",
+            "-v",
+            "quiet",
+            "-show_entries",
+            "stream=index,codec_type,codec_name,sample_fmt,bits_per_raw_sample,sample_rate,channels",
+            "-show_entries",
+            "stream_disposition=attached_pic:stream_tags:format_tags",
+            "-of",
+            "json",
+            path};
         ProcResult const r = run_process_capture(args);
         if (r.spawn_failed || r.exit_code != 0) return info;
+        try {
+            info.probe = parse_json(r.output);
+        } catch (const std::runtime_error &) {
+            return info;
+        }
         info.ok = true;
-        std::istringstream iss(r.output);
-        std::string line;
-        while (std::getline(iss, line)) {
-            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-            size_t const eq = line.find('=');
-            if (eq == std::string::npos) continue;
-            std::string const k = line.substr(0u, eq);
-            std::string const v = line.substr(eq + 1u);
-            auto parse_i32 = [](const std::string &s) -> int {
+        for (const auto &stream : info.probe.at("streams").items) {
+            if (stream.at("codec_type").text != "audio") continue;
+            auto const number = [&stream](std::string_view key) -> int {
+                std::string const &s = stream.at(key).text;
                 char *end = nullptr;
                 long const val = std::strtol(s.c_str(), &end, 10);
                 return (end != s.c_str() && val >= 0 && val <= 10000000L) ? static_cast<int>(val) : 0;
             };
-            if (k == "codec_name")
-                info.codec_name = to_lower_ascii(v);
-            else if (k == "sample_fmt")
-                info.sample_fmt = to_lower_ascii(v);
-            else if (k == "bits_per_raw_sample" && v != "N/A" && !v.empty()) {
-                info.bits_per_raw_sample = parse_i32(v);
-            } else if (k == "sample_rate" && v != "N/A" && !v.empty()) {
-                info.sample_rate = parse_i32(v);
-            } else if (k == "channels" && v != "N/A" && !v.empty()) {
-                info.channels = parse_i32(v);
-            } else if (k.rfind("TAG:", 0u) == 0u && k.size() > 4u) {
-                std::string const tk = k.substr(4u);
-                // Ignore internal container bookkeeping pseudo-tags
-                std::string const tkl = to_lower_ascii(tk);
-                if (tkl != "encoder" && tkl != "compatible_brands" && tkl != "major_brand" && tkl != "minor_version") {
-                    info.tags[tk] = v;
-                }
-            }
+            info.codec_name = to_lower_ascii(stream.at("codec_name").text);
+            info.sample_fmt = to_lower_ascii(stream.at("sample_fmt").text);
+            info.bits_per_raw_sample = number("bits_per_raw_sample");
+            info.sample_rate = number("sample_rate");
+            info.channels = number("channels");
+            break;
         }
         return info;
+    }
+
+    ForeignTags read_tags_beside_ffmpeg(const std::string &path, const ProbedAudioInfo &probed) {
+        std::ifstream file(path_from_utf8(path), std::ios::binary);
+        ForeignTags found = read_foreign_tags(file);
+        if (!found.empty()) return found;
+        return tags_from_ffprobe(probed.probe, [&path](const std::string &stream) {
+            TempWavGuard picture;
+            picture.path = make_unique_temp_path("_picture");
+            ProcResult const r = run_process_capture({"ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+                                                      "-i", path, "-map", "0:" + stream, "-c", "copy", "-frames:v", "1",
+                                                      "-f", "rawvideo", picture.path});
+            return r.exit_code == 0 ? slurp_file_or_stdin(picture.path) : std::vector<uint8_t>();
+        });
     }
 
     bool is_lossy_codec_name(const std::string &cn) {
@@ -925,7 +972,7 @@ namespace takio::detail {
 
         ProbedAudioInfo const pr = probe_with_ffprobe(eff_in);
         if (opts.copy_tags) {
-            for (const auto &[k, v] : pr.tags) tags_out[k] = v;
+            take_foreign_tags(read_tags_beside_ffmpeg(eff_in, pr), input_path, opts, tags_out);
         }
 
         std::string const pcm_codec = choose_pcm_codec(in_fmt, opts, pr);
@@ -1193,15 +1240,18 @@ namespace takio::detail {
         }
 
         bool patch_tags = false; // FFmpeg takes neither repeated tags nor pictures as arguments
+        auto const named_tags = names_for_ffmpeg(tags, out_fmt);
         if (opts.copy_tags) {
-            for (const auto &[k, v] : tags) {
+            for (const auto &[k, v] : named_tags) {
                 std::string const clean_k = strip_nul_bytes(k);
                 if (clean_k.empty()) continue;
                 // Base64 pictures and cue sheets can exceed OS per-argument limits (e.g., Linux
                 // MAX_ARG_STRLEN / Windows command line) and are not text tags.
                 std::string const lower_k = to_lower_ascii(clean_k);
-                if (lower_k == "metadata_block_picture" || split_multivalue_tag_parts(v).size() >= 2u)
+                if (lower_k == "metadata_block_picture" || split_multivalue_tag_parts(v).size() >= 2u ||
+                    (lower_k == "lyrics" && out_fmt == AudioFormat::Mp3)) {
                     patch_tags = true;
+                }
                 if (is_binary_block_tag(lower_k)) continue;
                 std::string const clean_v = sanitize_ffmpeg_metadata_value(v);
                 std::string kv;
@@ -1239,7 +1289,7 @@ namespace takio::detail {
         if (patch_tags &&
             (out_fmt == AudioFormat::Mp3 || out_fmt == AudioFormat::M4a || out_fmt == AudioFormat::Alac)) {
             size_t left_out = 0u;
-            (void)patch_tags_in_file(target_out, out_fmt, tags, left_out);
+            (void)patch_tags_in_file(target_out, out_fmt, named_tags, left_out);
             if (left_out > 0u) {
                 emit_warning(opts, "Warning: " + std::to_string(left_out) + " embedded picture(s) not written to '" +
                                        output_path + "'" +

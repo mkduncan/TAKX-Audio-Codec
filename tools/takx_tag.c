@@ -21,7 +21,9 @@
 
 typedef struct {
     char *key;
-    char *value;
+    size_t key_len;
+    char *value; /* several values of one key have a NUL between each two */
+    size_t value_len;
 } owned_tag;
 
 typedef struct {
@@ -49,15 +51,27 @@ static void tag_list_free(tag_list *tl) {
     tl->cap = 0u;
 }
 
-static int tag_list_set(tag_list *tl, const char *key, size_t klen, const char *val, size_t vlen) {
+static owned_tag *tag_list_find(tag_list *tl, const char *key, size_t klen) {
     for (size_t i = 0u; i < tl->count; ++i) {
-        if (strlen(tl->items[i].key) == klen && memcmp(tl->items[i].key, key, klen) == 0) {
-            char *nv = dup_str_n(val, vlen);
-            if (!nv) return -1;
-            free(tl->items[i].value);
-            tl->items[i].value = nv;
-            return 0;
-        }
+        if (tl->items[i].key_len == klen && memcmp(tl->items[i].key, key, klen) == 0) return &tl->items[i];
+    }
+    return NULL;
+}
+
+/* Sets the value of a key, or with `add` gives the key one more value. */
+static int tag_list_set(tag_list *tl, const char *key, size_t klen, const char *val, size_t vlen, int add) {
+    owned_tag *old = tag_list_find(tl, key, klen);
+    if (old) {
+        size_t keep = add ? old->value_len + 1u : 0u;
+        char *nv = (char *)malloc(keep + vlen + 1u);
+        if (!nv) return -1;
+        if (keep > 0u) memcpy(nv, old->value, keep); /* with its terminator */
+        if (vlen > 0u) memcpy(nv + keep, val, vlen);
+        nv[keep + vlen] = '\0';
+        free(old->value);
+        old->value = nv;
+        old->value_len = keep + vlen;
+        return 0;
     }
     if (tl->count == tl->cap) {
         size_t ncap = (tl->cap == 0u) ? 16u : (tl->cap * 2u);
@@ -74,22 +88,37 @@ static int tag_list_set(tag_list *tl, const char *key, size_t klen, const char *
         return -1;
     }
     tl->items[tl->count].key = nk;
+    tl->items[tl->count].key_len = klen;
     tl->items[tl->count].value = nv;
+    tl->items[tl->count].value_len = vlen;
     tl->count++;
     return 0;
 }
 
 static void tag_list_remove(tag_list *tl, const char *key) {
-    for (size_t i = 0u; i < tl->count; ++i) {
-        if (strcmp(tl->items[i].key, key) == 0) {
-            free(tl->items[i].key);
-            free(tl->items[i].value);
-            if (i + 1u < tl->count) {
-                memmove(&tl->items[i], &tl->items[i + 1u], (tl->count - i - 1u) * sizeof(owned_tag));
-            }
-            tl->count--;
-            return;
+    owned_tag *t = tag_list_find(tl, key, strlen(key));
+    if (!t) return;
+    free(t->key);
+    free(t->value);
+    size_t after = tl->count - (size_t)(t - tl->items) - 1u;
+    if (after > 0u) memmove(t, t + 1, after * sizeof(owned_tag));
+    tl->count--;
+}
+
+/* One line for each value of a tag, with "KEY=" before it when `key` is given. */
+static void print_values(const char *key, size_t klen, const char *val, size_t vlen) {
+    size_t pos = 0u;
+    for (;;) {
+        const char *end = (const char *)memchr(val + pos, '\0', vlen - pos);
+        size_t n = end ? (size_t)(end - (val + pos)) : (vlen - pos);
+        if (key) {
+            fwrite(key, 1u, klen, stdout);
+            fputc('=', stdout);
         }
+        fwrite(val + pos, 1u, n, stdout);
+        fputc('\n', stdout);
+        if (!end) return;
+        pos += n + 1u;
     }
 }
 
@@ -130,10 +159,10 @@ static int replace_file(const char *tmp_path, const char *dst_path) {
 static void usage(const char *prog) {
     fprintf(stderr,
             "Usage:\n"
-            "  %s <file.takx>                                    List all tags (KEY=VALUE)\n"
-            "  %s --get KEY <file.takx>                          Print one tag value\n"
+            "  %s <file.takx>                                    List all tags (KEY=VALUE, a line for each value)\n"
+            "  %s --get KEY <file.takx>                          Print the values of one tag\n"
             "  %s [-o OUT | -i] [--clear] [--set K=V]...         Rewrite tags without re-encoding\n"
-            "     [--remove K]... <file.takx>\n",
+            "     [--add K=V]... [--remove K]... <file.takx>     (--set replaces all values of K, --add adds one)\n",
             prog, prog, prog);
 }
 
@@ -146,7 +175,7 @@ int main(int argc, char **argv) {
     int do_edit = 0;
 
     typedef struct {
-        int is_remove;
+        enum { op_set, op_add, op_remove } kind;
         const char *arg;
     } edit_op;
     edit_op *ops = (edit_op *)calloc((size_t)(argc > 0 ? argc : 1), sizeof(edit_op));
@@ -168,13 +197,13 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--clear") == 0) {
             clear_tags = 1;
             do_edit = 1;
-        } else if (strcmp(argv[i], "--set") == 0 && i + 1 < argc) {
-            ops[op_count].is_remove = 0;
+        } else if ((strcmp(argv[i], "--set") == 0 || strcmp(argv[i], "--add") == 0) && i + 1 < argc) {
+            ops[op_count].kind = (argv[i][2] == 's') ? op_set : op_add;
             ops[op_count].arg = argv[++i];
             op_count++;
             do_edit = 1;
         } else if (strcmp(argv[i], "--remove") == 0 && i + 1 < argc) {
-            ops[op_count].is_remove = 1;
+            ops[op_count].kind = op_remove;
             ops[op_count].arg = argv[++i];
             op_count++;
             do_edit = 1;
@@ -232,8 +261,7 @@ int main(int argc, char **argv) {
             size_t vlen = 0u;
             st = takx_decoder_find_tag(dec, get_key, &val, &vlen);
             if (st == TAKX_OK) {
-                fwrite(val, 1u, vlen, stdout);
-                fputc('\n', stdout);
+                print_values(NULL, 0u, val, vlen);
                 rc = 0;
             } else if (st == TAKX_ERR_OUT_OF_RANGE) {
                 fprintf(stderr, "Tag not found: %s\n", get_key);
@@ -248,23 +276,17 @@ int main(int argc, char **argv) {
         }
         size_t n = (do_edit && clear_tags) ? 0u : takx_decoder_get_tag_count(dec);
         for (size_t i = 0u; i < n; ++i) {
-            const char *k = NULL;
-            const char *v = NULL;
-            size_t kl = 0u;
-            size_t vl = 0u;
-            st = takx_decoder_get_tag(dec, i, &k, &kl, &v, &vl);
+            takx_tag_sized t;
+            st = takx_decoder_get_tag_sized(dec, i, &t);
             if (st != TAKX_OK) {
-                fprintf(stderr, "takx_decoder_get_tag failed: %s\n", takx_status_string(st));
+                fprintf(stderr, "takx_decoder_get_tag_sized failed: %s\n", takx_status_string(st));
                 takx_decoder_close(dec);
                 fclose(fin);
                 goto cleanup;
             }
             if (!do_edit) {
-                fwrite(k, 1u, kl, stdout);
-                fputc('=', stdout);
-                fwrite(v, 1u, vl, stdout);
-                fputc('\n', stdout);
-            } else if (tag_list_set(&tl, k, kl, v, vl) != 0) {
+                print_values(t.key, t.key_len, t.value, t.value_len);
+            } else if (tag_list_set(&tl, t.key, t.key_len, t.value, t.value_len, 0) != 0) {
                 fprintf(stderr, "Out of memory\n");
                 takx_decoder_close(dec);
                 fclose(fin);
@@ -280,18 +302,19 @@ int main(int argc, char **argv) {
     }
 
     for (size_t i = 0u; i < op_count; ++i) {
-        if (ops[i].is_remove) {
+        if (ops[i].kind == op_remove) {
             tag_list_remove(&tl, ops[i].arg);
         } else {
             const char *eq = strchr(ops[i].arg, '=');
             if (!eq || eq == ops[i].arg) {
-                fprintf(stderr, "Invalid --set argument (expected KEY=VALUE with non-empty KEY): %s\n", ops[i].arg);
+                fprintf(stderr, "Invalid --%s argument (expected KEY=VALUE with non-empty KEY): %s\n",
+                        (ops[i].kind == op_add) ? "add" : "set", ops[i].arg);
                 rc = 2;
                 goto cleanup;
             }
             size_t kl = (size_t)(eq - ops[i].arg);
             const char *v = eq + 1;
-            if (tag_list_set(&tl, ops[i].arg, kl, v, strlen(v)) != 0) {
+            if (tag_list_set(&tl, ops[i].arg, kl, v, strlen(v), ops[i].kind == op_add) != 0) {
                 fprintf(stderr, "Out of memory\n");
                 goto cleanup;
             }
@@ -313,16 +336,18 @@ int main(int argc, char **argv) {
         write_path = tmp_path;
     }
 
-    takx_tag_entry *entries = NULL;
+    takx_tag_sized *entries = NULL;
     if (tl.count > 0u) {
-        entries = (takx_tag_entry *)calloc(tl.count, sizeof(takx_tag_entry));
+        entries = (takx_tag_sized *)calloc(tl.count, sizeof(takx_tag_sized));
         if (!entries) {
             free(tmp_path);
             goto cleanup;
         }
         for (size_t i = 0u; i < tl.count; ++i) {
             entries[i].key = tl.items[i].key;
+            entries[i].key_len = tl.items[i].key_len;
             entries[i].value = tl.items[i].value;
+            entries[i].value_len = tl.items[i].value_len;
         }
     }
 
@@ -344,13 +369,13 @@ int main(int argc, char **argv) {
 
     takx_decoder_callbacks icb = {file_read_cb, NULL, fin};
     takx_encoder_callbacks ocb = {file_write_cb, NULL, fout};
-    takx_status st = takx_rewrite_tags(&icb, &ocb, entries, tl.count);
+    takx_status st = takx_rewrite_tags_sized(&icb, &ocb, entries, tl.count);
     int close_ok = (fclose(fout) == 0);
     fclose(fin);
     free(entries);
 
     if (st != TAKX_OK || !close_ok) {
-        fprintf(stderr, "takx_rewrite_tags failed: %s\n", (st != TAKX_OK) ? takx_status_string(st) : "close error");
+        fprintf(stderr, "Tags not changed: %s\n", (st != TAKX_OK) ? takx_status_string(st) : "close error");
         if (tmp_path) remove(tmp_path);
         free(tmp_path);
         goto cleanup;

@@ -15,7 +15,12 @@ import pathlib
 import re
 import sys
 
-FUNC_NAME = "takx_rewrite_tags"
+FUNC_NAME = "takx_rewrite_tags"  # also the start of takx_rewrite_tags_sized and their body, takx_rewrite_tags_map
+FUNC_STARTS = (
+    "takx_status takx_rewrite_tags_map(",
+    "TAKX_API takx_status takx_rewrite_tags(",
+    "TAKX_API takx_status takx_rewrite_tags_sized(",
+)
 SHOW_BRANCH_RE = re.compile(r"Branch\s+\((\d+):(\d+)\):\s*\[True:\s*(\d+),\s*False:\s*(\d+)\]")
 SHOW_LINE_RE = re.compile(r"^\s*(\d+)\|")
 
@@ -59,7 +64,7 @@ def parse_branches_from_export(export_json: dict, src_path: pathlib.Path) -> lis
     return branches
 
 
-def parse_branches_from_show(show_text: str, src_path: pathlib.Path, start_line: int, end_line: int) -> list[dict]:
+def parse_branches_from_show(show_text: str, src_path: pathlib.Path, spans: list[tuple[int, int]]) -> list[dict]:
     """Fallback parser for `llvm-cov show --show-branches=count` text."""
     src_lines = src_path.read_text(encoding="utf-8", errors="replace").splitlines() if src_path.is_file() else []
     branches: list[dict] = []
@@ -73,7 +78,7 @@ def parse_branches_from_show(show_text: str, src_path: pathlib.Path, start_line:
         if bm:
             bl, bc, tc, fc = int(bm.group(1)), int(bm.group(2)), int(bm.group(3)), int(bm.group(4))
             eff = bl if bl > 0 else cur_line
-            if start_line <= eff <= end_line:
+            if any(start <= eff <= end for start, end in spans):
                 snippet = src_lines[eff - 1].strip() if 1 <= eff <= len(src_lines) else ""
                 branches.append({"line": eff, "col": bc, "true": tc, "false": fc, "snippet": snippet})
     return branches
@@ -159,16 +164,19 @@ def evaluate(
     return True, "\n".join(lines)
 
 
-def find_func_span(src_path: pathlib.Path) -> tuple[int, int]:
-    """Locate start/end line numbers of takx_rewrite_tags in src/takx/takx_c.cpp."""
+def find_func_spans(src_path: pathlib.Path) -> list[tuple[int, int]]:
+    """Locate start/end line numbers of the functions in FUNC_STARTS in src/takx/takx_c.cpp."""
     lines = src_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    start = 0
-    for idx, ln in enumerate(lines, start=1):
-        if "TAKX_API takx_status takx_rewrite_tags(" in ln:
-            start = idx
-            break
-    if start == 0:
-        return (1, len(lines))
+    spans: list[tuple[int, int]] = []
+    for needle in FUNC_STARTS:
+        starts = [idx for idx, ln in enumerate(lines, start=1) if ln.strip().startswith(needle)]
+        if len(starts) != 1:
+            raise SystemExit(f"FAIL: found {len(starts)} definitions of `{needle}...` in {src_path}, expected 1")
+        spans.append(find_body_span(lines, starts[0]))
+    return spans
+
+
+def find_body_span(lines: list[str], start: int) -> tuple[int, int]:
     depth = 0
     opened = False
     for idx in range(start, len(lines) + 1):
@@ -279,7 +287,7 @@ def run_self_test() -> int:
         "  |  Branch (1145:17): [True: 0, False: 113]\n"
         "  ------------------\n"
     )
-    parsed_show = parse_branches_from_show(show_sample, pathlib.Path("src/takx/takx_c.cpp"), 1125, 1290)
+    parsed_show = parse_branches_from_show(show_sample, pathlib.Path("src/takx/takx_c.cpp"), [(1125, 1290)])
     cases.append(
         (
             "parse_show_text_span_ok",
@@ -290,6 +298,13 @@ def run_self_test() -> int:
             and parsed_show[0]["false"] == 113,
             str(parsed_show),
         )
+    )
+
+    # 9. The three functions are found in the source, one after the other
+    root = pathlib.Path(__file__).resolve().parent.parent
+    spans = find_func_spans(root / "src" / "takx" / "takx_c.cpp")
+    cases.append(
+        ("three_functions_found", len(spans) == 3 and all(a[1] < b[0] and a[0] < a[1] for a, b in zip(spans, spans[1:])), str(spans))
     )
 
     failed = 0
@@ -325,8 +340,9 @@ def main() -> int:
         export_doc = json.loads(args.cov_json.read_text(encoding="utf-8"))
         branches = parse_branches_from_export(export_doc, args.src)
     if not branches and args.cov_show and args.cov_show.is_file():
-        s_line, e_line = find_func_span(args.src)
-        branches = parse_branches_from_show(args.cov_show.read_text(encoding="utf-8", errors="replace"), args.src, s_line, e_line)
+        branches = parse_branches_from_show(
+            args.cov_show.read_text(encoding="utf-8", errors="replace"), args.src, find_func_spans(args.src)
+        )
 
     ok, report = evaluate(branches=branches)
     print(report)

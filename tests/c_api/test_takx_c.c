@@ -211,6 +211,97 @@ static int run_trailing_data_test(void) {
     return 0;
 }
 
+static int check_values(const mem_buf *stream, const takx_tag_sized *want, size_t count) {
+    mem_buf in = {stream->data, stream->size, stream->cap, 0u, -1};
+    takx_decoder_callbacks cb = {mem_read_cb, mem_seek_cb, &in};
+    takx_decoder *dec = NULL;
+    CHECK(takx_decoder_open(&cb, NULL, &dec) == TAKX_OK);
+    CHECK(takx_decoder_get_tag_count(dec) == count);
+    for (size_t i = 0u; i < count; ++i) {
+        takx_tag_sized got;
+        CHECK(takx_decoder_get_tag_sized(dec, i, &got) == TAKX_OK);
+        CHECK(got.key_len == want[i].key_len && memcmp(got.key, want[i].key, got.key_len) == 0);
+        CHECK(got.value_len == want[i].value_len);
+        CHECK(got.value_len == 0u || memcmp(got.value, want[i].value, got.value_len) == 0);
+    }
+    takx_tag_sized none;
+    CHECK(takx_decoder_get_tag_sized(dec, count, &none) == TAKX_ERR_OUT_OF_RANGE);
+    CHECK(takx_decoder_get_tag_sized(dec, 0u, NULL) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_decoder_get_tag_sized(NULL, 0u, &none) == TAKX_ERR_INVALID_ARG);
+    takx_decoder_close(dec);
+    return 0;
+}
+
+/* Tags with several values are stored and rewritten whole by the functions that take lengths. */
+static int run_several_values_test(void) {
+    static const char artists[] = "One\0Two\0Three";
+    static const char odd_key[] = "A\0B";
+    const takx_tag_sized tags[4] = {{odd_key, sizeof(odd_key) - 1u, "x", 1u},
+                                    {"ARTIST", 6u, artists, sizeof(artists) - 1u},
+                                    {"EMPTY", 5u, NULL, 0u},
+                                    {"TITLE", 5u, "Old\0", 4u}};
+    int16_t pcm[600];
+    for (size_t i = 0u; i < 600u; ++i) pcm[i] = (int16_t)(i * 37u);
+
+    mem_buf a = {NULL, 0u, 0u, 0u, -1};
+    takx_encoder_callbacks ecb = {mem_write_cb, mem_seek_cb, &a};
+    takx_encoder_config cfg;
+    takx_encoder_config_init(&cfg);
+    cfg.sample_format = TAKX_SAMPLE_INT16;
+    cfg.channels = 1u;
+    cfg.sample_rate = 44100u;
+    cfg.threads = 1;
+    takx_encoder *enc = NULL;
+    CHECK(takx_encoder_create(&ecb, &cfg, &enc) == TAKX_OK);
+    for (size_t i = 0u; i < 4u; ++i) CHECK(takx_encoder_add_tag_sized(enc, &tags[i]) == TAKX_OK);
+    const takx_tag_sized no_key = {NULL, 3u, "x", 1u};
+    const takx_tag_sized empty_key = {"KEY", 0u, "x", 1u};
+    const takx_tag_sized no_value = {"KEY", 3u, NULL, 1u};
+    CHECK(takx_encoder_add_tag_sized(NULL, &tags[0]) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_encoder_add_tag_sized(enc, NULL) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_encoder_add_tag_sized(enc, &no_key) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_encoder_add_tag_sized(enc, &empty_key) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_encoder_add_tag_sized(enc, &no_value) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_encoder_write_frames(enc, pcm, 600u) == TAKX_OK);
+    CHECK(takx_encoder_add_tag_sized(enc, &tags[0]) == TAKX_ERR_STATE);
+    CHECK(takx_encoder_finish(enc) == TAKX_OK);
+    takx_encoder_destroy(enc);
+    CHECK(check_values(&a, tags, 4u) == 0);
+
+    /* One tag changes; the others are as they were. */
+    takx_tag_sized edited[4];
+    memcpy(edited, tags, sizeof(tags));
+    edited[3].value = "New";
+    edited[3].value_len = 3u;
+    mem_buf b = {NULL, 0u, 0u, 0u, -1};
+    takx_decoder_callbacks rcb = {mem_read_cb, NULL, &a};
+    takx_encoder_callbacks wcb = {mem_write_cb, NULL, &b};
+    a.pos = 0u;
+    CHECK(takx_rewrite_tags_sized(&rcb, &wcb, edited, 4u) == TAKX_OK);
+    CHECK(check_values(&b, edited, 4u) == 0);
+    mem_buf_free(&b);
+    b.fail_after = -1;
+
+    /* A key that appears twice, and a tag without key or value, are refused before anything is written. */
+    const takx_tag_sized twice[2] = {{"ARTIST", 6u, "One", 3u}, {"ARTIST", 6u, "Two", 3u}};
+    CHECK(takx_rewrite_tags_sized(&rcb, &wcb, twice, 2u) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_rewrite_tags_sized(&rcb, &wcb, &no_key, 1u) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_rewrite_tags_sized(&rcb, &wcb, &empty_key, 1u) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_rewrite_tags_sized(&rcb, &wcb, &no_value, 1u) == TAKX_ERR_INVALID_ARG);
+    CHECK(takx_rewrite_tags_sized(&rcb, &wcb, NULL, 1u) == TAKX_ERR_INVALID_ARG);
+    CHECK(b.size == 0u);
+
+    /* What takx.h says about takx_rewrite_tags(): the value ends at the first NUL. */
+    const takx_tag_entry shortened = {"ARTIST", artists};
+    a.pos = 0u;
+    CHECK(takx_rewrite_tags(&rcb, &wcb, &shortened, 1u) == TAKX_OK);
+    const takx_tag_sized first_only = {"ARTIST", 6u, "One", 3u};
+    CHECK(check_values(&b, &first_only, 1u) == 0);
+    mem_buf_free(&b);
+    mem_buf_free(&a);
+    return 0;
+}
+
 static int run_self_test(void) {
     CHECK(takx_c_api_version() == TAKX_C_API_VERSION);
     CHECK(takx_library_version_string() != NULL && strlen(takx_library_version_string()) >= 5u);
@@ -329,6 +420,7 @@ static int run_self_test(void) {
 
     mem_buf_free(&out);
     CHECK(run_trailing_data_test() == 0);
+    CHECK(run_several_values_test() == 0);
     printf("C API self-test PASS (API v%u.%u.%u, lib %s)\n", TAKX_C_API_VERSION_MAJOR, TAKX_C_API_VERSION_MINOR,
            TAKX_C_API_VERSION_PATCH, takx_library_version_string());
     return 0;
