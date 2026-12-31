@@ -81,38 +81,24 @@ namespace takx::detail::lean {
     inline __m256i ld(const void *p) { return _mm256_loadu_si256(static_cast<const __m256i *>(p)); }
     inline void sto(void *p, __m256i v) { _mm256_storeu_si256(static_cast<__m256i *>(p), v); }
 
-    inline __m256d up(__m256 p, __m256 q) {
-        return _mm256_add_pd(
-            _mm256_add_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(p)), _mm256_cvtps_pd(_mm256_extractf128_ps(p, 1))),
-            _mm256_add_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(q)), _mm256_cvtps_pd(_mm256_extractf128_ps(q, 1))));
-    }
-
-    // Sums in blocks of 256 samples in float (fixed lanes), then in double: the same on every processor without FMA.
-    inline void autocorr(const float *x, int n, int P, double *r) {
+    // Double precision in fixed lanes: the same on every processor when multiply and add are not fused.
+    inline void autocorr(const double *x, int n, int P, double *r) {
         for (int g = 0; g <= P; g += 4) {
-            __m256d s0 = _mm256_setzero_pd(), s1 = s0, s2 = s0, s3 = s0;
-            const float *y = x - g;
-            for (int b = 0; b < n; b += 256) {
-                int const e = std::min(n, b + 256);
-                __m256 a0 = _mm256_setzero_ps(), a1 = a0, a2 = a0, a3 = a0, c0 = a0, c1 = a0, c2 = a0, c3 = a0;
-                for (int i = b; i < e; i += 16) {
-                    __m256 const u = _mm256_loadu_ps(x + i), v = _mm256_loadu_ps(x + i + 8);
-                    a0 = _mm256_add_ps(a0, _mm256_mul_ps(u, _mm256_loadu_ps(y + i)));
-                    a1 = _mm256_add_ps(a1, _mm256_mul_ps(u, _mm256_loadu_ps(y + i - 1)));
-                    a2 = _mm256_add_ps(a2, _mm256_mul_ps(u, _mm256_loadu_ps(y + i - 2)));
-                    a3 = _mm256_add_ps(a3, _mm256_mul_ps(u, _mm256_loadu_ps(y + i - 3)));
-                    c0 = _mm256_add_ps(c0, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 8)));
-                    c1 = _mm256_add_ps(c1, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 7)));
-                    c2 = _mm256_add_ps(c2, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 6)));
-                    c3 = _mm256_add_ps(c3, _mm256_mul_ps(v, _mm256_loadu_ps(y + i + 5)));
-                }
-                s0 = _mm256_add_pd(s0, up(a0, c0));
-                s1 = _mm256_add_pd(s1, up(a1, c1));
-                s2 = _mm256_add_pd(s2, up(a2, c2));
-                s3 = _mm256_add_pd(s3, up(a3, c3));
+            __m256d a0 = _mm256_setzero_pd(), a1 = a0, a2 = a0, a3 = a0, c0 = a0, c1 = a0, c2 = a0, c3 = a0;
+            const double *y = x - g;
+            for (int i = 0; i < n; i += 8) {
+                __m256d const u = _mm256_loadu_pd(x + i), v = _mm256_loadu_pd(x + i + 4);
+                a0 = _mm256_add_pd(a0, _mm256_mul_pd(u, _mm256_loadu_pd(y + i)));
+                a1 = _mm256_add_pd(a1, _mm256_mul_pd(u, _mm256_loadu_pd(y + i - 1)));
+                a2 = _mm256_add_pd(a2, _mm256_mul_pd(u, _mm256_loadu_pd(y + i - 2)));
+                a3 = _mm256_add_pd(a3, _mm256_mul_pd(u, _mm256_loadu_pd(y + i - 3)));
+                c0 = _mm256_add_pd(c0, _mm256_mul_pd(v, _mm256_loadu_pd(y + i + 4)));
+                c1 = _mm256_add_pd(c1, _mm256_mul_pd(v, _mm256_loadu_pd(y + i + 3)));
+                c2 = _mm256_add_pd(c2, _mm256_mul_pd(v, _mm256_loadu_pd(y + i + 2)));
+                c3 = _mm256_add_pd(c3, _mm256_mul_pd(v, _mm256_loadu_pd(y + i + 1)));
             }
             alignas(32) double t[4];
-            __m256d const s[4] = {s0, s1, s2, s3};
+            __m256d const s[4] = {_mm256_add_pd(a0, c0), _mm256_add_pd(a1, c1), _mm256_add_pd(a2, c2), _mm256_add_pd(a3, c3)};
             for (int k = 0; k < 4 && g + k <= P; ++k) {
                 _mm256_store_pd(t, s[k]);
                 r[g + k] = (t[0] + t[1]) + (t[2] + t[3]);
@@ -135,7 +121,7 @@ namespace takx::detail::lean {
             f.bits = 0.0;
             return;
         }
-        r[0] *= 1.000000001;
+        r[0] *= 1.000000000001;
         double err = r[0];
         p[0] = 1.0;
         double best = 0.5 * takx::det::det_log2(std::max(1e-3, err / n_d) + 0.02) * n_d;
@@ -512,7 +498,7 @@ namespace takx::detail::lean {
 
     struct Work {
         std::vector<int32_t> sig[4], res, res2;
-        std::vector<float> fx, win;
+        std::vector<double> fx, win;
         std::vector<int16_t> reg;
         std::vector<uint8_t> tmp, out;
         int win_n = 0;
@@ -565,24 +551,25 @@ namespace takx::detail::lean {
         tk(0);
         if (W.win_n != n) {
             W.win_n = n;
-            W.win.assign(sz, 0.0f);
+            W.win.assign(sz, 0.0);
             int const edge = std::max(2, n / RX(LEANW, 10));
             double const st = takx::det::kPi / static_cast<double>(edge);
             for (int k = 0; k < n; ++k) {
                 double w = 1.0;
                 if (k < edge) w = 0.5 * (1.0 - takx::det::det_cos(st * static_cast<double>(k)));
                 else if (k >= n - edge) w = 0.5 * (1.0 - takx::det::det_cos(st * static_cast<double>(n - 1 - k)));
-                W.win[static_cast<size_t>(k)] = static_cast<float>(w);
+                W.win[static_cast<size_t>(k)] = w;
             }
         }
         Fit fit[4];
         for (int s = 0; s < 4; ++s) {
             const int32_t *x = W.sig[s].data() + pad;
-            float *f = W.fx.data();
-            std::memset(f, 0, pad * sizeof(float));
+            double *f = W.fx.data();
+            std::memset(f, 0, pad * sizeof(double));
             f += pad;
-            for (int k = 0; k < n; k += 8) _mm256_storeu_ps(f + k, _mm256_mul_ps(_mm256_cvtepi32_ps(ld(x + k)), _mm256_loadu_ps(W.win.data() + k)));
-            std::memset(f + n, 0, pad * sizeof(float));
+            for (int k = 0; k < n; k += 4)
+                _mm256_storeu_pd(f + k, _mm256_mul_pd(_mm256_cvtepi32_pd(_mm_loadu_si128(reinterpret_cast<const __m128i *>(x + k))), _mm256_loadu_pd(W.win.data() + k)));
+            std::memset(f + n, 0, pad * sizeof(double));
             double r[kMaxP + 4]{};
             autocorr(f, n, P, r);
             tk(1);

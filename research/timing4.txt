@@ -1,0 +1,4 @@
+p3_release | rel |  | -p3
+p3_fast | new | RX_NOFD=2 RX_NODIFF=1 RX_NOFINE=1 RX_NODSH=1 RX_NOPOL=1 RX_NOIRLS=1 RX_NOCOV=1 RX_KEEP=2 RX_TAPS=4 | -p3
+p4m_release | rel |  | -p4m
+p4m_fast | new | RX_NOFD=2 RX_NODIFF=1 RX_NOFINE=1 RX_NODSH=1 RX_NOPOL=1 RX_NOIRLS=1 RX_NOCOV=1 RX_KEEP=2 RX_TAPS=4 | -p4m

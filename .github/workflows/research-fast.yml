@@ -9,12 +9,17 @@ jobs:
     name: "${{ matrix.spec }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round2, round3 ] } }
+    strategy: { fail-fast: false, max-parallel: 1, matrix: { spec: [ round4, timing ] } }
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: lscpu | grep -E "Model name|^CPU\(s\)"
       - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools
+          key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bench_corpus_cache
@@ -23,15 +28,20 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
           cmake --build build --parallel --target takc
           mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
-      - run: python3 research/ablate.py $PWD/build/bin/takc $(realpath $(find t/takx -type f -name takc | head -1)) research/${{ matrix.spec }}.txt
-      - if: matrix.spec == 'round2'
+          realpath $(find t/takx -type f -name takc | head -1) > t/rel
+      - if: matrix.spec != 'timing'
+        run: python3 research/ablate.py $PWD/build/bin/takc $(cat t/rel) research/${{ matrix.spec }}.txt
+      - if: matrix.spec == 'round4'
         run: |
-          ls work | head -40
-          for w in work/03*.wav work/07*.wav work/12*.wav; do
+          for w in work/excerpts/03*.wav work/excerpts/07*.wav; do
             echo "== $w"
-            for v in "RX_LEAN=1" "RX_LEAN=1 RX_LEANN=1" "RX_LEAN=0"; do
-              env $v RX_LPROF=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx
-              env $v perf --version > /dev/null 2>&1 || true
-              for i in 1 2 3 4 5; do /usr/bin/time -f "$v %U+%S s %M KiB" env $v build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx; done
+            for v in "RX_LEAN=1" "RX_LEAN=1 RX_LEANN=1"; do
+              echo "-- $v"; env $v RX_LPROF=1 build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx
+              ls -l /tmp/a.takx $w | awk '{print $5}'
+              for i in 1 2 3 4 5; do /usr/bin/time -f "%U+%S s %M KiB" env $v build/bin/takc -e -x -p0 -tn1 -overwrite -q $w /tmp/a.takx; done
             done
           done
+      - if: matrix.spec == 'timing'
+        run: |
+          python3 research/timing.py research/timing.txt 5 new=$PWD/build/bin/takc rel=$(cat t/rel) flac=$PWD/bench_tools/bin/flac
+          TR=01,03,07,09,11,12,13,14 python3 research/timing.py research/timing4.txt 3 new=$PWD/build/bin/takc rel=$(cat t/rel) flac=$PWD/bench_tools/bin/flac
