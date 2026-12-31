@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.18.0 Release Prep)
+## Summary Totals (2.19.0 Release Prep)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -43,7 +43,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.16.0 Your Originals Are Safe Too (`V2160-01`–`V2160-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
-| 2.19.0 Tags and Covers Are Kept (`V2190-01`–`V2190-05`) | 5 | 0 | 5 | 0 | 0 | 0 |
+| 2.19.0 Tags and Covers Are Kept (`V2190-01`–`V2190-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
 
 ---
 
@@ -51,11 +51,11 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
-| V2190-01 | An edit of one tag leaves every other one byte for byte as it was, also with several values: `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` (C interface 1.3.0), used by `takx_tag` and the Python package (`src/takx/takx_c.cpp`, `tools/takx_tag.c`, `bindings/python/`) | `implemented` | — | `takx_tag_suite` (3 artists, 2 pictures, a text of 100 lines), `python_bindings_suite`, `c_api_self_test` | The older functions keep their behaviour: their strings end at the first NUL |
-| V2190-02 | A folder run writes only the tags of a copy anew when the audio of its changed source is proven to be the same, also for `-d -f=flac` (`src/cli/takc_folder.cpp`, `src/io/native_flac.cpp`) | `implemented` | — | `folder_retag_suite`: audio frames and tags compared with a fresh conversion, a kill at each step, a full disk, damaged sources | Sources whose header names no MD5, and `.flac` with 12 or 20 bits, are converted again |
-| V2190-03 | Tags and pictures come over from every format that is read, with every value and line, and what cannot be kept is named (`src/io/tag_readers.cpp`, `src/io/ffmpeg_bridge.cpp`) | `implemented` | — | `foreign_tags_suite` (against `mutagen` in CI), `fuzz_corpus_replay_tags`, `fuzz_tags` | FFmpeg reads `.wma`, `.mka`, and ID3v1, and joins several values of one field |
-| V2190-04 | A folder run shows the time that is left, weighted by the size of the files, and the progress inside a long file; skipped files do not count (`src/cli/takc_folder.cpp`) | `implemented` | — | `file_progress_suite`; `tests/test_file_progress.py --estimate` in CI on Linux x64: within 20% after a quarter of the time, for files whose lengths differ by a factor of up to 60 | An estimate: it does not know that some audio takes longer than other audio |
-| V2190-05 | `--copy-others` copies lossy music and what belongs to it unchanged into the library, and `--prune` and `--verify` know the copies (`src/cli/takc_folder.cpp`) | `implemented` | — | `folder_copy_suite`: 200 mixed files, a second run, edited copies, damaged originals, a kill at each step, a full disk | Playlists and cue sheets are not rewritten |
+| V2190-01 | An edit of one tag leaves every other one byte for byte as it was, also with several values: `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` (C interface 1.3.0), used by `takx_tag` and the Python package (`src/takx/takx_c.cpp`, `tools/takx_tag.c`, `bindings/python/`) | `verified` | `4973935` | `takx_tag_suite` (3 artists, 2 pictures, a text of 100 lines), `python_bindings_suite`, `c_api_self_test` | The older functions keep their behaviour: their strings end at the first NUL |
+| V2190-02 | A folder run writes only the tags of a copy anew when the audio of its changed source is proven to be the same, also for `-d -f=flac` (`src/cli/takc_folder.cpp`, `src/io/native_flac.cpp`) | `verified` | `1d91a10` | `folder_retag_suite`: audio frames and tags compared with a fresh conversion, a kill at each step, a full disk, damaged sources | Sources whose header names no MD5, and `.flac` with 12 or 20 bits, are converted again |
+| V2190-03 | Tags and pictures come over from every format that is read, with every value and line, and what cannot be kept is named (`src/io/tag_readers.cpp`, `src/io/ffmpeg_bridge.cpp`) | `verified` | `1d91a10` | `foreign_tags_suite` (against `mutagen` in CI), `fuzz_corpus_replay_tags`, `fuzz_tags` | FFmpeg reads `.wma`, `.mka`, and ID3v1, and joins several values of one field |
+| V2190-04 | A folder run shows the time that is left, weighted by the size of the files, and the progress inside a long file; skipped files do not count (`src/cli/takc_folder.cpp`) | `verified` | `eff3d72` | `file_progress_suite`; `tests/test_file_progress.py --estimate` in CI on Linux x64: within 20% after a quarter of the time, for files whose lengths differ by a factor of up to 60 | An estimate: it does not know that some audio takes longer than other audio |
+| V2190-05 | `--copy-others` copies lossy music and what belongs to it unchanged into the library, and `--prune` and `--verify` know the copies (`src/cli/takc_folder.cpp`) | `verified` | `5e78e16` | `folder_copy_suite`: 200 mixed files, a second run, edited copies, damaged originals, a kill at each step, a full disk | Playlists and cue sheets are not rewritten |
 
 ---
 

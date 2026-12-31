@@ -7,6 +7,10 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-31
+
+> **Your tags and covers, kept.** Tags with several values survive an edit, new tags reach a library without converting the files again, and tags and covers come over from every format that `takc` reads. A folder run shows how long it will still take, and with `--copy-others` it takes covers, playlists, and lossy music along unchanged.
+
 ### Added
 - **New tags reach a library without converting the files again.** When only the tags or covers of a `.flac`, `.takx`, or `.tak` file changed, a folder run decodes it once to prove that its audio is that of the copy, and writes only the copy's tags anew. The audio of the copy is not touched. This also works for `-d -f=flac`. The summary and `--dry-run` count such files as `retagged`. When the audio is not the same, the rules for a damaged original apply, as in 2.18.0.
 - **Tags and covers of every format.** `takc` now reads the tags of `.wav`, `.aiff`, and `.caf` files (ID3, `LIST INFO`, text chunks), and those of `.mp3`, `.ogg`, `.opus`, `.m4a`, `.wv`, `.ape`, `.tta`, and `.dsf` files itself, with every value, every line, and every picture with its type. Until now `.wav` and `.aiff` files gave no tags, and the others gave one line of each field, several values as one, and no pictures. What cannot be kept is named in one warning for each file.
@@ -587,7 +591,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.18.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.19.0...HEAD
+[2.19.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.18.0...v2.19.0
 [2.18.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...v2.18.0
 [2.17.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...v2.17.0
 [2.16.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.15.0...v2.16.0

@@ -529,6 +529,10 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-30 | `9dd32cc` (`v2.18.0` tag) | `Public Corpus Benchmark` ([52832088502](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52832088502)), `Competitor Timing (Windows)` ([52832088497](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52832088497)) | PASS | The other runs of the tag |
 | 2026-12-31 | `29ac91e` (PR #129) | `Build & Test` ([52914945794](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52914945794)) | FAIL | clang-tidy: a vector of pairs with an incomplete type, which clang refuses with libstdc++. Repaired in the next commit |
 | 2026-12-31 | `29ac91e` (PR #129) | `Scheduled libFuzzer Fuzzing` ([52914958104](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52914958104)) | FAIL | `fuzz_tags` for one hour: did not compile, for the same reason. Run again after the repair |
+| 2026-12-31 | `5e78e16` (PR #129) | `Build & Test` ([52925119551](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52925119551)) | FAIL | GCC 13 warned about a list of blocks (stringop-overflow), and `folder_convert_suite` did not expect the new line about files that are left out |
+| 2026-12-31 | `5e78e16` (PR #129) | `Scheduled libFuzzer Fuzzing` ([52925142298](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52925142298)) | PASS | `fuzz_tags` for one hour: 61.8 million inputs, no finding |
+| 2026-12-31 | `ed68e04` (PR #130, never merged) | `Build & Test` ([52936984204](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52936984204)) | FAIL as intended | 2.19.0 without two of its repairs: `c_api_self_test`, `c_api_cli_parity`, `takx_tag_suite`, `python_bindings_suite`, `folder_retag_suite`, `foreign_tags_suite`, and the replay of `fuzz_takx_c_decode` fail on Linux x64. The Windows job was stopped |
+| 2026-12-31 | `8d25c5b` (PR #129) | `Build & Test` ([52936565463](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52936565463)) | PASS | Quick set. After a quarter of a folder run the time left was right within 3.6% (`-p4m`) and 0.6% (`-p2`, one thread) |
 
 ---
 
@@ -640,6 +644,7 @@ Remote repository cleanup performed `2026-12-18` (leaving only `main` on `origin
 | `feat/2.18.0-damaged-or-edited` | `0dc442c` | none | Its commits came in with `release/v2.18.0`. |
 | `release/v2.18.0` | `ecffa87` | [#126](https://github.com/mkduncan/TAKX-Audio-Codec/pull/126) | Merged (`5e3865a`); it is 2.18.0 but for one missing header. |
 | `exp/2.18.0-*` | `cf63963` | [#127](https://github.com/mkduncan/TAKX-Audio-Codec/pull/127) (closed) | Measurements for 2.18.0; never merged. |
+| `proof/2.19.0-tags` | `ed68e04` | [#130](https://github.com/mkduncan/TAKX-Audio-Codec/pull/130) (closed) | Proof for 2.19.0 (run named below); never merged. |
 
 ---
 
