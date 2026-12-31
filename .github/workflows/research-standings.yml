@@ -1,0 +1,92 @@
+name: Research standings
+on:
+  push:
+    branches: [ exp/research-standings ]
+permissions:
+  contents: read
+jobs:
+  sizes:
+    name: Sizes on corpus 2, every codec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WINEDEBUG: "-all"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: lscpu | grep -E "Model name|^CPU\(s\)"
+      - run: bash tools/ci_apt_install.sh --i386 g++-14 curl unzip ffmpeg wine wine64 wine32
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools
+          key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+      - name: Tools
+        run: |
+          mkdir -p t/takx t/halac t/ofr t/sac
+          gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+          curl -sfL -o t/halac.zip https://github.com/Hakan-Abbas/HALAC-High-Availability-Lossless-Audio-Compression/releases/download/1.12.3/HALAC-1.12.3-win64.zip
+          echo "a62c5ff07320232d60cd881d76dc91079f0c0606ea1c317a97224dcb05b0d094  t/halac.zip" | sha256sum -c -
+          unzip -q t/halac.zip -d t/halac
+          python3 research/get_ofr.py OptimFROG_Linux_x64_5100.zip e3dd9fd56ee11c544b1faadee24ae6adef661b6a t/ofr
+          git clone -q https://github.com/slmdev/sac t/sac/src && git -C t/sac/src checkout -q 28bc29675f2bca534c6d5b17b0bebe09481772c3
+          make -C t/sac/src CXX=g++-14 -j4 2>&1 | tail -3
+          find t -type f \( -name "takc*" -o -name "ofr" -o -name "off" -o -name "halac_*.exe" -o -name sac \) | tee t/list
+          chmod +x $(grep -E "/(takc|ofr|off)$" t/list)
+          WINEPREFIX="$HOME/.wine" wineboot --init
+      - name: Run
+        run: |
+          python3 research/standings.py --out standings.json --jobs 4 \
+            --tool takc=$(realpath $(grep -E "/takc$" t/list | head -1)) \
+            --tool flac=$PWD/bench_tools/bin/flac --tool wavpack=$PWD/bench_tools/bin/wavpack --tool wvunpack=$PWD/bench_tools/bin/wvunpack \
+            --tool mac=$PWD/bench_tools/bin/mac --tool ofr=$(realpath $(dirname $(grep -E "/ofr$" t/list | head -1))) \
+            --tool sac=$PWD/t/sac/src/sac --tool tak=$PWD/bench_tools/tak233/Takc.exe --tool halac=$(realpath $(grep halac_avx2.exe t/list | head -1)) \
+            --keys takx_p0,takx_p1,takx_p2,takx_p3,takx_p4,takx_p4m,flac_0,flac_2,flac_5,flac_8,wv-f,wv-h,wv-hhx4,mac_c1000,mac_c2000,mac_c3000,mac_c4000,mac_c5000,ofr_0,ofr_2,ofr_5,ofr_8,ofr_10,ofr_max,off_2,off_10,tak_p0,tak_p1,tak_p2,tak_p3,tak_p4m,halac_0,halac_1,halac_2,halac_3,halac_4,halac_5,halac_6,halac_7,halac_8,halac_9,sac_normal,sac_high \
+            --rounds 3 --time-keys takx_p4m,takx_p4,takx_p2,mac_c4000,mac_c5000,wv-hhx4,ofr_0,ofr_2,ofr_5,ofr_10,ofr_max
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: standings, path: standings.json, if-no-files-found: ignore }
+  times:
+    name: One-thread times (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: (Get-CimInstance Win32_Processor).Name
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools_win64
+          key: bench-tools-win2025-v1-f2c1c765-40d26992
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+      - name: Tools
+        run: |
+          $ErrorActionPreference = "Stop"
+          mkdir t | Out-Null
+          gh release download v2.18.0 -p takx-windows-x64.zip -D t; Expand-Archive t/takx-windows-x64.zip t/takx
+          curl.exe -sfL -o t/halac.zip https://github.com/Hakan-Abbas/HALAC-High-Availability-Lossless-Audio-Compression/releases/download/1.12.3/HALAC-1.12.3-win64.zip
+          if ((Get-FileHash t/halac.zip).Hash.ToLower() -ne "a62c5ff07320232d60cd881d76dc91079f0c0606ea1c317a97224dcb05b0d094") { throw "halac hash" }
+          Expand-Archive t/halac.zip t/halac
+          python research/get_ofr.py OptimFROG_Win_x64_5100.zip abf21227c5417c984ee51ba391e2bcb5546d033b t/ofr
+          Get-ChildItem -Recurse t,bench_tools_win64 -Include *.exe | ForEach-Object FullName
+      - name: Run
+        run: |
+          $takc = (Get-ChildItem -Recurse t/takx -Filter takc.exe | Select-Object -First 1).FullName
+          $hal = (Get-ChildItem -Recurse t/halac -Filter halac_avx2.exe | Select-Object -First 1).FullName
+          $ofr = (Get-ChildItem -Recurse t/ofr -Filter ofr.exe | Select-Object -First 1).DirectoryName
+          python research/standings.py --out times.json --keys none --rounds 5 --time-tracks 03,07,09,12,08 `
+            --tool "takc=$takc" --tool "flac=$PWD/bench_tools_win64/bin/flac.exe" --tool "tak=$PWD/bench_tools_win64/tak233/Takc.exe" --tool "halac=$hal" --tool "ofr=$ofr" `
+            --time-keys takx_p0,takx_p1,takx_p2,takx_p3,takx_p4m,flac_0,flac_2,flac_5,flac_8,tak_p0,tak_p1,tak_p2,tak_p3,tak_p4m,halac_0,halac_1,halac_2,halac_4,halac_6,halac_7,halac_8,halac_9,ofr_2,ofr_5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: times, path: times.json, if-no-files-found: ignore }
