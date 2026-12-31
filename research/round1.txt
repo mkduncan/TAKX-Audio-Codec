@@ -1,0 +1,55 @@
+rel_p0 | p0
+base_p0 | p0
+p0_tukey | p0 | RX_WIN0=1
+p0_hann | p0 | RX_WIN0=2
+p0_g1 | p0 | RX_GRID0=1
+p0_q15 | p0 | RX_QB0=15
+p0_tukey_q15 | p0 | RX_WIN0=1 RX_QB0=15
+p0_tukey_g1 | p0 | RX_WIN0=1 RX_GRID0=1
+p0_tukey_g1_q15 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15
+p0_tukey_g2_q15 | p0 | RX_WIN0=1 RX_GRID0=2 RX_QB0=15
+p0_hann_g1_q15 | p0 | RX_WIN0=2 RX_GRID0=1 RX_QB0=15
+p0_tukey_g01_q15 | p0 | RX_WIN0=1 RX_GRID0=0 RX_GRID0B=1 RX_QB0=15
+p0_tukey_g1_q15_pick1 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_PICK0=1
+p0_tukey_g1_q15_pick2 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_PICK0=2
+p0_t_g1_q15_o24 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_ORD0=24
+p0_t_g1_q15_o32 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_ORD0=32
+p0_t_g1_q15_o32_pick1 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_ORD0=32 RX_PICK0=1
+p0_t_g1_q15_sh4 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_SHAPE0=4
+p0_t_g1_q15_sh3 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_SHAPE0=3
+p0_t_g1_q15_ent1 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_ENT=1
+p0_t_g1_q15_ent2 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_ENT=2
+p0_t_g1_q15_f4096 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_FRAME=4096
+p0_t_g1_q15_f6144 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_FRAME=6144
+p0_t_g1_q15_f12288 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_FRAME=12288
+p0_t_g1_q15_fir1 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_FIR0=1
+p0_t_g1_q15_fir5 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_FIR0=2
+p0_t_g1_q15_nlms32 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_NLMS0=1 RX_NL1=1
+p0_t_g1_q15_nlms64 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_NLMS0=1 RX_NL1=2
+p0_t_g1_q15_o32_nlms32_ent1 | p0 | RX_WIN0=1 RX_GRID0=1 RX_QB0=15 RX_ORD0=32 RX_PICK0=1 RX_NLMS0=1 RX_NL1=1 RX_ENT=1
+rel_p1 | p1
+base_p1 | p1
+p1_yw_tukey | p1 | RX_WIN1=1
+p1_yw_tukey_g1 | p1 | RX_WIN1=1 RX_GRID1=1
+p1_yw_hann_g1 | p1 | RX_WIN1=2 RX_GRID1=1
+p1_tukey_g1_only | p1 | RX_FAM=1 RX_GA=1
+p1_tukey_g1_pick1 | p1 | RX_FAM=1 RX_GA=1 RX_PICK=1
+p1_tukey_g1_pick2 | p1 | RX_FAM=1 RX_GA=1 RX_PICK=2
+p1_tukey_g01_pick2 | p1 | RX_FAM=1 RX_GA=1 RX_GB=0 RX_PICK=2
+p1_tukey_g1_burg_g1_pick2 | p1 | RX_FAM=5 RX_GA=1 RX_GX=1 RX_PICK=2
+p1_nofd | p1 | RX_NOFD=2
+p1_nodiff | p1 | RX_NODIFF=1
+p1_nofir | p1 | RX_NOFIR=1
+p1_taps5 | p1 | RX_TAPS=1
+p1_keep1_nofd | p1 | RX_KEEP=1 RX_NOFD=2
+p1_sf1 | p1 | RX_SF=1
+p1_sf2 | p1 | RX_SF=2
+p1_noltp | p1 | RX_NOLTP=1
+p1_nl32 | p1 | RX_NL1=1
+p1_nl64 | p1 | RX_NL1=2
+p1_nonlms | p1 | | --no-nlms
+p1_ent0 | p1 | RX_ENT=0
+p1_ent2 | p1 | RX_ENT=2
+p1_lean_a | p1 | RX_FAM=1 RX_GA=1 RX_PICK=2 RX_NOFD=2 RX_NODIFF=1 RX_NOLTP=1 RX_NL1=1
+p1_lean_b | p1 | RX_FAM=1 RX_GA=1 RX_PICK=1 RX_NOFD=2 RX_NODIFF=1 RX_NOLTP=1 RX_NL1=1 RX_KEEP=1 RX_TAPS=1
+p1_lean_c | p1 | RX_FAM=1 RX_GA=1 RX_PICK=1 RX_NOFD=2 RX_NODIFF=1 RX_NOLTP=1 RX_NL1=1 RX_KEEP=1 RX_NOFIR=1 RX_SF=1

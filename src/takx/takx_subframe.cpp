@@ -4,6 +4,29 @@
 
 namespace takx::detail {
 
+    // Experiment only: keep the n orders with the smallest estimate from the prediction error energies (n = 0: all).
+    static void rx_pick_orders(std::vector<int> &orders, const std::vector<uint8_t> &gs,
+                               const std::vector<std::vector<int32_t>> &qs, const std::vector<double> &E, int len,
+                               int n) {
+        if (n <= 0) return;
+        std::vector<std::pair<double, int>> ranked;
+        for (int o : orders) {
+            if (o <= 0 || static_cast<size_t>(o) >= E.size()) continue;
+            uint32_t hdr = 0xFFFFFFFFu;
+            for (size_t g = 0; g < gs.size(); ++g) {
+                std::vector<int32_t> const sub(qs[g].begin(), qs[g].begin() + o);
+                hdr = std::min(hdr, static_cast<uint32_t>(estimate_parcor_pack_bits(sub, gs[g])));
+            }
+            double const e = std::max(1e-6, E[static_cast<size_t>(o)]);
+            ranked.push_back({static_cast<double>(len) * 0.5 * takx::det::det_log2(e) + static_cast<double>(hdr), o});
+        }
+        std::stable_sort(ranked.begin(), ranked.end());
+        std::vector<int> keep{0};
+        for (size_t k = 0; k < ranked.size() && k < static_cast<size_t>(n); ++k) keep.push_back(ranked[k].second);
+        std::stable_sort(keep.begin(), keep.end());
+        orders = std::move(keep);
+    }
+
     SubframeModel fit_subframe_model(const int64_t *full_x, int pos, int len, const TakxConfig &cfg,
                                      const RangeClamp &clamp, int64_t *res_out, bool fast_screen,
                                      int max_order_override) {
@@ -24,6 +47,8 @@ namespace takx::detail {
             }
         } else if (preset == 0) {
             cand_orders = {0, 4, 8, 12, 16};
+            if (RX(ORD0, 16) >= 24) cand_orders.push_back(24);
+            if (RX(ORD0, 16) >= 32) cand_orders.push_back(32);
         } else if (preset == 1) {
             cand_orders = {0, 4, 8, 12, 16, 24, 32};
         } else if (preset == 2) {
@@ -112,23 +137,44 @@ namespace takx::detail {
                                          nullptr);
                 families.push_back(std::move(burg0));
             } else if (preset == 0) {
-                ParcorFamily pf{0u, {}};
-                compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, pf.q);
-                families.push_back(std::move(pf));
+                std::vector<uint8_t> gs{static_cast<uint8_t>(RX(GRID0, 0))};
+                if (RX(GRID0B, -1) >= 0) gs.push_back(static_cast<uint8_t>(RX(GRID0B, -1)));
+                std::vector<std::vector<int32_t>> qs0;
+                std::vector<double> E0;
+                compute_windowed_parcor_multi(est_x, est_len, top_order, RX(WIN0, 0), gs, qs0, &E0);
+                rx_pick_orders(orders, gs, qs0, E0, len, RX(PICK0, 0));
+                for (size_t g = 0; g < gs.size(); ++g) families.push_back(ParcorFamily{gs[g], std::move(qs0[g])});
+            } else if (RX(FAM, 0) != 0) {
+                std::vector<uint8_t> gs{static_cast<uint8_t>(RX(GA, 1))};
+                if (RX(GB, -1) >= 0) gs.push_back(static_cast<uint8_t>(RX(GB, -1)));
+                if (RX(GC, -1) >= 0) gs.push_back(static_cast<uint8_t>(RX(GC, -1)));
+                std::vector<std::vector<int32_t>> qs0;
+                std::vector<double> E0;
+                compute_windowed_parcor_multi(est_x, est_len, top_order, RX(FAM, 0) & 3, gs, qs0, &E0);
+                rx_pick_orders(orders, gs, qs0, E0, len, RX(PICK, 0));
+                for (size_t g = 0; g < gs.size(); ++g) families.push_back(ParcorFamily{gs[g], std::move(qs0[g])});
+                if (RX(FAM, 0) >= 4) {
+                    int const eff = *std::max_element(orders.begin(), orders.end());
+                    std::array<uint8_t, 1> const gx{static_cast<uint8_t>(RX(GX, 1))};
+                    std::vector<std::vector<int32_t>> qx;
+                    compute_closed_loop_burg_multi(est_x, est_len, eff, gx[0], gx, nullptr, qx, nullptr, nullptr);
+                    families.push_back(ParcorFamily{gx[0], std::move(qx[0])});
+                }
             } else if (preset == 1) {
                 ParcorFamily burg0{0u, {}};
                 compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, nullptr, nullptr);
                 families.push_back(std::move(burg0));
 
                 ParcorFamily yw0{0u, {}};
-                compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, yw0.q);
+                yw0.grid = static_cast<uint8_t>(RX(GRID1, 0));
+                compute_windowed_parcor(est_x, est_len, top_order, RX(WIN1, 0), yw0.grid, yw0.q);
                 families.push_back(std::move(yw0));
             } else {
                 // Stage 1 MDL pruning of ALL orders > 0 via fast Yule-Walker energy before running Burg.
                 std::array<uint8_t, 2> const yw_grids{0u, 3u};
                 std::vector<std::vector<int32_t>> yw_qs;
                 std::vector<double> E_yw;
-                compute_windowed_parcor_multi(est_x, est_len, top_order, 0, yw_grids, yw_qs, &E_yw);
+                compute_windowed_parcor_multi(est_x, est_len, top_order, RX(WIN2, 0), yw_grids, yw_qs, &E_yw);
                 if (static_cast<int>(E_yw.size()) > top_order) {
                     std::vector<int> pruned;
                     std::vector<std::pair<double, int>> hi_ranked;
@@ -231,7 +277,7 @@ namespace takx::detail {
         };
         std::vector<LpcShortCand> shortlist;
         size_t cand_seq = 0;
-        size_t const kTopFinal = fast_screen ? size_t{2}
+        size_t const kTopFinal = (!fast_screen && RX(SHORTL, 0) > 0) ? static_cast<size_t>(RX(SHORTL, 0)) : fast_screen ? size_t{2}
                                              : ((preset >= 4) ? (cfg.max_compression ? size_t{16} : size_t{12})
                                                               : ((preset == 3) ? size_t{4} : size_t{6}));
         auto record_shortlist = [&](bool is_direct, const std::vector<int32_t> &coeff, uint8_t grid, int qbits, int dsh,
@@ -539,12 +585,12 @@ namespace takx::detail {
         }
 
         // Use Q15 PARCOR by default on preset >= 1 (0 extra header bits, 4x finer LPC precision).
-        int const primary_qb = (!fast_screen && preset >= 1) ? 15 : 13;
+        int const primary_qb = (!fast_screen && (preset >= 1 || RX(QB0, 13) == 15)) ? 15 : 13;
 
         // 2-Stage Family Pruning: evaluate primary families (burg0, burg3) across all orders first,
         // then evaluate secondary estimators only on the top-ranked orders.
         size_t const n_primary =
-            std::min<size_t>(families.size(), (preset >= 2 && !fast_screen) ? 2u : families.size());
+            std::min<size_t>(families.size(), (preset >= 2 && !fast_screen && RX(FAM, 0) == 0) ? 2u : families.size());
         std::vector<std::pair<double, int>> ord_scores;
         ord_scores.reserve(orders.size());
 
@@ -677,7 +723,7 @@ namespace takx::detail {
                         }
                     }
                 }
-                if (!fast_screen && preset >= 2 && static_cast<int>(guide_err.size()) == est_len && est_len >= 48) {
+                if (!fast_screen && preset >= 2 && RX(NOIRLS, 0) == 0 && static_cast<int>(guide_err.size()) == est_len && est_len >= 48) {
                     int max_sec_o = 0;
                     for (int k = 0; k < n_take; ++k) {
                         max_sec_o = std::max(max_sec_o, ord_scores[static_cast<size_t>(k)].second);
@@ -835,7 +881,7 @@ namespace takx::detail {
         }
 
         // At preset >= 2, test fine PARCOR grids (1 & 2) from cached closed-loop Burg at the winning order only.
-        if (!fast_screen && preset >= 2 && !best_is_direct && !best_q.empty()) {
+        if (!fast_screen && preset >= 2 && RX(NOFINE, 0) == 0 && !best_is_direct && !best_q.empty()) {
             int const win_o = static_cast<int>(best_q.size());
             if (win_o > 0) {
                 bool const want1 = (best_grid != 1u && win_o <= static_cast<int>(burg_q1.size()));
@@ -863,7 +909,7 @@ namespace takx::detail {
         }
 
         // Exact Covariance Cholesky IRLS-L1 Estimator (direct Q15 + Levinson step-down PARCOR Q15).
-        if (!fast_screen && preset >= 2 && est_len >= 64 && max_order >= 4) {
+        if (!fast_screen && preset >= 2 && RX(NOCOV, 0) == 0 && est_len >= 64 && max_order >= 4) {
             int const win_o = best_is_direct ? static_cast<int>(best_c_direct.size()) : static_cast<int>(best_q.size());
             int const cov_win_limit = (preset >= 4) ? max_order : 48;
             if (win_o <= cov_win_limit) {
@@ -942,7 +988,7 @@ namespace takx::detail {
 
         // Regressor de-dithering & 24-bit scaling search (dshift in 1..12):
         // Strips uncorrelated TPDF dither / ADC thermal LSBs while preserving 1-LSB interpolation.
-        if (!fast_screen && preset >= 2 && !best_is_direct && static_cast<int>(best_q.size()) >= 12) {
+        if (!fast_screen && preset >= 2 && RX(NODSH, 0) == 0 && !best_is_direct && static_cast<int>(best_q.size()) >= 12) {
             int64_t peak = 0;
             for (int i = 0; i < est_len; ++i) peak = std::max(peak, std::abs(est_x[i]));
             if (peak >= 1024LL) {
@@ -1144,8 +1190,8 @@ namespace takx::detail {
         // Coordinate-descent PARCOR polish (leading + dominant tail taps) + selective 4-tap group-width squeezing.
         if (!fast_screen && preset >= 1 && !best_is_direct && !best_q.empty()) {
             int const pol_taps =
-                (preset <= 1) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 8 : (cfg.max_compression ? 32 : 20)));
-            int const pol_passes = (preset >= 4 && cfg.max_compression) ? 2 : ((preset >= 2) ? 1 : 0);
+                (preset <= 1 || RX(NOPOL, 0) != 0) ? 0 : ((preset == 2) ? 10 : ((preset == 3) ? 8 : (cfg.max_compression ? 32 : 20)));
+            int const pol_passes = (RX(NOPOL, 0) != 0) ? 0 : ((preset >= 4 && cfg.max_compression) ? 2 : ((preset >= 2) ? 1 : 0));
             polish_parcor_codes(full_x, pos, len, best_q, best_grid, best_qbits, best_dshift, clamp, pol_taps,
                                 pol_passes, use_ggd_cost, best_e1, best_j, tap_weight, prep_for(best_dshift),
                                 defer_initial_e1);
@@ -1165,7 +1211,7 @@ namespace takx::detail {
         // Stage 2: Long-Range Fractional-Delay Pitch Predictor (LTP, 3 taps).
         PitchParams ltp;
         std::vector<double> e1_autocorr;
-        if (!fast_screen && cfg.enable_pitch && preset >= 1 && len >= 160 &&
+        if (!fast_screen && cfg.enable_pitch && RX(NOLTP, 0) == 0 && preset >= 1 && len >= 160 &&
             (cfg.max_decode_taps == 0 || used_taps + 3 <= cfg.max_decode_taps)) {
             PitchParams cand_ltp;
             std::vector<int64_t> e2;
@@ -1190,7 +1236,7 @@ namespace takx::detail {
         if (cfg.max_decode_taps > 0) {
             max_sparse_k = std::min(max_sparse_k, std::max(0, cfg.max_decode_taps - used_taps));
         }
-        if (cfg.enable_sparse && max_sparse_k > 0 && len >= 384) {
+        if (cfg.enable_sparse && RX(NOSP, 0) == 0 && max_sparse_k > 0 && len >= 384) {
             SparseParams cand_sp;
             std::vector<int64_t> e3;
             int const min_sp_lag = std::max(8, used_taps + 1);

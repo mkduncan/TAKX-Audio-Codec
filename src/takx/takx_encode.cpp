@@ -6,6 +6,7 @@
 #include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
 
+#include "takx/rx.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -33,6 +34,7 @@ namespace takx {
         int compute_base_frame_samples(int preset, bool max_compression, uint32_t sample_rate,
                                        SampleFormat fmt) noexcept {
             int const p = std::clamp(preset, 0, 4);
+            if (RX(FRAME, 0) > 0) return RX(FRAME, 0);
             int base = (p == 0) ? 8192 : ((p == 1) ? 12288 : ((p == 2) ? 16384 : (max_compression ? 49152 : 32768)));
             if (sample_rate > 96000u)
                 base = (p >= 3) ? 24576 : std::min(65536, (base * 3) / 2);

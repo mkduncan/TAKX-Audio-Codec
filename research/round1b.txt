@@ -1,0 +1,53 @@
+rel_p2 | p2
+base_p2 | p2
+p2_yw_tukey | p2 | RX_WIN2=1
+p2_yw_hann | p2 | RX_WIN2=2
+p2_noirls | p2 | RX_NOIRLS=1
+p2_nocov | p2 | RX_NOCOV=1
+p2_nofine | p2 | RX_NOFINE=1
+p2_nodsh | p2 | RX_NODSH=1
+p2_nopol | p2 | RX_NOPOL=1
+p2_noltp | p2 | RX_NOLTP=1
+p2_nosparse | p2 | RX_NOSP=1
+p2_shortl2 | p2 | RX_SHORTL=2
+p2_nofd2 | p2 | RX_NOFD=1
+p2_nofd | p2 | RX_NOFD=2
+p2_nodiff | p2 | RX_NODIFF=1
+p2_no67 | p2 | RX_NO67=1
+p2_nofir | p2 | RX_NOFIR=1
+p2_taps1_5 | p2 | RX_TAPS=4
+p2_taps1_9 | p2 | RX_TAPS=2
+p2_keep1 | p2 | RX_KEEP=1
+p2_keep2 | p2 | RX_KEEP=2
+p2_noshort | p2 | RX_NOSHORT=1
+p2_nopost | p2 | RX_NOPOST=1
+p2_sf1 | p2 | RX_SF=1
+p2_sf2 | p2 | RX_SF=2
+p2_sf3 | p2 | RX_SF=3
+p2_nc1_16b1 | p2 | RX_NC1=17
+p2_nc1_32 | p2 | RX_NC1=68
+p2_nc1_mu3 | p2 | RX_NC1=15
+p2_nc2_64 | p2 | RX_NC2=3
+p2_nc2_128 | p2 | RX_NC2=12
+p2_nc2_none | p2 | RX_NC2=0
+p2_nc3_one | p2 | RX_NC3=1
+p2_nc_1each | p2 | RX_NC1=2 RX_NC2=4 RX_NC3=1
+p2_nc_1each32 | p2 | RX_NC1=4 RX_NC2=4 RX_NC3=1
+p2_ent1 | p2 | RX_ENT=1
+p2_ent3 | p2 | RX_ENT=3
+p2_tukey_g1 | p2 | RX_FAM=1 RX_GA=1
+p2_tukey_g13 | p2 | RX_FAM=1 RX_GA=1 RX_GB=3
+p2_tukey_g13_pick3 | p2 | RX_FAM=1 RX_GA=1 RX_GB=3 RX_PICK=3
+p2_tukey_g13_pick1 | p2 | RX_FAM=1 RX_GA=1 RX_GB=3 RX_PICK=1
+p2_hann_g13_pick3 | p2 | RX_FAM=2 RX_GA=1 RX_GB=3 RX_PICK=3
+p2_tukey_burg_pick3 | p2 | RX_FAM=5 RX_GA=1 RX_GB=3 RX_GX=1 RX_PICK=3
+p2_lpc_lean | p2 | RX_FAM=1 RX_GA=1 RX_GB=3 RX_PICK=3 RX_NOCOV=1 RX_NOPOL=1 RX_NODSH=1
+p2_lean_a | p2 | RX_FAM=1 RX_GA=1 RX_GB=3 RX_PICK=2 RX_NOCOV=1 RX_NOPOL=1 RX_NODSH=1 RX_NOFD=1 RX_NC1=5 RX_NC2=4 RX_NC3=1
+p2_lean_b | p2 | RX_FAM=1 RX_GA=1 RX_GB=3 RX_PICK=2 RX_NOCOV=1 RX_NOPOL=1 RX_NODSH=1 RX_NOFD=2 RX_NODIFF=1 RX_NC1=4 RX_NC2=4 RX_NC3=1 RX_NOSHORT=1 RX_KEEP=2
+p2_lean_c | p2 | RX_FAM=1 RX_GA=1 RX_GB=3 RX_PICK=1 RX_NOCOV=1 RX_NOPOL=1 RX_NODSH=1 RX_NOFD=2 RX_NODIFF=1 RX_NC1=4 RX_NC2=4 RX_NC3=1 RX_NOSHORT=1 RX_KEEP=1 RX_TAPS=4 RX_NO67=1 RX_SF=2
+base_p3 | p3
+p3_yw_tukey | p3 | RX_WIN2=1
+p3_yw_hann | p3 | RX_WIN2=2
+base_p4m | p4m
+p4m_yw_tukey | p4m | RX_WIN2=1
+p4m_yw_hann | p4m | RX_WIN2=2
