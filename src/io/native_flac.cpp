@@ -1142,10 +1142,6 @@ namespace takio::detail {
 
         // The metadata blocks after STREAMINFO, the last of them marked as the last. Empty when there are no tags.
         std::vector<uint8_t> flac_tag_blocks(const std::map<std::string, std::string> &tags) {
-            struct MetaBlock {
-                uint8_t type = 0u;
-                std::vector<uint8_t> payload;
-            };
             std::vector<std::string> vc_entries;
             std::vector<uint8_t> cuesheet_block;
             std::vector<std::vector<uint8_t>> picture_blocks;
@@ -1179,7 +1175,17 @@ namespace takio::detail {
                 }
             }
 
-            std::vector<MetaBlock> blocks;
+            std::vector<uint8_t> out;
+            size_t last_header = 0u;
+            auto const append = [&](uint8_t type, const char *name, const std::vector<uint8_t> &payload) {
+                if (payload.size() > kMaxFlacMetaBlockBytes) {
+                    throw std::runtime_error("FLAC " + std::string(name) + " block exceeds 16 MiB metadata limit");
+                }
+                last_header = out.size();
+                out.push_back(type);
+                push_be24(out, static_cast<uint32_t>(payload.size()));
+                out.insert(out.end(), payload.begin(), payload.end());
+            };
             if (!vc_entries.empty()) {
                 std::vector<uint8_t> vc;
                 const char *vendor = "takc";
@@ -1190,31 +1196,11 @@ namespace takio::detail {
                     push_le32(vc, static_cast<uint32_t>(entry.size()));
                     vc.insert(vc.end(), entry.begin(), entry.end());
                 }
-                if (vc.size() > kMaxFlacMetaBlockBytes) {
-                    throw std::runtime_error("FLAC VORBIS_COMMENT block exceeds 16 MiB metadata limit");
-                }
-                blocks.push_back({4u, std::move(vc)});
+                append(4u, "VORBIS_COMMENT", vc);
             }
-            if (!cuesheet_block.empty()) {
-                if (cuesheet_block.size() > kMaxFlacMetaBlockBytes) {
-                    throw std::runtime_error("FLAC CUESHEET block exceeds 16 MiB metadata limit");
-                }
-                blocks.push_back({5u, std::move(cuesheet_block)});
-            }
-            for (auto &pic : picture_blocks) {
-                if (pic.size() > kMaxFlacMetaBlockBytes) {
-                    throw std::runtime_error("FLAC PICTURE block exceeds 16 MiB metadata limit");
-                }
-                blocks.push_back({6u, std::move(pic)});
-            }
-
-            std::vector<uint8_t> out;
-            for (size_t bi = 0u; bi < blocks.size(); ++bi) {
-                bool const is_last = (bi + 1u == blocks.size());
-                out.push_back(static_cast<uint8_t>((is_last ? 0x80u : 0x00u) | (blocks[bi].type & 0x7Fu)));
-                push_be24(out, static_cast<uint32_t>(blocks[bi].payload.size()));
-                out.insert(out.end(), blocks[bi].payload.begin(), blocks[bi].payload.end());
-            }
+            if (!cuesheet_block.empty()) append(5u, "CUESHEET", cuesheet_block);
+            for (const auto &pic : picture_blocks) append(6u, "PICTURE", pic);
+            if (!out.empty()) out[last_header] |= 0x80u;
             return out;
         }
 
