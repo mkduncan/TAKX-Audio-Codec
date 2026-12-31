@@ -205,8 +205,7 @@ namespace takx::detail {
                 without += static_cast<double>(a);
                 with += static_cast<double>(b);
             }
-            if (RX(VTABV, 0) != 0) std::fprintf(stderr, "sample frames: %.0f bytes without, %.0f with the table, %d not compared, table %zu bytes
-", without, with, bad, payload);
+            if (RX(VTABV, 0) != 0) std::fprintf(stderr, "sample frames: %.0f bytes without, %.0f with the table, %d not compared, table %zu bytes\n", without, with, bad, payload);
             double const scale = static_cast<double>(frames) / (static_cast<double>(N) * K);
             return with * std::max(1.0, scale) + static_cast<double>(payload) < 0.997 * without * std::max(1.0, scale);
         }
