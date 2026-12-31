@@ -7,6 +7,7 @@
 #include "takx/takx_rans_encode.hpp"
 #include "takx_predictor_internal.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <immintrin.h>
 #include <vector>
@@ -338,6 +339,271 @@ namespace takx::detail::lean {
         return sh;
     }
 
+    struct StageSpec { int tap, mu, batch, reg; };
+    inline const std::vector<StageSpec> &cascade_spec() {
+        static const std::vector<StageSpec> v = [] {
+            std::vector<StageSpec> o;
+            const char *p = std::getenv("RX_LEANC");
+            if (p == nullptr) return o;
+            while (*p != 0) {
+                int q[4] = {0, 3, 1, 4};
+                for (int k = 0; k < 4 && *p != 0 && *p != ','; ++k) {
+                    char *e = nullptr;
+                    q[k] = static_cast<int>(std::strtol(p, &e, 10));
+                    p = (*e == ':') ? e + 1 : e;
+                }
+                if (*p == ',') ++p;
+                o.push_back({q[0], q[1], q[2], q[3]});
+            }
+            return o;
+        }();
+        return v;
+    }
+
+    // The block scale of a stage and its register line: reg[0..T) (or half of it for a cross stage) is zero, then the scaled signal.
+    inline int stage_prepare(const int32_t *in, const int32_t *par, int n, int T, int16_t *reg) {
+        int const step = n > 4096 ? 2 : 1;
+        int64_t sum = 0;
+        int32_t peak = 0;
+        int cnt = 0;
+        if (step == 2) {
+            __m256i s = _mm256_setzero_si256(), pk = s, m32 = _mm256_set1_epi64x(0xFFFFFFFFLL);
+            int i = 0;
+            for (; i + 8 <= n; i += 8) {
+                __m256i a = _mm256_and_si256(_mm256_abs_epi32(ld(in + i)), m32);
+                if (par != nullptr) a = _mm256_max_epi32(a, _mm256_and_si256(_mm256_abs_epi32(ld(par + i)), m32));
+                s = _mm256_add_epi64(s, a);
+                pk = _mm256_max_epi32(pk, a);
+            }
+            alignas(32) int64_t q[4];
+            alignas(32) int32_t o[8];
+            sto(q, s);
+            sto(o, pk);
+            sum = q[0] + q[1] + q[2] + q[3];
+            for (int32_t const v : o) peak = std::max(peak, v);
+            cnt = i / 2;
+            for (; i < n; i += 2, ++cnt) {
+                int32_t a = std::abs(in[i]);
+                if (par != nullptr) a = std::max(a, std::abs(par[i]));
+                sum += a;
+                peak = std::max(peak, a);
+            }
+        } else {
+            for (int i = 0; i < n; ++i, ++cnt) {
+                int32_t a = std::abs(in[i]);
+                if (par != nullptr) a = std::max(a, std::abs(par[i]));
+                sum += a;
+                peak = std::max(peak, a);
+            }
+        }
+        double const target = std::max(static_cast<double>(sum) / static_cast<double>(cnt) * 8.0, static_cast<double>(peak) * 0.25);
+        int const sh = target <= 1.0 ? -6 : std::clamp(takx::det::ceil_log2_pos(target) - 12, -8, 24);
+        if (sh >= 15) return 99;
+        int const off = par != nullptr ? T / 2 : T;
+        const int32_t *src = par != nullptr ? par : in;
+        std::memset(reg, 0, static_cast<size_t>(off) * sizeof(int16_t));
+        __m256i const lo = _mm256_set1_epi32(-16383), hi = _mm256_set1_epi32(16383);
+        __m128i const vsh = _mm_cvtsi32_si128(sh >= 0 ? sh : -sh);
+        int i = 0;
+        for (; i + 16 <= n; i += 16) {
+            __m256i a = ld(src + i), b = ld(src + i + 8);
+            a = sh >= 0 ? _mm256_sra_epi32(a, vsh) : _mm256_sll_epi32(_mm256_min_epi32(_mm256_max_epi32(a, lo), hi), vsh);
+            b = sh >= 0 ? _mm256_sra_epi32(b, vsh) : _mm256_sll_epi32(_mm256_min_epi32(_mm256_max_epi32(b, lo), hi), vsh);
+            a = _mm256_min_epi32(_mm256_max_epi32(a, lo), hi);
+            b = _mm256_min_epi32(_mm256_max_epi32(b, lo), hi);
+            sto(reg + off + i, _mm256_permute4x64_epi64(_mm256_packs_epi32(a, b), 0xD8));
+        }
+        for (; i < n; ++i) reg[off + i] = scale_reg16_bi(src[i], sh);
+        std::memset(reg + off + n, 0, static_cast<size_t>(T - off + 48) * sizeof(int16_t));
+        return sh;
+    }
+
+    // Block of 8, Huber code 4 (threshold 3 times the running mean error). False when a value leaves the range of this path.
+    template <int T> inline bool stage8(const int32_t *in, int n, int32_t *out, const int16_t *reg, int sh, int mu_code, int reg_code, bool cross) {
+        constexpr int NB = T / 16;
+        alignas(32) int16_t w[T]{};
+        uint64_t E = 0;
+        if (cross)
+            for (int j = 0; j < T; ++j) E += static_cast<uint64_t>(static_cast<int64_t>(reg[j]) * reg[j]);
+        int64_t ema = 256, mu = kHuberMu[mu_code];
+        uint64_t const eps = 16ULL << reg_code;
+        int const rsh = 15 - sh;
+        __m256i const one = _mm256_set1_epi16(1), vrnd = _mm256_set1_epi32(1 << (rsh - 1)), z = _mm256_setzero_si256();
+        __m128i const vrsh = _mm_cvtsi32_si128(rsh), vsh = _mm_cvtsi32_si128(sh >= 0 ? sh : -sh);
+        __m256i const e_lo = _mm256_set1_epi32(-65535), e_hi = _mm256_set1_epi32(65535);
+        __m256i const cl = _mm256_set1_epi16(16384), cm = _mm256_set1_epi16(-16384);
+        __m256i const bias = _mm256_set1_epi64x(1LL << 48), g_lo = _mm256_set1_epi64x(-4096), g_hi = _mm256_set1_epi64x(4096);
+        __m256i over = z;
+        int32_t l1 = 0;
+        for (int i = 0; i < n; i += 8) {
+            int const c8 = std::min(8, n - i);
+            uint64_t const Eb = (E >> 6) + eps;
+            int const bw = 64 - __builtin_clzll(Eb);
+            int64_t const inv = mu * kRecipQ15[(Eb >> (bw - 5)) & 15u];
+            int64_t const th = std::max<int64_t>(4, (ema * 12) >> 6);
+            const int16_t *h = reg + i;
+            if (c8 < 8 || l1 >= 130000) { // rare: exact 64-bit sums, one sample at a time
+                int64_t as = 0;
+                int16_t g[8]{};
+                int any = 0;
+                for (int k = 0; k < c8; ++k) {
+                    int64_t s = 0;
+                    for (int j = 0; j < T; ++j) s += static_cast<int64_t>(w[j]) * h[k + j];
+                    int64_t const rv = in[i + k] - ((s + (1LL << (rsh - 1))) >> rsh);
+                    if (std::abs(rv) >= (1LL << 30)) return false;
+                    out[i + k] = static_cast<int32_t>(rv);
+                    int64_t const rs = scale_err_bi(rv, sh);
+                    as += std::abs(rs);
+                    int64_t const rc = std::clamp(rs, -th, th);
+                    g[k] = static_cast<int16_t>(rc == 0 ? 0 : std::clamp<int64_t>((rc * inv) >> bw, -4096, 4096));
+                    any |= g[k];
+                    int64_t const xo = h[k], xi = h[T + k];
+                    E += static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+                }
+                if (c8 == 8) ema = (ema * 3 + (as << 1) + 2) >> 2;
+                if (any != 0) {
+                    l1 = 0;
+                    for (int j = 0; j < T; ++j) {
+                        int32_t d = 0;
+                        for (int k = 0; k < c8; ++k) d += (static_cast<int32_t>(h[k + j]) * g[k] + 16384) >> 15;
+                        w[j] = static_cast<int16_t>(std::clamp<int32_t>(w[j] + d, -16384, 16384));
+                        l1 += std::abs(w[j]);
+                    }
+                }
+                continue;
+            }
+            __m256i s0 = z, s1 = z, s2 = z, s3 = z, s4 = z, s5 = z, s6 = z, s7 = z;
+            for (int b = 0; b < NB; ++b) {
+                __m256i const wb = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + 16 * b));
+                const int16_t *q = h + 16 * b;
+                s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(wb, ld(q)));
+                s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(wb, ld(q + 1)));
+                s2 = _mm256_add_epi32(s2, _mm256_madd_epi16(wb, ld(q + 2)));
+                s3 = _mm256_add_epi32(s3, _mm256_madd_epi16(wb, ld(q + 3)));
+                s4 = _mm256_add_epi32(s4, _mm256_madd_epi16(wb, ld(q + 4)));
+                s5 = _mm256_add_epi32(s5, _mm256_madd_epi16(wb, ld(q + 5)));
+                s6 = _mm256_add_epi32(s6, _mm256_madd_epi16(wb, ld(q + 6)));
+                s7 = _mm256_add_epi32(s7, _mm256_madd_epi16(wb, ld(q + 7)));
+            }
+            __m256i const u = _mm256_hadd_epi32(_mm256_hadd_epi32(s0, s1), _mm256_hadd_epi32(s2, s3));
+            __m256i const v = _mm256_hadd_epi32(_mm256_hadd_epi32(s4, s5), _mm256_hadd_epi32(s6, s7));
+            __m256i const dots = _mm256_add_epi32(_mm256_permute2x128_si256(u, v, 0x20), _mm256_permute2x128_si256(u, v, 0x31));
+            __m256i const rv = _mm256_sub_epi32(ld(in + i), _mm256_sra_epi32(_mm256_add_epi32(dots, vrnd), vrsh));
+            sto(out + i, rv);
+            over = _mm256_or_si256(over, _mm256_abs_epi32(rv));
+            __m256i rs = sh >= 0 ? _mm256_sra_epi32(rv, vsh) : _mm256_sll_epi32(_mm256_min_epi32(_mm256_max_epi32(rv, e_lo), e_hi), vsh);
+            rs = _mm256_min_epi32(_mm256_max_epi32(rs, e_lo), e_hi);
+            __m256i const ab = _mm256_abs_epi32(rs);
+            __m128i a4 = _mm_add_epi32(_mm256_castsi256_si128(ab), _mm256_extracti128_si256(ab, 1));
+            a4 = _mm_add_epi32(a4, _mm_shuffle_epi32(a4, 0x4E));
+            a4 = _mm_add_epi32(a4, _mm_shuffle_epi32(a4, 0xB1));
+            int64_t const as = _mm_cvtsi128_si32(a4);
+            int32_t const t32 = static_cast<int32_t>(std::min<int64_t>(th, 65535));
+            __m256i const rc = _mm256_min_epi32(_mm256_max_epi32(rs, _mm256_set1_epi32(-t32)), _mm256_set1_epi32(t32));
+            __m256i const vi = _mm256_set1_epi64x(inv), off = _mm256_set1_epi64x(1LL << (48 - bw));
+            __m128i const vb = _mm_cvtsi32_si128(bw);
+            auto shr = [&](__m256i p) {
+                p = _mm256_sub_epi64(_mm256_srl_epi64(_mm256_add_epi64(p, bias), vb), off);
+                p = _mm256_blendv_epi8(p, g_lo, _mm256_cmpgt_epi64(g_lo, p));
+                return _mm256_blendv_epi8(p, g_hi, _mm256_cmpgt_epi64(p, g_hi));
+            };
+            __m256i const ge = shr(_mm256_mul_epi32(rc, vi)), go = shr(_mm256_mul_epi32(_mm256_srli_epi64(rc, 32), vi));
+            __m256i const g32 = _mm256_blend_epi32(ge, _mm256_slli_epi64(go, 32), 0xAA);
+            __m128i const xo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(h)), xi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(h + T));
+            __m128i const eo = _mm_madd_epi16(xo, xo), ei = _mm_madd_epi16(xi, xi);
+            __m128i e4 = _mm_hadd_epi32(ei, eo);
+            e4 = _mm_hadd_epi32(e4, e4);
+            E += static_cast<uint64_t>(static_cast<int64_t>(_mm_cvtsi128_si32(e4))) - static_cast<uint64_t>(static_cast<int64_t>(_mm_extract_epi32(e4, 1)));
+            ema = (ema * 3 + (as << 1) + 2) >> 2;
+            if (_mm256_testz_si256(g32, g32) == 0) {
+                alignas(16) int16_t g[8];
+                _mm_store_si128(reinterpret_cast<__m128i *>(g), _mm_packs_epi32(_mm256_castsi256_si128(g32), _mm256_extracti128_si256(g32, 1)));
+                __m256i const g0 = _mm256_set1_epi16(g[0]), g1 = _mm256_set1_epi16(g[1]), g2 = _mm256_set1_epi16(g[2]), g3 = _mm256_set1_epi16(g[3]);
+                __m256i const g4 = _mm256_set1_epi16(g[4]), g5 = _mm256_set1_epi16(g[5]), g6 = _mm256_set1_epi16(g[6]), g7 = _mm256_set1_epi16(g[7]);
+                __m256i la = z;
+                for (int b = 0; b < NB; ++b) {
+                    const int16_t *q = h + 16 * b;
+                    __m256i d = _mm256_add_epi16(_mm256_mulhrs_epi16(g0, ld(q)), _mm256_mulhrs_epi16(g1, ld(q + 1)));
+                    __m256i d2 = _mm256_add_epi16(_mm256_mulhrs_epi16(g2, ld(q + 2)), _mm256_mulhrs_epi16(g3, ld(q + 3)));
+                    d = _mm256_add_epi16(d, _mm256_add_epi16(_mm256_mulhrs_epi16(g4, ld(q + 4)), _mm256_mulhrs_epi16(g5, ld(q + 5))));
+                    d2 = _mm256_add_epi16(d2, _mm256_add_epi16(_mm256_mulhrs_epi16(g6, ld(q + 6)), _mm256_mulhrs_epi16(g7, ld(q + 7))));
+                    __m256i const wb = _mm256_load_si256(reinterpret_cast<const __m256i *>(w + 16 * b));
+                    __m256i const nw = _mm256_max_epi16(_mm256_min_epi16(_mm256_adds_epi16(wb, _mm256_add_epi16(d, d2)), cl), cm);
+                    _mm256_store_si256(reinterpret_cast<__m256i *>(w + 16 * b), nw);
+                    la = _mm256_add_epi32(la, _mm256_madd_epi16(_mm256_abs_epi16(nw), one));
+                }
+                __m128i l4 = _mm_add_epi32(_mm256_castsi256_si128(la), _mm256_extracti128_si256(la, 1));
+                l4 = _mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0x4E));
+                l1 = _mm_cvtsi128_si32(_mm_add_epi32(l4, _mm_shuffle_epi32(l4, 0xB1)));
+            }
+        }
+        return _mm256_testz_si256(over, _mm256_set1_epi32(static_cast<int>(0xC0000000u))) != 0;
+    }
+
+    // 16 taps, one sample at a time.
+    inline bool stage16_1(const int32_t *in, int n, int32_t *out, const int16_t *reg, int sh, int mu_code, int reg_code) {
+        __m256i w = _mm256_setzero_si256();
+        __m256i const lo = _mm256_set1_epi16(-16384), hi = _mm256_set1_epi16(16384);
+        uint64_t E = 0, ema = 256;
+        uint64_t const eps = 16ULL << reg_code;
+        int64_t const mu = kHuberMu[mu_code], rnd = 1LL << (14 - sh);
+        int const rsh = 15 - sh;
+        int64_t over = 0;
+        for (int i = 0; i < n; ++i) {
+            __m256i const x = ld(reg + i), pr = _mm256_madd_epi16(w, x);
+            __m128i const p0 = _mm256_castsi256_si128(pr), p1 = _mm256_extracti128_si256(pr, 1);
+            __m256i const q = _mm256_add_epi64(_mm256_cvtepi32_epi64(p0), _mm256_cvtepi32_epi64(p1));
+            __m128i const q2 = _mm_add_epi64(_mm256_castsi256_si128(q), _mm256_extracti128_si256(q, 1));
+            int64_t const dot = _mm_cvtsi128_si64(_mm_add_epi64(q2, _mm_unpackhi_epi64(q2, q2)));
+            int64_t const rv = in[i] - ((dot + rnd) >> rsh);
+            over |= std::abs(rv);
+            out[i] = static_cast<int32_t>(rv);
+            int64_t const rs = scale_err_bi(rv, sh);
+            int64_t const th = std::max<int64_t>(4, static_cast<int64_t>((ema * 12) >> 6));
+            int64_t const rc = std::clamp(rs, -th, th);
+            ema = (ema * 31 + (static_cast<uint64_t>(std::abs(rs)) << 4) + 16) >> 5;
+            uint64_t const Eb = (E >> 6) + eps;
+            int const bw = 64 - __builtin_clzll(Eb);
+            int64_t const g = std::clamp<int64_t>((rc * (mu * kRecipQ15[(Eb >> (bw - 5)) & 15u])) >> bw, -4096, 4096);
+            int64_t const xo = reg[i], xi = reg[i + 16];
+            E += static_cast<uint64_t>(xi * xi) - static_cast<uint64_t>(xo * xo);
+            w = _mm256_min_epi16(_mm256_max_epi16(_mm256_adds_epi16(w, _mm256_mulhrs_epi16(x, _mm256_set1_epi16(static_cast<int16_t>(g)))), lo), hi);
+        }
+        return over < (1LL << 30);
+    }
+
+    inline double est_bits(const int32_t *r, int n) {
+        double b = 0.0;
+        __m256i const m32 = _mm256_set1_epi64x(0xFFFFFFFFLL);
+        for (int s = 0; s + 128 <= n; s += 128) {
+            __m256i a = _mm256_setzero_si256();
+            for (int i = 0; i < 128; i += 8) {
+                __m256i const v = _mm256_abs_epi32(ld(r + s + i));
+                a = _mm256_add_epi64(a, _mm256_add_epi64(_mm256_and_si256(v, m32), _mm256_srli_epi64(v, 32)));
+            }
+            alignas(32) int64_t q[4];
+            sto(q, a);
+            b += takx::det::det_log2(static_cast<double>(q[0] + q[1] + q[2] + q[3]) * (1.0 / 128.0) + 0.25);
+        }
+        return b * 128.0;
+    }
+
+    inline bool run_stage(const StageSpec &s, const int32_t *in, const int32_t *par, int n, int32_t *out, int16_t *reg, int &sh) {
+        int const T = kHuberTaps[s.tap];
+        bool const cross = kHuberIsCross[s.tap];
+        sh = stage_prepare(in, cross ? par : nullptr, n, T, reg);
+        if (sh == 99) return false;
+        if (s.tap == 0 && s.batch == 0) return stage16_1(in, n, out, reg, sh, s.mu, s.reg);
+        switch (T) {
+        case 16: return stage8<16>(in, n, out, reg, sh, s.mu, s.reg, false);
+        case 32: return stage8<32>(in, n, out, reg, sh, s.mu, s.reg, cross);
+        case 64: return stage8<64>(in, n, out, reg, sh, s.mu, s.reg, cross);
+        case 128: return stage8<128>(in, n, out, reg, sh, s.mu, s.reg, false);
+        case 256: return stage8<256>(in, n, out, reg, sh, s.mu, s.reg, false);
+        default: return stage8<512>(in, n, out, reg, sh, s.mu, s.reg, false);
+        }
+    }
+
     inline void put_le(uint8_t *&p, uint32_t v, int bytes) {
         for (int i = 0; i < bytes; ++i) *p++ = static_cast<uint8_t>(v >> (8 * i));
     }
@@ -497,7 +763,7 @@ namespace takx::detail::lean {
     }
 
     struct Work {
-        std::vector<int32_t> sig[4], res, res2;
+        std::vector<int32_t> sig[4], res, res2, res3, par;
         std::vector<double> fx, win;
         std::vector<int16_t> reg;
         std::vector<uint8_t> tmp, out;
@@ -610,7 +876,12 @@ namespace takx::detail::lean {
         *p++ = static_cast<uint8_t>(mode);
         *p++ = 0; // no post filter
         bool const nl = RX(LEANN, 0) != 0;
-        if (nl) W.reg.resize(sz + 64);
+        const auto &casc = cascade_spec();
+        if (nl || !casc.empty()) W.reg.resize(sz + 640);
+        if (!casc.empty()) {
+            W.res3.resize(sz);
+            W.par.resize(sz);
+        }
         for (int c = 0; c < 2; ++c) {
             int const s = kSig[mode][c];
             int32_t *x = W.sig[s].data() + pad;
@@ -634,6 +905,31 @@ namespace takx::detail::lean {
                 *p++ = 0x81;
                 for (uint8_t const v : hb) *p++ = v;
                 r = r2;
+                tk(4);
+            } else if (!casc.empty()) {
+                bool any_cross = false;
+                for (const auto &s2 : casc) any_cross |= kHuberIsCross[s2.tap];
+                if (c == 0 && mode != 0 && any_cross) std::memcpy(W.par.data() + pad, r, static_cast<size_t>(n) * sizeof(int32_t));
+                const int32_t *par = (c == 1 && mode != 0) ? W.par.data() + pad : nullptr;
+                int32_t *o = W.res2.data() + pad, *o2 = W.res3.data() + pad;
+                std::vector<uint8_t> hb;
+                double best = est_bits(r, n);
+                int ns = 0;
+                for (const auto &s2 : casc) {
+                    if (kHuberIsCross[s2.tap] && par == nullptr) continue;
+                    int sh = 0;
+                    if (!run_stage(s2, r, par, n, o, W.reg.data(), sh)) continue;
+                    double const e = est_bits(o, n);
+                    if (e + 32.0 >= best) continue;
+                    best = e;
+                    HuberNlmsStage const st{static_cast<uint8_t>(s2.tap), static_cast<uint8_t>(s2.mu), static_cast<uint8_t>(s2.batch), false, static_cast<int8_t>(sh), 4u, static_cast<uint8_t>(s2.reg)};
+                    serialize_huber_stage(st, hb);
+                    ++ns;
+                    r = o;
+                    std::swap(o, o2);
+                }
+                *p++ = static_cast<uint8_t>(ns == 0 ? 0 : (0x80 | ns));
+                for (uint8_t const v : hb) *p++ = v;
                 tk(4);
             } else {
                 *p++ = 0;

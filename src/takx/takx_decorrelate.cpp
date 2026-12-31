@@ -1,3 +1,4 @@
+#include <cstdlib>
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
 #include "takx_predictor_internal.hpp"
@@ -1540,8 +1541,9 @@ namespace takx::detail {
                     std::vector<HuberNlmsStage> elig;
                     elig.reserve(cands.size());
                     unsigned rx_i = 0;
-                    unsigned const rx_mask = (preset == 2) ? static_cast<unsigned>(cands.size() == 8u ? RX(NC1, 255) : (cands.size() == 4u ? RX(NC2, 15) : RX(NC3, 3)))
+                    unsigned rx_mask = (preset == 2) ? static_cast<unsigned>(cands.size() == 8u ? RX(NC1, 255) : (cands.size() == 4u ? RX(NC2, 15) : RX(NC3, 3)))
                                                            : ((preset == 1) ? static_cast<unsigned>(RX(NL1, 7)) : ~0u);
+                    if (cands.size() == 1u) rx_mask = ~0u;
                     for (const auto &st : cands) {
                         if (((rx_mask >> (rx_i++)) & 1u) == 0u) continue;
                         int const T = kHuberTaps[st.tap_code & 7u];
@@ -1716,7 +1718,23 @@ namespace takx::detail {
                 };
 
                 bool used_cross = false;
-                if (preset <= 1) {
+                static char const *const rx_fixc = std::getenv("RX_FIXC");
+                if (rx_fixc != nullptr) {
+                    for (const char *p = rx_fixc; *p != 0;) {
+                        int v[4] = {0, 3, 1, 4};
+                        for (int k = 0; k < 4 && *p != 0 && *p != ','; ++k) {
+                            char *e = nullptr;
+                            v[k] = static_cast<int>(std::strtol(p, &e, 10));
+                            p = (*e == ':') ? e + 1 : e;
+                        }
+                        if (*p == ',') ++p;
+                        bool const cross = kHuberIsCross[v[0] & 7];
+                        if (cross && par_ptr == nullptr) continue;
+                        int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, cross ? par_ptr : nullptr);
+                        (void)run_stage_search({HuberNlmsStage{static_cast<uint8_t>(v[0]), static_cast<uint8_t>(v[1]), static_cast<uint8_t>(v[2]), false, sh, 4u,
+                                                               static_cast<uint8_t>(v[3])}});
+                    }
+                } else if (preset <= 1) {
                     int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
                     std::vector<HuberNlmsStage> c1 = {
                         {1u, 3u, 1u, false, sh, 4u, 3u},
@@ -1933,7 +1951,9 @@ namespace takx::detail {
                 }
             };
 
-            if (preset == 3) {
+            if (std::getenv("RX_FIXC") != nullptr) {
+                run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out);
+            } else if (preset == 3) {
                 size_t s1_gain = 0;
                 run_cascade(true, stages_out, final_out, added_macs_out, final_ggd_bytes_out, false, &s1_gain);
                 if (allow_both_dirs) {
