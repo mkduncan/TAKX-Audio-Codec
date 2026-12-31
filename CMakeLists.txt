@@ -601,6 +601,12 @@ if(TAKX_BUILD_TESTS)
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
                     TIMEOUT 300)
 
+                add_test(NAME folder_copy_suite
+                         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_folder_copy.py)
+                set_tests_properties(folder_copy_suite PROPERTIES
+                    ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
+                    TIMEOUT 300)
+
                 if(FFMPEG_EXECUTABLE)
                     add_test(NAME foreign_tags_suite
                              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_foreign_tags.py --require-ffmpeg)

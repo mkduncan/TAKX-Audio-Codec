@@ -527,6 +527,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-30 | `9dd32cc` (`main`) | `Release` ([52828606250](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52828606250)) | PASS | Dry run before `v2.18.0` |
 | 2026-12-30 | `9dd32cc` (`v2.18.0` tag) | `Release` ([52832088620](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52832088620)) | PASS | Published. Third attempt: two found no macOS machine |
 | 2026-12-30 | `9dd32cc` (`v2.18.0` tag) | `Public Corpus Benchmark` ([52832088502](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52832088502)), `Competitor Timing (Windows)` ([52832088497](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52832088497)) | PASS | The other runs of the tag |
+| 2026-12-31 | `29ac91e` (PR #129) | `Build & Test` ([52914945794](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52914945794)) | FAIL | clang-tidy: a vector of pairs with an incomplete type, which clang refuses with libstdc++. Repaired in the next commit |
+| 2026-12-31 | `29ac91e` (PR #129) | `Scheduled libFuzzer Fuzzing` ([52914958104](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52914958104)) | FAIL | `fuzz_tags` for one hour: did not compile, for the same reason. Run again after the repair |
 
 ---
 

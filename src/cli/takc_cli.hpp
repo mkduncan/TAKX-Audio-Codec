@@ -1003,8 +1003,9 @@ namespace takc_cli {
         bool use_takx = true;
         takio::AudioFormat decode_to = takio::AudioFormat::Unknown; // Flac or Wav: convert .tak/.takx files back
         bool dry_run = false;
-        bool prune = false;     // move and delete the outputs of moved and deleted sources
-        bool prune_all = false; // also when most sources are gone
+        bool prune = false;       // move and delete the outputs of moved and deleted sources
+        bool prune_all = false;   // also when most sources are gone
+        bool copy_others = false; // copy lossy music, covers, cue sheets, logs and playlists as they are
         bool takx_no_pitch = false;
         bool takx_no_sparse = false;
         bool takx_no_nlms = false;

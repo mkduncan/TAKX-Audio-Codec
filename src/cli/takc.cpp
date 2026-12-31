@@ -138,6 +138,9 @@ static void print_help(const char *prog_name) {
         << "                    that was changed since is only replaced with -overwrite.\n"
         << "  --dry-run         With -e or -d and a folder: lists what would be converted and what would fail,\n"
         << "                    and writes nothing\n"
+        << "  --copy-others     With -e or -d and a folder: copies MP3, AAC, Ogg, and Opus files, pictures, and\n"
+        << "                    .cue, .log, and .m3u files unchanged into <out_dir>. Without it, lossy files are\n"
+        << "                    decoded and stored lossless, and the others are left out\n"
         << "  --prune           With -e or -d and a folder: moves the outputs of moved sources and deletes the\n"
         << "                    outputs of deleted ones, if takc recorded them and they are unchanged. Not for\n"
         << "                    originals that you delete after converting them. Without --prune, takc only\n"
@@ -199,6 +202,7 @@ static int run_takc_main(int argc, char **argv) {
     bool dry_run = false;
     bool prune = false;
     bool prune_all = false;
+    bool copy_others = false;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -330,6 +334,8 @@ static int run_takc_main(int argc, char **argv) {
         } else if (arg == "--prune" || arg == "--prune=all") {
             prune = true;
             prune_all = arg == "--prune=all";
+        } else if (arg == "--copy-others") {
+            copy_others = true;
         } else if (arg == "-h" || arg == "--help") {
             print_help(argv[0]);
             return EXIT_SUCCESS;
@@ -614,9 +620,9 @@ static int run_takc_main(int argc, char **argv) {
             }
             if (verify_flag || test_only) {
                 if (want_file_info || force_encode || explicit_decode || recover_damaged ||
-                    (dry_run && (!restore_sources || record_sources)) || prune || !output_file.empty()) {
+                    (dry_run && (!restore_sources || record_sources)) || prune || copy_others || !output_file.empty()) {
                     std::cerr << "Error: folder verify (--verify / -t) takes a single folder, no output path, no "
-                                 "--prune, and --dry-run only with --restore.\n";
+                                 "--prune or --copy-others, and --dry-run only with --restore.\n";
                     return 1;
                 }
                 FolderVerifyOptions vopts;
@@ -692,6 +698,7 @@ static int run_takc_main(int argc, char **argv) {
             fopts.dry_run = dry_run;
             fopts.prune = prune;
             fopts.prune_all = prune_all;
+            fopts.copy_others = copy_others;
             return do_folder_convert(fopts);
         }
         if (verify_flag) {
@@ -715,8 +722,12 @@ static int run_takc_main(int argc, char **argv) {
         return 1;
     }
 
-    if (dry_run || prune) {
-        std::cerr << "Error: " << (dry_run ? "--dry-run" : "--prune") << " needs an existing folder as input.\n";
+    if (dry_run || prune || copy_others) {
+        std::cerr << "Error: "
+                  << (dry_run ? "--dry-run"
+                      : prune ? "--prune"
+                              : "--copy-others")
+                  << " needs an existing folder as input.\n";
         return 1;
     }
 

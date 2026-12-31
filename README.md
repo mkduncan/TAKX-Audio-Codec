@@ -335,6 +335,7 @@ takc --verify --source /path/to/music --restore /path/to/library   # and put dam
 takc --verify --source /path/to/music --record /path/to/library   # record the originals of an older library
 takc -d -f=flac /path/to/library /path/to/flac   # and back to .flac, or to .wav with -f=wav
 takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that would do
+takc -e -x -p2 --copy-others /path/to/music /path/to/library   # and copy .mp3 files, covers, and playlists as they are
 ```
 
 - Every output is checked before it gets its final name: a `.takx`, `.tak`, or `.flac` file is decoded and compared, and for a `.wav` file the checksums stored in the source must match. A file that fails is named on `stderr`, the others continue, and the exit code is `1`.
@@ -347,6 +348,7 @@ takc -d -f=flac --dry-run /path/to/library /path/to/flac   # only say what that 
 - **`-d -f=flac` converts several files at the same time,** as many as `-tn` allows; with `-tn1` it converts one after another. The files, their order in the messages, and the record are the same. With long files this can take about 1 GiB of memory. In the other directions one file already uses all threads.
 - **On a terminal, one line shows how far the run is and how long it will still take:** `[encode 3/10  37% 12s, 0:20 left] Album/song.wav`. The percentage and the time left follow from the size of the files that have to be converted; files that are skipped do not count, and a long file moves the line while it is converted. The time appears after one second of work. `--verify` shows the same. Nothing of this is written to a file or a pipe, or with `-q`.
 - **`--dry-run`** lists what would be converted and what would fail, and writes nothing. It reads only the start of each file, so damage further on shows only in the real run. Where `takc` would ask before it replaces a file, it counts the file as failed.
+- **What is not converted is counted.** The last lines say how many files were left out, and how many lossy ones (`.mp3`, `.aac`, `.ogg`, `.opus`) were decoded and stored lossless, which makes them larger and not better. **`--copy-others`** copies both kinds instead: lossy music, pictures (`.jpg`, `.png`, `.gif`, `.bmp`, `.webp`), `.cue`, `.log`, `.m3u`, and `.m3u8` files reach the library unchanged and with their names. Copies are recorded and follow the same rules as converted files: a second run copies only what changed, a copy that you edited stays unless you use `-overwrite`, and `--prune`, `--verify`, and `--verify --source` know them. Playlists and cue sheets still name the old files. An `.m4a` may hold lossless ALAC, so it is always converted.
 - Two sources that would get the same output name, such as `song.wav` and `song.flac` in one folder, are both refused.
 - The embedded pictures of one FLAC file may take up 12 MiB together. Pictures that do not fit are left out, with one warning that names the file.
 - Hybrid mode (`-lossy -c`), a correction file path (`-c=<path>`), `--seek`, and `--recover` work on single files only.
@@ -483,6 +485,7 @@ What it does not record:
 | `--restore` | With `--verify --source <music>` and a converted folder: replace each damaged original with one made from its copy, if that is proven to be the same, and keep the damaged file as `<name>.damaged` (see [above](#putting-damaged-originals-back---restore)) |
 | `--dry-run` | With `-e` or `-d` and a folder: list what would be converted and what would fail, and write nothing. With `--restore`: the same for damaged originals. |
 | `--prune` | With `-e` or `-d` and a folder: move the outputs of moved sources and delete the outputs of deleted ones, if `takc` wrote them and they are unchanged (see [above](#when-sources-are-moved-renamed-or-deleted)). With `--dry-run`, only list them. `--prune=all` does it even when more than half of the sources are gone. |
+| `--copy-others` | With `-e` or `-d` and a folder: copy lossy music, pictures, `.cue`, `.log`, and `.m3u` files unchanged into the output folder (see [above](#converting-a-folder)). |
 | `-x`, `-takx`, `--takx`, `--format=takx` | Use **TAK-X v2.1** format (`.takx` / `.takxc`) |
 | `-tak`, `--tak`, `--compat`, `--format=tak` | Force **TAK 2.3.3** compatible format (`.tak` / `.takc`) |
 | `--formats`, `-formats` | List all supported lossless and lossy audio formats and backends |
