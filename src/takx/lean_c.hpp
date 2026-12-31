@@ -71,6 +71,16 @@ namespace takx::detail::lean_c {
         f.bits = best;
     }
 
+    // Power spectrum times |1 - z^-1|^2: the autocorrelation of the first difference, without another pass over the samples.
+    inline void diff_acf(const double *r, int P, double *d) {
+        for (int k = 0; k <= P; ++k) d[k] = 2.0 * r[k] - r[k == 0 ? 1 : k - 1] - r[k + 1];
+    }
+
+    // The best pair of the four signals.
+    inline double pair_cost(const Fit *f) {
+        return std::min({f[0].bits + f[1].bits, f[0].bits + f[3].bits, f[1].bits + f[3].bits, f[2].bits + f[3].bits});
+    }
+
     inline bool expand(const Fit &f, uint8_t grid, int qbits, int32_t *c_rev, int32_t (*prog)[kMaxP]) {
         int64_t a[kMaxP]{};
         int const P = f.order, sh = 20 - qbits;
@@ -349,12 +359,33 @@ namespace takx::detail::lean_c {
             else if (k >= n - edge) w = 0.5 * (1.0 - takx::det::det_cos(stp * static_cast<double>(n - 1 - k)));
             win[static_cast<size_t>(k)] = w;
         }
-        Fit fit[4];
+        Fit fit[4], fitd[4];
+        int fd = 0;
+        bool const try_fd = RX(LEANFD, 0) != 0;
+        for (int pass = 0; pass < 2; ++pass) {
+        bool steep = false;
         for (int s = 0; s < 4; ++s) {
             for (size_t k = 0; k < un; ++k) fx[64 + k] = static_cast<double>(sig[s][k]) * win[k];
             double r[kMaxP + 4]{};
-            autocorr(fx.data() + 64, n, P, r);
+            autocorr(fx.data() + 64, n, P + 1, r);
+            if (try_fd && pass == 0) {
+                double d[kMaxP + 4]{};
+                steep |= s < 2 && r[1] > 0.95 * r[0];
+                diff_acf(r, P, d);
+                if (steep) levinson(d, n, P, grid, fitd[s]);
+            }
             levinson(r, n, P, grid, fit[s]);
+        }
+        if (pass == 1 || !steep || pair_cost(fitd) + 0.002 * static_cast<double>(n) + 16.0 >= pair_cost(fit)) break;
+        fd = 1;
+        for (size_t k = un - 1; k >= 1; --k) {
+            sig[0][k] -= sig[0][k - 1];
+            sig[1][k] -= sig[1][k - 1];
+        }
+        for (size_t k = 0; k < un; ++k) {
+            sig[3][k] = sig[0][k] - sig[1][k];
+            sig[2][k] = sig[1][k] + (sig[3][k] >> 1);
+        }
         }
         double const cost[4] = {fit[0].bits + fit[1].bits, fit[0].bits + fit[3].bits, fit[1].bits + fit[3].bits, fit[2].bits + fit[3].bits};
         int mode = 0;
@@ -376,7 +407,7 @@ namespace takx::detail::lean_c {
                 if (c2[m] < c2[mode]) mode = m;
         }
         static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
-        std::vector<uint8_t> o{0, static_cast<uint8_t>(mode), 0};
+        std::vector<uint8_t> o{static_cast<uint8_t>(fd << 5), static_cast<uint8_t>(mode), 0};
         std::vector<int16_t> reg;
         const auto &casc = cascade_spec();
         for (int c = 0; c < 2; ++c) {
