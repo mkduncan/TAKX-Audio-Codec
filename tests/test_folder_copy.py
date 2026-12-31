@@ -103,6 +103,8 @@ def main() -> int:
 
     def run(*cli_args: object, stop: str = "", **how: object) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **({"TAKC_TEST_STOP": stop} if stop else {})}
+        if "preexec_fn" in how:
+            env["LLVM_PROFILE_FILE"] = os.devnull  # with a limit for the size of files, the profile would be cut off
         return subprocess.run([takc, *map(str, cli_args)], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, **how)
 
     def output_of(r: subprocess.CompletedProcess[str]) -> str:
