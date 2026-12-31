@@ -32,7 +32,7 @@ def table(name, L, sets):
         a, b = sum(r[1] for r in R), sum(r[2] for r in R); use = [r for r in R if r[3] is not None]
         print(f"{name} {tag:8s} {a} -> {b} {100*(b/a-1):+.3f}% | table used in {len(use)} of {len(R)}, the others byte for byte as before | " + " ".join(f"{r[0][:24]}:{100*(r[2]/r[1]-1):+.2f}" for r in use), flush=True)
         if use: print(f"      released decoder: refused {sum(r[3][0] for r in use)} of {len(use)}, output left {sum(r[3][1] for r in use)}, says {sorted({r[3][2] for r in use})}", flush=True)
-table("corpus 2", T, [("p0", "p0", ""), ("p0 new", "p0", LEAN), ("p2", "p2", ""), ("p4m", "p4m", "")])
+table("corpus 2", T, [("p0 new", "p0", LEAN), ("p2", "p2", "")])
 def ints(i, secs=15):
     t = SRC[i]; b = t["bits_per_sample"]; raw = np.frombuffer(t["pcm"], np.uint8).reshape(-1, b // 8)
     x = np.frombuffer(t["pcm"], "<i2").astype(np.int64) if b == 16 else raw[:, 0].astype(np.int64) | raw[:, 1].astype(np.int64) << 8 | raw[:, 2].astype(np.int8).astype(np.int64) << 16
@@ -57,7 +57,7 @@ for t in K:
 print("\nCPU seconds, one thread, all tracks, median of 5 [range]")
 E = {}
 for r in range(5):
-    for tag, pre, env in (("p0 new", "p0", LEAN), ("p0 new + table", "p0", LEAN + " RX_VTAB=1"), ("p2", "p2", ""), ("p2 + table", "p2", "RX_VTAB=1")):
+    for tag, pre, env in (("p0 new", "p0", LEAN), ("p0 new + table", "p0", LEAN + " RX_VTAB=1")):
         if pre == "p2" and r > 2: continue
         e = {**os.environ, **dict(x.split("=") for x in env.split())}; o = work / "t.takx"; ea = da = 0
         for t in T:
