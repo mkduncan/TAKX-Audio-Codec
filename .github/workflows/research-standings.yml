@@ -47,6 +47,8 @@ jobs:
         with: { name: times, path: times.json, if-no-files-found: ignore }
   sizes:
     name: One-thread times, Linux
+    needs: times
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
