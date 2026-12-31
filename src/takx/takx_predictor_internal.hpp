@@ -9,6 +9,7 @@
 #include "takx/takx_codec.hpp"
 #include "takx/takx_rans.hpp"
 
+#include "takx/rx.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>

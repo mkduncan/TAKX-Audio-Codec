@@ -1,0 +1,26 @@
+name: Research complete files
+on:
+  push:
+    branches: [ exp/research-whole ]
+permissions:
+  contents: read
+jobs:
+  wild:
+    name: Complete files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { GH_TOKEN: "${{ github.token }}", OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1", PYTHONUNBUFFERED: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: lscpu | grep -E "Model name|^CPU\(s\)"
+      - run: bash tools/ci_apt_install.sh cmake ninja-build g++ ffmpeg python3-numpy
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools
+          key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
+          fail-on-cache-miss: true
+      - run: |
+          C="cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF"
+          $C -B b1 && cmake --build b1 --parallel --target takc && cp b1/bin/takc ./takc_fast
+          mkdir -p t/takx && gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+      - run: df -h . | tail -1 && python3 research/whole.py $PWD/takc_fast 36

@@ -6,6 +6,13 @@
 #include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
 
+#include "takx/rx.hpp"
+#include "lean_c.hpp"
+#include "vtable.hpp"
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__)
+#define RX_AVX2_PATH 1
+#include "lean.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -33,6 +40,7 @@ namespace takx {
         int compute_base_frame_samples(int preset, bool max_compression, uint32_t sample_rate,
                                        SampleFormat fmt) noexcept {
             int const p = std::clamp(preset, 0, 4);
+            if (RX(FRAME, 0) > 0) return RX(FRAME, 0);
             int base = (p == 0) ? 8192 : ((p == 1) ? 12288 : ((p == 2) ? 16384 : (max_compression ? 49152 : 32768)));
             if (sample_rate > 96000u)
                 base = (p >= 3) ? 24576 : std::min(65536, (base * 3) / 2);
@@ -214,6 +222,16 @@ namespace takx {
             hdr_info.lossy_quality = static_cast<uint8_t>(std::clamp(cfg.lossy_quality, 0, 5));
         }
 
+        std::shared_ptr<const detail::ValueTable> vtab;
+        std::vector<uint8_t> vtab_payload;
+        if (RX(VTAB, 0) != 0 && can_seek_in && !is_lossy && (wav.format == SampleFormat::Int16 || wav.format == SampleFormat::Int24)) {
+            auto const saved = wav_in.tellg();
+            vtab = detail::ValueTable::find(wav_in, wav.data_bytes, wav.format == SampleFormat::Int16 ? 2 : 3, vtab_payload);
+            wav_in.clear();
+            wav_in.seekg(saved, std::ios::beg);
+            if (vtab != nullptr) hdr_info.flags |= detail::kFlagHasValueTable;
+        }
+
         uint64_t bytes_written = 0;
         auto hdr_bytes = serialize_header(hdr_info);
         takx_out.write(reinterpret_cast<const char *>(hdr_bytes.data()),
@@ -234,6 +252,7 @@ namespace takx {
         if (!tags_payload.empty()) {
             write_chunk(takx_out, kChunkTags, tags_payload, bytes_written);
         }
+        if (vtab != nullptr) write_chunk(takx_out, detail::kChunkValueTable, vtab_payload, bytes_written);
 
         // Initialize .takxc correction sidecar if requested.
         uint64_t corr_bytes_written = 0;
@@ -405,6 +424,7 @@ namespace takx {
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
             // `cfg` is not copied: MSVC ends the program when a capture that follows a moved vector throws.
+            if (vtab != nullptr) main_chunk = vtab->number(main_chunk);
             auto encode_job = [raw = std::move(main_chunk), orig = std::move(corr_orig_chunk), write_corr,
                                fmt = wav.format, ch = wav.channels, n = frame_n, start_s,
                                &cfg]() -> EncodedFrameJobResult {
@@ -422,8 +442,35 @@ namespace takx {
                     unpack_pcm_float64(raw.data(), ch, n, bits);
                     encoded = detail::encode_float64_frame(bits, n, cfg, &job.stats);
                 } else {
+                    if (RX(LEAN, 0) != 0 && cfg.preset == 0 && (fmt == SampleFormat::Int16 || fmt == SampleFormat::Int24) && ch == 2)
+                    {
+#ifdef RX_AVX2_PATH
+                        if (takx::simd::cpu_supports_avx2()) encoded = detail::lean::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                        else
+#endif
+                            encoded = detail::lean_c::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
+                    }
                     std::vector<std::vector<int64_t>> planar;
-                    unpack_pcm_int(raw.data(), fmt, ch, n, planar);
+                    if (encoded.empty()) unpack_pcm_int(raw.data(), fmt, ch, n, planar);
+                    static int const probe = RX(PROBE, 0), probe_t = RX(PROBET, 3);
+                    if (encoded.empty() && probe > 0) {
+                        static int idx = 0;
+                        static bool use_full = false;
+                        if (idx++ % probe == 0) {
+                            auto copy = planar;
+                            encoded = detail::encode_int_frame(copy, n, cfg, &job.stats);
+                            rx_full = true;
+                            auto full = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                            rx_full = false;
+                            use_full = full.size() * 1000u < encoded.size() * static_cast<size_t>(1000 - probe_t);
+                            if (full.size() < encoded.size()) encoded = std::move(full);
+                        } else {
+                            rx_full = use_full;
+                            encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                            rx_full = false;
+                        }
+                    }
+                    if (encoded.empty())
                     encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
                 }
 
