@@ -12,9 +12,20 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_cover_art_and_tags import (  # noqa: E402
+    build_picture_block,
+    make_minimal_jpeg,
+    make_minimal_png,
+    make_pcm16_stereo,
+    write_flac_with_metadata,
+)
+from test_flac_cuesheet import extract_flac_blocks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 K_HEADER_SIZE = 34
 K_FOOTER_SIZE = 49
+K_CHUNK_TAGS = 0x03
 K_CHUNK_AUDIO_FRAME = 0x10
 K_CHUNK_FOOTER = 0xFF
 
@@ -44,6 +55,26 @@ def parse_tkx2_audio_and_footer(raw: bytes) -> tuple[list[bytes], dict[str, obje
             audio_chunks.append(raw[off:chunk_end])
         off = chunk_end
     raise AssertionError("missing footer")
+
+
+def read_tags_chunk(raw: bytes) -> dict[bytes, bytes]:
+    """The tags as they are stored, read without the program under test."""
+    off = K_HEADER_SIZE
+    while raw[off] != K_CHUNK_FOOTER:
+        plen = struct.unpack_from("<Q", raw, off + 1)[0]
+        if raw[off] == K_CHUNK_TAGS:
+            p = raw[off + 9 : off + 9 + plen]
+            tags: dict[bytes, bytes] = {}
+            pos = 4
+            for _ in range(struct.unpack_from("<I", p, 0)[0]):
+                klen, vlen = struct.unpack_from("<II", p, pos)
+                pos += 8
+                tags[p[pos : pos + klen]] = p[pos + klen : pos + klen + vlen]
+                pos += klen + vlen
+            assert pos == len(p), "trailing bytes in the tags chunk"
+            return tags
+        off += 9 + plen + 4
+    return {}
 
 
 def run_cmd(cmd: list[str], expect_ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -178,6 +209,76 @@ def main() -> int:
             assert longer.read_bytes() == orig_bytes + tail, "The refused file was changed"
             assert sorted(p.name for p in tmp.iterdir()) == files, "A refused edit left a file behind"
             passed += 1
+
+        # 12-16. Tags with several values: three artists, two pictures, and a text of 100 lines
+        artists = ["Ann \u00c5ngstr\u00f6m", "Ben", "Chlo\u00e9"]
+        lyrics = "\n".join(f"Line {i} \u2014 text = more" for i in range(100))
+        pictures = [
+            build_picture_block(3, "image/png", "Front", 2, 2, 24, 0, make_minimal_png()),
+            build_picture_block(4, "image/jpeg", "Back", 1, 1, 24, 0, make_minimal_jpeg()),
+        ]
+        flac = tmp / "many.flac"
+        write_flac_with_metadata(
+            flac,
+            make_pcm16_stereo(),
+            [("TITLE", "Old"), *(("ARTIST", a) for a in artists), ("LYRICS", lyrics), ("DATE", "1999")],
+            pictures,
+        )
+        many = tmp / "many.takx"
+        run_cmd([takc, "-e", "-x", "-p0", "-overwrite", str(flac), str(many)])
+        before = read_tags_chunk(many.read_bytes())
+        many_audio, _ = parse_tkx2_audio_and_footer(many.read_bytes())
+        assert before[b"ARTIST"] == "\0".join(artists).encode(), before[b"ARTIST"]
+        assert before[b"METADATA_BLOCK_PICTURE"].count(b"\0") == 1, "expected two pictures"
+        assert before[b"LYRICS"].count(b"\n") == 99, "expected a text of 100 lines"
+        passed += 1
+
+        for edit, key, value in (
+            (["--set", "TITLE=New"], b"TITLE", b"New"),
+            (["--remove", "DATE"], b"DATE", None),
+            (["--set", "ALBUM=Added"], b"ALBUM", b"Added"),
+            (["--add", "ARTIST=Dana"], b"ARTIST", before[b"ARTIST"] + b"\0Dana"),
+        ):
+            edited = tmp / "edited.takx"
+            edited.write_bytes(many.read_bytes())
+            run_cmd([tag_bin, "-i", *edit, str(edited)])
+            want = dict(before)
+            if value is None:
+                del want[key]
+            else:
+                want[key] = value
+            assert read_tags_chunk(edited.read_bytes()) == want, f"{edit} changed another tag"
+            assert parse_tkx2_audio_and_footer(edited.read_bytes())[0] == many_audio, "Audio frame bytes changed"
+        passed += 1
+
+        # A line for each value
+        listed = subprocess.run([tag_bin, "--get", "ARTIST", str(edited)], stdout=subprocess.PIPE, check=True).stdout
+        assert listed.decode("utf-8").splitlines() == [*artists, "Dana"], listed
+        listed = subprocess.run([tag_bin, str(edited)], stdout=subprocess.PIPE, check=True).stdout
+        assert b"\0" not in listed, "NUL in the list of tags"
+        lines = listed.decode("utf-8").splitlines()
+        assert [ln for ln in lines if ln.startswith("ARTIST=")] == [f"ARTIST={a}" for a in [*artists, "Dana"]], lines
+        assert sum(ln.startswith("METADATA_BLOCK_PICTURE=") for ln in lines) == 2, "expected a line for each picture"
+        passed += 1
+
+        # Every value arrives in a FLAC file made from the edited one
+        run_cmd([tag_bin, "-i", "--set", "TITLE=New", str(many)])
+        back = tmp / "back.flac"
+        run_cmd([takc, "-d", "-f=flac", "-overwrite", str(many), str(back)])
+        comments, _, back_pictures = extract_flac_blocks(back)
+        assert [v for k, v in comments if k.upper() == "ARTIST"] == artists, comments
+        assert [v for k, v in comments if k.upper() == "LYRICS"] == [lyrics], "The text of 100 lines changed"
+        assert [v for k, v in comments if k.upper() == "TITLE"] == ["New"], comments
+        assert back_pictures == pictures, "The pictures changed"
+        passed += 1
+
+        # --set replaces all values of its key, and a refused --add changes nothing
+        run_cmd([tag_bin, "-i", "--set", "ARTIST=Only", str(many)])
+        assert read_tags_chunk(many.read_bytes())[b"ARTIST"] == b"Only"
+        kept = many.read_bytes()
+        run_cmd([tag_bin, "-i", "--add", "=novalue", str(many)], expect_ok=False)
+        assert many.read_bytes() == kept, "A refused edit changed the file"
+        passed += 1
 
     print(f"SUMMARY [takx_tag_suite]: PASS={passed}, FAIL=0, TOTAL={passed}")
     return 0

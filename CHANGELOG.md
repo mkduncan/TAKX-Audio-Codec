@@ -7,6 +7,16 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Fixed
+- **`takx_tag` keeps every value of every tag.** Until now an edit of one tag cut all others down to their first value: a second artist was gone, and so was a second picture. This concerns `takx_tag`, `rewrite_tags` of the Python package, and `takx_rewrite_tags()` of the C interface in every version since 2.10.0, for `.takx` files with several values of one key. `takc` writes such files from `.flac` since 2.13.0, and from a `.tak` with several values since 2.10.0. What an edit removed cannot be found again in the `.takx` file; convert the original once more. `takx_encoder_add_tag()` (since 2.8.0) and `Encoder.add_tag` of the Python package had the same limit.
+
+### Added
+- **`takx_tag --add KEY=VALUE`** gives a tag one more value. `--set` replaces all values, as before.
+- **C interface 1.3.0:** `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` take and give the length of each key and value, so a value may hold a NUL. The older functions are as they were, and their descriptions say what they lose. `takx_rewrite_tags()` cannot know that a value came back shortened: use the new function for files that may hold several values of a key.
+
+### Changed behaviour
+- **`takx_tag` prints one line for each value** (`ARTIST=One`, `ARTIST=Two`) when it lists the tags and with `--get`. Until now it printed all values in one line with NUL bytes between them.
+
 ## [2.18.0] - 2026-12-30
 
 > **A damaged original is put back with one command.** `takc --verify --source <music> --restore <library>` makes it again from its copy, and replaces it only when the new file is proven to be the same. And a `.wav` that was damaged no longer replaces its good copy when its date has changed, too. Programs that use the library get an error instead of a crash when the memory runs out.

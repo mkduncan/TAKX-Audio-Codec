@@ -13,7 +13,7 @@ extern "C" {
 
 /** Semantic version of the TAK-X C11 ABI/API (independent of library release version). */
 #define TAKX_C_API_VERSION_MAJOR 1u
-#define TAKX_C_API_VERSION_MINOR 2u
+#define TAKX_C_API_VERSION_MINOR 3u
 #define TAKX_C_API_VERSION_PATCH 0u
 #define TAKX_C_API_VERSION_ENCODE(maj, min, pat)                                                                       \
     ((((uint32_t)(maj)) << 16u) | (((uint32_t)(min)) << 8u) | ((uint32_t)(pat)))
@@ -109,6 +109,19 @@ typedef struct takx_stream_info {
     uint8_t md5[16]; /**< Canonical interleaved PCM MD5 when has_md5 != 0. */
 } takx_stream_info;
 
+/**
+ * A tag with the lengths of its key and value, for takx_decoder_get_tag_sized(), takx_encoder_add_tag_sized(), and
+ * takx_rewrite_tags_sized(). A tag with several values, such as two artists or two pictures, holds them in one string
+ * with a NUL between each two, and value_len counts those NULs.
+ * @since C API 1.3.0
+ */
+typedef struct takx_tag_sized {
+    const char *key; /**< Non-NULL UTF-8 key. */
+    size_t key_len;  /**< Bytes in key, at least 1. */
+    const char *value;
+    size_t value_len; /**< Bytes in value. value may be NULL when this is 0. */
+} takx_tag_sized;
+
 /** Callbacks for reading a TKX2 stream. seek may be NULL for non-seekable streams. */
 typedef struct takx_decoder_callbacks {
     takx_read_fn read;
@@ -191,12 +204,21 @@ TAKX_API size_t takx_decoder_get_tag_count(const takx_decoder *dec);
  * Retrieves the key and value of tag `index` (0 <= index < count).
  * Returned pointers are NUL-terminated UTF-8 strings valid until takx_decoder_close() (or next tag chunk).
  * Any of out_key, out_key_len, out_value, out_value_len may be NULL.
+ * The value of a tag with several values has a NUL between each two of them. *out_value_len is the length of the whole;
+ * strlen() of the value stops at the end of the first.
  */
 TAKX_API takx_status takx_decoder_get_tag(const takx_decoder *dec, size_t index, const char **out_key,
                                           size_t *out_key_len, const char **out_value, size_t *out_value_len);
 
 /**
- * Looks up a metadata tag by exact NUL-terminated key.
+ * Stores tag `index` with the lengths of its key and value in *out_tag, as takx_rewrite_tags_sized() takes it. The
+ * pointers are valid as long as those of takx_decoder_get_tag().
+ * @since C API 1.3.0
+ */
+TAKX_API takx_status takx_decoder_get_tag_sized(const takx_decoder *dec, size_t index, takx_tag_sized *out_tag);
+
+/**
+ * Looks up a metadata tag by exact NUL-terminated key. Its value may hold NULs, as in takx_decoder_get_tag().
  * Returns TAKX_OK on match, or TAKX_ERR_OUT_OF_RANGE if not present.
  */
 TAKX_API takx_status takx_decoder_find_tag(const takx_decoder *dec, const char *key, const char **out_value,
@@ -232,8 +254,18 @@ TAKX_API void takx_encoder_config_init(takx_encoder_config *cfg);
 TAKX_API takx_status takx_encoder_create(const takx_encoder_callbacks *cb, const takx_encoder_config *cfg,
                                          takx_encoder **out_enc);
 
-/** Adds or replaces a UTF-8 metadata tag prior to the first takx_encoder_write_frames() or finish() call. */
+/**
+ * Adds or replaces a UTF-8 metadata tag prior to the first takx_encoder_write_frames() or finish() call.
+ * Takes the value up to its first NUL: of a tag with several values only the first is stored, and the function cannot
+ * tell. Use takx_encoder_add_tag_sized() for values that come from takx_decoder_get_tag() or another file.
+ */
 TAKX_API takx_status takx_encoder_add_tag(takx_encoder *enc, const char *key, const char *value);
+
+/**
+ * Like takx_encoder_add_tag(), with the lengths of key and value, so that a tag with several values keeps them all.
+ * @since C API 1.3.0
+ */
+TAKX_API takx_status takx_encoder_add_tag_sized(takx_encoder *enc, const takx_tag_sized *tag);
 
 /** Feeds num_frames interleaved PCM sample frames (num_frames * bytes_per_frame bytes) into the encoder. */
 TAKX_API takx_status takx_encoder_write_frames(takx_encoder *enc, const void *pcm_in, size_t num_frames);
@@ -246,7 +278,7 @@ TAKX_API void takx_encoder_destroy(takx_encoder *enc);
 
 /* --- Tag Rewrite API (added in C API 1.1.0) --- */
 
-/** UTF-8 metadata key/value pair for takx_rewrite_tags(). */
+/** UTF-8 metadata key/value pair for takx_rewrite_tags(). Cannot hold a tag with several values. */
 typedef struct takx_tag_entry {
     const char *key;   /**< Non-NULL, non-empty NUL-terminated UTF-8 tag key. */
     const char *value; /**< Non-NULL NUL-terminated UTF-8 tag value. */
@@ -264,10 +296,25 @@ typedef struct takx_tag_entry {
  * (since C API 1.2.0; takx_decoder_get_trailing_bytes() tells how much). Discard the output unless TAKX_OK is returned.
  *
  * Requires non-NULL in_cb->read and out_cb->write; seek callbacks are ignored.
+ *
+ * Takes each value up to its first NUL. A tag with several values (two artists, two pictures) keeps only the first of
+ * them when its value from takx_decoder_get_tag() is passed on. The function cannot tell this from an edit that removes
+ * the others, and returns TAKX_OK. Use takx_rewrite_tags_sized() to keep them.
  * @since C API 1.1.0
  */
 TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, const takx_encoder_callbacks *out_cb,
                                        const takx_tag_entry *tags, size_t tag_count);
+
+/**
+ * Like takx_rewrite_tags(), with the lengths of each key and value: the tags are written byte for byte as given. To
+ * change one tag, get all of them with takx_decoder_get_tag_sized(), replace that one, and pass them on.
+ *
+ * Returns TAKX_ERR_INVALID_ARG when a key appears twice, because one of the two would be lost. Give several values of
+ * one key as one value with a NUL between each two.
+ * @since C API 1.3.0
+ */
+TAKX_API takx_status takx_rewrite_tags_sized(const takx_decoder_callbacks *in_cb, const takx_encoder_callbacks *out_cb,
+                                             const takx_tag_sized *tags, size_t tag_count);
 
 #ifdef __cplusplus
 }

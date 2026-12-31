@@ -43,6 +43,15 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.16.0 Your Originals Are Safe Too (`V2160-01`–`V2160-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
+| 2.19.0 Tags and Covers Are Kept (`V2190-01`) | 1 | 0 | 1 | 0 | 0 | 0 |
+
+---
+
+## 2.19.0 Tags and Covers Are Kept
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2190-01 | An edit of one tag leaves every other one byte for byte as it was, also with several values: `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` (C interface 1.3.0), used by `takx_tag` and the Python package (`src/takx/takx_c.cpp`, `tools/takx_tag.c`, `bindings/python/`) | `implemented` | — | `takx_tag_suite` (3 artists, 2 pictures, a text of 100 lines), `python_bindings_suite`, `c_api_self_test` | The older functions keep their behaviour: their strings end at the first NUL |
 
 ---
 

@@ -159,6 +159,168 @@ namespace {
         }
     }
 
+    bool is_valid_sized_tag(const takx_tag_sized &tag) noexcept {
+        return tag.key != nullptr && tag.key_len > 0u && (tag.value != nullptr || tag.value_len == 0u);
+    }
+
+    std::string sized_tag_key(const takx_tag_sized &tag) {
+        return std::string(tag.key, tag.key_len);
+    }
+
+    std::string sized_tag_value(const takx_tag_sized &tag) {
+        return (tag.value_len == 0u) ? std::string() : std::string(tag.value, tag.value_len);
+    }
+
+    // The body of takx_rewrite_tags() and takx_rewrite_tags_sized().
+    // tools/check_tag_rewriter_fuzz_cov.py finds it by the start of its name.
+    takx_status takx_rewrite_tags_map(const takx_decoder_callbacks &in_cb, const takx_encoder_callbacks &out_cb,
+                                      const std::map<std::string, std::string> &new_tags) {
+        std::vector<uint8_t> tags_payload;
+        if (!new_tags.empty()) {
+            tags_payload = serialize_tags_payload(new_tags);
+            if (static_cast<uint64_t>(tags_payload.size()) > kMaxFrameChunkBytes) {
+                return TAKX_ERR_OUT_OF_RANGE;
+            }
+        }
+
+        std::array<uint8_t, kHeaderSize> hdr_in{};
+        ReadResult const hrr = cb_read_exact(in_cb, hdr_in.data(), hdr_in.size());
+        if (hrr == ReadResult::IoError) return TAKX_ERR_IO;
+        if (hrr == ReadResult::Eof) return TAKX_ERR_FORMAT;
+
+        TakxStreamInfo hdr_info = parse_header(hdr_in);
+        bool const had_seek_table = (hdr_info.flags & kFlagHasSeekTable) != 0u;
+        if (!tags_payload.empty()) {
+            hdr_info.flags |= kFlagHasTags;
+        } else {
+            hdr_info.flags &= static_cast<uint8_t>(~kFlagHasTags);
+        }
+
+        auto const hdr_out = serialize_header(hdr_info);
+        if (!cb_write_all(out_cb, hdr_out.data(), hdr_out.size())) return TAKX_ERR_IO;
+        uint64_t bytes_written = hdr_out.size();
+
+        bool tags_emitted = tags_payload.empty();
+        bool saw_audio = false;
+        std::vector<SeekEntry> seek_entries;
+        std::vector<uint8_t> payload;
+
+        auto flush_tags = [&]() -> takx_status {
+            if (tags_emitted) return TAKX_OK;
+            tags_emitted = true;
+            return cb_write_chunk(out_cb, kChunkTags, tags_payload, bytes_written);
+        };
+
+        for (;;) {
+            uint8_t type = 0u;
+            ReadResult const trr = cb_read_exact(in_cb, &type, 1u);
+            if (trr == ReadResult::IoError) return TAKX_ERR_IO;
+            if (trr == ReadResult::Eof) return TAKX_ERR_FORMAT;
+
+            if (type == kChunkFooter) {
+                std::array<uint8_t, kFooterSize> foot_in{};
+                foot_in[0] = kChunkFooter;
+                ReadResult const frr = cb_read_exact(in_cb, foot_in.data() + 1u, foot_in.size() - 1u);
+                if (frr == ReadResult::IoError) return TAKX_ERR_IO;
+                if (frr == ReadResult::Eof) return TAKX_ERR_FORMAT;
+
+                TakxStreamInfo foot_info = hdr_info;
+                parse_footer_bytes(foot_in, foot_info);
+
+                uint64_t trailing = 0u;
+                if (cb_count_rest(in_cb, trailing) == ReadResult::IoError) return TAKX_ERR_IO;
+                if (trailing > 0u) return TAKX_ERR_FORMAT; // the output would silently lack it
+
+                takx_status st = flush_tags();
+                if (st != TAKX_OK) return st;
+
+                uint64_t seek_table_offset = 0u;
+                if (had_seek_table) {
+                    // The audio-frame loop enforces seek_entries.size() <= kMaxSeekTableEntries.
+                    seek_table_offset = bytes_written;
+                    auto const st_payload = serialize_seek_table_payload(seek_entries);
+                    st = cb_write_chunk(out_cb, kChunkSeekTable, st_payload, bytes_written);
+                    if (st != TAKX_OK) return st;
+                }
+
+                std::array<uint8_t, kFooterSize> foot_out = foot_in;
+                write_u64(foot_out.data() + 17u, seek_table_offset);
+                uint32_t const fcrc = detail::crc32_ieee(foot_out.data(), 41u);
+                write_u32(foot_out.data() + 41u, fcrc);
+                if (!cb_write_all(out_cb, foot_out.data(), foot_out.size())) return TAKX_ERR_IO;
+                return TAKX_OK;
+            }
+
+            uint8_t raw_hdr[9]{};
+            raw_hdr[0] = type;
+            ReadResult const lrr = cb_read_exact(in_cb, raw_hdr + 1u, 8u);
+            if (lrr == ReadResult::IoError) return TAKX_ERR_IO;
+            if (lrr == ReadResult::Eof) return TAKX_ERR_FORMAT;
+
+            uint64_t const plen = read_u64(raw_hdr + 1u);
+            uint64_t const max_allowed = (type == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
+            if (plen > max_allowed) return TAKX_ERR_FORMAT;
+
+            ReadResult const prr = cb_read_payload(in_cb, plen, payload);
+            if (prr == ReadResult::IoError) return TAKX_ERR_IO;
+            if (prr == ReadResult::Eof) return TAKX_ERR_FORMAT;
+
+            uint8_t crc_b[4]{};
+            ReadResult const crr = cb_read_exact(in_cb, crc_b, 4u);
+            if (crr == ReadResult::IoError) return TAKX_ERR_IO;
+            if (crr == ReadResult::Eof) return TAKX_ERR_FORMAT;
+
+            if (detail::crc32_chunk(type, plen, payload.data()) != read_u32(crc_b)) {
+                return TAKX_ERR_CORRUPT;
+            }
+
+            if (type == kChunkTags || type == kChunkSeekTable) {
+                continue;
+            }
+            if (type == kChunkWaveMeta) {
+                validate_wave_meta(payload);
+                if (!cb_write_all(out_cb, raw_hdr, sizeof(raw_hdr)) ||
+                    !cb_write_all(out_cb, payload.data(), payload.size()) ||
+                    !cb_write_all(out_cb, crc_b, sizeof(crc_b))) {
+                    return TAKX_ERR_IO;
+                }
+                bytes_written += 9ULL + plen + 4ULL;
+                if (!saw_audio) {
+                    takx_status const st = flush_tags();
+                    if (st != TAKX_OK) return st;
+                }
+                continue;
+            }
+            if (type == kChunkAudioFrame) {
+                if (plen < 12ULL) return TAKX_ERR_FORMAT;
+                uint64_t const f_start = read_u64(payload.data());
+                uint32_t const f_n = read_u32(payload.data() + 8u);
+                if (f_n < 1u || f_n > kMaxFrameSamples) return TAKX_ERR_FORMAT;
+                takx_status const st = flush_tags();
+                if (st != TAKX_OK) return st;
+                saw_audio = true;
+                if (had_seek_table) {
+                    if (seek_entries.size() >= static_cast<size_t>(kMaxSeekTableEntries)) {
+                        return TAKX_ERR_OUT_OF_RANGE;
+                    }
+                    SeekEntry se;
+                    se.start_sample = f_start;
+                    se.file_offset = bytes_written;
+                    se.n_samples = f_n;
+                    seek_entries.push_back(se);
+                }
+                // Copy raw audio frame header, payload, and CRC-32 verbatim without touching audio bytes.
+                if (!cb_write_all(out_cb, raw_hdr, sizeof(raw_hdr)) ||
+                    !cb_write_all(out_cb, payload.data(), payload.size()) ||
+                    !cb_write_all(out_cb, crc_b, sizeof(crc_b))) {
+                    return TAKX_ERR_IO;
+                }
+                bytes_written += 9ULL + plen + 4ULL;
+                continue;
+            }
+            return TAKX_ERR_FORMAT;
+        }
+    }
 } // namespace
 
 struct takx_decoder {
@@ -753,6 +915,11 @@ TAKX_API takx_status takx_decoder_get_tag(const takx_decoder *dec, size_t index,
     return TAKX_OK;
 }
 
+TAKX_API takx_status takx_decoder_get_tag_sized(const takx_decoder *dec, size_t index, takx_tag_sized *out_tag) {
+    if (out_tag == nullptr) return TAKX_ERR_INVALID_ARG;
+    return takx_decoder_get_tag(dec, index, &out_tag->key, &out_tag->key_len, &out_tag->value, &out_tag->value_len);
+}
+
 TAKX_API takx_status takx_decoder_find_tag(const takx_decoder *dec, const char *key, const char **out_value,
                                            size_t *out_value_len) {
     if (dec == nullptr || key == nullptr) return TAKX_ERR_INVALID_ARG;
@@ -1026,6 +1193,19 @@ TAKX_API takx_status takx_encoder_add_tag(takx_encoder *enc, const char *key, co
     }
 }
 
+TAKX_API takx_status takx_encoder_add_tag_sized(takx_encoder *enc, const takx_tag_sized *tag) {
+    if (enc == nullptr || tag == nullptr || !is_valid_sized_tag(*tag)) return TAKX_ERR_INVALID_ARG;
+    if (enc->header_written || enc->finished || enc->failed) return TAKX_ERR_STATE;
+    try {
+        enc->tags[sized_tag_key(*tag)] = sized_tag_value(*tag);
+        return TAKX_OK;
+    } catch (const std::bad_alloc &) {
+        return TAKX_ERR_NO_MEMORY;
+    } catch (...) {
+        return TAKX_ERR_INTERNAL;
+    }
+}
+
 TAKX_API takx_status takx_encoder_write_frames(takx_encoder *enc, const void *pcm_in, size_t num_frames) {
     if (enc == nullptr) return TAKX_ERR_INVALID_ARG;
     if (enc->finished || enc->failed) return TAKX_ERR_STATE;
@@ -1166,152 +1346,32 @@ TAKX_API takx_status takx_rewrite_tags(const takx_decoder_callbacks *in_cb, cons
             }
             new_tags[std::string(tags[i].key)] = std::string(tags[i].value);
         }
+        return takx_rewrite_tags_map(*in_cb, *out_cb, new_tags);
+    } catch (const std::bad_alloc &) {
+        return TAKX_ERR_NO_MEMORY;
+    } catch (const std::exception &ex) {
+        return classify_exception(ex);
+    } catch (...) {
+        return TAKX_ERR_INTERNAL;
+    }
+}
 
-        std::vector<uint8_t> tags_payload;
-        if (!new_tags.empty()) {
-            tags_payload = serialize_tags_payload(new_tags);
-            if (static_cast<uint64_t>(tags_payload.size()) > kMaxFrameChunkBytes) {
-                return TAKX_ERR_OUT_OF_RANGE;
+TAKX_API takx_status takx_rewrite_tags_sized(const takx_decoder_callbacks *in_cb, const takx_encoder_callbacks *out_cb,
+                                             const takx_tag_sized *tags, size_t tag_count) {
+    if (in_cb == nullptr || in_cb->read == nullptr || out_cb == nullptr || out_cb->write == nullptr) {
+        return TAKX_ERR_INVALID_ARG;
+    }
+    if (tag_count > 0u && tags == nullptr) return TAKX_ERR_INVALID_ARG;
+
+    try {
+        std::map<std::string, std::string> new_tags;
+        for (size_t i = 0u; i < tag_count; ++i) {
+            if (!is_valid_sized_tag(tags[i])) return TAKX_ERR_INVALID_ARG;
+            if (!new_tags.emplace(sized_tag_key(tags[i]), sized_tag_value(tags[i])).second) {
+                return TAKX_ERR_INVALID_ARG; // one of the two would be lost
             }
         }
-
-        std::array<uint8_t, kHeaderSize> hdr_in{};
-        ReadResult const hrr = cb_read_exact(*in_cb, hdr_in.data(), hdr_in.size());
-        if (hrr == ReadResult::IoError) return TAKX_ERR_IO;
-        if (hrr == ReadResult::Eof) return TAKX_ERR_FORMAT;
-
-        TakxStreamInfo hdr_info = parse_header(hdr_in);
-        bool const had_seek_table = (hdr_info.flags & kFlagHasSeekTable) != 0u;
-        if (!tags_payload.empty()) {
-            hdr_info.flags |= kFlagHasTags;
-        } else {
-            hdr_info.flags &= static_cast<uint8_t>(~kFlagHasTags);
-        }
-
-        auto const hdr_out = serialize_header(hdr_info);
-        if (!cb_write_all(*out_cb, hdr_out.data(), hdr_out.size())) return TAKX_ERR_IO;
-        uint64_t bytes_written = hdr_out.size();
-
-        bool tags_emitted = tags_payload.empty();
-        bool saw_audio = false;
-        std::vector<SeekEntry> seek_entries;
-        std::vector<uint8_t> payload;
-
-        auto flush_tags = [&]() -> takx_status {
-            if (tags_emitted) return TAKX_OK;
-            tags_emitted = true;
-            return cb_write_chunk(*out_cb, kChunkTags, tags_payload, bytes_written);
-        };
-
-        for (;;) {
-            uint8_t type = 0u;
-            ReadResult const trr = cb_read_exact(*in_cb, &type, 1u);
-            if (trr == ReadResult::IoError) return TAKX_ERR_IO;
-            if (trr == ReadResult::Eof) return TAKX_ERR_FORMAT;
-
-            if (type == kChunkFooter) {
-                std::array<uint8_t, kFooterSize> foot_in{};
-                foot_in[0] = kChunkFooter;
-                ReadResult const frr = cb_read_exact(*in_cb, foot_in.data() + 1u, foot_in.size() - 1u);
-                if (frr == ReadResult::IoError) return TAKX_ERR_IO;
-                if (frr == ReadResult::Eof) return TAKX_ERR_FORMAT;
-
-                TakxStreamInfo foot_info = hdr_info;
-                parse_footer_bytes(foot_in, foot_info);
-
-                uint64_t trailing = 0u;
-                if (cb_count_rest(*in_cb, trailing) == ReadResult::IoError) return TAKX_ERR_IO;
-                if (trailing > 0u) return TAKX_ERR_FORMAT; // the output would silently lack it
-
-                takx_status st = flush_tags();
-                if (st != TAKX_OK) return st;
-
-                uint64_t seek_table_offset = 0u;
-                if (had_seek_table) {
-                    // The audio-frame loop enforces seek_entries.size() <= kMaxSeekTableEntries.
-                    seek_table_offset = bytes_written;
-                    auto const st_payload = serialize_seek_table_payload(seek_entries);
-                    st = cb_write_chunk(*out_cb, kChunkSeekTable, st_payload, bytes_written);
-                    if (st != TAKX_OK) return st;
-                }
-
-                std::array<uint8_t, kFooterSize> foot_out = foot_in;
-                write_u64(foot_out.data() + 17u, seek_table_offset);
-                uint32_t const fcrc = detail::crc32_ieee(foot_out.data(), 41u);
-                write_u32(foot_out.data() + 41u, fcrc);
-                if (!cb_write_all(*out_cb, foot_out.data(), foot_out.size())) return TAKX_ERR_IO;
-                return TAKX_OK;
-            }
-
-            uint8_t raw_hdr[9]{};
-            raw_hdr[0] = type;
-            ReadResult const lrr = cb_read_exact(*in_cb, raw_hdr + 1u, 8u);
-            if (lrr == ReadResult::IoError) return TAKX_ERR_IO;
-            if (lrr == ReadResult::Eof) return TAKX_ERR_FORMAT;
-
-            uint64_t const plen = read_u64(raw_hdr + 1u);
-            uint64_t const max_allowed = (type == kChunkWaveMeta) ? kMaxMetaChunkBytes : kMaxFrameChunkBytes;
-            if (plen > max_allowed) return TAKX_ERR_FORMAT;
-
-            ReadResult const prr = cb_read_payload(*in_cb, plen, payload);
-            if (prr == ReadResult::IoError) return TAKX_ERR_IO;
-            if (prr == ReadResult::Eof) return TAKX_ERR_FORMAT;
-
-            uint8_t crc_b[4]{};
-            ReadResult const crr = cb_read_exact(*in_cb, crc_b, 4u);
-            if (crr == ReadResult::IoError) return TAKX_ERR_IO;
-            if (crr == ReadResult::Eof) return TAKX_ERR_FORMAT;
-
-            if (detail::crc32_chunk(type, plen, payload.data()) != read_u32(crc_b)) {
-                return TAKX_ERR_CORRUPT;
-            }
-
-            if (type == kChunkTags || type == kChunkSeekTable) {
-                continue;
-            }
-            if (type == kChunkWaveMeta) {
-                validate_wave_meta(payload);
-                if (!cb_write_all(*out_cb, raw_hdr, sizeof(raw_hdr)) ||
-                    !cb_write_all(*out_cb, payload.data(), payload.size()) ||
-                    !cb_write_all(*out_cb, crc_b, sizeof(crc_b))) {
-                    return TAKX_ERR_IO;
-                }
-                bytes_written += 9ULL + plen + 4ULL;
-                if (!saw_audio) {
-                    takx_status const st = flush_tags();
-                    if (st != TAKX_OK) return st;
-                }
-                continue;
-            }
-            if (type == kChunkAudioFrame) {
-                if (plen < 12ULL) return TAKX_ERR_FORMAT;
-                uint64_t const f_start = read_u64(payload.data());
-                uint32_t const f_n = read_u32(payload.data() + 8u);
-                if (f_n < 1u || f_n > kMaxFrameSamples) return TAKX_ERR_FORMAT;
-                takx_status const st = flush_tags();
-                if (st != TAKX_OK) return st;
-                saw_audio = true;
-                if (had_seek_table) {
-                    if (seek_entries.size() >= static_cast<size_t>(kMaxSeekTableEntries)) {
-                        return TAKX_ERR_OUT_OF_RANGE;
-                    }
-                    SeekEntry se;
-                    se.start_sample = f_start;
-                    se.file_offset = bytes_written;
-                    se.n_samples = f_n;
-                    seek_entries.push_back(se);
-                }
-                // Copy raw audio frame header, payload, and CRC-32 verbatim without touching audio bytes.
-                if (!cb_write_all(*out_cb, raw_hdr, sizeof(raw_hdr)) ||
-                    !cb_write_all(*out_cb, payload.data(), payload.size()) ||
-                    !cb_write_all(*out_cb, crc_b, sizeof(crc_b))) {
-                    return TAKX_ERR_IO;
-                }
-                bytes_written += 9ULL + plen + 4ULL;
-                continue;
-            }
-            return TAKX_ERR_FORMAT;
-        }
+        return takx_rewrite_tags_map(*in_cb, *out_cb, new_tags);
     } catch (const std::bad_alloc &) {
         return TAKX_ERR_NO_MEMORY;
     } catch (const std::exception &ex) {
