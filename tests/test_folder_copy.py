@@ -36,6 +36,27 @@ def lossy_file(ext: str, seed: int, size: int = 9000, title: str = "Old") -> byt
     return b"OggS" + audio
 
 
+def ogg_page(number: int, packets: list[bytes]) -> bytes:
+    sizes = b"".join(bytes([255] * (len(p) // 255) + [len(p) % 255]) for p in packets)
+    head = b"OggS\0" + bytes([2 if number == 0 else 0]) + bytes(8) + b"takx" + number.to_bytes(4, "little")
+    page = head + bytes(4) + bytes([len(sizes)]) + sizes + b"".join(packets)
+    crc = 0
+    for byte in page:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = (crc << 1 ^ 0x04C11DB7 if crc & 0x80000000 else crc << 1) & 0xFFFFFFFF
+    return page[:22] + crc.to_bytes(4, "little") + page[26:]
+
+
+def opus_file(title: str, seed: int = 1) -> tuple[bytes, int]:
+    """An .opus file with one comment, and where its audio begins."""
+    comment = f"TITLE={title}".encode()
+    tags = b"OpusTags" + (4).to_bytes(4, "little") + b"takx" + (1).to_bytes(4, "little") + len(comment).to_bytes(4, "little") + comment
+    start = ogg_page(0, [b"OpusHead" + bytes((1, 2, 56, 1, 0x80, 0xBB, 0, 0, 0, 0, 0))]) + ogg_page(1, [tags])
+    noise = random.Random(seed)
+    return start + b"".join(ogg_page(n, [noise.randbytes(300) for _ in range(10)]) for n in range(2, 5)), len(start)
+
+
 def text_file(ext: str, seed: int) -> bytes:
     return f"{ext} {seed}\r\nLine 2: für Élise\n".encode() * (seed % 5)  # some are empty
 
@@ -251,6 +272,17 @@ def main() -> int:
             flip_byte_in_file(src / "b.mp3", len(new) - len(tail) - 40, keep_mtime=False)
             r = run(*OPTIONS, "-q", src, lib)
             check(r.returncode == 1 and (lib / "b.mp3").read_bytes() == new, f"damage just before the {label}: the good copy stays", output_of(r))
+
+        old, audio = opus_file("Take One of Ten")
+        new = opus_file("Take Two of Ten")[0]
+        for name in ("b.opus", "b.ogg"):
+            start_with({name: old}, *OPTIONS)
+            replace(src / name, new)
+            r = run(*OPTIONS, "-q", src, lib)
+            check(r.returncode == 0 and (lib / name).read_bytes() == new, f"a new title of the same length, {name}: copied again", output_of(r))
+            flip_byte_in_file(src / name, audio + 50, keep_mtime=False)
+            r = run(*OPTIONS, "-q", src, lib)
+            check(r.returncode == 1 and (lib / name).read_bytes() == new, f"damage just behind the tags of {name}: the good copy stays", output_of(r))
 
         for keep_date in (True, False):
             start_with(base, *OPTIONS)

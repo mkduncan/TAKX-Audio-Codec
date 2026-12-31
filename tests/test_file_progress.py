@@ -114,7 +114,7 @@ def main() -> int:
         music, library = tmp / "music", tmp / "library"
         music.mkdir()
         piece = fc.make_pcm16_stereo(88200, 7)
-        for name, pieces in (("a", 1), ("b", 1), ("c", 1), ("d", 60)):
+        for name, pieces in (("a", 1), ("b", 1), ("c", 1), ("d", 24)):
             fc.write_wav_16s(music / f"{name}.wav", piece * pieces)
         encode = [takc, "-e", "-x", "-p2", "-tn1", str(music), str(library)]
 
@@ -124,7 +124,7 @@ def main() -> int:
 
         rc, text, _ = on_terminal(encode, tag_token="left", timeout_s=100.0)
         percents, left = folder(text)
-        in_last = sorted({p for p in percents if 5 < p < 100})
+        in_last = sorted({p for p in percents if 12 < p < 100})  # the other three are a ninth of all
         check(rc == 0 and percents == sorted(percents) and len(in_last) >= 3, "the percentage rises inside a long file", f"rc={rc}, {percents}")
         check(len(left) >= 1, "a folder run shows the time left", f"{left}")
         os.utime(music / "a.wav", (1, 1))
@@ -134,7 +134,7 @@ def main() -> int:
         check(rc == 0 and percents == sorted(percents) and len([p for p in percents if 5 < p < 90]) >= 3, "files that are skipped do not count", f"rc={rc}, {percents}")
         rc, text, _ = on_terminal([takc, "--verify", str(library)], tag_token="left", timeout_s=100.0)
         check(rc == 0 and folder(text)[0] == sorted(folder(text)[0]), "--verify", f"rc={rc}, {folder(text)[0]}")
-        for label, cmd in (("encoding", [*encode, "-overwrite"]), ("verifying", [takc, "--verify", str(library)]), ("decoding", [takc, "-d", "-f=flac", str(library), str(tmp / "flac")])):
+        for label, cmd in (("encoding", [takc, "-e", "-x", "-p0", "-overwrite", str(music), str(library)]), ("verifying", [takc, "--verify", str(library)]), ("decoding", [takc, "-d", "-f=flac", str(library), str(tmp / "flac")])):
             r = fc.run_takc(cmd[0], cmd[1:])
             check(r.returncode == 0 and "\r" not in r.stdout and not folder(r.stdout)[0], f"{label} a folder into a pipe shows no progress", r.stdout[:80])
 

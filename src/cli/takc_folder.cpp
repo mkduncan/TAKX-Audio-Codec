@@ -2150,6 +2150,29 @@ namespace takc_cli {
                                           const std::filesystem::path &dst_fs, const SourceState &recorded, int threads,
                                           bool ignore_header_size, std::optional<bool> lossy);
 
+        // Where the comments of an Ogg file end: with the second packet of its first stream. 0 when that is not found.
+        uint64_t ogg_comments_end(std::istream &is) {
+            uint64_t page = 0u;
+            uint32_t packets = 0u;
+            std::array<char, 27> head{};
+            std::array<char, 255> sizes{};
+            std::array<char, 4> stream{};
+            while (is.seekg(static_cast<std::streamoff>(page)) && is.read(head.data(), head.size()) &&
+                   std::memcmp(head.data(), "OggS", 4u) == 0) {
+                auto const count = static_cast<unsigned char>(head[26]);
+                if (!is.read(sizes.data(), count)) break;
+                if (page == 0u) std::memcpy(stream.data(), &head[14], 4u);
+                bool const is_first_stream = std::memcmp(stream.data(), &head[14], 4u) == 0;
+                page += 27u + count;
+                for (size_t i = 0u; i < count; ++i) {
+                    auto const size = static_cast<unsigned char>(sizes[i]);
+                    page += size;
+                    if (is_first_stream && size < 255u && ++packets == 2u) return page;
+                }
+            }
+            return 0u;
+        }
+
         // For a lossy file of the same size as its copy: the one spot in which they differ, if there is only one of
         // less than 64 KiB and of at most half the file, and it is not among the tags. Empty when it was edited, as
         // far as that shows, or when the copy is not as takc wrote it.
@@ -2168,19 +2191,17 @@ namespace takc_cli {
             uint64_t first = std::numeric_limits<uint64_t>::max();
             uint64_t last = 0u;
             uint64_t size = 0u;
-            uint64_t tags_end = 0u;
+            uint64_t tags_end = ogg_comments_end(b);
+            b.clear();
+            b.seekg(0);
             std::string tail;
             while (a && b) {
                 a.read(in_a.data(), static_cast<std::streamsize>(in_a.size()));
                 b.read(in_b.data(), static_cast<std::streamsize>(in_b.size()));
                 auto const n = static_cast<size_t>(std::min(a.gcount(), b.gcount()));
-                if (size == 0u && n >= 10u) {
+                if (size == 0u && n >= 10u && std::memcmp(in_b.data(), "ID3", 3u) == 0) {
                     auto const byte = [&in_b](size_t i) { return static_cast<uint64_t>(in_b[i] & 0x7F); };
-                    if (std::memcmp(in_b.data(), "ID3", 3u) == 0) {
-                        tags_end = 10u + (byte(6u) << 21) + (byte(7u) << 14) + (byte(8u) << 7) + byte(9u);
-                    } else if (std::memcmp(in_b.data(), "OggS", 4u) == 0) {
-                        tags_end = kSpot; // where the comments begin; they are at most a few pages
-                    }
+                    tags_end = 10u + (byte(6u) << 21) + (byte(7u) << 14) + (byte(8u) << 7) + byte(9u);
                 }
                 for (size_t i = 0u; i < n; ++i) {
                     if (in_a[i] == in_b[i]) continue;

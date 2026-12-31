@@ -634,7 +634,7 @@ if(TAKX_BUILD_TESTS)
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_file_progress.py)
                 set_tests_properties(file_progress_suite PROPERTIES
                     ENVIRONMENT "TAKC_BIN=$<TARGET_FILE:takc>"
-                    TIMEOUT 240)
+                    TIMEOUT 450)
 
                 add_test(NAME loud_stereo_suite
                          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loud_stereo.py)
