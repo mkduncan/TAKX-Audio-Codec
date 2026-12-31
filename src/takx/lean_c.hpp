@@ -244,6 +244,23 @@ namespace takx::detail::lean_c {
         for (int i = 0; i < bytes; ++i) p.push_back(static_cast<uint8_t>(v >> (8 * i)));
     }
 
+    // The shape of the distribution with the smallest cost, from the counts of (scale, symbol).
+    inline int best_shape(const uint32_t (*cnt)[32]) {
+        const auto &bank = rans::get_fast_ggd_bank();
+        uint64_t best = ~uint64_t{0};
+        int sh = 0;
+        for (int k = 0; k < 8; ++k) {
+            uint64_t c = 0;
+            for (size_t l = 0; l < 24; ++l)
+                for (size_t s = 0; s < 25; ++s) c += static_cast<uint64_t>(cnt[l][s]) * bank[static_cast<size_t>(k)][l].cost_q6[s];
+            if (c < best) {
+                best = c;
+                sh = k;
+            }
+        }
+        return sh;
+    }
+
     inline std::vector<uint8_t> entropy(const int32_t *r, int n, int shape) {
         std::vector<uint8_t> none;
         constexpr int SL = 128;
@@ -287,6 +304,11 @@ namespace takx::detail::lean_c {
             }
         }
         B.end();
+        if (RX(LEANSH, 0) != 0) {
+            uint32_t cnt[24][32]{};
+            for (size_t i = 0; i < static_cast<size_t>(n); ++i) ++cnt[sc[i]][sym[i]];
+            shape = best_shape(cnt);
+        }
         uint32_t st[4] = {65536u, 65536u, 65536u, 65536u};
         std::vector<uint16_t> w;
         for (int i = n - 1; i >= 0; --i) {
@@ -360,6 +382,7 @@ namespace takx::detail::lean_c {
             win[static_cast<size_t>(k)] = w;
         }
         Fit fit[4], fitd[4];
+        double rd[4][kMaxP + 4]{};
         int fd = 0;
         bool const try_fd = RX(LEANFD, 0) != 0;
         for (int pass = 0; pass < 2; ++pass) {
@@ -369,13 +392,13 @@ namespace takx::detail::lean_c {
             double r[kMaxP + 4]{};
             autocorr(fx.data() + 64, n, P + 1, r);
             if (try_fd && pass == 0) {
-                double d[kMaxP + 4]{};
                 steep |= s < 2 && r[1] > 0.95 * r[0];
-                diff_acf(r, P, d);
-                if (steep) levinson(d, n, P, grid, fitd[s]);
+                diff_acf(r, P, rd[s]);
             }
             levinson(r, n, P, grid, fit[s]);
         }
+        if (pass == 0 && steep)
+            for (int s = 0; s < 4; ++s) levinson(rd[s], n, P, grid, fitd[s]);
         if (pass == 1 || !steep || pair_cost(fitd) + 0.002 * static_cast<double>(n) + 16.0 >= pair_cost(fit)) break;
         fd = 1;
         for (size_t k = un - 1; k >= 1; --k) {
