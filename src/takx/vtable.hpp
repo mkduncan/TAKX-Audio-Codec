@@ -119,19 +119,21 @@ namespace takx::detail {
             std::vector<uint8_t> buf(b << 20);
             std::vector<int32_t> pick;
             uint64_t seen = 0;
+            uint32_t low = 0; // low bits that are zero in every value are stored without cost by each frame: they are no reason for a table
             uint32_t const org = t->origin();
             auto share = [&]() -> double { // used values near zero as a share of what ordinary audio of this length would use
                 std::vector<int32_t> s = pick;
                 if (s.size() < 256) return 1.0;
                 std::nth_element(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(s.size() / 2), s.end());
-                int64_t const q = std::max<int32_t>(4, s[s.size() / 2]);
+                int const tz = low == 0 ? 0 : std::countr_zero(low);
+                int64_t const st = int64_t{1} << tz, q = std::max<int64_t>(4 * st, (s[s.size() / 2] >> tz) << tz);
                 uint64_t used = 0, inside = 0;
-                for (int64_t v = -q; v <= q; ++v) {
+                for (int64_t v = -q; v <= q; v += st) {
                     int64_t const u = v + org;
                     if (u >= 0 && u < 2 * static_cast<int64_t>(org)) used += (t->bits[static_cast<size_t>(u >> 6)] >> (u & 63)) & 1u;
                 }
                 for (int32_t const v : pick) inside += v <= q ? 1u : 0u;
-                double const cells = static_cast<double>(2 * q + 1);
+                double const cells = static_cast<double>(2 * (q >> tz) + 1);
                 double const per = static_cast<double>(inside) / static_cast<double>(pick.size()) * static_cast<double>(seen) / cells;
                 return static_cast<double>(used) / cells / (1.0 - takx::det::det_exp(-0.6 * per));
             };
@@ -141,6 +143,7 @@ namespace takx::detail {
                 size_t const got = static_cast<size_t>(in.gcount()) / b * b;
                 for (size_t i = 0; i < got; i += b) {
                     uint32_t const u = static_cast<uint32_t>(t->get(buf.data() + i)) + org;
+                    low |= u;
                     t->bits[u >> 6] |= uint64_t{1} << (u & 63u);
                 }
                 for (size_t i = 0; i < got; i += b * 509) pick.push_back(std::abs(t->get(buf.data() + i)));

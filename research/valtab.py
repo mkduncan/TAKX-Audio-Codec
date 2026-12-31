@@ -10,7 +10,7 @@ new, rel = sys.argv[1:3]
 work = Path("work").resolve(); work.mkdir(exist_ok=True)
 man, _ = load_manifest(Path("tools/public_corpus_v2.json"))
 T = prepare_excerpts(man, Path("bench_corpus_cache"), work, None); SRC = {t["id"][:2]: t for t in T}
-LEAN = "RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_QCC=4 RX_PICK0=1 RX_LEAN=1 RX_LEANQ=1"
+LEAN = "RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_QCC=4 RX_PICK0=1 RX_LEAN=1 RX_LEANQ=1 RX_LEANFD=1 RX_LEANSH=1 RX_LEANFB=2"
 def cpu(cmd, env=None):
     p = subprocess.Popen([str(c) for c in cmd], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE); err = p.stderr.read(); _, s, ru = os.wait4(p.pid, 0)
     return s, ru.ru_utime + ru.ru_stime, err.decode(errors="replace").strip()

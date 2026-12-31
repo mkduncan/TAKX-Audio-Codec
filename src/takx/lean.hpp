@@ -6,6 +6,7 @@
 #include "takx/rx.hpp"
 #include "takx/takx_rans_encode.hpp"
 #include "takx_predictor_internal.hpp"
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -155,6 +156,16 @@ namespace takx::detail::lean {
             }
         }
         f.bits = best;
+    }
+
+    // Power spectrum times |1 - z^-1|^2: the autocorrelation of the first difference, without another pass over the samples.
+    inline void diff_acf(const double *r, int P, double *d) {
+        for (int k = 0; k <= P; ++k) d[k] = 2.0 * r[k] - r[k == 0 ? 1 : k - 1] - r[k + 1];
+    }
+
+    // The best pair of the four signals.
+    inline double pair_cost(const Fit *f) {
+        return std::min({f[0].bits + f[1].bits, f[0].bits + f[3].bits, f[1].bits + f[3].bits, f[2].bits + f[3].bits});
     }
 
     // Exact Q20 Levinson-Durbin expansion of the format. False when a value leaves the range of this path.
@@ -635,8 +646,25 @@ namespace takx::detail::lean {
         return s + e.bias + static_cast<uint32_t>(hi) * e.cmpl;
     }
 
+    // The shape of the distribution with the smallest cost, from the counts of (scale, symbol).
+    inline int best_shape(const uint32_t (*cnt)[32]) {
+        const auto &bank = rans::get_fast_ggd_bank();
+        uint64_t best = ~uint64_t{0};
+        int sh = 0;
+        for (int k = 0; k < 8; ++k) {
+            uint64_t c = 0;
+            for (size_t l = 0; l < 24; ++l)
+                for (size_t s = 0; s < 25; ++s) c += static_cast<uint64_t>(cnt[l][s]) * bank[static_cast<size_t>(k)][l].cost_q6[s];
+            if (c < best) {
+                best = c;
+                sh = k;
+            }
+        }
+        return sh;
+    }
+
     // Residual block of mode 5, modulation 0. Returns the number of bytes, 0 when this path cannot code it.
-    inline size_t entropy(const int32_t *r, int n, int shape, uint8_t *dst, std::vector<uint8_t> &tmp, Tick &tk) {
+    inline size_t entropy(const int32_t *r, int n, int &shape, uint8_t *dst, std::vector<uint8_t> &tmp, Tick &tk) {
         const Tables &T = tables();
         constexpr int SL = 128;
         int const segs = (n + SL - 1) / SL;
@@ -716,6 +744,18 @@ namespace takx::detail::lean {
             }
         }
         size_t const xbytes = static_cast<size_t>(B.x - xbase) + ((B.nb + 7) >> 3);
+        if (RX(LEANSH, 0) != 0) {
+            alignas(32) uint32_t cnt[2][24][32]{};
+            uint32_t *const c0 = &cnt[0][0][0], *const c1 = &cnt[1][0][0];
+            int k = 0;
+            for (; k + 2 <= n; k += 2) {
+                ++c0[idx[k]];
+                ++c1[idx[k + 1]];
+            }
+            if (k < n) ++c0[idx[k]];
+            for (int j = 0; j < 24 * 32; ++j) c0[j] += c1[j];
+            shape = best_shape(cnt[0]);
+        }
         tk(5);
         uint32_t st[4] = {65536u, 65536u, 65536u, 65536u};
         uint16_t *w = rend;
@@ -773,8 +813,19 @@ namespace takx::detail::lean {
         int win_n = 0;
     };
 
+    // Unusual distributions: the released planner chooses the scales by their cost. Empty when the block at hand is smaller.
+    inline std::vector<uint8_t> planned(const int32_t *r, int n, int shape, size_t have) {
+        int const d = RX(LEANFB, 0);
+        if (d == 0 || std::abs(shape - 5) < d) return {};
+        std::vector<int64_t> const v(r, r + n);
+        std::vector<uint8_t> o = rans::encode_residuals(v.data(), n, 1);
+        if (o.size() >= have) o.clear();
+        return o;
+    }
+
     // Empty result: the caller takes the released path.
-    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24) {
+    inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24, int force = -1) {
+        bool unusual = false;
         std::vector<uint8_t> none;
         if (n < 1024 || !takx::simd::cpu_supports_avx2()) return none;
         thread_local Work W;
@@ -851,7 +902,12 @@ namespace takx::detail::lean {
                 W.win[static_cast<size_t>(k)] = w;
             }
         }
-        Fit fit[4];
+        Fit fit[4], fitd[4];
+        double rd[4][kMaxP + 4]{};
+        int fd = 0;
+        bool const try_fd = RX(LEANFD, 0) != 0;
+        for (int pass = 0; pass < 2; ++pass) {
+        bool steep = false;
         for (int s = 0; s < 4; ++s) {
             const int32_t *x = W.sig[s].data() + pad;
             double *f = W.fx.data();
@@ -861,10 +917,43 @@ namespace takx::detail::lean {
                 _mm256_storeu_pd(f + k, _mm256_mul_pd(_mm256_cvtepi32_pd(_mm_loadu_si128(reinterpret_cast<const __m128i *>(x + k))), _mm256_loadu_pd(W.win.data() + k)));
             std::memset(f + n, 0, pad * sizeof(double));
             double r[kMaxP + 4]{};
-            autocorr(f, n, P, r);
+            autocorr(f, n, P + 1, r);
             tk(1);
+            if (try_fd && pass == 0) {
+                steep |= s < 2 && r[1] > 0.95 * r[0];
+                diff_acf(r, P, rd[s]);
+            }
             levinson(r, n, P, grid, fit[s]);
             tk(2);
+        }
+        if (pass == 0 && steep)
+            for (int s = 0; s < 4; ++s) levinson(rd[s], n, P, grid, fitd[s]);
+        if (pass == 1 || !steep || pair_cost(fitd) + 0.002 * static_cast<double>(n) + 16.0 >= pair_cost(fit)) break;
+        fd = 1; // the first difference is smaller: difference both channels and fit again
+        peak = 0;
+        for (int k = n - 1; k >= 1; --k) {
+            L[k] -= L[k - 1];
+            R[k] -= R[k - 1];
+        }
+        for (int k = 0; k < n; ++k) {
+            S[k] = L[k] - R[k];
+            M[k] = R[k] + (S[k] >> 1);
+            peak = std::max(peak, std::max<int64_t>(std::abs(S[k]), std::max(std::abs(L[k]), std::abs(R[k]))));
+        }
+        }
+        // Low bits that one of the signals does not use (the difference of the channels can be even throughout), and silence.
+        int tz[4]{};
+        bool zero[4]{};
+        for (int s = 0; s < 4; ++s) {
+            int32_t *x = W.sig[s].data() + pad;
+            uint32_t o = 0;
+            for (int k = 0; k < n; ++k) o |= static_cast<uint32_t>(x[k]);
+            zero[s] = o == 0;
+            tz[s] = o == 0 ? 0 : std::countr_zero(o);
+            if (tz[s] > 0) {
+                for (int k = 0; k < n; ++k) x[k] >>= tz[s];
+                fit[s].bits -= static_cast<double>(tz[s]) * static_cast<double>(n);
+            }
         }
         double const cost[4] = {fit[0].bits + fit[1].bits, fit[0].bits + fit[3].bits, fit[1].bits + fit[3].bits, fit[2].bits + fit[3].bits};
         int mode = 0;
@@ -889,11 +978,12 @@ namespace takx::detail::lean {
             tk(3);
         }
         // Order in the frame: channel 0 first, but for mode 2 channel 1 (R) first.
+        if (force >= 0) mode = force;
         static constexpr int kSig[4][2] = {{0, 1}, {0, 3}, {1, 3}, {2, 3}};
         size_t const cap = static_cast<size_t>(n) * 16 + 4096;
         if (W.out.size() < cap) W.out.resize(cap);
         uint8_t *p = W.out.data();
-        *p++ = 0;
+        *p++ = static_cast<uint8_t>(fd << 5);
         *p++ = static_cast<uint8_t>(mode);
         *p++ = 0; // no post filter
         bool const nl = RX(LEANN, 0) != 0;
@@ -916,7 +1006,12 @@ namespace takx::detail::lean {
             if (by_res && !(mode == 1 && c == 1)) r = W.r4[s].data() + pad;
             else residual(x, n, f.order, cr, prog, qbits, peak, r);
             tk(3);
-            *p++ = 0;
+            if (zero[s]) {
+                *p++ = 1;
+                if (c == 0 && !casc.empty()) std::memset(W.par.data() + pad, 0, static_cast<size_t>(n) * sizeof(int32_t));
+                continue;
+            }
+            *p++ = static_cast<uint8_t>(tz[s] << 1);
             if (nl) {
                 int32_t *r2 = W.res2.data() + pad;
                 int const sh = nlms32(r, n, r2, W.reg.data());
@@ -964,12 +1059,24 @@ namespace takx::detail::lean {
             p += pk2.size();
             uint8_t *lenp = p;
             p += 4;
-            size_t const e = entropy(r, n, RX(LEANS, 5), p, W.tmp, tk);
+            int shape = RX(LEANS, 5);
+            size_t e = entropy(r, n, shape, p, W.tmp, tk);
             if (e == 0) return none;
+            unusual |= RX(LEANFB, 0) != 0 && std::abs(shape - 5) >= RX(LEANFB, 0);
+            if (std::vector<uint8_t> const o = planned(r, n, shape, e); !o.empty()) {
+                std::memcpy(p, o.data(), o.size());
+                e = o.size();
+            }
             put_le(lenp, static_cast<uint32_t>(e), 4);
             p += e;
         }
-        return std::vector<uint8_t>(W.out.data(), p);
+        std::vector<uint8_t> const res_out(W.out.data(), p);
+        if (force >= 0 || !unusual) return res_out;
+        std::vector<uint8_t> best_out = res_out;
+        for (int m = 0; m < 4; ++m)
+            if (m != mode)
+                if (std::vector<uint8_t> alt = encode_stereo(pcm, n, s24, m); !alt.empty() && alt.size() < best_out.size()) best_out.swap(alt);
+        return best_out;
     }
 } // namespace takx::detail::lean
 #pragma GCC pop_options
