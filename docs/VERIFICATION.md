@@ -535,6 +535,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2026-12-31 | `8d25c5b` (PR #129) | `Build & Test` ([52936565463](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52936565463)) | PASS | Quick set. After a quarter of a folder run the time left was right within 3.6% (`-p4m`) and 0.6% (`-p2`, one thread) |
 | 2026-12-31 | `8d25c5b` (PR #129) | `Release` ([52939440799](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52939440799)) | FAIL | Dry run of the packages before the last full set: macOS ARM64 has an FFmpeg without `libvorbis`, which `foreign_tags_suite` wanted. The six other packages passed; bringing new tags to 200 files was 86 to 157 times as fast as a conversion at `-p4m` |
 | 2026-12-31 | `16f5c7c` (PR #131) | `Build & Test` ([52945939640](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52945939640)) | PASS | Quick set of the release branch |
+| 2026-12-31 | `171cc77` (PR #131) | `Build & Test` ([52952404187](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52952404187)) | FAIL | All suites pass, but the full-disk tests limit the size of files and so cut off four coverage profiles, which the coverage job refuses. Two macOS ARM64 jobs got no runner from GitHub. The other 14 jobs passed |
+| 2026-12-31 | `171cc77` (PR #131) | `Ref Compat` ([52952404169](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52952404169)), `Corpus` ([52952404170](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52952404170)), `CodeQL` ([52952404265](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52952404265)) | PASS | The other three workflows of the full set |
 
 ---
 
