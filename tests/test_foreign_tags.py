@@ -376,13 +376,18 @@ def main() -> int:
             print("  [SKIP] FFmpeg is not installed")
         else:
             encoders = run("ffmpeg", "-hide_banner", "-encoders").stdout.decode(errors="replace")
+            # Homebrew builds FFmpeg without libvorbis; the encoder of FFmpeg itself has to be asked for.
+            vorbis = "libvorbis" if re.search(r"\blibvorbis\b", encoders) else "vorbis"
+
+            def codec_options(codec: str) -> tuple[str, ...]:
+                return ("-c:a", codec, "-strict", "-2") if codec == "vorbis" else ("-c:a", codec)
 
             def encode(name: str, codec: str, *more: object) -> bytes | None:
                 if not re.search(rf"\b{codec}\b", encoders):
                     check(not args.require_ffmpeg, f"FFmpeg has the encoder {codec}")
                     return None
                 path = work / name
-                r = run("ffmpeg", "-nostdin", "-v", "error", "-y", "-i", work / "base.wav", *more, "-c:a", codec, "-map_metadata", "-1", path)
+                r = run("ffmpeg", "-nostdin", "-v", "error", "-y", "-i", work / "base.wav", *more, *codec_options(codec), "-map_metadata", "-1", path)
                 assert r.returncode == 0, r.stderr
                 return path.read_bytes()
 
@@ -433,7 +438,7 @@ def main() -> int:
             for name, codec, more in (
                 ("t.mka", "flac", ("-attach", work / "cover.png", "-metadata:s:t", "mimetype=image/png")),
                 ("t.wma", "wmav2", ()),
-                ("t.ogg", "libvorbis", ()),
+                ("t.ogg", vorbis, ()),
                 ("t.opus", "libopus", ()),
                 ("t.tta", "tta", ()),
                 ("f.mp3", "libmp3lame", ()),
@@ -441,7 +446,7 @@ def main() -> int:
                 if not re.search(rf"\b{codec}\b", encoders):
                     check(not args.require_ffmpeg, f"FFmpeg has the encoder {codec}")
                     continue
-                r = run("ffmpeg", "-nostdin", "-v", "error", "-y", "-i", work / "base.wav", *more, "-c:a", codec, "-metadata", "title=Töne", "-metadata", f"LYRICS={LYRICS}", "-metadata", "album_artist=Alle", work / name)
+                r = run("ffmpeg", "-nostdin", "-v", "error", "-y", "-i", work / "base.wav", *more, *codec_options(codec), "-metadata", "title=Töne", "-metadata", f"LYRICS={LYRICS}", "-metadata", "album_artist=Alle", work / name)
                 assert r.returncode == 0, r.stderr
                 got, pictures, said = carry(work / name)
                 wrong = {k: got.get(k) for k, v in (("TITLE", ["Töne"]), ("LYRICS", [LYRICS]), ("ALBUMARTIST", ["Alle"])) if got.get(k) != v}
@@ -527,7 +532,7 @@ def main() -> int:
                 ("m.mp3", "libmp3lame", m_mp3.MP3, write_id3, both),
                 ("m.tta", "tta", trueaudio.TrueAudio, write_id3, both),
                 ("m.wv", "wavpack", wavpack.WavPack, write_ape, ape_pictures),
-                ("m.ogg", "libvorbis", oggvorbis.OggVorbis, write_vorbis, both),
+                ("m.ogg", vorbis, oggvorbis.OggVorbis, write_vorbis, both),
                 ("m.opus", "libopus", oggopus.OggOpus, write_vorbis, both),
                 ("m.m4a", "alac", mp4.MP4, write_mp4, untyped),
                 ("m2.m4a", "aac", mp4.MP4, write_mp4, untyped),
