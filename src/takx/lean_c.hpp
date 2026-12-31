@@ -421,6 +421,20 @@ namespace takx::detail::lean_c {
             sig[2][k] = sig[1][k] + (sig[3][k] >> 1);
         }
         }
+        // Low bits that one of the signals does not use (the difference of the channels can be even throughout), and silence.
+        int tz[4]{};
+        bool zero[4]{};
+        for (int s = 0; s < 4; ++s) {
+            int32_t *x = sig[s].data();
+            uint32_t o = 0;
+            for (int k = 0; k < n; ++k) o |= static_cast<uint32_t>(x[k]);
+            zero[s] = o == 0;
+            tz[s] = o == 0 ? 0 : std::countr_zero(o);
+            if (tz[s] > 0) {
+                for (int k = 0; k < n; ++k) x[k] >>= tz[s];
+                fit[s].bits -= static_cast<double>(tz[s]) * static_cast<double>(n);
+            }
+        }
         double const cost[4] = {fit[0].bits + fit[1].bits, fit[0].bits + fit[3].bits, fit[1].bits + fit[3].bits, fit[2].bits + fit[3].bits};
         int mode = 0;
         for (int m = 1; m < 4; ++m)
@@ -454,7 +468,11 @@ namespace takx::detail::lean_c {
             if (!expand(f, grid, qbits, cr, prog)) return none;
             residual(sig[s].data(), n, f.order, cr, prog, qbits, res.data());
             if (c == 0) par = res;
-            o.push_back(0);
+            if (zero[s]) {
+                o.push_back(1);
+                continue;
+            }
+            o.push_back(static_cast<uint8_t>(tz[s] << 1));
             std::vector<uint8_t> hb;
             int ns = 0;
             if (!casc.empty()) {

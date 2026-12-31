@@ -6,6 +6,7 @@
 #include "takx/rx.hpp"
 #include "takx/takx_rans_encode.hpp"
 #include "takx_predictor_internal.hpp"
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -940,6 +941,20 @@ namespace takx::detail::lean {
             peak = std::max(peak, std::max<int64_t>(std::abs(S[k]), std::max(std::abs(L[k]), std::abs(R[k]))));
         }
         }
+        // Low bits that one of the signals does not use (the difference of the channels can be even throughout), and silence.
+        int tz[4]{};
+        bool zero[4]{};
+        for (int s = 0; s < 4; ++s) {
+            int32_t *x = W.sig[s].data() + pad;
+            uint32_t o = 0;
+            for (int k = 0; k < n; ++k) o |= static_cast<uint32_t>(x[k]);
+            zero[s] = o == 0;
+            tz[s] = o == 0 ? 0 : std::countr_zero(o);
+            if (tz[s] > 0) {
+                for (int k = 0; k < n; ++k) x[k] >>= tz[s];
+                fit[s].bits -= static_cast<double>(tz[s]) * static_cast<double>(n);
+            }
+        }
         double const cost[4] = {fit[0].bits + fit[1].bits, fit[0].bits + fit[3].bits, fit[1].bits + fit[3].bits, fit[2].bits + fit[3].bits};
         int mode = 0;
         for (int m = 1; m < 4; ++m)
@@ -991,7 +1006,12 @@ namespace takx::detail::lean {
             if (by_res && !(mode == 1 && c == 1)) r = W.r4[s].data() + pad;
             else residual(x, n, f.order, cr, prog, qbits, peak, r);
             tk(3);
-            *p++ = 0;
+            if (zero[s]) {
+                *p++ = 1;
+                if (c == 0 && !casc.empty()) std::memset(W.par.data() + pad, 0, static_cast<size_t>(n) * sizeof(int32_t));
+                continue;
+            }
+            *p++ = static_cast<uint8_t>(tz[s] << 1);
             if (nl) {
                 int32_t *r2 = W.res2.data() + pad;
                 int const sh = nlms32(r, n, r2, W.reg.data());
