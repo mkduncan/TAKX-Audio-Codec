@@ -157,6 +157,16 @@ namespace takx::detail::lean {
         f.bits = best;
     }
 
+    // Power spectrum times |1 - z^-1|^2: the autocorrelation of the first difference, without another pass over the samples.
+    inline void diff_acf(const double *r, int P, double *d) {
+        for (int k = 0; k <= P; ++k) d[k] = 2.0 * r[k] - r[k == 0 ? 1 : k - 1] - r[k + 1];
+    }
+
+    // The best pair of the four signals.
+    inline double pair_cost(const Fit *f) {
+        return std::min({f[0].bits + f[1].bits, f[0].bits + f[3].bits, f[1].bits + f[3].bits, f[2].bits + f[3].bits});
+    }
+
     // Exact Q20 Levinson-Durbin expansion of the format. False when a value leaves the range of this path.
     inline bool expand(const Fit &f, uint8_t grid, int qbits, int32_t *c_rev, int32_t (*prog)[kMaxP]) {
         int64_t a[kMaxP]{};
@@ -851,7 +861,11 @@ namespace takx::detail::lean {
                 W.win[static_cast<size_t>(k)] = w;
             }
         }
-        Fit fit[4];
+        Fit fit[4], fitd[4];
+        int fd = 0;
+        bool const try_fd = RX(LEANFD, 0) != 0;
+        for (int pass = 0; pass < 2; ++pass) {
+        bool steep = false;
         for (int s = 0; s < 4; ++s) {
             const int32_t *x = W.sig[s].data() + pad;
             double *f = W.fx.data();
@@ -863,8 +877,27 @@ namespace takx::detail::lean {
             double r[kMaxP + 4]{};
             autocorr(f, n, P, r);
             tk(1);
+            if (try_fd && pass == 0) {
+                double d[kMaxP + 4]{};
+                steep |= s < 2 && r[1] > 0.95 * r[0];
+                diff_acf(r, P, d);
+                if (steep) levinson(d, n, P, grid, fitd[s]);
+            }
             levinson(r, n, P, grid, fit[s]);
             tk(2);
+        }
+        if (pass == 1 || !steep || pair_cost(fitd) + 0.002 * static_cast<double>(n) + 16.0 >= pair_cost(fit)) break;
+        fd = 1; // the first difference is smaller: difference both channels and fit again
+        peak = 0;
+        for (int k = n - 1; k >= 1; --k) {
+            L[k] -= L[k - 1];
+            R[k] -= R[k - 1];
+        }
+        for (int k = 0; k < n; ++k) {
+            S[k] = L[k] - R[k];
+            M[k] = R[k] + (S[k] >> 1);
+            peak = std::max(peak, std::max<int64_t>(std::abs(S[k]), std::max(std::abs(L[k]), std::abs(R[k]))));
+        }
         }
         double const cost[4] = {fit[0].bits + fit[1].bits, fit[0].bits + fit[3].bits, fit[1].bits + fit[3].bits, fit[2].bits + fit[3].bits};
         int mode = 0;
@@ -893,7 +926,7 @@ namespace takx::detail::lean {
         size_t const cap = static_cast<size_t>(n) * 16 + 4096;
         if (W.out.size() < cap) W.out.resize(cap);
         uint8_t *p = W.out.data();
-        *p++ = 0;
+        *p++ = static_cast<uint8_t>(fd << 5);
         *p++ = static_cast<uint8_t>(mode);
         *p++ = 0; // no post filter
         bool const nl = RX(LEANN, 0) != 0;
