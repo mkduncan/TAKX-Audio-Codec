@@ -631,7 +631,7 @@ Every test script ends with the number of its checks, most of them as `SUMMARY [
 
 ### Source-Based Code Coverage (`llvm-cov`)
 
-Measured in GitHub Actions CI on `87e96d1` (PR #125 of `v2.18.0`, [Build & Test run `52701001247`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52701001247), `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-30`) across all 26 coverage CTest suites (excluding `tests/` and `examples/`, 62 files total — 60 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
+Measured in GitHub Actions CI on `87e96d1` ([Build & Test run `52701001247`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/52701001247), PR #125 of 2.18.0, `ubuntu-24.04`, Linux Clang `llvm-cov`, `-fprofile-instr-generate -fcoverage-mapping`, `RelWithDebInfo`, `2026-12-30`) across all 26 coverage CTest suites (excluding `tests/` and `examples/`, 62 files total — 60 containing executable lines/functions; `takx.h` and `version.hpp` have 0 functions), backed by [docs/assets/coverage_summary.json](docs/assets/coverage_summary.json), recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), and drift-checked by [tools/check_docs.py](tools/check_docs.py):
 
 | Component | Files | Line Coverage | Function Coverage | Region Coverage | Branch Coverage |
 | :--- | ---: | ---: | ---: | ---: | ---: |
