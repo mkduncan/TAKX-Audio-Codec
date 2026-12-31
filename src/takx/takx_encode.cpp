@@ -429,6 +429,24 @@ namespace takx {
                         encoded = detail::lean::encode_stereo(raw.data(), n, fmt == SampleFormat::Int24);
                     std::vector<std::vector<int64_t>> planar;
                     if (encoded.empty()) unpack_pcm_int(raw.data(), fmt, ch, n, planar);
+                    static int const probe = RX(PROBE, 0), probe_t = RX(PROBET, 3);
+                    if (encoded.empty() && probe > 0) {
+                        static int idx = 0;
+                        static bool use_full = false;
+                        if (idx++ % probe == 0) {
+                            auto copy = planar;
+                            encoded = detail::encode_int_frame(copy, n, cfg, &job.stats);
+                            rx_full = true;
+                            auto full = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                            rx_full = false;
+                            use_full = full.size() * 1000u < encoded.size() * static_cast<size_t>(1000 - probe_t);
+                            if (full.size() < encoded.size()) encoded = std::move(full);
+                        } else {
+                            rx_full = use_full;
+                            encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                            rx_full = false;
+                        }
+                    }
                     if (encoded.empty())
                     encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
                 }
