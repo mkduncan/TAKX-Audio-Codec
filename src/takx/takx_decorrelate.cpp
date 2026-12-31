@@ -1006,7 +1006,7 @@ namespace takx::detail {
         bool const fast_screen = (screen_bytes_out != nullptr);
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
-        int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : 16));
+        int const max_dp_sf = (RX(SF, 0) > 0) ? RX(SF, 0) : ((preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : 16)));
 
         std::vector<int> ch_order, parent_of;
         compute_channel_topology(channels, decorr_type, edges, ch_order, parent_of);
@@ -1088,7 +1088,7 @@ namespace takx::detail {
 
             std::vector<int64_t> diff_vec;
             int diff_sig_id = -1;
-            bool try_diff = (!fast_screen && preset >= 1 && n_samples >= 64 && frame_diff <= 1u);
+            bool try_diff = (!fast_screen && RX(NODIFF, 0) == 0 && preset >= 1 && n_samples >= 64 && frame_diff <= 1u);
             bool p4_allow_diff = true;
             if (try_diff) {
                 diff_vec.resize(static_cast<size_t>(n_samples));
@@ -1302,7 +1302,7 @@ namespace takx::detail {
             }
 
             // Short-LPC (P <= 24) competitor to pair with Deep Cascaded Huber-NLMS on non-stationary frames.
-            if (!fast_screen && cfg.enable_nlms && preset >= 2 && n_samples >= 2048 &&
+            if (!fast_screen && cfg.enable_nlms && RX(NOSHORT, 0) == 0 && preset >= 2 && n_samples >= 2048 &&
                 pl.macs > (preset >= 3 ? 36.0 : 48.0)) {
                 auto &sp = short_plans[static_cast<size_t>(ch)];
                 sp.all_zero = false;
@@ -1381,7 +1381,7 @@ namespace takx::detail {
         // 2. Optional Post-LPC Residual Cross-Channel Delay-FIR (exact-byte gated).
         bool has_post_fir = false;
         DecorrEdge post_edge;
-        if (channels == 2 && preset >= 2 && n_samples >= 128 && !plans[0].all_zero && !plans[1].all_zero &&
+        if (channels == 2 && preset >= 2 && RX(NOPOST, 0) == 0 && n_samples >= 128 && !plans[0].all_zero && !plans[1].all_zero &&
             (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 16)) {
             int const p_ch = ch_order[0];
             int const c_ch = ch_order[1];
@@ -1447,7 +1447,7 @@ namespace takx::detail {
             added_macs_out = 0.0;
             final_ggd_bytes_out = rans::quick_ggd_bytes(final_out.data(), n_samples);
 
-            if (!cfg.enable_nlms || preset == 0 || n_samples < 128) return;
+            if (!cfg.enable_nlms || (preset == 0 && RX(NLMS0, 0) == 0) || n_samples < 128) return;
 
             double const lam = std::max(0.0, cfg.decode_complexity_lambda);
             auto exact_res_bytes = [&](const std::vector<int64_t> &r) -> size_t {
@@ -1539,7 +1539,11 @@ namespace takx::detail {
                 auto run_stage_search = [&](const std::vector<HuberNlmsStage> &cands) -> bool {
                     std::vector<HuberNlmsStage> elig;
                     elig.reserve(cands.size());
+                    unsigned rx_i = 0;
+                    unsigned const rx_mask = (preset == 2) ? static_cast<unsigned>(cands.size() == 8u ? RX(NC1, 255) : (cands.size() == 4u ? RX(NC2, 15) : RX(NC3, 3)))
+                                                           : ((preset == 1) ? static_cast<unsigned>(RX(NL1, 7)) : ~0u);
                     for (const auto &st : cands) {
+                        if (((rx_mask >> (rx_i++)) & 1u) == 0u) continue;
                         int const T = kHuberTaps[st.tap_code & 7u];
                         if (kHuberIsCross[st.tap_code & 7u] && par_ptr == nullptr) continue;
                         if (cfg.max_decode_taps > 0 &&
@@ -1712,7 +1716,7 @@ namespace takx::detail {
                 };
 
                 bool used_cross = false;
-                if (preset == 1) {
+                if (preset <= 1) {
                     int8_t const sh = choose_huber_shift_s(buf_out.data(), n_samples, nullptr);
                     std::vector<HuberNlmsStage> c1 = {
                         {1u, 3u, 1u, false, sh, 4u, 3u},
