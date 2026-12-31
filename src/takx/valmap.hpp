@@ -260,8 +260,7 @@ namespace takx::detail::valmap {
                     std::fprintf(stderr, " values %zu:", u.size());
                     for (size_t i = 0; i < u.size() && i < 24; ++i) std::fprintf(stderr, " %lld", static_cast<long long>(u[i]));
                 }
-                std::fprintf(stderr, "
-");
+                std::fprintf(stderr, "%c", 10);
             }
             if (m.mode == 0 && c > 0 && maps[0].mode != 0) {
                 Map t = maps[0];
