@@ -8,6 +8,7 @@
 #include "takx/takx_rans_encode.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <istream>
@@ -178,11 +179,18 @@ namespace takx::detail {
             constexpr int N = 16384, K = 32;
             uint64_t const block = static_cast<uint64_t>(bytes) * 2u, frames = data_bytes / block;
             if (frames < static_cast<uint64_t>(N)) return true;
-            auto code = [this](const std::vector<uint8_t> &x) {
+            auto code = [this](std::vector<uint8_t> x) {
+                size_t const w = static_cast<size_t>(bytes);
+                uint32_t low = 0; // unused low bits cost nothing in a frame, but the short path leaves such frames to the released one
+                for (size_t i = 0; i < x.size(); i += w) low |= static_cast<uint32_t>(get(x.data() + i));
+                int const tz = low == 0 ? 0 : std::countr_zero(low);
+                if (tz > 0)
+                    for (size_t i = 0; i < x.size(); i += w) put(x.data() + i, get(x.data() + i) >> tz);
                 return lean_c::encode_stereo(x.data(), N, bytes == 3).size();
             };
             std::vector<uint8_t> raw(static_cast<size_t>(block) * N);
             double without = 0.0, with = 0.0;
+            int bad = 0;
             for (int j = 0; j < K; ++j) {
                 uint64_t const at = (frames - N) * static_cast<uint64_t>(j) / (K - 1);
                 in.clear();
@@ -190,10 +198,15 @@ namespace takx::detail {
                 in.read(reinterpret_cast<char *>(raw.data()), static_cast<std::streamsize>(raw.size()));
                 if (static_cast<size_t>(in.gcount()) != raw.size()) break;
                 size_t const a = code(raw), b = code(number(raw));
-                if (a == 0 || b == 0) continue;
+                if (a == 0 || b == 0) {
+                    ++bad;
+                    continue;
+                }
                 without += static_cast<double>(a);
                 with += static_cast<double>(b);
             }
+            if (RX(VTABV, 0) != 0) std::fprintf(stderr, "sample frames: %.0f bytes without, %.0f with the table, %d not compared, table %zu bytes
+", without, with, bad, payload);
             double const scale = static_cast<double>(frames) / (static_cast<double>(N) * K);
             return with * std::max(1.0, scale) + static_cast<double>(payload) < 0.997 * without * std::max(1.0, scale);
         }

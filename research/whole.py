@@ -29,18 +29,18 @@ def one(p):
         n = w.stat().st_size; R = []; m = md5(w)
         for v in ("", " RX_VTAB=1"):
             o = w.with_suffix(".takx"); d = w.with_suffix(".d.wav")
-            subprocess.run([fast, "-e", "-x", "-p0", "-tn1", "-overwrite", "-q", str(w), str(o)], check=True, env={**os.environ, **dict(x.split("=") for x in (BASE + v).split())})
+            e = subprocess.run([fast, "-e", "-x", "-p0", "-tn1", "-overwrite", "-q", str(w), str(o)], check=True, capture_output=True, text=True, env={**os.environ, **dict(x.split("=") for x in (BASE + v + (" RX_VTABV=1" if v else "")).split())}).stderr.strip()
             subprocess.run([fast, "-d", "-tn1", "-overwrite", "-q", str(o), str(d)], check=True)
             assert md5(d) == m, "NOT EQUAL"; R.append(o.stat().st_size)
             flag = o.open("rb").read(6)[5] >> 6 & 1; o.unlink(); d.unlink()
         w.unlink(); secs = n / (int(s["sample_rate"]) * int(s["channels"]) * b / 8)
-        return (p, b, int(s["sample_rate"]), secs, n, R[0], R[1], flag)
+        return (p, b, int(s["sample_rate"]), secs, n, R[0], R[1], flag, e)
     except Exception as e:
         for q in work.glob(p + "*"): q.unlink()
         return f"{p}: {type(e).__name__} {str(e)[:100]}"
 with ThreadPoolExecutor(3) as ex: G = list(ex.map(one, Path("research/ids.txt").read_text(encoding="utf-8").split()))
 for g in G:
     if isinstance(g, str): print("  -", g)
-    else: print(f"  {g[0]:37s} {g[1]}/{g[2]:6d} {g[3]:6.0f} s {100*g[5]/g[4]:6.2f}% -> {100*g[6]/g[4]:6.2f}% {100*(g[6]/g[5]-1):+7.2f}% {'table' if g[7] else 'no table'}")
+    else: print(f"  {g[0]:37s} {g[1]}/{g[2]:6d} {g[3]:6.0f} s {100*g[5]/g[4]:6.2f}% -> {100*g[6]/g[4]:6.2f}% {100*(g[6]/g[5]-1):+7.2f}% {'table' if g[7] else 'no table'} | {g[8]}")
 K = [g for g in G if not isinstance(g, str)]
 print(f"{len(K)} complete files, {sum(g[4] for g in K)/1e6:.0f} MB, table in {sum(g[7] for g in K)}: {sum(g[5] for g in K)} -> {sum(g[6] for g in K)} bytes, {100*(sum(g[6] for g in K)/sum(g[5] for g in K)-1):+.2f}%, mean of files {sum(100*(g[6]/g[5]-1) for g in K)/len(K):+.2f}%")
