@@ -5,6 +5,7 @@
 #include "takx/psycho.hpp"
 #include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
+#include "valmap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -424,7 +425,17 @@ namespace takx {
                 } else {
                     std::vector<std::vector<int64_t>> planar;
                     unpack_pcm_int(raw.data(), fmt, ch, n, planar);
+                    std::vector<uint8_t> pre;
+                    static bool const rx_vm = std::getenv("RX_NOVMAP") == nullptr;
+                    if (rx_vm) {
+                        detail::valmap::Hint hint;
+                        pre = detail::valmap::analyse(planar, hint);
+                    }
                     encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
+                    if (!pre.empty()) {
+                        pre.insert(pre.end(), encoded.begin(), encoded.end());
+                        encoded = std::move(pre);
+                    }
                 }
 
                 job.chunk_payload.reserve(12u + encoded.size());

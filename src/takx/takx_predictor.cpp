@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
 #include "takx_predictor_internal.hpp"
+#include "valmap.hpp"
 
 namespace takx::detail {
 
@@ -618,6 +619,19 @@ namespace takx::detail {
                           std::vector<std::vector<int64_t>> &planar_out) {
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid decode frame dimensions");
+        }
+        if (!payload.empty() && (payload[0] & 0x80u) != 0u) { // Experiment only: value map in front of the frame
+            std::vector<valmap::Map> maps;
+            size_t const q = valmap::parse(payload, channels, maps);
+            if (q < payload.size() && (payload[q] & 0x80u) != 0u) throw std::runtime_error("TAK-X nested value map");
+            decode_int_frame(payload.subspan(q), channels, n_samples, planar_out);
+            for (size_t c = 0; c < maps.size(); ++c) {
+                if (maps[c].mode == 0) continue;
+                for (int i = 0; i < n_samples; ++i) {
+                    planar_out[c][static_cast<size_t>(i)] = valmap::apply(maps[c], planar_out[c][static_cast<size_t>(i)]);
+                }
+            }
+            return;
         }
         ByteReader r(payload);
         if (!r.has(3u)) throw std::runtime_error("TAK-X truncated frame header");
