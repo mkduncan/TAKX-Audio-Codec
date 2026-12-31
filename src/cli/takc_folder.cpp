@@ -2218,7 +2218,7 @@ namespace takc_cli {
             if (end >= 128u && tail.compare(end - 128u, 3u, "TAG") == 0) end -= 128u;
             uint64_t tags_size = tail.size() - end;
             if (end >= 32u && tail.compare(end - 32u, 8u, "APETAGEX") == 0) {
-                uint64_t ape_size = 32u; // of its header
+                uint64_t ape_size = (tail[end - 9u] & 0x80) != 0 ? 32u : 0u; // of its header, if it has one
                 for (size_t i = 0u; i < 4u; ++i) {
                     ape_size += static_cast<uint64_t>(static_cast<unsigned char>(tail[end - 20u + i])) << (8u * i);
                 }

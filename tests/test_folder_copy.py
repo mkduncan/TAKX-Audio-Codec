@@ -261,17 +261,22 @@ def main() -> int:
 
         # A tag at the end, edited without a change of its size
         items = b"\x05\0\0\0\0\0\0\0Title\0First"
-        footer = b"APETAGEX" + (2000).to_bytes(4, "little") + (len(items) + 32).to_bytes(4, "little") + (1).to_bytes(4, "little") + bytes(12)
+        head, footer, bare = (b"APETAGEX" + b"".join(n.to_bytes(4, "little") for n in (2000, len(items) + 32, 1, flags)) + bytes(8) for flags in (0xA0000000, 0x80000000, 0))
         id3v1 = b"TAG" + b"First".ljust(125, b"\0")
-        for label, tail in (("APE tag", items + footer), ("ID3v1 tag", id3v1), ("APE and ID3v1 tag", items + footer + id3v1)):
+        for label, tail in (("APE tag", head + items + footer), ("APE tag without a header", items + bare), ("ID3v1 tag", id3v1), ("APE and ID3v1 tag", items + bare + id3v1)):
             start_with({"b.mp3": lossy_file(".mp3", 1) + tail}, *OPTIONS)
             new = lossy_file(".mp3", 1) + tail.replace(b"First", b"Other")
             replace(src / "b.mp3", new)
             r = run(*OPTIONS, "-q", src, lib)
             check(r.returncode == 0 and (lib / "b.mp3").read_bytes() == new, f"a new title in the {label}: copied again", output_of(r))
-            flip_byte_in_file(src / "b.mp3", len(new) - len(tail) - 40, keep_mtime=False)
+            flip_byte_in_file(src / "b.mp3", len(new) - len(tail) - 1, keep_mtime=False)
             r = run(*OPTIONS, "-q", src, lib)
             check(r.returncode == 1 and (lib / "b.mp3").read_bytes() == new, f"damage just before the {label}: the good copy stays", output_of(r))
+
+        start_with(base, *OPTIONS)
+        flip_byte_in_file(src / "b.mp3", 10 + base["b.mp3"][9], keep_mtime=False)
+        r = run(*OPTIONS, "-q", src, lib)
+        check(r.returncode == 1 and (lib / "b.mp3").read_bytes() == base["b.mp3"], "damage to the first byte behind the ID3v2 tag: the good copy stays", output_of(r))
 
         old, audio = opus_file("Take One of Ten")
         new = opus_file("Take Two of Ten")[0]
@@ -280,7 +285,7 @@ def main() -> int:
             replace(src / name, new)
             r = run(*OPTIONS, "-q", src, lib)
             check(r.returncode == 0 and (lib / name).read_bytes() == new, f"a new title of the same length, {name}: copied again", output_of(r))
-            flip_byte_in_file(src / name, audio + 50, keep_mtime=False)
+            flip_byte_in_file(src / name, audio, keep_mtime=False)
             r = run(*OPTIONS, "-q", src, lib)
             check(r.returncode == 1 and (lib / name).read_bytes() == new, f"damage just behind the tags of {name}: the good copy stays", output_of(r))
 
