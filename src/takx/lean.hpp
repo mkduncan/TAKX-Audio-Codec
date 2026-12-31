@@ -663,7 +663,7 @@ namespace takx::detail::lean {
     }
 
     // Residual block of mode 5, modulation 0. Returns the number of bytes, 0 when this path cannot code it.
-    inline size_t entropy(const int32_t *r, int n, int shape, uint8_t *dst, std::vector<uint8_t> &tmp, Tick &tk) {
+    inline size_t entropy(const int32_t *r, int n, int &shape, uint8_t *dst, std::vector<uint8_t> &tmp, Tick &tk) {
         const Tables &T = tables();
         constexpr int SL = 128;
         int const segs = (n + SL - 1) / SL;
@@ -811,6 +811,16 @@ namespace takx::detail::lean {
         std::vector<uint8_t> tmp, out;
         int win_n = 0;
     };
+
+    // Unusual distributions: the released planner chooses the scales by their cost. Empty when the block at hand is smaller.
+    inline std::vector<uint8_t> planned(const int32_t *r, int n, int shape, size_t have) {
+        int const d = RX(LEANFB, 0);
+        if (d == 0 || std::abs(shape - 5) < d) return {};
+        std::vector<int64_t> const v(r, r + n);
+        std::vector<uint8_t> o = rans::encode_residuals(v.data(), n, 1);
+        if (o.size() >= have) o.clear();
+        return o;
+    }
 
     // Empty result: the caller takes the released path.
     inline std::vector<uint8_t> encode_stereo(const uint8_t *pcm, int n, bool s24) {
@@ -1027,8 +1037,13 @@ namespace takx::detail::lean {
             p += pk2.size();
             uint8_t *lenp = p;
             p += 4;
-            size_t const e = entropy(r, n, RX(LEANS, 5), p, W.tmp, tk);
+            int shape = RX(LEANS, 5);
+            size_t e = entropy(r, n, shape, p, W.tmp, tk);
             if (e == 0) return none;
+            if (std::vector<uint8_t> const o = planned(r, n, shape, e); !o.empty()) {
+                std::memcpy(p, o.data(), o.size());
+                e = o.size();
+            }
             put_le(lenp, static_cast<uint32_t>(e), 4);
             p += e;
         }

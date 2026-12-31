@@ -261,7 +261,7 @@ namespace takx::detail::lean_c {
         return sh;
     }
 
-    inline std::vector<uint8_t> entropy(const int32_t *r, int n, int shape) {
+    inline std::vector<uint8_t> entropy(const int32_t *r, int n, int &shape) {
         std::vector<uint8_t> none;
         constexpr int SL = 128;
         int const segs = (n + SL - 1) / SL;
@@ -342,6 +342,16 @@ namespace takx::detail::lean_c {
         for (uint32_t const x : st) put_le(o, x, 4);
         for (size_t i = w.size(); i-- > 0;) put_le(o, w[i], 2);
         o.insert(o.end(), B.o.begin(), B.o.end());
+        return o;
+    }
+
+    // Unusual distributions: the released planner chooses the scales by their cost. Empty when the block at hand is smaller.
+    inline std::vector<uint8_t> planned(const int32_t *r, int n, int shape, size_t have) {
+        int const d = RX(LEANFB, 0);
+        if (d == 0 || std::abs(shape - 5) < d) return {};
+        std::vector<int64_t> const v(r, r + n);
+        std::vector<uint8_t> o = rans::encode_residuals(v.data(), n, 1);
+        if (o.size() >= have) o.clear();
         return o;
     }
 
@@ -470,8 +480,10 @@ namespace takx::detail::lean_c {
             std::vector<uint8_t> pk2;
             pack_parcor_codes(qv, grid, pk2);
             o.insert(o.end(), pk2.begin(), pk2.end());
-            std::vector<uint8_t> const e = entropy(res.data(), n, RX(LEANS, 5));
+            int shape = RX(LEANS, 5);
+            std::vector<uint8_t> e = entropy(res.data(), n, shape);
             if (e.empty()) return none;
+            if (std::vector<uint8_t> o = planned(res.data(), n, shape, e.size()); !o.empty()) e.swap(o);
             put_le(o, static_cast<uint32_t>(e.size()), 4);
             o.insert(o.end(), e.begin(), e.end());
         }

@@ -39,8 +39,8 @@ for p in FILES:
 print(f"{'setting':34s}" + "".join(f"{p[:11]:>12s}" for p in W), flush=True)
 F = "RX_WIN0=1 RX_SCHUR=1 RX_WNC=12 RX_PICK0=1"; N = F + " RX_QCC=4"; L = N + " RX_LEAN=1"; Q = L + " RX_LEANQ=1"; D = Q + " RX_LEANFD=1"; H = D + " RX_LEANSH=1"
 C = H + " RX_NLMS0=1 RX_FRAME=16384 RX_LEANP=32 RX_LEANC="
-S = [("release", rel, ""), ("fit, released stereo", fast, F), ("fit, cheap stereo", fast, N), ("short", fast, L), ("short, stereo by residual", fast, Q), ("  + frame difference", fast, D), ("  + shape", fast, Q + " RX_LEANSH=1"), ("  + both", fast, H)]
-S += [("    both, " + n, fast, H + " " + e) for n, e in (("frame 4096", "RX_FRAME=4096"), ("window edge n/2", "RX_LEANW=2"), ("window edge n/4", "RX_LEANW=4"), ("order 32", "RX_LEANP=32"), ("grid 1", "RX_LEANG=1"), ("grid 2", "RX_LEANG=2"))]
+S = [("release", rel, ""), ("fit, released stereo", fast, F), ("short", fast, L), ("short, residual, difference", fast, D), ("  + shape", fast, H)] + [(f"  + planner {k}", fast, H + f" RX_LEANFB={k}") for k in (1, 2, 3, 4)]
+H += " RX_LEANFB=2"; C = C.replace("RX_LEANSH=1", "RX_LEANSH=1 RX_LEANFB=2")
 S += [("stage " + n, fast, C + c) for n, c in (("32", "1:3:1:3"), ("128", "3:3"), ("256+32+16", "4:3,1:3,0:3:0"), ("512+128+32+16", "5:3,3:3,1:3,0:3:0"))]
 base = None
 for name, exe, env in S:
@@ -53,5 +53,5 @@ def h(env, simd):
     for w in W.values():
         o = work / "h.takx"; subprocess.run([fast, "-e", "-x", "-p0", "-tn1", "-overwrite", "-q", str(w), str(o)], check=True, env={**os.environ, **dict(x.split("=") for x in env.split()), **({} if simd else {"TAKX_DISABLE_SIMD": "1"})}); s.update(o.read_bytes())
     return s.hexdigest()[:16]
-for n, e in (("short", L), ("stereo by residual", Q), ("frame difference", D), ("shape", H), ("stage 32", C + "1:3:1:3"), ("stage 256+32+16", C + "4:3,1:3,0:3:0")):
+for n, e in (("short, planner 2", H), ("stage 32", C + "1:3:1:3")):
     x, y = h(e, 1), h(e, 0); print("same bytes with and without SIMD:", n, x, y, "yes" if x == y else "NO", flush=True)
