@@ -168,7 +168,7 @@ namespace {
     }
 
     std::string sized_tag_value(const takx_tag_sized &tag) {
-        return (tag.value_len == 0u) ? std::string() : std::string(tag.value, tag.value_len);
+        return (tag.value_len == 0u) ? std::string() : std::string(tag.value); // as before: up to the first NUL
     }
 
     // The body of takx_rewrite_tags() and takx_rewrite_tags_sized().

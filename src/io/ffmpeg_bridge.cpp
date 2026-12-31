@@ -547,7 +547,7 @@ namespace takio::detail {
     // this has, which FFmpeg writes for its own names.
     static std::map<std::string, std::string> names_for_ffmpeg(const std::map<std::string, std::string> &tags,
                                                                AudioFormat fmt) {
-        if (fmt == AudioFormat::Vorbis || fmt == AudioFormat::Opus || fmt == AudioFormat::Flac) return tags;
+        if (fmt != AudioFormat::Unknown) return tags;                               // as before: the names as they are
         bool const is_ape = fmt == AudioFormat::WavPack || fmt == AudioFormat::Tta; // written as they are given
         std::map<std::string, std::string> out;
         std::map<std::string, std::string> parts; // of "3/12"
