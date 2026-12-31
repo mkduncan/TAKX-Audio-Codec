@@ -1,0 +1,48 @@
+name: Research kinds of audio
+on:
+  push:
+    branches: [ exp/research-kinds ]
+permissions:
+  contents: read
+jobs:
+  kinds:
+    name: Kinds of audio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WINEDEBUG: "-all"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: lscpu | grep -E "Model name|^CPU\(s\)"
+      - run: bash tools/ci_apt_install.sh --i386 g++-14 python3-numpy curl unzip ffmpeg wine wine64 wine32
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_tools
+          key: bench-tools-v2-f2c1c765-b5291bc4-0b00d993-40d26992-4a9c4a90
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+      - name: Tools
+        run: |
+          mkdir -p t/takx t/halac t/ofr t/sac
+          gh release download v2.18.0 -p takx-linux-x64.tar.gz -D t/takx && tar -C t/takx -xzf t/takx/takx-linux-x64.tar.gz
+          curl -sfL -o t/halac.zip https://github.com/Hakan-Abbas/HALAC-High-Availability-Lossless-Audio-Compression/releases/download/1.12.3/HALAC-1.12.3-win64.zip
+          echo "a62c5ff07320232d60cd881d76dc91079f0c0606ea1c317a97224dcb05b0d094  t/halac.zip" | sha256sum -c -
+          unzip -q t/halac.zip -d t/halac
+          python3 research/get_ofr.py OptimFROG_Linux_x64_5100.zip e3dd9fd56ee11c544b1faadee24ae6adef661b6a t/ofr
+          git clone -q https://github.com/slmdev/sac t/sac/src && git -C t/sac/src checkout -q 28bc29675f2bca534c6d5b17b0bebe09481772c3
+          make -C t/sac/src CXX=g++-14 -j4 2>&1 | tail -3
+          find t -type f \( -name "takc*" -o -name "ofr" -o -name "off" -o -name "halac_*.exe" -o -name sac \) | tee t/list
+          chmod +x $(grep -E "/(takc|ofr|off)$" t/list)
+          WINEPREFIX="$HOME/.wine" wineboot --init
+      - name: Run
+        run: |
+          P=$PWD/bench_tools
+          python3 research/kinds.py kinds.json "takc=$(realpath $(grep -E "/takc$" t/list | head -1)),flac=$P/bin/flac,wavpack=$P/bin/wavpack,wvunpack=$P/bin/wvunpack,mac=$P/bin/mac,ofr=$(realpath $(dirname $(grep -E "/ofr$" t/list | head -1))),sac=$PWD/t/sac/src/sac,tak=$P/tak233/Takc.exe,halac=$(realpath $(grep halac_avx2.exe t/list | head -1))" \
+            takx_p0,takx_p2,takx_p4m,flac_8,wv-hhx4,mac_c4000,mac_c5000,ofr_5,ofr_max,off_5,off_max,tak_p2,tak_p4m,halac_2,halac_6,halac_9,sac_normal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: kinds, path: kinds.json, if-no-files-found: ignore }
