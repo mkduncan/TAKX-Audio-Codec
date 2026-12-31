@@ -45,7 +45,7 @@ namespace takx::detail::valmap {
         double a, b;
     };
     // Every g for which each magnitude in u (ascending, > 0) is reached. [v - x, v - x + 1), widened by w on each side.
-    inline std::vector<Iv> steps(const std::vector<int64_t> &u, double x, double gmin, double gmax, int w = 0) {
+    inline std::vector<Iv> steps(const std::vector<int64_t> &u, double x, double gmin, double gmax, int w = 0, size_t lim = 20000) {
         std::vector<Iv> s{{gmin, gmax}}, t;
         for (int64_t const v : u) {
             t.clear();
@@ -58,7 +58,7 @@ namespace takx::detail::valmap {
                     double const kd = static_cast<double>(k);
                     double const a = std::max(i.a, l / kd), b = std::min(i.b, h / kd);
                     if (a < b) t.push_back({a, b});
-                    if (t.size() > 20000) return {{gmin, gmax}}; // too many: undecided
+                    if (t.size() > lim) return {{gmin, gmax}}; // too many: undecided
                 }
             }
             s.swap(t);
@@ -103,8 +103,8 @@ namespace takx::detail::valmap {
         return true;
     }
 
-    // Are fewer values used than samples of ordinary audio would hit? One pass, a few cycles for each sample.
-    inline bool gaps(const std::vector<int64_t> &x) {
+    // Used values as a share of what ordinary audio would hit. One pass, a few cycles for each sample.
+    inline double filled(const std::vector<int64_t> &x) {
         thread_local std::vector<int64_t> s;
         thread_local std::vector<uint64_t> bits;
         s.clear();
@@ -125,7 +125,7 @@ namespace takx::detail::valmap {
         size_t d = 0;
         for (uint64_t const b : bits) d += static_cast<size_t>(__builtin_popcountll(b));
         double const cells = static_cast<double>(2 * q + 1), per = static_cast<double>(n) / cells;
-        return n >= 64 && static_cast<double>(d) < 0.97 * cells * (1.0 - std::exp(-0.6 * per));
+        return n < 64 ? 1.0 : static_cast<double>(d) / (cells * (1.0 - std::exp(-0.6 * per)));
     }
 
     struct Hint {
@@ -137,7 +137,7 @@ namespace takx::detail::valmap {
         return d;
     }
     // Finds the step of one channel. prev: the step of the frame before, tried first.
-    inline Map find(const std::vector<int64_t> &x, Map prev, std::vector<int64_t> &k) {
+    inline Map find(const std::vector<int64_t> &x, Map prev, std::vector<int64_t> &k, bool thorough) {
         Map none;
         int64_t lo = 0, hi = 0;
         for (int64_t const v : x) {
@@ -145,8 +145,10 @@ namespace takx::detail::valmap {
             hi = std::max(hi, v);
         }
         if (hi - lo < 8 || hi > 8388607 || lo < -8388608 || x.size() < 256) return none;
-        if (!gaps(x)) return none;
-        dbg() = 1;
+        double const fill = filled(x);
+        bool const cand = fill < 0.97;
+        if (!cand && !thorough) return none;
+        dbg() = cand ? 1 : 0;
         if (prev.mode != 0) {
             prev.lo = static_cast<int32_t>(lo);
             prev.hi = static_cast<int32_t>(hi);
@@ -171,7 +173,9 @@ namespace takx::detail::valmap {
             both.insert(both.end(), neg.begin(), neg.end());
             uniq(both);
         };
-        double const gmin = 1.02;
+        // A share r of used values means a step near (2w + 1) / r.
+        auto low = [&](int w) { return std::max(w == 0 ? 1.02 : 2.0 * w + 1.5, fill < 0.5 ? 0.5 * (2.0 * w + 1.0) / fill : 0.0); };
+        double const gmin = low(0);
         double gmax = 0.0;
         auto top = [&](int w) { // the first value away from zero belongs to k = 1 or more
             for (int64_t const v : both)
@@ -180,18 +184,39 @@ namespace takx::detail::valmap {
         };
         static int const maxw = std::getenv("RX_VMW") != nullptr ? std::atoi(std::getenv("RX_VMW")) : 3;
         int w0 = 0;
-        // A few hundred values are enough to exclude a step in ordinary audio.
-        if (x.size() >= 4096) {
-            collect(x.size() / 512);
-            if (both.empty()) return none;
-            for (; w0 <= maxw; ++w0) {
-                double const g0 = std::max(gmin, 2.0 * w0 + 1.5);
+        // The smallest magnitudes are enough to exclude a step in ordinary audio.
+        {
+            thread_local std::vector<int64_t> s;
+            s.clear();
+            size_t const st = std::max<size_t>(1, x.size() / 2048);
+            for (size_t i = 0; i < x.size(); i += st) s.push_back(x[i] < 0 ? -x[i] : x[i]);
+            size_t const at = s.size() / 12;
+            std::nth_element(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(at), s.end());
+            int64_t const lim = std::max<int64_t>(64, s[at]);
+            pos.clear();
+            neg.clear();
+            for (int64_t const v : x) {
+                if (v > 0 && v <= lim && v != hi) pos.push_back(v);
+                if (v < 0 && v >= -lim && v != lo) neg.push_back(-v);
+            }
+            uniq(pos);
+            uniq(neg);
+            if (pos.size() > 96) pos.resize(96);
+            if (neg.size() > 96) neg.resize(96);
+            both = pos;
+            both.insert(both.end(), neg.begin(), neg.end());
+            uniq(both);
+            if (both.size() < 12) return none;
+            constexpr size_t kLim = 3000;
+            for (; w0 <= (cand ? maxw : 0); ++w0) {
+                double const g0 = low(w0);
                 gmax = top(w0);
                 if (gmax <= g0) continue;
-                if (!steps(both, 0.5, g0, gmax, w0).empty() || !steps(both, 0.0, g0, gmax, w0).empty()) break;
-                if (w0 == 0 && !steps(pos, 0.0, g0, gmax).empty() && !steps(neg, 1.0, g0, gmax).empty()) break;
+                auto open = [&](const std::vector<Iv> &q) { return !q.empty() && (cand || q[0].a != g0 || q[0].b != gmax); };
+                if (open(steps(both, 0.5, g0, gmax, w0, kLim)) || open(steps(both, 0.0, g0, gmax, w0, kLim))) break;
+                if (w0 == 0 && open(steps(pos, 0.0, g0, gmax, 0, kLim)) && open(steps(neg, 1.0, g0, gmax, 0, kLim))) break;
             }
-            if (w0 > maxw) return none;
+            if (w0 > (cand ? maxw : 0)) return none;
         }
         collect(1);
         if (pos.size() + neg.size() < 24) return none;
@@ -227,7 +252,7 @@ namespace takx::detail::valmap {
                     if (std::max(a.a, b.a) < std::min(a.b, b.b)) both_iv.push_back({std::max(a.a, b.a), std::min(a.b, b.b)});
         if (fin(2, by_step(std::move(both_iv)))) return none;
         for (int w = std::max(1, w0); w <= maxw; ++w) {
-            double const g0 = 2.0 * w + 1.5;
+            double const g0 = low(w);
             gmax = top(w);
             if (gmax <= g0) continue;
             if (fin(1, by_step(steps(both, 0.5, g0, gmax, w)), w)) return none;
@@ -240,14 +265,14 @@ namespace takx::detail::valmap {
     }
 
     // Prefix of a frame: 0x80, then for each channel the mode and, if there is one, step and limits. Empty: nothing found.
-    inline std::vector<uint8_t> analyse(std::vector<std::vector<int64_t>> &planar, Hint &hint) {
+    inline std::vector<uint8_t> analyse(std::vector<std::vector<int64_t>> &planar, Hint &hint, bool thorough) {
         std::vector<uint8_t> out;
         std::vector<Map> maps;
         std::vector<std::vector<int64_t>> ks(planar.size());
         bool any = false;
         for (size_t c = 0; c < planar.size(); ++c) {
             dbg() = 0;
-            Map m = find(planar[c], hint.m[c], ks[c]);
+            Map m = find(planar[c], hint.m[c], ks[c], thorough);
             static bool const show = std::getenv("RX_VMDBG") != nullptr;
             if (show) {
                 std::fprintf(stderr, "VM ch %zu n %zu candidate %d mode %d w %d step %.6f", c, planar[c].size(), dbg(), m.mode, m.w, static_cast<double>(m.g) / 4294967296.0);

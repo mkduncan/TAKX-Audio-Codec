@@ -429,7 +429,7 @@ namespace takx {
                     static bool const rx_vm = std::getenv("RX_NOVMAP") == nullptr;
                     if (rx_vm) {
                         detail::valmap::Hint hint;
-                        pre = detail::valmap::analyse(planar, hint);
+                        pre = detail::valmap::analyse(planar, hint, cfg.preset > 0);
                     }
                     encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
                     if (!pre.empty()) {
