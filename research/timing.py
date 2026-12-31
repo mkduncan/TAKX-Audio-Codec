@@ -10,7 +10,8 @@ tool = dict(x.split("=", 1) for x in sys.argv[3:])
 work = Path("work").resolve(); work.mkdir(exist_ok=True)
 man, _ = load_manifest(Path("tools/public_corpus_v2.json"))
 T = [t for t in prepare_excerpts(man, Path("bench_corpus_cache"), work, None) if t["id"][:2] in os.environ.get("TR", t["id"][:2]).split(",")]
-groups = {"all": [t["id"] for t in T], "16-bit stereo": [t["id"] for t in T if t["id"][:2] in ("01", "02", "03", "07", "09", "11")], "speech, mono, 24 bit": [t["id"] for t in T if t["id"][:2] not in ("01", "02", "03", "07", "09", "11")]}
+cov = [t["id"] for t in T if t["channels"] == 2 and t["bits_per_sample"] in (16, 24) and "float" not in t["id"]]
+groups = {"all": [t["id"] for t in T], "stereo of 16 and 24 bit (the short path)": cov, "16-bit stereo": [i for i in cov if "16b" in i], "24-bit stereo": [i for i in cov if "24b" in i], "all others": [t["id"] for t in T if t["id"] not in cov]}
 def cpu(cmd, env):
     p = subprocess.Popen([str(c) for c in cmd], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     _, s, ru = os.wait4(p.pid, 0)
