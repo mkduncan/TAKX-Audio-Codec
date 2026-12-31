@@ -8,6 +8,7 @@
 
 #include "takx/rx.hpp"
 #include "lean_c.hpp"
+#include "vtable.hpp"
 #if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__)
 #define RX_AVX2_PATH 1
 #include "lean.hpp"
@@ -221,6 +222,16 @@ namespace takx {
             hdr_info.lossy_quality = static_cast<uint8_t>(std::clamp(cfg.lossy_quality, 0, 5));
         }
 
+        std::shared_ptr<const detail::ValueTable> vtab;
+        std::vector<uint8_t> vtab_payload;
+        if (RX(VTAB, 0) != 0 && can_seek_in && !is_lossy && (wav.format == SampleFormat::Int16 || wav.format == SampleFormat::Int24)) {
+            auto const saved = wav_in.tellg();
+            vtab = detail::ValueTable::find(wav_in, wav.data_bytes, wav.format == SampleFormat::Int16 ? 2 : 3, vtab_payload);
+            wav_in.clear();
+            wav_in.seekg(saved, std::ios::beg);
+            if (vtab != nullptr) hdr_info.flags |= detail::kFlagHasValueTable;
+        }
+
         uint64_t bytes_written = 0;
         auto hdr_bytes = serialize_header(hdr_info);
         takx_out.write(reinterpret_cast<const char *>(hdr_bytes.data()),
@@ -241,6 +252,7 @@ namespace takx {
         if (!tags_payload.empty()) {
             write_chunk(takx_out, kChunkTags, tags_payload, bytes_written);
         }
+        if (vtab != nullptr) write_chunk(takx_out, detail::kChunkValueTable, vtab_payload, bytes_written);
 
         // Initialize .takxc correction sidecar if requested.
         uint64_t corr_bytes_written = 0;
@@ -412,6 +424,7 @@ namespace takx {
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
             // `cfg` is not copied: MSVC ends the program when a capture that follows a moved vector throws.
+            if (vtab != nullptr) main_chunk = vtab->number(main_chunk);
             auto encode_job = [raw = std::move(main_chunk), orig = std::move(corr_orig_chunk), write_corr,
                                fmt = wav.format, ch = wav.channels, n = frame_n, start_s,
                                &cfg]() -> EncodedFrameJobResult {

@@ -305,7 +305,7 @@ namespace takx {
                 throw std::runtime_error("TAK-X: unsupported container version");
             }
             info.flags = h[5];
-            if ((info.flags & 0xC0u) != 0u) {
+            if ((info.flags & 0x80u) != 0u) {
                 throw std::runtime_error("TAK-X: unknown reserved header flags");
             }
             info.has_wave_meta = (info.flags & kFlagHasWaveMeta) != 0u;

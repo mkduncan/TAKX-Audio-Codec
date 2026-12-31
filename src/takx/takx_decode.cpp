@@ -4,6 +4,7 @@
 #include "takx/md5.hpp"
 #include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
+#include "vtable.hpp"
 
 #include <algorithm>
 #include <array>
@@ -614,6 +615,7 @@ namespace takx {
         TakxDecodeResult res;
         res.used_correction = use_corr;
         bool saw_footer = false;
+        std::shared_ptr<const detail::ValueTable> vtab;
         bool saw_audio_frame = false;
         uint64_t expected_next_sample = 0;
         uint64_t written_range_samples = 0;
@@ -894,11 +896,14 @@ namespace takx {
                 } else if (type == kChunkSeekTable) {
                     parse_seek_table_payload(payload, info.seek_table);
                 } else {
-                    throw std::runtime_error("TAK-X: unknown container chunk type");
+                    if (type != detail::kChunkValueTable || (info.flags & detail::kFlagHasValueTable) == 0u || saw_audio_frame || vtab != nullptr)
+                        throw std::runtime_error("TAK-X: unknown container chunk type");
+                    vtab = detail::ValueTable::parse(payload, info.format == SampleFormat::Int16 ? 2 : (info.format == SampleFormat::Int24 ? 3 : 0));
                 }
                 continue;
             }
 
+            if ((info.flags & detail::kFlagHasValueTable) != 0u && vtab == nullptr) throw std::runtime_error("TAK-X: missing value table");
             saw_audio_frame = true;
             if (opts.recover_damaged) {
                 bool const crc_ok = (detail::crc32_chunk(kChunkAudioFrame, plen, payload.data()) == stored_crc);
@@ -991,7 +996,7 @@ namespace takx {
             }
 
             auto decode_job = [pay = std::move(payload), cpay = std::move(corr_payload), use_corr, fmt = info.format,
-                               ch = info.channels, f_start, f_n]() -> DecodedFrameJobResult {
+                               ch = info.channels, f_start, f_n, vtab]() -> DecodedFrameJobResult {
                 DecodedFrameJobResult dj;
                 dj.f_start = f_start;
                 dj.f_n = f_n;
@@ -1024,6 +1029,7 @@ namespace takx {
                                              tl_int_planar);
                     }
                     pack_pcm_int(tl_int_planar, fmt, ch, 0, static_cast<int>(f_n), dj.final_pcm);
+                    if (vtab != nullptr) vtab->restore(dj.final_pcm);
                 }
                 return dj;
             };
