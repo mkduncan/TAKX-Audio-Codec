@@ -179,6 +179,15 @@ TEST_CASE("FastPreset_RulesForRareSignals") {
                                                    2, "deep tones");
     CHECK(!steep.empty() && (steep[0] >> 5) == 1u);
 
+    // Large coefficients that cancel each other: the sum of their amounts says nothing about the prediction.
+    CHECK(!check_frame(make(kN, 24,
+                            [&](int i, double &l, double &r) {
+                                l = 0.3 * (tone(i, 90.0) + tone(i, 410.0) + tone(i, 950.0)) + 0.00001 * noise();
+                                r = 0.3 * (tone(i, 130.0) + tone(i, 570.0) + tone(i, 1210.0)) + 0.00001 * noise();
+                            }),
+                       3, "low tones with 24 bits")
+               .empty());
+
     // Almost always zero, with rare values: the residual has an unusual distribution, and the planner of the other
     // presets codes it.
     Stereo const rare = make(kN, 16, [&](int, double &l, double &r) {

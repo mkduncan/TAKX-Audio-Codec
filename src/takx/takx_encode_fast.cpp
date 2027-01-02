@@ -117,11 +117,12 @@ namespace takx::detail {
             const uint16_t *tokens; // symbol, and the number of extra bits << 8, of each value below 256
         };
 
-        TAKX_FAST_INLINE void write_tokens_loop(const Segment &seg, uint16_t *symbols, BitSink &extra) noexcept {
+        TAKX_FAST_INLINE void write_tokens_loop(const Segment &seg, int from, uint16_t *symbols,
+                                                BitSink &extra) noexcept {
             BitSink out = extra; // in registers
             uint32_t const low = seg.low, low_mask = (1u << low) - 1u, base = seg.base;
             bool const short_tokens = (seg.largest >> low) < 256u;
-            for (int i = 0; i < seg.length; ++i) {
+            for (int i = from; i < seg.length; ++i) {
                 uint32_t const v = seg.magnitudes[i], q = v >> low;
                 uint32_t const sign = static_cast<uint32_t>(seg.values[i]) >> 31;
                 uint32_t const has_sign = v != 0u ? 1u : 0u;
@@ -171,7 +172,7 @@ namespace takx::detail {
             void (*autocorr)(const double *x, int n, int max_lag, double *r);
             void (*residual16)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out);
             void (*residual32)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out);
-            void (*residual64)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out);
+            bool (*residual64)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out); // false: see kFar
             uint64_t (*magnitudes)(const int32_t *r, uint32_t *a,
                                    uint32_t &largest);    // of one segment; returns their sum
             uint64_t (*sum_magnitudes)(const int32_t *r); // of one segment
@@ -209,13 +210,18 @@ namespace takx::detail {
             return peak;
         }
 
-        void residual_from(const int32_t *x, int i, int n, const int32_t *c, int order, int32_t *out) noexcept {
+        // False when a prediction is not below 2^30: then its difference from a sample may leave 32 bits.
+        constexpr int64_t kFar = int64_t{1} << (30 + kQbits);
+        bool residual_from(const int32_t *x, int i, int n, const int32_t *c, int order, int32_t *out) noexcept {
+            uint64_t over = 0u;
             for (; i < n; ++i) {
                 int64_t sum = int64_t{1} << (kQbits - 1);
                 const int32_t *h = x + (i - order);
                 for (int j = 0; j < order; ++j) sum += static_cast<int64_t>(c[j]) * h[j];
                 out[i] = static_cast<int32_t>(x[i] - (sum >> kQbits));
+                over |= static_cast<uint64_t>(sum + kFar) >> (31 + kQbits);
             }
+            return over == 0u;
         }
 
         uint32_t read16_portable(const uint8_t *pcm, int n, int32_t *l, int32_t *r) {
@@ -260,8 +266,8 @@ namespace takx::detail {
             residual_from(x, i, n, c, order, out);
         }
 
-        void residual64_portable(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
-            residual_from(x, order, n, c, order, out);
+        bool residual64_portable(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
+            return residual_from(x, order, n, c, order, out);
         }
 
         uint64_t magnitudes_portable(const int32_t *r, uint32_t *a, uint32_t &largest) {
@@ -283,7 +289,7 @@ namespace takx::detail {
         }
 
         void write_tokens_portable(const Segment &seg, uint16_t *symbols, BitSink &extra) {
-            write_tokens_loop(seg, symbols, extra);
+            write_tokens_loop(seg, 0, symbols, extra);
         }
 
         uint16_t *write_symbols_portable(const uint16_t *symbols, int n, const EncoderSymbol *table, uint16_t *words,
@@ -461,9 +467,10 @@ namespace takx::detail {
             residual_from(x, i, n, c, order, out);
         }
 
-        TAKX_FAST_AVX2 void residual64_avx2(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
+        TAKX_FAST_AVX2 bool residual64_avx2(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
             int i = order;
-            __m256i const half = _mm256_set1_epi64x(int64_t{1} << (kQbits - 1));
+            __m256i const half = _mm256_set1_epi64x(int64_t{1} << (kQbits - 1)), limit = _mm256_set1_epi64x(kFar);
+            __m256i over = _mm256_setzero_si256();
             for (; i + 8 <= n; i += 8) {
                 __m256i even = half, odd = half;
                 const int32_t *h = x + (i - order);
@@ -473,12 +480,15 @@ namespace takx::detail {
                     even = _mm256_add_epi64(even, _mm256_mul_epi32(cj, v));
                     odd = _mm256_add_epi64(odd, _mm256_mul_epi32(cj, _mm256_srli_epi64(v, 32)));
                 }
-                // The prediction fits 32 bits, so the lower half of a logical shift is that of an arithmetic one.
+                over =
+                    _mm256_or_si256(over, _mm256_or_si256(_mm256_add_epi64(even, limit), _mm256_add_epi64(odd, limit)));
+                // When the prediction fits 32 bits, the lower half of a logical shift is that of an arithmetic one.
                 even = _mm256_srli_epi64(even, kQbits);
                 odd = _mm256_slli_epi64(_mm256_srli_epi64(odd, kQbits), 32);
                 store(out + i, _mm256_sub_epi32(load(x + i), _mm256_blend_epi32(even, odd, 0xAA)));
             }
-            residual_from(x, i, n, c, order, out);
+            bool const inside = or_all(_mm256_srli_epi64(over, 31 + kQbits)) == 0u;
+            return residual_from(x, i, n, c, order, out) && inside;
         }
 
         TAKX_FAST_AVX2 uint64_t magnitudes_avx2(const int32_t *r, uint32_t *a, uint32_t &largest) {
@@ -504,8 +514,57 @@ namespace takx::detail {
             return sum_all64(sum);
         }
 
-        TAKX_FAST_BMI2 void write_tokens_bmi2(const Segment &seg, uint16_t *symbols, BitSink &extra) {
-            write_tokens_loop(seg, symbols, extra);
+        // Eight values at a time while each takes at most 28 bits
+        TAKX_FAST_BMI2 void write_tokens_avx2(const Segment &seg, uint16_t *symbols, BitSink &extra) {
+            int i = 0;
+            if ((seg.largest >> seg.low) < 256u && seg.low <= 21u) {
+                BitSink out = extra; // in registers
+                __m128i const low = _mm_cvtsi32_si128(static_cast<int>(seg.low));
+                __m256i const low_bits = _mm256_set1_epi32(static_cast<int>(seg.low));
+                __m256i const low_mask = _mm256_set1_epi32(static_cast<int>((1u << seg.low) - 1u));
+                __m256i const base = _mm256_set1_epi32(static_cast<int>(seg.base));
+                __m256i const first = _mm256_set1_epi64x(0xFFFFFFFFLL), all = _mm256_set1_epi32(-1);
+                for (; i + 8 <= seg.length; i += 8) {
+                    __m256i const v = load(seg.magnitudes + i), q = _mm256_srl_epi32(v, low);
+                    // From 16 on, the exponent of the value and the bit below its highest one give the symbol.
+                    __m256i const e = _mm256_srli_epi32(_mm256_castps_si256(_mm256_cvtepi32_ps(q)), 22);
+                    __m256i const large = _mm256_cmpgt_epi32(q, _mm256_set1_epi32(15));
+                    __m256i const symbol = _mm256_blendv_epi8(q, _mm256_sub_epi32(e, _mm256_set1_epi32(246)), large);
+                    __m256i const more =
+                        _mm256_and_si256(large, _mm256_sub_epi32(_mm256_srli_epi32(e, 1), _mm256_set1_epi32(128)));
+                    __m256i const row = _mm256_or_si256(base, symbol);
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(symbols + i),
+                                     _mm_packus_epi32(_mm256_castsi256_si128(row), _mm256_extracti128_si256(row, 1)));
+                    // The extra bits of the symbol, the low bits, and the sign of a value that is not zero
+                    __m256i const sign_at = _mm256_add_epi32(more, low_bits);
+                    __m256i const sign = _mm256_srli_epi32(load(seg.values + i), 31);
+                    __m256i bits = _mm256_andnot_si256(_mm256_sllv_epi32(all, more), q);
+                    bits = _mm256_or_si256(bits, _mm256_sllv_epi32(_mm256_and_si256(v, low_mask), more));
+                    bits = _mm256_or_si256(bits, _mm256_sllv_epi32(sign, sign_at));
+                    __m256i const is_zero = _mm256_cmpeq_epi32(v, _mm256_setzero_si256());
+                    __m256i const size = _mm256_add_epi32(_mm256_sub_epi32(sign_at, all), is_zero);
+                    // Two values in each half, or all four when they fit
+                    __m256i size2 = _mm256_and_si256(size, first);
+                    __m256i bits2 = _mm256_or_si256(_mm256_and_si256(bits, first),
+                                                    _mm256_sllv_epi64(_mm256_srli_epi64(bits, 32), size2));
+                    size2 = _mm256_add_epi64(size2, _mm256_srli_epi64(size, 32));
+                    alignas(32) std::array<uint64_t, 4> b, s;
+                    if (seg.low <= 7u) {
+                        bits2 = _mm256_or_si256(bits2, _mm256_sllv_epi64(_mm256_unpackhi_epi64(bits2, bits2), size2));
+                        size2 = _mm256_add_epi64(size2, _mm256_unpackhi_epi64(size2, size2));
+                        store(b.data(), bits2);
+                        store(s.data(), size2);
+                        out.put(b[0], static_cast<uint32_t>(s[0]));
+                        out.put(b[2], static_cast<uint32_t>(s[2]));
+                    } else {
+                        store(b.data(), bits2);
+                        store(s.data(), size2);
+                        for (size_t k = 0; k < 4u; ++k) out.put(b[k], static_cast<uint32_t>(s[k]));
+                    }
+                }
+                extra = out;
+            }
+            write_tokens_loop(seg, i, symbols, extra);
         }
 
         TAKX_FAST_BMI2 uint16_t *write_symbols_bmi2(const uint16_t *symbols, int n, const EncoderSymbol *table,
@@ -515,7 +574,7 @@ namespace takx::detail {
 
         constexpr Kernels kAvx2{read16_avx2,     read24_avx2,         mid_side_avx2,     window_avx2,
                                 autocorr_avx2,   residual16_avx2,     residual32_avx2,   residual64_avx2,
-                                magnitudes_avx2, sum_magnitudes_avx2, write_tokens_bmi2, write_symbols_bmi2};
+                                magnitudes_avx2, sum_magnitudes_avx2, write_tokens_avx2, write_symbols_bmi2};
 #endif // TAK_X86_SIMD
 
 #if TAK_ARM_NEON
@@ -635,9 +694,10 @@ namespace takx::detail {
             residual_from(x, i, n, c, order, out);
         }
 
-        void residual64_neon(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
+        bool residual64_neon(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
             int i = order;
-            int64x2_t const half = vdupq_n_s64(int64_t{1} << (kQbits - 1));
+            int64x2_t const half = vdupq_n_s64(int64_t{1} << (kQbits - 1)), limit = vdupq_n_s64(kFar);
+            int64x2_t over = vdupq_n_s64(0);
             for (; i + 8 <= n; i += 8) {
                 int64x2_t s0 = half, s1 = half, s2 = half, s3 = half;
                 const int32_t *h = x + (i - order);
@@ -648,12 +708,15 @@ namespace takx::detail {
                     s2 = vmlal_n_s32(s2, vget_low_s32(v1), c[j]);
                     s3 = vmlal_high_n_s32(s3, v1, c[j]);
                 }
+                over = vorrq_s64(over, vorrq_s64(vaddq_s64(s0, limit), vaddq_s64(s1, limit)));
+                over = vorrq_s64(over, vorrq_s64(vaddq_s64(s2, limit), vaddq_s64(s3, limit)));
                 int32x4_t const p0 = vcombine_s32(vshrn_n_s64(s0, kQbits), vshrn_n_s64(s1, kQbits));
                 int32x4_t const p1 = vcombine_s32(vshrn_n_s64(s2, kQbits), vshrn_n_s64(s3, kQbits));
                 vst1q_s32(out + i, vsubq_s32(vld1q_s32(x + i), p0));
                 vst1q_s32(out + i + 4, vsubq_s32(vld1q_s32(x + i + 4), p1));
             }
-            residual_from(x, i, n, c, order, out);
+            uint64_t const all = static_cast<uint64_t>(vgetq_lane_s64(over, 0) | vgetq_lane_s64(over, 1));
+            return residual_from(x, i, n, c, order, out) && (all >> (31 + kQbits)) == 0u;
         }
 
         uint64_t magnitudes_neon(const int32_t *r, uint32_t *a, uint32_t &largest) {
@@ -738,17 +801,19 @@ namespace takx::detail {
             double best = error_bits(error, n);
             std::array<double, static_cast<size_t>(kOrder) + 1u> p{}, next{};
             p[0] = 1.0;
+            std::array<double, size_t{2} * static_cast<size_t>(kOrder) + 1u> lags{}; // from -kOrder to kOrder
+            double *const lag0 = lags.data() + kOrder;
+            for (int i = 0; i <= max_order; ++i) lag0[i] = lag0[-i] = i == 0 ? r0 : r[i];
             int full_groups = 0; // bits of the complete groups of four coefficients
             for (int m = 1; m <= max_order; ++m) {
-                double c = 0.0;
-                for (int i = 0; i < m; ++i) {
-                    double s = 0.0;
-                    for (int j = 0; j < m; ++j) {
-                        int const lag = std::abs(m - i - j);
-                        s += p[static_cast<size_t>(j)] * (lag == 0 ? r0 : r[lag]);
-                    }
-                    c += p[static_cast<size_t>(i)] * s;
+                std::array<double, static_cast<size_t>(kOrder)> s{};
+                for (int j = 0; j < m; ++j) {
+                    double const pj = p[static_cast<size_t>(j)];
+                    const double *row = lag0 + (j - m);
+                    for (int i = 0; i < m; ++i) s[static_cast<size_t>(i)] += pj * row[i];
                 }
+                double c = 0.0;
+                for (int i = 0; i < m; ++i) c += p[static_cast<size_t>(i)] * s[static_cast<size_t>(i)];
                 if (!(error > r0 * 1e-13)) break;
                 int32_t const q = quant_parcor_code(m - 1, std::clamp(-c / error, -0.99985, 0.99985), kGrid);
                 fit.q[static_cast<size_t>(m - 1)] = q;
@@ -958,7 +1023,7 @@ namespace takx::detail {
             return std::abs(shape - kUsualShape) > kShapeTolerance;
         }
 
-        // Residual of a signal whose values are at most `peak`. False when a value might leave 32 bits.
+        // Residual of a signal whose values are at most `peak`. False when it might leave 32 bits.
         bool predict(const Kernels &kern, const int32_t *x, int n, const FastFit &fit, int32_t peak, ExpandedLpc &lpc,
                      int32_t *out) {
             int const order = fit.order;
@@ -968,28 +1033,16 @@ namespace takx::detail {
             }
             std::vector<int32_t> const q(fit.q.begin(), fit.q.begin() + order);
             if (!try_expand_parcor_levinson(q, kGrid, true, lpc, kQbits)) return false;
-            auto fits = [peak](int64_t sum_abs) {
-                int64_t const largest = (sum_abs * peak + (int64_t{1} << (kQbits - 1))) >> kQbits;
-                return largest + peak <= int64_t{0x7FFFFFFF};
-            };
-            if (!fits(lpc.sum_abs)) return false;
             out[0] = x[0];
-            for (int i = 1; i < order; ++i) {
-                const int32_t *c = lpc.prog_rev_row(i);
-                int64_t sum = int64_t{1} << (kQbits - 1), sum_abs = 0;
-                for (int j = 0; j < i; ++j) {
-                    sum += static_cast<int64_t>(c[j]) * x[j];
-                    sum_abs += std::abs(c[j]);
-                }
-                if (!fits(sum_abs)) return false;
-                out[i] = static_cast<int32_t>(x[i] - (sum >> kQbits));
-            }
+            for (int i = 1; i < order; ++i)
+                if (!residual_from(x, i, i + 1, lpc.prog_rev_row(i), i, out)) return false;
             bool const narrow = lpc.sum_abs * peak + (int64_t{1} << (kQbits - 1)) <= int64_t{0x7FFFFFFF};
             const int32_t *c = lpc.c_rev32.data();
             bool const small =
                 peak <= 32767 && std::all_of(c, c + order, [](int32_t v) { return std::abs(v) <= 32767; });
-            (!narrow ? kern.residual64 : small ? kern.residual16 : kern.residual32)(x, n, c, order, out);
             count_lpc_cand(static_cast<uint64_t>(order) * static_cast<uint64_t>(n));
+            if (!narrow) return kern.residual64(x, n, c, order, out);
+            (small ? kern.residual16 : kern.residual32)(x, n, c, order, out);
             return true;
         }
 
@@ -1058,12 +1111,16 @@ namespace takx::detail {
         for (;;) {
             constexpr size_t kLags = static_cast<size_t>(kOrder) + 2u;
             std::array<std::array<double, kLags>, 4> r{};
-            for (size_t s = 0; s < 4u; ++s) {
+            auto correlate = [&](size_t s) {
                 const double *f = windowed(n, [&](double *out) { kern.window(work.signals[s].data(), w, n, out); });
                 kern.autocorr(f, n, kOrder + 1, r[s].data());
                 count_lpc_search_macs(static_cast<uint64_t>(n) * static_cast<uint64_t>(kLags));
-                fits[s] = solve_fit(r[s].data(), n, kOrder);
-            }
+            };
+            for (size_t const s : {size_t{0}, size_t{1}, size_t{3}}) correlate(s);
+            // That of the mid follows from those of left, right, and side, unless hardly anything is left of it.
+            for (size_t k = 0; k < kLags; ++k) r[2][k] = 0.25 * (2.0 * (r[0][k] + r[1][k]) - r[3][k]);
+            if (!(r[2][0] > 1e-3 * (r[0][0] + r[1][0]))) correlate(2u);
+            for (size_t s = 0; s < 4u; ++s) fits[s] = solve_fit(r[s].data(), n, kOrder);
             if (frame_diff == 1 || !(r[0][1] > 0.95 * r[0][0] || r[1][1] > 0.95 * r[1][0])) break;
             std::array<FastFit, 4> diff_fits;
             for (size_t s = 0; s < 4u; ++s) {
@@ -1113,7 +1170,8 @@ namespace takx::detail {
 
         bool unusual = false;
         bool in_range = true;
-        auto code_frame = [&](int stereo_mode) {
+        std::array<size_t, 4> coded{}; // bytes of the residual block of each signal
+        auto code_frame = [&](int stereo_mode, bool plan) {
             std::vector<uint8_t> out;
             out.push_back(static_cast<uint8_t>((frame_diff << 5) | unused_bits));
             out.push_back(static_cast<uint8_t>(stereo_mode));
@@ -1143,11 +1201,12 @@ namespace takx::detail {
                 size_t const length_at = out.size();
                 rans::push_u32_le(out, 0u);
                 size_t const block_at = out.size();
-                int const shape = append_residual_block(kern, r, n, work, out);
+                bool const unusual_shape = is_unusual(append_residual_block(kern, r, n, work, out));
                 frame_work.rans_candidates += 1u;
                 frame_work.rans_eval_samples += count;
-                if (is_unusual(shape)) { // the planner of the other presets chooses the scales by their cost
-                    unusual = true;
+                coded[s] = out.size() - block_at;
+                unusual = unusual || unusual_shape;
+                if (plan && unusual_shape) { // the planner of the other presets chooses the scales by their cost
                     work.wide.assign(r, r + n);
                     std::vector<uint8_t> const planned = rans::encode_residuals(
                         work.wide.data(), n, 1, nullptr, &frame_work.rans_candidates, &frame_work.rans_eval_samples);
@@ -1162,25 +1221,30 @@ namespace takx::detail {
             return out;
         };
 
-        std::vector<uint8_t> best = code_frame(mode);
-        int best_mode = mode;
-        if (unusual && in_range) { // the estimates say little here
-            for (int m = 0; m < 4; ++m) {
-                if (m == mode) continue;
-                std::vector<uint8_t> other = code_frame(m);
-                if (!in_range || other.size() >= best.size()) continue;
-                best = std::move(other);
-                best_mode = m;
+        std::vector<uint8_t> frame = code_frame(mode, false);
+        if (unusual && in_range) { // the estimates say little here: compare what the coder makes of each signal
+            std::vector<uint8_t> other;
+            for (size_t s = 0; s < 4u; ++s) {
+                if (coded[s] != 0u || silent[s]) continue;
+                other.clear();
+                (void)append_residual_block(kern, work.residuals[s].data(), n, work, other);
+                frame_work.rans_candidates += 1u;
+                frame_work.rans_eval_samples += count;
+                coded[s] = other.size();
             }
+            std::array<double, 4> bytes{};
+            for (size_t s = 0; s < 4u; ++s) bytes[s] = static_cast<double>(coded[s]);
+            mode = cheapest_mode(bytes, mode);
+            frame = code_frame(mode, true);
         }
         if (!in_range) return {};
         if (stats_out != nullptr) {
             *stats_out = {};
-            const auto &pair = kModeSignals[static_cast<size_t>(best_mode)];
+            const auto &pair = kModeSignals[static_cast<size_t>(mode)];
             stats_out->decode_macs = 0.5 * static_cast<double>(fits[pair[0]].order + fits[pair[1]].order);
             stats_out->enc_work = frame_work;
         }
-        return best;
+        return frame;
     }
 
 } // namespace takx::detail
