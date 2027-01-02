@@ -7,6 +7,7 @@
 #include "test_harness.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -204,15 +205,29 @@ TEST_CASE("FastPreset_RulesForRareSignals") {
                                  std::to_string(planned) + " with the planner of the other presets");
     }
 
-    // Loud clicks that ring, over quiet noise: the predictor that fits the clicks spoils the noise.
+    // Loud clicks over quiet noise: the long predictor that fits the clicks spoils the noise. The shortest one is
+    // taken, and none when neighbouring samples have nothing in common.
+    constexpr std::array<double, 4> kClick{0.9, -0.7, 0.1, 0.8};
     std::vector<uint8_t> const clicks = check_frame(make(kN, 16,
                                                          [&](int i, double &l, double &r) {
-                                                             double const ring = 0.9 * std::pow(0.97, i % 2048);
-                                                             l = ring * tone(i % 2048, 5000.0) + 0.02 * noise();
-                                                             r = ring * tone(i % 2048, 4000.0) + 0.02 * noise();
+                                                             size_t const a = static_cast<size_t>(i % 97);
+                                                             size_t const b = static_cast<size_t>((i + 50) % 97);
+                                                             l = (a < 4u ? kClick[a] : 0.0) + 0.01 * noise();
+                                                             r = (b < 4u ? kClick[b] : 0.0) + 0.01 * noise();
                                                          }),
                                                     2, "clicks");
-    CHECK(clicks.size() > 6u && clicks[6] <= 1u); // the order of the first predictor
+    std::vector<uint8_t> const gaps =
+        check_frame(make(kN, 16,
+                         [&](int i, double &l, double &r) {
+                             size_t const a = static_cast<size_t>(i % 150);
+                             size_t const b = static_cast<size_t>((i + 75) % 150);
+                             l = (a < 8u && a % 2u == 0u ? kClick[a / 2u] : 0.0) + 0.01 * noise();
+                             r = (b < 8u && b % 2u == 0u ? kClick[b / 2u] : 0.0) + 0.01 * noise();
+                         }),
+                    2, "clicks with gaps");
+    CHECK(clicks.size() > 6u && gaps.size() > 6u);
+    CHECK_EQ(static_cast<int>(clicks[6]), 1); // the order of the first predictor
+    CHECK_EQ(static_cast<int>(gaps[6]), 0);
 
     // Every stereo mode decodes, and the one with the silent side is taken for two equal channels.
     std::vector<uint8_t> const equal = check_frame(make(kN, 16,

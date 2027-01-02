@@ -48,7 +48,6 @@ namespace takx::detail {
         constexpr int kSymbolSlots = 32;
         constexpr int kUsualShape = 5;
         constexpr int kShapeTolerance = 1;
-        constexpr std::array<int, 1> kShortOrders{1}; // tried when the shape is unusual
         constexpr int kMinFrame = 1024;
         // The signals (0 left, 1 right, 2 mid, 3 side) of the two channels in each stereo mode.
         constexpr std::array<std::array<uint8_t, 2>, 4> kModeSignals{{{0, 1}, {0, 3}, {1, 3}, {2, 3}}};
@@ -1027,7 +1026,8 @@ namespace takx::detail {
         // Residual of a signal whose values are at most `peak`. False when it might leave 32 bits.
         bool predict(const Kernels &kern, const int32_t *x, int n, const FastFit &fit, int32_t peak, ExpandedLpc &lpc,
                      int32_t *out) {
-            int const order = fit.order;
+            int order = fit.order;
+            while (order > 0 && fit.q[static_cast<size_t>(order - 1)] == 0) --order; // as pack_parcor_codes() does
             if (order == 0) {
                 std::copy_n(x, n, out);
                 return true;
@@ -1236,20 +1236,17 @@ namespace takx::detail {
             for (size_t s = 0; s < 4u; ++s) {
                 if (silent[s]) continue;
                 if (coded[s] == 0u) coded[s] = coded_size(work.residuals[s]);
-                // Clicks and clipped samples disturb a long predictor: try short ones.
-                FastFit const whole = fits[s];
-                for (int const order : kShortOrders) {
-                    FastFit part = whole;
-                    part.order = order;
-                    if (order >= whole.order ||
-                        !predict(kern, work.signals[s].data(), n, part, peak, work.lpc, work.spare.data()))
-                        continue;
-                    size_t const size = coded_size(work.spare);
-                    if (size >= coded[s]) continue;
-                    coded[s] = size;
-                    fits[s] = part;
-                    work.residuals[s].swap(work.spare);
-                }
+                // Clicks and clipped samples disturb a long predictor: try the shortest one.
+                FastFit shortest = fits[s];
+                shortest.order = 1;
+                if (fits[s].order <= 1 ||
+                    !predict(kern, work.signals[s].data(), n, shortest, peak, work.lpc, work.spare.data()))
+                    continue;
+                size_t const size = coded_size(work.spare);
+                if (size >= coded[s]) continue;
+                coded[s] = size;
+                fits[s] = shortest;
+                work.residuals[s].swap(work.spare);
             }
             std::array<double, 4> bytes{};
             for (size_t s = 0; s < 4u; ++s) bytes[s] = static_cast<double>(coded[s]);
