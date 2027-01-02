@@ -15,6 +15,15 @@
 namespace takx {
     namespace rans {
 
+        // Takes 16 more bits when the state needs them; two bytes must be readable at `p` either way. Without a branch:
+        // whether a state needs them is as good as random.
+        inline uint32_t refill_fast_rans16(uint32_t state, const uint8_t *&p) noexcept {
+            uint32_t const need = state < kRans16L ? 1u : 0u;
+            uint32_t const refilled = (state << 16) | static_cast<uint32_t>(read_u16_le(p));
+            p += size_t{2} * need;
+            return state ^ ((state ^ refilled) & (0u - need));
+        }
+
         // Templated residual decoder supporting int64_t buffers across residual modes 0..5.
         // Modes 0..4 implement the TAK-X v2 residual modes; Mode 5 (FastRans16) uses
         // 16-bit rANS renormalization with 8 GGD shapes and 1/8-octave scale steps.
@@ -495,22 +504,10 @@ namespace takx {
                             s1 = (((sl1 >> 5) & 2047u) + 1u) * (s1 >> 11) + (sl1 >> 16);
                             s2 = (((sl2 >> 5) & 2047u) + 1u) * (s2 >> 11) + (sl2 >> 16);
                             s3 = (((sl3 >> 5) & 2047u) + 1u) * (s3 >> 11) + (sl3 >> 16);
-                            if (s0 < kRans16L) {
-                                s0 = (s0 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s1 < kRans16L) {
-                                s1 = (s1 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s2 < kRans16L) {
-                                s2 = (s2 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s3 < kRans16L) {
-                                s3 = (s3 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
+                            s0 = refill_fast_rans16(s0, rptr);
+                            s1 = refill_fast_rans16(s1, rptr);
+                            s2 = refill_fast_rans16(s2, rptr);
+                            s3 = refill_fast_rans16(s3, rptr);
 
                             uint32_t const y0 = sl0 & 31u;
                             uint32_t const y1 = sl1 & 31u;
@@ -645,22 +642,10 @@ namespace takx {
                             s1 = (((sl1 >> 5) & 2047u) + 1u) * (s1 >> 11) + (sl1 >> 16);
                             s2 = (((sl2 >> 5) & 2047u) + 1u) * (s2 >> 11) + (sl2 >> 16);
                             s3 = (((sl3 >> 5) & 2047u) + 1u) * (s3 >> 11) + (sl3 >> 16);
-                            if (s0 < kRans16L) {
-                                s0 = (s0 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s1 < kRans16L) {
-                                s1 = (s1 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s2 < kRans16L) {
-                                s2 = (s2 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s3 < kRans16L) {
-                                s3 = (s3 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
+                            s0 = refill_fast_rans16(s0, rptr);
+                            s1 = refill_fast_rans16(s1, rptr);
+                            s2 = refill_fast_rans16(s2, rptr);
+                            s3 = refill_fast_rans16(s3, rptr);
 
                             uint32_t const y0 = sl0 & 31u, y1 = sl1 & 31u, y2 = sl2 & 31u, y3 = sl3 & 31u;
                             uint64_t q0 = 0, q1 = 0, q2 = 0, q3 = 0;
@@ -801,22 +786,10 @@ namespace takx {
                             s1 = (((sl1 >> 5) & 2047u) + 1u) * (s1 >> 11) + (sl1 >> 16);
                             s2 = (((sl2 >> 5) & 2047u) + 1u) * (s2 >> 11) + (sl2 >> 16);
                             s3 = (((sl3 >> 5) & 2047u) + 1u) * (s3 >> 11) + (sl3 >> 16);
-                            if (s0 < kRans16L) {
-                                s0 = (s0 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s1 < kRans16L) {
-                                s1 = (s1 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s2 < kRans16L) {
-                                s2 = (s2 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s3 < kRans16L) {
-                                s3 = (s3 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
+                            s0 = refill_fast_rans16(s0, rptr);
+                            s1 = refill_fast_rans16(s1, rptr);
+                            s2 = refill_fast_rans16(s2, rptr);
+                            s3 = refill_fast_rans16(s3, rptr);
 
                             uint32_t const y0 = sl0 & 31u, y1 = sl1 & 31u, y2 = sl2 & 31u, y3 = sl3 & 31u;
                             if (((y0 < 24u) & (y1 < 24u) & (y2 < 24u) & (y3 < 24u)) != 0) [[likely]] {
