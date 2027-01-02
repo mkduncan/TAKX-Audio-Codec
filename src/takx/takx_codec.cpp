@@ -993,7 +993,7 @@ namespace takx {
         }
 
         std::vector<uint8_t> encode_pcm_frame(const uint8_t *raw, SampleFormat fmt, int channels, int n_samples,
-                                              const TakxConfig &cfg, FrameStats *stats_out) {
+                                              const TakxConfig &cfg, bool short_search, FrameStats *stats_out) {
             if (fmt == SampleFormat::Float32) {
                 std::vector<std::vector<uint32_t>> bits;
                 unpack_pcm_float32(raw, channels, n_samples, bits);
@@ -1013,7 +1013,7 @@ namespace takx {
             }
             std::vector<std::vector<int64_t>> planar;
             unpack_pcm_int(raw, fmt, channels, n_samples, planar);
-            return detail::encode_int_frame(planar, n_samples, cfg, stats_out);
+            return detail::search_int_frame(planar, n_samples, cfg, short_search, stats_out);
         }
 
         // Encodes a per-frame hybrid correction payload (supports Int8/16/24/32, Float32, Float64).

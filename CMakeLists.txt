@@ -146,6 +146,7 @@ add_library(takx_core STATIC
     src/takx/takx_codec.cpp
     src/takx/takx_encode.cpp
     src/takx/takx_encode_fast.cpp
+    src/takx/takx_frame_queue.cpp
     src/takx/takx_decode.cpp
     src/takx/takx_c.cpp)
 add_library(takx::takx_core ALIAS takx_core)
@@ -358,7 +359,8 @@ if(TAKX_BUILD_TESTS)
             tests/unit/test_encoder_v260.cpp
             tests/unit/test_encoder_v290.cpp
             tests/unit/test_pinned_output_paths.cpp
-            tests/unit/test_fast_preset.cpp)
+            tests/unit/test_fast_preset.cpp
+            tests/unit/test_frame_queue.cpp)
         takx_apply_target_options(takx_unit_tests)
         target_include_directories(takx_unit_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/takx
