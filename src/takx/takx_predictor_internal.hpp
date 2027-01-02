@@ -1106,6 +1106,23 @@ namespace takx::detail {
                                                                 bool fast_mode = false);
     double quick_channel_cost(const int64_t *x, int len);
 
+    // --- takx_encode_fast.cpp: preset 0 ---
+    constexpr int kFastFitMaxOrder = 16;
+    struct FastFit {
+        std::array<int32_t, static_cast<size_t>(kFastFitMaxOrder)> q{}; // PARCOR codes of grid 0
+        int order = 0;
+        double bits = 0.0;       // estimate for the prediction error and the codes
+        double mean_error = 0.0; // smallest mean squared prediction error over all orders
+    };
+    FastFit fit_fast_parcor(const int64_t *x, int len, int max_order);
+    double fast_channel_cost(const int64_t *x, int len);
+    inline double channel_cost(const int64_t *x, int len, bool fast) {
+        return fast ? fast_channel_cost(x, len) : quick_channel_cost(x, len);
+    }
+    // A frame of 16- or 24-bit stereo. Empty when it is left to encode_int_frame(): short, silent, or out of range.
+    std::vector<uint8_t> encode_fast_stereo_frame(const uint8_t *pcm, int n_samples, int bytes_per_sample,
+                                                  FrameStats *stats_out);
+
     // --- takx_decorrelate.cpp ---
     template <bool IsAdd>
     void apply_edge_fir_range(const int64_t *__restrict pp, int64_t *__restrict cp, int n, int s0, int s1,
@@ -1146,6 +1163,7 @@ namespace takx::detail {
     };
 
     struct ChannelPlanCache {
+        bool fast_costs = false; // preset 0
         struct Stage1Entry {
             bool fast_screen = false;
             bool frame_diff_le1 = false;

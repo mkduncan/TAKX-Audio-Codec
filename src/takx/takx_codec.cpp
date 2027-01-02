@@ -992,6 +992,30 @@ namespace takx {
             }
         }
 
+        std::vector<uint8_t> encode_pcm_frame(const uint8_t *raw, SampleFormat fmt, int channels, int n_samples,
+                                              const TakxConfig &cfg, FrameStats *stats_out) {
+            if (fmt == SampleFormat::Float32) {
+                std::vector<std::vector<uint32_t>> bits;
+                unpack_pcm_float32(raw, channels, n_samples, bits);
+                return detail::encode_float32_frame(bits, n_samples, cfg, stats_out);
+            }
+            if (fmt == SampleFormat::Float64) {
+                std::vector<std::vector<uint64_t>> bits;
+                unpack_pcm_float64(raw, channels, n_samples, bits);
+                return detail::encode_float64_frame(bits, n_samples, cfg, stats_out);
+            }
+            if (cfg.preset <= 0 && channels == 2 && (fmt == SampleFormat::Int16 || fmt == SampleFormat::Int24) &&
+                cfg.decode_complexity_lambda <= 0.0 &&
+                (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= detail::kFastFitMaxOrder)) {
+                std::vector<uint8_t> frame =
+                    detail::encode_fast_stereo_frame(raw, n_samples, fmt == SampleFormat::Int16 ? 2 : 3, stats_out);
+                if (!frame.empty()) return frame;
+            }
+            std::vector<std::vector<int64_t>> planar;
+            unpack_pcm_int(raw, fmt, channels, n_samples, planar);
+            return detail::encode_int_frame(planar, n_samples, cfg, stats_out);
+        }
+
         // Encodes a per-frame hybrid correction payload (supports Int8/16/24/32, Float32, Float64).
         std::vector<uint8_t> encode_correction_payload(const uint8_t *orig_raw, const uint8_t *lossy_raw,
                                                        SampleFormat fmt, int channels, int n_samples, int preset) {

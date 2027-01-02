@@ -633,20 +633,7 @@ struct takx_encoder {
                 EncodedFrameJobResult job;
                 job.start_sample = start_s;
                 job.n_samples = static_cast<uint32_t>(n);
-                std::vector<uint8_t> encoded;
-                if (fmt == SampleFormat::Float32) {
-                    std::vector<std::vector<uint32_t>> bits;
-                    unpack_pcm_float32(chunk.data(), ch, n, bits);
-                    encoded = detail::encode_float32_frame(bits, n, c, &job.stats);
-                } else if (fmt == SampleFormat::Float64) {
-                    std::vector<std::vector<uint64_t>> bits;
-                    unpack_pcm_float64(chunk.data(), ch, n, bits);
-                    encoded = detail::encode_float64_frame(bits, n, c, &job.stats);
-                } else {
-                    std::vector<std::vector<int64_t>> planar;
-                    unpack_pcm_int(chunk.data(), fmt, ch, n, planar);
-                    encoded = detail::encode_int_frame(planar, n, c, &job.stats);
-                }
+                std::vector<uint8_t> const encoded = encode_pcm_frame(chunk.data(), fmt, ch, n, c, &job.stats);
                 job.chunk_payload.reserve(12u + encoded.size());
                 rans::push_u64_le(job.chunk_payload, start_s);
                 rans::push_u32_le(job.chunk_payload, static_cast<uint32_t>(n));

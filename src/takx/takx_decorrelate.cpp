@@ -991,7 +991,7 @@ namespace takx::detail {
         for (const auto &qc : cache->quick_costs) {
             if (qc.sig_id == id) return qc.cost;
         }
-        double const cost = quick_channel_cost(sig.data(), static_cast<int>(sig.size()));
+        double const cost = channel_cost(sig.data(), static_cast<int>(sig.size()), cache->fast_costs);
         cache->quick_costs.push_back(ChannelPlanCache::QuickCostCacheEntry{id, cost});
         return cost;
     }

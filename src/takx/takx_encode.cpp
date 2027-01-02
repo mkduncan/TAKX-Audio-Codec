@@ -412,20 +412,7 @@ namespace takx {
                 job.start_sample = start_s;
                 job.n_samples = static_cast<uint32_t>(n);
 
-                std::vector<uint8_t> encoded;
-                if (fmt == SampleFormat::Float32) {
-                    std::vector<std::vector<uint32_t>> bits;
-                    unpack_pcm_float32(raw.data(), ch, n, bits);
-                    encoded = detail::encode_float32_frame(bits, n, cfg, &job.stats);
-                } else if (fmt == SampleFormat::Float64) {
-                    std::vector<std::vector<uint64_t>> bits;
-                    unpack_pcm_float64(raw.data(), ch, n, bits);
-                    encoded = detail::encode_float64_frame(bits, n, cfg, &job.stats);
-                } else {
-                    std::vector<std::vector<int64_t>> planar;
-                    unpack_pcm_int(raw.data(), fmt, ch, n, planar);
-                    encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
-                }
+                std::vector<uint8_t> const encoded = encode_pcm_frame(raw.data(), fmt, ch, n, cfg, &job.stats);
 
                 job.chunk_payload.reserve(12u + encoded.size());
                 rans::push_u64_le(job.chunk_payload, start_s);

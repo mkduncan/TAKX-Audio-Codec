@@ -67,6 +67,7 @@ namespace takx::detail {
             int const max_per_mode = 1;
 
             ChannelPlanCache ch_cache;
+            ch_cache.fast_costs = preset == 0;
             std::vector<StereoCand> top_cands;
             double best_fd0_base = std::numeric_limits<double>::infinity();
             double best_fd1_base = std::numeric_limits<double>::infinity();
@@ -454,7 +455,7 @@ namespace takx::detail {
                 std::vector<double> base_cost(static_cast<size_t>(channels));
                 for (int ch = 0; ch < channels; ++ch) {
                     base_cost[static_cast<size_t>(ch)] =
-                        quick_channel_cost(out_c.work[static_cast<size_t>(ch)].data(), n_samples);
+                        channel_cost(out_c.work[static_cast<size_t>(ch)].data(), n_samples, preset == 0);
                 }
 
                 int const max_d = (preset >= 2) ? 6 : 2;
@@ -473,7 +474,7 @@ namespace takx::detail {
                             diff[static_cast<size_t>(i)] = out_c.work[static_cast<size_t>(v)][static_cast<size_t>(i)] -
                                                            out_c.work[static_cast<size_t>(u)][static_cast<size_t>(i)];
                         }
-                        double const c_diff = quick_channel_cost(diff.data(), n_samples);
+                        double const c_diff = channel_cost(diff.data(), n_samples, preset == 0);
                         double best_g = base_cost[static_cast<size_t>(v)] - c_diff - 32.0;
                         DecorrEdge best_e;
                         best_e.parent = static_cast<uint8_t>(u);

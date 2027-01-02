@@ -112,9 +112,10 @@ namespace takx::detail {
                                          nullptr);
                 families.push_back(std::move(burg0));
             } else if (preset == 0) {
-                ParcorFamily pf{0u, {}};
-                compute_windowed_parcor(est_x, est_len, top_order, 0, 0u, pf.q);
-                families.push_back(std::move(pf));
+                FastFit const fit = fit_fast_parcor(est_x, est_len, top_order);
+                orders = {0};
+                if (fit.order > 0) orders.push_back(fit.order);
+                families.push_back(ParcorFamily{0u, {fit.q.begin(), fit.q.begin() + fit.order}});
             } else if (preset == 1) {
                 ParcorFamily burg0{0u, {}};
                 compute_closed_loop_burg(est_x, est_len, top_order, 0u, nullptr, burg0.q, nullptr, nullptr);
