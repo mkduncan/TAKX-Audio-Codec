@@ -715,6 +715,12 @@ namespace takx::detail {
         }
     }
 
+#if defined(__clang__) || defined(__GNUC__)
+#define TAKX_LPC_LAMBDA_INLINE __attribute__((always_inline))
+#else
+#define TAKX_LPC_LAMBDA_INLINE
+#endif
+
 #if TAK_X86_SIMD
 #if defined(__clang__) || defined(__GNUC__)
 #define TAKX_LPC_AVX2_INLINE __attribute__((always_inline, target("avx2"))) inline
@@ -2931,7 +2937,13 @@ namespace takx::detail {
             fpad = local_fpad;
             chunks = local_chunks;
         }
-        bool const single_i32_chunk = (n_chunks == 1 && !chunks[0].wide64);
+        // Each of the four 32-bit lanes adds every fourth product. That fits for most filters whose whole sum does not.
+        bool lanes_fit = true;
+        for (int lane = 0; lane < 4; ++lane) {
+            int64_t sum_abs = 0;
+            for (int j = lane; j < p_pad; j += 4) sum_abs += std::abs(static_cast<int64_t>(fpad[j]));
+            lanes_fit = lanes_fit && sum_abs <= 65500LL;
+        }
 
         int const rshift = qbits - dshift;
         int64_t const bias = lpc_round_bias(qbits, dshift);
@@ -3000,17 +3012,17 @@ namespace takx::detail {
                         a6 = vmlal_high_s16(vmlal_s16(a6, vf_lo, vget_low_s16(vx6)), vf, vx6);
                         a7 = vmlal_high_s16(vmlal_s16(a7, vf_lo, vget_low_s16(vx7)), vf, vx7);
                     }
-                    p[0] += static_cast<int64_t>(vaddvq_s32(a0));
-                    p[1] += static_cast<int64_t>(vaddvq_s32(a1));
-                    p[2] += static_cast<int64_t>(vaddvq_s32(a2));
-                    p[3] += static_cast<int64_t>(vaddvq_s32(a3));
-                    p[4] += static_cast<int64_t>(vaddvq_s32(a4));
-                    p[5] += static_cast<int64_t>(vaddvq_s32(a5));
-                    p[6] += static_cast<int64_t>(vaddvq_s32(a6));
-                    p[7] += static_cast<int64_t>(vaddvq_s32(a7));
+                    p[0] += vaddlvq_s32(a0);
+                    p[1] += vaddlvq_s32(a1);
+                    p[2] += vaddlvq_s32(a2);
+                    p[3] += vaddlvq_s32(a3);
+                    p[4] += vaddlvq_s32(a4);
+                    p[5] += vaddlvq_s32(a5);
+                    p[6] += vaddlvq_s32(a6);
+                    p[7] += vaddlvq_s32(a7);
                 };
 
-                if (single_i32_chunk) {
+                if (lanes_fit) {
                     accum_i32_range(0, p_pad);
                 } else {
                     for (int c = 0; c < n_chunks; ++c) {
@@ -3060,7 +3072,8 @@ namespace takx::detail {
                     p[7] += orem * static_cast<int64_t>(rp[7]);
                 }
 
-                auto step_k = [&](int k, int64_t &nr_out) -> bool {
+                // Inlined, so that `p` and the position stay in registers
+                auto step_k = [&](int k, int64_t &nr_out) TAKX_LPC_LAMBDA_INLINE -> bool {
                     int64_t pred = p[k] >> rshift;
                     if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                     int64_t const sample = full_dst[gi + k] + pred;

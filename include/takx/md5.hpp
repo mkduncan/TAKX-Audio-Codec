@@ -111,7 +111,7 @@ namespace takx {
         static inline void step_g(uint32_t &a, uint32_t b, uint32_t c, uint32_t d, uint32_t x, int s,
                                   uint32_t ac) noexcept {
             uint32_t const t = a + x + ac;
-            a = std::rotl(t + ((b & d) | (c & ~d)), s) + b;
+            a = std::rotl((t + (c & ~d)) + (b & d), s) + b; // `b` arrives last
         }
 
         static inline void step_h(uint32_t &a, uint32_t b, uint32_t c, uint32_t d, uint32_t x, int s,

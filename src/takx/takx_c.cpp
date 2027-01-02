@@ -6,15 +6,13 @@
 #include "takx/md5.hpp"
 #include "takx/takx_codec.hpp"
 #include "takx/version.hpp"
-#include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
+#include "takx_frame_queue.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <deque>
-#include <future>
 #include <limits>
 #include <map>
 #include <memory>
@@ -530,7 +528,6 @@ struct takx_encoder {
     uint32_t bytes_per_frame = 0;
     uint64_t declared_total_samples = 0;
     int base_frame_samples = 16384;
-    int num_threads = 1;
     std::vector<uint8_t> wave_head;
     std::vector<uint8_t> wave_tail;
     std::map<std::string, std::string> tags;
@@ -544,9 +541,7 @@ struct takx_encoder {
     takx::Md5 md5_ctx;
     std::vector<SeekEntry> seek_entries;
     std::vector<uint8_t> pending_pcm;
-    std::unique_ptr<takx::WorkerPool> pool;
-    std::deque<std::future<EncodedFrameJobResult>> in_flight;
-    size_t max_in_flight = 1;
+    std::unique_ptr<FrameQueue> queue;
 
     takx_status emit_header_if_needed() {
         if (header_written) return TAKX_OK;
@@ -585,8 +580,7 @@ struct takx_encoder {
     }
 
     takx_status drain_one() {
-        EncodedFrameJobResult res = in_flight.front().get();
-        in_flight.pop_front();
+        EncodedFrameJobResult res = queue->pop();
         SeekEntry se;
         se.start_sample = res.start_sample;
         se.file_offset = bytes_written;
@@ -627,59 +621,13 @@ struct takx_encoder {
             uint64_t const start_s = samples_dispatched;
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
-            // `cfg` is not copied: MSVC ends the program when a capture that follows a moved vector throws.
-            auto job_fn = [chunk = std::move(raw), fmt = hdr_info.format, ch = hdr_info.channels, n = frame_n, start_s,
-                           &c = cfg]() -> EncodedFrameJobResult {
-                EncodedFrameJobResult job;
-                job.start_sample = start_s;
-                job.n_samples = static_cast<uint32_t>(n);
-                std::vector<uint8_t> encoded;
-                if (fmt == SampleFormat::Float32) {
-                    std::vector<std::vector<uint32_t>> bits;
-                    unpack_pcm_float32(chunk.data(), ch, n, bits);
-                    encoded = detail::encode_float32_frame(bits, n, c, &job.stats);
-                } else if (fmt == SampleFormat::Float64) {
-                    std::vector<std::vector<uint64_t>> bits;
-                    unpack_pcm_float64(chunk.data(), ch, n, bits);
-                    encoded = detail::encode_float64_frame(bits, n, c, &job.stats);
-                } else {
-                    std::vector<std::vector<int64_t>> planar;
-                    unpack_pcm_int(chunk.data(), fmt, ch, n, planar);
-                    encoded = detail::encode_int_frame(planar, n, c, &job.stats);
-                }
-                job.chunk_payload.reserve(12u + encoded.size());
-                rans::push_u64_le(job.chunk_payload, start_s);
-                rans::push_u32_le(job.chunk_payload, static_cast<uint32_t>(n));
-                job.chunk_payload.insert(job.chunk_payload.end(), encoded.begin(), encoded.end());
-                return job;
-            };
-
-            if (pool != nullptr) {
-                in_flight.push_back(pool->submit(std::move(job_fn)));
-                while (in_flight.size() >= max_in_flight) {
-                    takx_status const st = drain_one();
-                    if (st != TAKX_OK) return st;
-                }
-            } else {
-                std::promise<EncodedFrameJobResult> prom;
-                prom.set_value(job_fn());
-                in_flight.push_back(prom.get_future());
+            queue->push(FrameInput{std::move(raw), {}, start_s, frame_n});
+            while (queue->full()) {
                 takx_status const st = drain_one();
                 if (st != TAKX_OK) return st;
             }
         }
         return TAKX_OK;
-    }
-
-    ~takx_encoder() {
-        // Wait for any in-flight tasks before destroying the worker pool.
-        for (auto &f : in_flight) {
-            try {
-                if (f.valid()) f.wait();
-            } catch (...) {
-                failed = true;
-            }
-        }
     }
 };
 
@@ -1155,11 +1103,7 @@ TAKX_API takx_status takx_encoder_create(const takx_encoder_callbacks *cb, const
         } else {
             nt = std::min(nt, 64);
         }
-        enc->num_threads = nt;
-        if (nt > 1) {
-            enc->pool = std::make_unique<takx::WorkerPool>(static_cast<size_t>(nt));
-            enc->max_in_flight = static_cast<size_t>(nt) * size_t{2};
-        }
+        enc->queue = std::make_unique<FrameQueue>(enc->cfg, sf, cfg->channels, nt);
 
         if (cfg->wave_head_size > 0u) {
             enc->wave_head.assign(cfg->wave_head, cfg->wave_head + cfg->wave_head_size);
@@ -1247,7 +1191,8 @@ TAKX_API takx_status takx_encoder_finish(takx_encoder *enc) {
     try {
         takx_status st = enc->emit_header_if_needed();
         if (st == TAKX_OK) st = enc->dispatch_frames(true);
-        while (st == TAKX_OK && !enc->in_flight.empty()) {
+        if (st == TAKX_OK) enc->queue->finish();
+        while (st == TAKX_OK && !enc->queue->empty()) {
             st = enc->drain_one();
         }
         if (st != TAKX_OK) {

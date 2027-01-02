@@ -100,6 +100,17 @@ static void print_help(const char *prog_name) {
         << "  -overwrite        Silently overwrite destination file(s)\n"
         << "  -q, -silent       Suppress progress output\n"
         << "  -p#               Compression preset (0-4 with optional e/m, -pMax, or -p5; default -p2)\n"
+        // PRESET_GUIDE_START: written by tools/bench_presets.py
+        << "                    As .takx, against FLAC -8, one thread, on Windows / Linux:\n"
+        << "                           for              size    encodes        decodes\n"
+        << "                    -p0    fastest          -1.2%   4.66x / 1.77x  0.79x / 0.83x\n"
+        << "                    -p1    large libraries  -3.5%   0.42x / 0.14x  0.55x / 0.56x\n"
+        << "                    -p2    everyday use     -4.6%   0.12x / 0.04x  0.39x / 0.42x\n"
+        << "                    -p3    smaller files    -5.3%   0.06x / 0.02x  0.27x / 0.26x\n"
+        << "                    -p4    archives         -5.4%   0.03x / 0.01x  0.23x / 0.24x\n"
+        << "                    -p4m   smallest files   -5.7%   0.02x / 0.01x  0.24x / 0.23x\n"
+        << "                    (run 53251771296 of GitHub Actions; see \"Choosing a Preset\" in README.md)\n"
+        // PRESET_GUIDE_END
         << "  -lossy[#]         Optional psychoacoustic lossy mode (0=Compact .. 5=Audiophile, default 3)\n"
         << "                    Supported in both TAK 2.3.3 (.tak) and TAK-X (.takx); off (lossless) unless specified\n"
         << "  -c[=path]         Hybrid mode: with -lossy, write .takc/.takxc correction file for bit-exact\n"

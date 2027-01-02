@@ -12,8 +12,53 @@
 #include <stdexcept>
 #include <vector>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#define TAKX_RANS_ALWAYS_INLINE __forceinline
+#else
+#define TAKX_RANS_ALWAYS_INLINE inline __attribute__((always_inline))
+#endif
+
 namespace takx {
     namespace rans {
+
+        // Takes 16 more bits when the state needs them; two bytes must be readable at `p` either way. Without a branch:
+        // whether a state needs them is as good as random.
+        inline uint32_t refill_fast_rans16(uint32_t state, const uint8_t *&p) noexcept {
+            uint32_t const need = state < kRans16L ? 1u : 0u;
+            uint32_t const refilled = (state << 16) | static_cast<uint32_t>(read_u16_le(p));
+            p += size_t{2} * need;
+            return state ^ ((state ^ refilled) & (0u - need));
+        }
+
+        // Leaves 56 to 63 bits of a buffer that is read from its lowest bit; eight bytes must be readable at `p`. What
+        // lies above these bits in the buffer is what follows them in the stream.
+        TAKX_RANS_ALWAYS_INLINE void refill_extra_bits(uint64_t &buffer, int &available, const uint8_t *&p) noexcept {
+            buffer |= read_u64_le(p) << available;
+            p += (63 - available) >> 3;
+            available |= 56;
+        }
+
+        // The residual of a symbol below 24 in mode 5: the extra bits of the symbol, `kb` low bits, and the sign unless
+        // it is zero, 7 + kb bits at most.
+        template <typename OutT>
+        TAKX_RANS_ALWAYS_INLINE OutT take_fast_residual(uint32_t sym, int kb, uint64_t lo_mask, uint64_t &buffer,
+                                                        int &available) noexcept {
+            uint64_t q = sym;
+            if (sym >= 16u) [[unlikely]] {
+                uint32_t const tidx = sym - 16u;
+                int const nb = 3 + static_cast<int>(tidx >> 1);
+                q = ((2ULL | (tidx & 1u)) << nb) | (buffer & ((1ULL << nb) - 1ULL));
+                buffer >>= nb;
+                available -= nb;
+            }
+            uint64_t const mag = (q << kb) | (buffer & lo_mask);
+            buffer >>= kb;
+            uint64_t const nz = static_cast<uint64_t>(mag != 0ULL);
+            uint64_t const neg = buffer & nz;
+            buffer >>= nz;
+            available -= kb + static_cast<int>(nz);
+            return static_cast<OutT>((mag ^ (0ULL - neg)) + neg);
+        }
 
         // Templated residual decoder supporting int64_t buffers across residual modes 0..5.
         // Modes 0..4 implement the TAK-X v2 residual modes; Mode 5 (FastRans16) uses
@@ -486,7 +531,11 @@ namespace takx {
                         uint64_t const lo_mask = (1ULL << kb) - 1ULL;
 
                         int i = seg_s0;
-                        for (; i + 3 < seg_s1 && (rend - rptr) >= 8 && (eend - eptr) >= 32; i += 4) {
+                        // Nothing else refers to these copies, so they stay in registers.
+                        const uint8_t *words = rptr, *extra_at = eptr;
+                        uint64_t extra = eb_buf;
+                        int have = eb_avail;
+                        for (; i + 3 < seg_s1 && (rend - words) >= 8 && (eend - extra_at) >= 32; i += 4) {
                             uint32_t const sl0 = lut[s0 & 2047u];
                             uint32_t const sl1 = lut[s1 & 2047u];
                             uint32_t const sl2 = lut[s2 & 2047u];
@@ -495,22 +544,10 @@ namespace takx {
                             s1 = (((sl1 >> 5) & 2047u) + 1u) * (s1 >> 11) + (sl1 >> 16);
                             s2 = (((sl2 >> 5) & 2047u) + 1u) * (s2 >> 11) + (sl2 >> 16);
                             s3 = (((sl3 >> 5) & 2047u) + 1u) * (s3 >> 11) + (sl3 >> 16);
-                            if (s0 < kRans16L) {
-                                s0 = (s0 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s1 < kRans16L) {
-                                s1 = (s1 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s2 < kRans16L) {
-                                s2 = (s2 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s3 < kRans16L) {
-                                s3 = (s3 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
+                            s0 = refill_fast_rans16(s0, words);
+                            s1 = refill_fast_rans16(s1, words);
+                            s2 = refill_fast_rans16(s2, words);
+                            s3 = refill_fast_rans16(s3, words);
 
                             uint32_t const y0 = sl0 & 31u;
                             uint32_t const y1 = sl1 & 31u;
@@ -518,45 +555,32 @@ namespace takx {
                             uint32_t const y3 = sl3 & 31u;
 
                             if (((y0 < 24u) & (y1 < 24u) & (y2 < 24u) & (y3 < 24u)) != 0) [[likely]] {
-                                auto fast_finish_noesc = [&](uint32_t sym) noexcept -> OutT {
-                                    if (eb_avail < 37) {
-                                        int const bytes = (63 - eb_avail) >> 3;
-                                        uint64_t const next = read_u64_le(eptr);
-                                        int const bbits = bytes << 3;
-                                        eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
-                                        eptr += bytes;
-                                        eb_avail += bbits;
-                                    }
-                                    uint64_t q = sym;
-                                    if (sym >= 16u) [[unlikely]] {
-                                        uint32_t const tidx = sym - 16u;
-                                        int const nb = 3 + static_cast<int>(tidx >> 1);
-                                        uint64_t const ex = eb_buf & ((1ULL << nb) - 1ULL);
-                                        eb_buf >>= nb;
-                                        eb_avail -= nb;
-                                        q = ((2ULL | (tidx & 1u)) << nb) | ex;
-                                    }
-                                    uint64_t const lo = eb_buf & lo_mask;
-                                    eb_buf >>= kb;
-                                    eb_avail -= kb;
-                                    uint64_t const mag = (q << kb) | lo;
-                                    uint64_t const nz = static_cast<uint64_t>(mag != 0ULL);
-                                    uint64_t const neg = eb_buf & nz;
-                                    eb_buf >>= nz;
-                                    eb_avail -= static_cast<int>(nz);
-                                    return static_cast<OutT>((mag ^ (0ULL - neg)) + neg);
-                                };
-                                out[i + 0] = fast_finish_noesc(y0);
-                                out[i + 1] = fast_finish_noesc(y1);
-                                out[i + 2] = fast_finish_noesc(y2);
-                                out[i + 3] = fast_finish_noesc(y3);
+                                // A value takes at most 7 + kb bits.
+                                refill_extra_bits(extra, have, extra_at);
+                                out[i + 0] = take_fast_residual<OutT>(y0, kb, lo_mask, extra, have);
+                                if (kb > 21) refill_extra_bits(extra, have, extra_at);
+                                out[i + 1] = take_fast_residual<OutT>(y1, kb, lo_mask, extra, have);
+                                if (kb > 7) refill_extra_bits(extra, have, extra_at);
+                                out[i + 2] = take_fast_residual<OutT>(y2, kb, lo_mask, extra, have);
+                                if (kb > 21) refill_extra_bits(extra, have, extra_at);
+                                out[i + 3] = take_fast_residual<OutT>(y3, kb, lo_mask, extra, have);
                             } else {
+                                eptr = extra_at;
+                                eb_buf = extra;
+                                eb_avail = have;
                                 out[i + 0] = safe_finish(y0, kb);
                                 out[i + 1] = safe_finish(y1, kb);
                                 out[i + 2] = safe_finish(y2, kb);
                                 out[i + 3] = safe_finish(y3, kb);
+                                extra_at = eptr;
+                                extra = eb_buf;
+                                have = eb_avail;
                             }
                         }
+                        rptr = words;
+                        eptr = extra_at;
+                        eb_buf = extra;
+                        eb_avail = have;
 
                         uint32_t st_arr[4] = {s0, s1, s2, s3};
                         for (; i < seg_s1; ++i) {
@@ -645,22 +669,10 @@ namespace takx {
                             s1 = (((sl1 >> 5) & 2047u) + 1u) * (s1 >> 11) + (sl1 >> 16);
                             s2 = (((sl2 >> 5) & 2047u) + 1u) * (s2 >> 11) + (sl2 >> 16);
                             s3 = (((sl3 >> 5) & 2047u) + 1u) * (s3 >> 11) + (sl3 >> 16);
-                            if (s0 < kRans16L) {
-                                s0 = (s0 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s1 < kRans16L) {
-                                s1 = (s1 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s2 < kRans16L) {
-                                s2 = (s2 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s3 < kRans16L) {
-                                s3 = (s3 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
+                            s0 = refill_fast_rans16(s0, rptr);
+                            s1 = refill_fast_rans16(s1, rptr);
+                            s2 = refill_fast_rans16(s2, rptr);
+                            s3 = refill_fast_rans16(s3, rptr);
 
                             uint32_t const y0 = sl0 & 31u, y1 = sl1 & 31u, y2 = sl2 & 31u, y3 = sl3 & 31u;
                             uint64_t q0 = 0, q1 = 0, q2 = 0, q3 = 0;
@@ -801,22 +813,10 @@ namespace takx {
                             s1 = (((sl1 >> 5) & 2047u) + 1u) * (s1 >> 11) + (sl1 >> 16);
                             s2 = (((sl2 >> 5) & 2047u) + 1u) * (s2 >> 11) + (sl2 >> 16);
                             s3 = (((sl3 >> 5) & 2047u) + 1u) * (s3 >> 11) + (sl3 >> 16);
-                            if (s0 < kRans16L) {
-                                s0 = (s0 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s1 < kRans16L) {
-                                s1 = (s1 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s2 < kRans16L) {
-                                s2 = (s2 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
-                            if (s3 < kRans16L) {
-                                s3 = (s3 << 16) | static_cast<uint32_t>(read_u16_le(rptr));
-                                rptr += 2;
-                            }
+                            s0 = refill_fast_rans16(s0, rptr);
+                            s1 = refill_fast_rans16(s1, rptr);
+                            s2 = refill_fast_rans16(s2, rptr);
+                            s3 = refill_fast_rans16(s3, rptr);
 
                             uint32_t const y0 = sl0 & 31u, y1 = sl1 & 31u, y2 = sl2 & 31u, y3 = sl3 & 31u;
                             if (((y0 < 24u) & (y1 < 24u) & (y2 < 24u) & (y3 < 24u)) != 0) [[likely]] {
@@ -858,5 +858,7 @@ namespace takx {
 
     } // namespace rans
 } // namespace takx
+
+#undef TAKX_RANS_ALWAYS_INLINE
 
 #endif // TAKX_RANS_DECODE_HPP

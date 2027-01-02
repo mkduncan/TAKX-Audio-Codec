@@ -131,12 +131,30 @@ namespace takx::simd {
             return false;
 #endif
         }
+
+        inline bool detect_cpu_avx2_bmi2() noexcept {
+#if TAK_X86_SIMD
+            if (!detect_cpu_avx2()) return false;
+            constexpr unsigned int kNeed = (1u << 3) | (1u << 8); // BMI1 and BMI2
+#if defined(_MSC_VER) || defined(_WIN32)
+            int regs[4]{};
+            __cpuidex(regs, 7, 0);
+            return (static_cast<unsigned int>(regs[1]) & kNeed) == kNeed;
+#else
+            unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+            return __get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx) != 0 && (ebx & kNeed) == kNeed;
+#endif
+#else
+            return false;
+#endif
+        }
     } // namespace detail
 
     inline std::atomic<bool> g_simd_disabled{detail::init_simd_disabled()};
     inline const bool g_cpu_has_sse2 = detail::detect_cpu_sse2();
     inline const bool g_cpu_has_avx2 = detail::detect_cpu_avx2();
     inline const bool g_cpu_has_avx2_fma = detail::detect_cpu_avx2_fma();
+    inline const bool g_cpu_has_avx2_bmi2 = detail::detect_cpu_avx2_bmi2();
 
     inline std::atomic<bool> &simd_disable_state() noexcept {
         return g_simd_disabled;
@@ -160,6 +178,10 @@ namespace takx::simd {
 
     inline bool cpu_supports_avx2_fma() noexcept {
         return !simd_disabled() && g_cpu_has_avx2_fma;
+    }
+
+    inline bool cpu_supports_avx2_bmi2() noexcept {
+        return !simd_disabled() && g_cpu_has_avx2_bmi2;
     }
 
 #if TAK_X86_SIMD

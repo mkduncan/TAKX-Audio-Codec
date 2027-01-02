@@ -1034,3 +1034,111 @@ At first the limit counted only the samples of the source, although `--pcm-bits`
 | `.wav` to `.tak`, `-p0` | AMD EPYC `7763`, `9V45`, 2x `9V74` | `0.997`–`1.004` | `1.003`–`1.005` |
 
 **Conclusion (Adopted in `2.16.0`, `PR #117`).** On all four processor models, `.wav` to `.takx -p0` drops from `1.064`–`1.102` in `2.15.0` to `0.998`–`1.031` (eliminating 70%–100% of the `2.15.0` overhead, well under half on every CPU), `.takx` to `.wav` drops from `1.038`–`1.067` to `0.851`–`0.868` (faster than `182b18d` before checksums existed), `.tak` to `.wav` drops from `1.022`–`1.026` to `0.989`–`0.995`, `.takx`/`.tak` to `.flac` and `.wav` to `.takx -p1` are faster than both `2.15.0` and `182b18d`, `-p2` and `.wav` to `.tak -p0` are unchanged, a second run converts nothing in the same time, and `.takc_state.tsv` is exact.
+
+---
+
+## E-Fast-2200 — A New `-p0` for 16- and 24-Bit Stereo
+
+**Hypothesis.** One pass over the samples of a frame finds a better predictor than the search of `-p0` did: a window that rises and falls over a tenth of the frame, the autocorrelation up to 16 samples back, and a recursion in which each coefficient is the best one after the rounding of those before it. Because nothing is tried twice, the whole path fits in short vectorised loops.
+
+**Changes.** `src/takx/takx_encode_fast.cpp` writes 16- and 24-bit stereo frames from end to end, with AVX2, NEON, and portable versions that sum in the same order. Mono, more than two channels, 8-bit, and `float` keep the old path and take the new fit there. Six rules cover rare files: unused low bits of a signal are left out, a silent channel is stored as such, the first difference of the samples is coded when the spectrum falls steeply, the shape of the residual is chosen from eight, an unusual shape goes to the planner of the other presets, and then all four stereo modes are compared.
+
+**Sizes** (run [`53243279766`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53243279766), the same bytes on Linux x64 and ARM64, Windows, and macOS):
+
+| | `v2.19.0` | New | Change | Worst track |
+| :--- | ---: | ---: | ---: | :--- |
+| Public Corpus v1 | `27,196,172` | `23,230,077` | `-14.58%` | every track smaller |
+| Public Corpus v2 | `51,132,461` | `45,543,974` | `-10.93%` | `17`: `+0.014%`; `14`: `+0.008%` |
+
+**Files that differ most from music.** Of the 13 files from the draft pull request [#142](https://github.com/mkduncan/TAKX-Audio-Codec/pull/142), 15 seconds each, ten become smaller, by up to `56.7%`. `unfound17` grows by `0.05%`, `VB01_Vate` by `0.35%`, and `ShadowsDoNotDwell` by `3.06%`. Of 144 public files outside the corpus (the list of pull request [#141](https://github.com/mkduncan/TAKX-Audio-Codec/pull/141)), no other one grows by more than `0.31%`; together they become `7.28%` smaller, the median by `1.50%` (same run).
+
+`ShadowsDoNotDwell` is full of loud clicks. They decide the fit, and a predictor of 16 coefficients spreads each click over the samples after it, where 2.19.0 took one coefficient. Without a rule for it, the file grew by `5.11%` (run [`53238880766`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53238880766)). Now a frame with an unusual shape also tries a predictor of one coefficient for each signal. Other short predictors were not measured.
+
+**Speed** (run [`53243279766`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53243279766), Public Corpus v2, one thread, CPU time, median of 5, `v2.19.0` = 1):
+
+| | x64 (AMD EPYC 7763) | ARM64 (Neoverse-N2) |
+| :--- | ---: | ---: |
+| Encoding, 16- and 24-bit stereo | `3.73x` | `4.07x` |
+| Encoding, other formats | `1.31x` | `1.84x` |
+| Decoding, 16- and 24-bit stereo | `1.10x` | `1.19x` |
+| Decoding, other formats | `1.13x` | `1.27x` |
+| Encoding against FLAC 1.4.3 `-8`, 16- and 24-bit stereo | `3.11x` | `2.57x` |
+| Decoding against FLAC 1.4.3 `-8`, 16- and 24-bit stereo | `0.83x` | `0.90x` |
+
+**Random signals.** 261,600 signals of every kind (noise, tones, clicks, square waves, resonances, silence, unused low bits, one channel made from the other), most of them at `-p0`, were encoded on x64 and ARM64. 2.19.0 and the new version decode each of them, and the bytes are the same for one and eight threads and without vector instructions (run [`53243906939`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53243906939)). The test was written after an earlier commit had made a file that no decoder could read: the only code of its predictor was zero, and the encoder predicted with coefficients that were left over (run [`53240808486`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53240808486)). Two unit tests hold the repair.
+
+**Where it loses.** Music in the manner of old game consoles and some test signals become larger at `-p0` (runs [`53248243774`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53248243774) and [`53250010390`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53250010390), ten seconds of 16-bit stereo each). Nine tunes of two square waves, a stepped triangle, and noise grew by `8.7%` to `18.2%`, a square wave of 441 Hz by `65%`, and a pulse of one sample over a constant level to `3.3` times its size. The same pulse over silence, sines, a clipped sine, and a sweep became `42%` to `66%` smaller. The cause was not examined. At `-p2` these tunes take `29%` to `43%` of the bytes that they take at `-p0`.
+
+Of the 39 stream hashes, 11 changed with both encoders of this release; the log of before and after is [`stream_hashes_v2200_diff.txt`](assets/experiments/stream_hashes_v2200_diff.txt). Of the other 28, nine are of the TAK 2.3.3 mode, six are `float`, and 13 are streams of one frame at `-p1` to `-p4m`: there both searches run, and the full one was the better one.
+
+---
+
+## E-Search-2200 — A Shorter Search for `-p1` to `-p4m`, With the Full One as Its Guard
+
+**Hypothesis.** Half of the search of these presets rarely saves anything: the differences of the samples, the second and third window, the finer grids, the covariance fit, and the polish of the codes. Left out everywhere, a few files grow by more than 1%. Every 16th frame encoded both ways notices them.
+
+**Changes.** `src/takx/takx_frame_queue.cpp` takes the frames in groups of 16. The first is encoded with both searches, and when the full one saves more than 0.3% there (0.1% for `-p4` and `-p4m`), the other 15 get it too. What is chosen depends on the samples of the group alone, so the bytes are the same for every number of threads. Samples in `float` keep the full search, because `-p3` came out larger than `-p2` on track `19` with the shorter one.
+
+**Sizes on Public Corpus v2** (run [`53233393633`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53233393633), against `v2.19.0`; the rows in bold are in the release):
+
+| Preset | The other 15 get the full search from | Frames in a group | Total | Worst track |
+| :--- | ---: | ---: | ---: | :--- |
+| **`-p1`** | **0.3%** | **16** | **`44,257,536` (`+0.022%`)** | **`07`: `+0.14%`** |
+| `-p1` | 0.1% | 16 | `44,255,290` (`+0.017%`) | `15`: `+0.13%` |
+| **`-p2`** | **0.3%** | **16** | **`43,601,853` (`-0.044%`)** | **`08`: `+0.24%`** |
+| `-p2` | 0.1% | 16 | `43,596,272` (`-0.057%`) | `07`: `+0.18%` |
+| **`-p2e`** | **0.3%** | **16** | **`43,592,833` (`-0.025%`)** | **`08`: `+0.27%`** |
+| `-p2e` | 0.1% | 16 | `43,585,753` (`-0.041%`) | `07`: `+0.19%` |
+| **`-p3`** | **0.3%** | **16** | **`43,299,620` (`-0.026%`)** | **`11`: `+0.29%`** |
+| `-p3` | 0.1% | 16 | `43,298,169` (`-0.030%`) | `11`: `+0.29%` |
+| `-p4` | 0.3% | 16 | `43,255,678` (`-0.017%`) | `11`: `+0.37%` |
+| **`-p4`** | **0.1%** | **16** | **`43,254,210` (`-0.020%`)** | **`11`: `+0.37%`** |
+| `-p4` | 0.05% | 8 | `43,250,919` (`-0.028%`) | `11`: `+0.12%` |
+| `-p4m` | 0.3% | 16 | `43,053,902` (`-0.072%`) | `11`: `+0.53%`; track `07` larger than Monkey's Audio |
+| **`-p4m`** | **0.1%** | **16** | **`43,054,417` (`-0.070%`)** | **`03`: `+0.13%`; no track larger than Monkey's Audio** |
+| `-p4m` | 0.05% | 16 | `43,057,320` (`-0.064%`) | `03`: `+0.13%` |
+| `-p4m` | 0.1% | 8 | `43,054,134` (`-0.071%`) | `03`: `+0.13%`; track `07` larger than Monkey's Audio |
+| `-p4m` | 0.05% | 4 | `43,048,526` (`-0.084%`) | `03`: `+0.08%`; track `07` larger than Monkey's Audio |
+
+That most totals fall is no mistake. At `-p2` the short search looks at a tapered window only, and that one is the best for most frames; for the other presets the reason was not examined.
+
+**CPU time of encoding** (the same run, AMD EPYC 7763, all 20 tracks, median of 3, `v2.19.0` = 1):
+
+| Preset | One thread | Four threads | Decoding speed (`v2.19.0` = 1) |
+| :--- | ---: | ---: | ---: |
+| `-p1` | `0.596` | `0.601` | `1.005x` |
+| `-p2` | `0.693` | `0.684` | `0.994x` |
+| `-p2e` | `0.713` | | `0.988x` |
+| `-p3` | `0.741` | `0.740` | `1.027x` |
+| `-p4` | `0.777` | `0.763` | `1.001x` |
+| `-p4m` | `0.770` | `0.760` | `0.987x` |
+
+With four threads the highest memory use is the same as before. A track in which the guard always asks for the full search takes longer than before, because every 16th frame is encoded twice: at most `1.19` times as long with four threads (track `17` at `-p2`), and `1.15` times at `-p4m` (track `07`).
+
+**Public files outside the corpus** (144 files of 15 seconds, from the list of the draft pull request [#141](https://github.com/mkduncan/TAKX-Audio-Codec/pull/141); two more can no longer be read there; runs [`53238880766`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53238880766) and [`53244865364`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53244865364)):
+
+| Preset | Total | Median | Larger by more than 0.5% | Largest |
+| :--- | ---: | ---: | ---: | ---: |
+| `-p1` | `+0.018%` | `+0.017%` | 2 | `+0.82%` |
+| `-p2` | `+0.025%` | `0.000%` | 5 | `+1.09%` |
+| `-p4m` | `-0.012%` | `0.000%` | 2 | `+2.01%` |
+
+**The worst case for the guard.** With every 16th frame of the corpus replaced by noise, the guard learns nothing about the other 15. Then the totals changed by `-0.13%` to `+0.04%`, and the largest track by `+0.47%` (`08` at `-p3` and `-p4`; run [`53243279766`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53243279766)).
+
+**Short pieces and made signals** (runs [`53248243774`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53248243774) and [`53250010390`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53250010390)). Of 560 random pieces of the corpus, 1 to 40 frames long, none grew by more than `0.7%` at any preset, and none at `-p0` by more than `0.1%`. Of the nine tunes in the manner of old game consoles none grew at `-p1`, and three did at `-p2`, by `3.4%`, `6.5%`, and `14.6%`. Pure test tones gain or lose more, because a small change of the search decides whether a frame takes almost nothing: a sine of 1 kHz grew by `31%` at `-p4`, a clipped one of 100 Hz by `42%` at `-p4m` and shrank by `77%` at `-p4`.
+
+---
+
+## E-Ideas-2200 — Ideas Measured on 31 December 2026 — Negative Results
+
+Prototypes and their runs are in the closed draft pull requests [#132](https://github.com/mkduncan/TAKX-Audio-Codec/pull/132) to [#146](https://github.com/mkduncan/TAKX-Audio-Codec/pull/146). Sizes are for Public Corpus v2 unless the row says otherwise.
+
+| Idea | Measured | Why it is not built |
+| :--- | :--- | :--- |
+| Fixed filter stages in place of the search of `-p1` | The same total size; the worst file grows by `26.8%` | One file in a library must not grow by a quarter |
+| A step of the sample values for each frame | `-0.84%` to `-0.92%` | A table of the values that occur saves `2.1%` |
+| Backward-adaptive least squares before long NLMS stages | `-1.2%` to `-1.6%` on ten tracks, `-0.2%` when it starts anew every 48,000 samples | Decoding would take an estimated 30 to 50 times as long |
+| Mixing of bit-level contexts, as Sac does it | About `1.3` percentage points | Decodes `0.14 MB/s` |
+| Long-term prediction beyond 2,048 samples | At most `0.45%` without track `20` | Too little for a change of the format |
+| Frames of 32,768 samples with fixed stages | `-0.02%` | No gain |
+| Less start-up time, seek time, or decoder memory | A start and a seek take a few thousandths of a second, and the decoder needs less than 10 MiB | Nothing to gain |

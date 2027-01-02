@@ -2,9 +2,11 @@
 // Copyright (c) 2026 mkduncan
 //
 // Reads the tags and pictures of files that are not FLAC, TAK or TAK-X, and names them as FLAC files do. Written from
-// the public descriptions of ID3v2.2 to ID3v2.4, APEv2, Vorbis comments in Ogg, RIFF, AIFF, CAF and MP4.
+// the public descriptions of ID3v2.2 to ID3v2.4, APEv2, Vorbis comments in Ogg, RIFF, AIFF, CAF, MP4, ASF and Matroska
+// (RFC 9559).
 #include "audio_transcoder_internal.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -99,6 +101,23 @@ namespace takio::detail {
             {"acoustidid", "ACOUSTID_ID"},
             {"acoustidfingerprint", "ACOUSTID_FINGERPRINT"},
         };
+
+        // Whether FLAC files have a name of their own for a field of this name.
+        bool is_known_name(std::string_view lower_name) {
+            std::string key;
+            for (char const c : lower_name) {
+                if (c != ' ' && c != '_' && c != '-') key.push_back(c);
+            }
+            return !find_name(kNames, key).empty();
+        }
+
+        // What FFmpeg and mkvmerge write about a stream of a Matroska file beside its tags: "DURATION", "BPS-eng"
+        bool is_stream_statistic(const std::string &name) {
+            std::string const lower = to_lower_ascii(name);
+            std::string_view const plain = std::string_view(lower).substr(0u, lower.find('-'));
+            return plain == "duration" || plain == "bps" || plain == "number_of_frames" || plain == "number_of_bytes" ||
+                   plain == "source_id" || plain.starts_with("_statistics_");
+        }
 
         constexpr NamePair kId3Names[] = {
             {"TIT1", "GROUPING"},     {"TIT2", "TITLE"},        {"TIT3", "SUBTITLE"},
@@ -732,8 +751,9 @@ namespace takio::detail {
             } else if (id == "APIC") {
                 std::string mime;
                 if (is_v22) {
-                    mime = from_latin1(rest.first(std::min<size_t>(rest.size(), 3u)));
-                    rest = rest.subspan(mime.size() == 3u ? 3u : rest.size());
+                    size_t const taken = std::min<size_t>(rest.size(), 3u); // "PNG" or "JPG"
+                    mime = from_latin1(rest.first(taken));
+                    rest = rest.subspan(taken);
                 } else {
                     mime = take_id3_text(0u, rest);
                 }
@@ -978,17 +998,36 @@ namespace takio::detail {
             }
         }
 
-        // An APEv1 or APEv2 tag at the end, which an ID3v1 tag may follow.
-        void read_ape_tag(TagCollector &out, Source &file) {
-            uint8_t footer[32]{};
+        // The tags behind the audio, last one first: APEv1 or APEv2, and ID3v2.4 with a footer. An ID3v1 tag may follow
+        // them. `start` is the end of the tags before the audio.
+        void read_tags_at_end(TagCollector &out, Source &file, uint64_t start) {
             uint64_t end = file.size();
             char id3v1[3]{};
             if (end >= 128u && file.read(end - 128u, id3v1, 3u) && std::memcmp(id3v1, "TAG", 3u) == 0) end -= 128u;
-            if (end < 32u || !file.read(end - 32u, footer, 32u) || std::memcmp(footer, "APETAGEX", 8u) != 0) return;
-            uint32_t const size = rd_le32(footer + 12u); // of the items and this footer
-            if (size < 32u || size > end) return;
-            read_part(out, file, end - size, size - 32u, "APE",
-                      [&](Bytes items) { read_ape_items(out, items, rd_le32(footer + 16u)); });
+            uint8_t footer[32]{};
+            uint8_t head[10]{};
+            for (size_t n = 0u; n < kMaxBoxes && end >= start; ++n) {
+                uint64_t const room = end - start;
+                if (room >= 32u && file.read(end - 32u, footer, 32u) && std::memcmp(footer, "APETAGEX", 8u) == 0) {
+                    uint32_t const size = rd_le32(footer + 12u); // of the items and this footer
+                    if (size < 32u || size > room) return;
+                    read_part(out, file, end - size, size - 32u, "APE",
+                              [&](Bytes items) { read_ape_items(out, items, rd_le32(footer + 16u)); });
+                    bool const has_header = (rd_le32(footer + 20u) & 0x80000000u) != 0u && size + 32u <= room;
+                    end -= size + (has_header ? 32u : 0u);
+                } else if (room >= 20u && file.read(end - 10u, footer, 10u) && std::memcmp(footer, "3DI", 3u) == 0) {
+                    uint64_t const size = 20u + static_cast<uint64_t>(synchsafe(footer + 6u));
+                    if (size > room || !file.read(end - size, head, 10u) || id3v2_size(head) != size) {
+                        out.leave_out("ID3");
+                        return;
+                    }
+                    read_part(out, file, end - size, size, "ID3", [&out](Bytes tag) { read_id3v2(out, tag); });
+                    end -= size;
+                } else {
+                    return;
+                }
+                out.next_source();
+            }
         }
 
         // -------------------------------------------------------------------------------------------- RIFF, AIFF and
@@ -1301,6 +1340,535 @@ namespace takio::detail {
         }
 
         // ---------------------------------------------------------------------------------------------------------
+        // ASF, which .wma files are
+
+        // The identifiers of its objects, as the file has them
+        constexpr std::string_view kAsfHeader("\x30\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9\x00\xAA\x00\x62\xCE\x6C", 16u);
+        constexpr std::string_view kAsfContent("\x33\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9\x00\xAA\x00\x62\xCE\x6C", 16u);
+        constexpr std::string_view kAsfFields("\x40\xA4\xD0\xD2\x07\xE3\xD2\x11\x97\xF0\x00\xA0\xC9\x5E\xA8\x50", 16u);
+        constexpr std::string_view kAsfExtension("\xB5\x03\xBF\x5F\x2E\xA9\xCF\x11\x8E\xE3\x00\xC0\x0C\x20\x53\x65",
+                                                 16u);
+        constexpr std::string_view kAsfMetadata("\xEA\xCB\xF8\xC5\xAF\x5B\x77\x48\x84\x67\xAA\x8C\x44\xFA\x4C\xCA",
+                                                16u);
+        constexpr std::string_view kAsfLibrary("\x94\x1C\x23\x44\x98\x94\xD1\x49\xA1\x41\x1D\x13\x4E\x45\x70\x54", 16u);
+
+        // In lower case and without "WM/". An empty name: about the file, not the music.
+        constexpr NamePair kAsfNames[] = {
+            {"author", "ARTIST"},
+            {"description", "COMMENT"},
+            {"albumtitle", "ALBUM"},
+            {"partofset", "DISCNUMBER"},
+            {"writer", "LYRICIST"},
+            {"modifiedby", "REMIXER"},
+            {"beatsperminute", "BPM"},
+            {"initialkey", "KEY"},
+            {"setsubtitle", "DISCSUBTITLE"},
+            {"contentgroupdescription", "GROUPING"},
+            {"albumsortorder", "ALBUMSORT"},
+            {"albumartistsortorder", "ALBUMARTISTSORT"},
+            {"artistsortorder", "ARTISTSORT"},
+            {"titlesortorder", "TITLESORT"},
+            {"composersortorder", "COMPOSERSORT"},
+            {"originalreleasetime", "ORIGINALDATE"},
+            {"originalreleaseyear", "ORIGINALYEAR"},
+            {"catalogno", "CATALOGNUMBER"},
+            {"iscompilation", "COMPILATION"},
+        };
+        constexpr std::string_view kAsfAboutFile[] = {"encodingsettings", "tool",         "wmfsdkversion",
+                                                      "wmfsdkneeded",     "isvbr",        "deviceconformancetemplate",
+                                                      "aspectratiox",     "aspectratioy", "encodingtime"};
+
+        class AsfTags {
+          public:
+            explicit AsfTags(TagCollector &out) : out_(out) {}
+
+            // `kind` is the number that ASF gives the type of a value.
+            void add(const std::string &name, uint32_t kind, Bytes data) {
+                std::string plain = to_lower_ascii(name);
+                if (plain.starts_with("wm/")) plain.erase(0u, 3u);
+                if (std::find(std::begin(kAsfAboutFile), std::end(kAsfAboutFile), plain) != std::end(kAsfAboutFile)) {
+                    return;
+                }
+                if (kind == 1u && plain == "picture") {
+                    add_picture(name, data);
+                    return;
+                }
+                std::vector<std::string> values;
+                if (kind == 0u) {
+                    values = split_values(from_utf16(data, false));
+                } else if (kind >= 2u && kind <= 5u && data.size() <= 8u) {
+                    uint64_t number = 0u;
+                    for (size_t i = 0u; i < data.size(); ++i) number |= static_cast<uint64_t>(data[i]) << (8u * i);
+                    if (plain == "iscompilation" && number == 0u) return;
+                    values = {std::to_string(number)};
+                    if (plain == "track") { // counts from 0, and is there beside WM/TrackNumber
+                        track_from_0_ = number;
+                        return;
+                    }
+                } else {
+                    out_.leave_out(name);
+                    return;
+                }
+                has_track_ |= plain == "tracknumber";
+                std::string_view const known = find_name(kAsfNames, plain);
+                // "MusicBrainz/Album Id"
+                std::string shown = name;
+                std::replace(plain.begin(), plain.end(), '/', ' ');
+                if (!known.empty()) {
+                    shown = known;
+                } else if (is_known_name(plain)) {
+                    shown = plain;
+                }
+                // FFmpeg writes the title into two lists.
+                std::erase_if(values, [&](const std::string &value) {
+                    return list_of_.try_emplace(to_lower_ascii(shown) + '=' + value, list_).first->second < list_;
+                });
+                out_.add_named(shown, values);
+            }
+
+            void next_list() { ++list_; }
+
+            void finish() {
+                if (!has_track_ && track_from_0_)
+                    out_.add("TRACKNUMBER", {std::to_string(*track_from_0_ + 1u)}, "WM/Track");
+            }
+
+            void leave_out(const std::string &what) { out_.leave_out(what); }
+
+          private:
+            void add_picture(const std::string &name, Bytes data) {
+                uint32_t const size = data.size() >= 5u ? rd_le32(data.data() + 1u) : 0u;
+                Bytes rest = data.subspan(std::min<size_t>(5u, data.size()));
+                std::string const mime = take_id3_text(1u, rest); // UTF-16 with a NUL at its end, as in ID3
+                std::string const description = take_id3_text(1u, rest);
+                if (size == 0u || size > rest.size()) {
+                    out_.leave_out(name);
+                } else {
+                    out_.add_picture(data[0], mime, description, rest.first(size));
+                }
+            }
+
+            TagCollector &out_;
+            std::map<std::string, int> list_of_; // the first list that has a field with this value
+            int list_ = 0;
+            std::optional<uint64_t> track_from_0_;
+            bool has_track_ = false;
+        };
+
+        // Title, author, copyright, description and rating
+        void read_asf_content(AsfTags &out, Bytes object) {
+            static constexpr const char *kFields[] = {"Title", "Author", "Copyright", "Description", "Rating"};
+            if (object.size() < 10u) return;
+            Bytes rest = object.subspan(10u);
+            for (size_t i = 0u; i < std::size(kFields); ++i) {
+                size_t const size = rd_le16(object.data() + 2u * i);
+                if (size > rest.size()) {
+                    out.leave_out(kFields[i]);
+                    return;
+                }
+                out.add(kFields[i], 0u, rest.first(size));
+                rest = rest.subspan(size);
+            }
+        }
+
+        // The list of the header itself (`is_long` false), or one of the two lists in its extension
+        void read_asf_fields(AsfTags &out, Bytes object, bool is_long) {
+            takx::ByteReader r(object);
+            uint32_t left = r.has(2u) ? r.read_u16_le("") : 0u;
+            for (; left > 0u; --left) {
+                if (!r.has(is_long ? 12u : 2u)) break;
+                if (is_long) r.skip(4u, ""); // the language and the stream
+                size_t const name_size = r.read_u16_le("");
+                uint32_t kind = 0u;
+                size_t size = 0u;
+                if (is_long) {
+                    kind = r.read_u16_le("");
+                    size = r.read_u32_le("");
+                }
+                if (!r.has(name_size)) break;
+                auto const names = split_values(from_utf16(r.read_span(name_size, ""), false));
+                std::string const name = names.empty() ? "a field without a name" : names[0];
+                if (!is_long) {
+                    if (!r.has(4u)) break;
+                    kind = r.read_u16_le("");
+                    size = r.read_u16_le("");
+                }
+                if (!r.has(size)) {
+                    out.leave_out(name);
+                    return;
+                }
+                out.add(name, kind, r.read_span(size, ""));
+            }
+            if (left > 0u) out.leave_out("a field that is cut off");
+        }
+
+        // The lists of fields in the order in which they belong together: the first artist is in the oldest list, and
+        // the lists that were added to the format later have the others. In the file they may stand in any order.
+        constexpr std::string_view kAsfLists[] = {kAsfContent, kAsfFields, kAsfMetadata, kAsfLibrary};
+
+        struct AsfList {
+            size_t kind; // index in kAsfLists
+            uint64_t pos;
+            uint64_t size;
+        };
+
+        void find_asf_lists(std::vector<AsfList> &lists, Source &file, uint64_t pos, uint64_t end, bool is_inner) {
+            uint8_t head[24]{};
+            for (size_t n = 0u; n < kMaxBoxes && pos < end && end - pos >= 24u && file.read(pos, head, 24u); ++n) {
+                std::string_view const id(reinterpret_cast<const char *>(head), 16u);
+                uint64_t const size = rd_le64(head + 16u);
+                if (size < 24u || size > end - pos) return;
+                if (id == kAsfExtension && !is_inner && size > 46u) {
+                    find_asf_lists(lists, file, pos + 46u, pos + size, true);
+                }
+                size_t const kind =
+                    static_cast<size_t>(std::find(std::begin(kAsfLists), std::end(kAsfLists), id) - kAsfLists);
+                if (kind < std::size(kAsfLists)) lists.push_back({kind, pos + 24u, size - 24u});
+                pos += size;
+            }
+        }
+
+        void read_asf_tags(TagCollector &out, Source &file) {
+            uint8_t head[30]{};
+            if (!file.read(0u, head, 30u)) return;
+            std::vector<AsfList> lists;
+            find_asf_lists(lists, file, 30u, std::min(rd_le64(head + 16u), file.size()), false);
+            std::stable_sort(lists.begin(), lists.end(),
+                             [](const AsfList &a, const AsfList &b) { return a.kind < b.kind; });
+            AsfTags to(out);
+            for (const AsfList &list : lists) {
+                read_part(out, file, list.pos, list.size, list.kind == 0u ? "Content Description" : "Metadata",
+                          [&to, &list](Bytes object) {
+                              if (list.kind == 0u) {
+                                  read_asf_content(to, object);
+                              } else {
+                                  read_asf_fields(to, object, list.kind > 1u);
+                              }
+                          });
+                to.next_list();
+            }
+            to.finish();
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Matroska and WebM
+
+        namespace mkv {
+            enum Id : uint32_t {
+                kSegment = 0x18538067u,
+                kInfo = 0x1549A966u,
+                kInfoTitle = 0x7BA9u,
+                kTracks = 0x1654AE6Bu,
+                kTrack = 0xAEu,
+                kTrackUid = 0x73C5u,
+                kTrackType = 0x83u,
+                kTrackName = 0x536Eu,
+                kAttachments = 0x1941A469u,
+                kAttachment = 0x61A7u,
+                kFileDescription = 0x467Eu,
+                kFileName = 0x466Eu,
+                kFileType = 0x4660u,
+                kFileData = 0x465Cu,
+                kTags = 0x1254C367u,
+                kTag = 0x7373u,
+                kTargets = 0x63C0u,
+                kTargetLevel = 0x68CAu,
+                kTargetLevelName = 0x63CAu,
+                kTargetTrack = 0x63C5u,
+                kTargetEdition = 0x63C9u,
+                kTargetChapter = 0x63C4u,
+                kTargetAttachment = 0x63C6u,
+                kField = 0x67C8u,
+                kFieldName = 0x45A3u,
+                kFieldText = 0x4487u,
+                kFieldBytes = 0x4485u,
+            };
+        }
+
+        // The identifier and the size before each element
+        struct ElementHead {
+            uint32_t id = 0u;
+            uint64_t size = 0u;
+            size_t length = 0u;       // of this head itself
+            bool has_no_size = false; // the element ends where the next one of its level begins
+        };
+
+        bool parse_element_head(Bytes at, ElementHead &out) noexcept {
+            if (at.empty() || at[0] < 0x10u) return false; // an identifier has four bytes at most
+            size_t const id_length = static_cast<size_t>(std::countl_zero(at[0])) + 1u;
+            if (at.size() <= id_length || at[id_length] == 0u) return false;
+            size_t const size_length = static_cast<size_t>(std::countl_zero(at[id_length])) + 1u;
+            out.length = id_length + size_length;
+            if (at.size() < out.length) return false;
+            out.id = 0u;
+            for (uint8_t const byte : at.first(id_length)) out.id = (out.id << 8) | byte;
+            uint64_t const first_bit = uint64_t{1} << (7u * size_length);
+            out.size = 0u;
+            for (uint8_t const byte : at.subspan(id_length, size_length)) out.size = (out.size << 8) | byte;
+            out.size &= first_bit - 1u;
+            out.has_no_size = out.size == first_bit - 1u;
+            return true;
+        }
+
+        // Calls `take` with the identifier and the content of each element in `data`.
+        template <typename Take> void for_each_element(Bytes data, Take &&take) {
+            ElementHead head;
+            while (parse_element_head(data, head) && head.size <= data.size() - head.length) {
+                take(head.id, data.subspan(head.length, static_cast<size_t>(head.size)));
+                data = data.subspan(head.length + static_cast<size_t>(head.size));
+            }
+        }
+
+        // Calls `take` with the identifier, the position and the size of each element in a part of the file. What the
+        // segment, the list of attachments and an element without a size hold follows as if it stood beside them.
+        template <typename Take> void for_each_element(Source &file, uint64_t pos, uint64_t end, Take &&take) {
+            uint8_t bytes[12]{};
+            ElementHead head;
+            for (size_t n = 0u; n < kMaxBoxes && pos < end; ++n) {
+                size_t const length = static_cast<size_t>(std::min<uint64_t>(sizeof(bytes), end - pos));
+                if (!file.read(pos, bytes, length) || !parse_element_head(Bytes(bytes, length), head)) return;
+                pos += head.length;
+                if (head.has_no_size || head.id == mkv::kSegment || head.id == mkv::kAttachments) continue;
+                take(head.id, pos, head.size);
+                if (head.size > end - pos) return;
+                pos += head.size;
+            }
+        }
+
+        std::string mkv_text(Bytes data) {
+            return from_unknown(data.first(
+                static_cast<size_t>(std::find(data.begin(), data.end(), static_cast<uint8_t>(0u)) - data.begin())));
+        }
+
+        uint64_t mkv_number(Bytes data) noexcept {
+            uint64_t out = 0u;
+            for (uint8_t const byte : data) out = (out << 8) | byte;
+            return out;
+        }
+
+        // The name of a field of the album (50), the disc (40) or several albums (60), where it is not the one of a
+        // track
+        std::string mkv_field_name(const std::string &name, uint64_t level) {
+            static constexpr NamePair kTrackNames[] = {{"part_number", "TRACKNUMBER"},
+                                                       {"total_parts", "TRACKTOTAL"},
+                                                       {"date_released", "DATE"},
+                                                       {"remixed_by", "REMIXER"},
+                                                       {"title/sort_with", "TITLESORT"},
+                                                       {"artist/sort_with", "ARTISTSORT"},
+                                                       {"composer/sort_with", "COMPOSERSORT"}};
+            static constexpr NamePair kDiscNames[] = {
+                {"part_number", "DISCNUMBER"}, {"total_parts", "TRACKTOTAL"}, {"title", "DISCSUBTITLE"}};
+            static constexpr NamePair kAlbumNames[] = {{"part_number", "DISCNUMBER"},
+                                                       {"total_parts", "TRACKTOTAL"},
+                                                       {"title", "ALBUM"},
+                                                       {"artist", "ALBUMARTIST"},
+                                                       {"title/sort_with", "ALBUMSORT"},
+                                                       {"artist/sort_with", "ALBUMARTISTSORT"}};
+            std::string const lower = to_lower_ascii(name);
+            if (level > 50u) return lower == "total_parts" ? "DISCTOTAL" : "COLLECTION/" + name;
+            std::string_view known;
+            if (level == 50u) known = find_name(kAlbumNames, lower);
+            if (level == 40u) known = find_name(kDiscNames, lower);
+            if (known.empty()) known = find_name(kTrackNames, lower);
+            return known.empty() ? name : std::string(known);
+        }
+
+        // A field, and those inside it, which say more about it
+        void read_mkv_field(TagCollector &out, Bytes field, const std::string &above, uint64_t level,
+                            bool is_about_stream, int depth) {
+            std::string name;
+            std::string text;
+            bool has_bytes = false;
+            std::vector<Bytes> inside;
+            for_each_element(field, [&](uint32_t id, Bytes data) {
+                if (id == mkv::kFieldName) name = mkv_text(data);
+                if (id == mkv::kFieldText) text = mkv_text(data);
+                if (id == mkv::kFieldBytes) has_bytes = true;
+                if (id == mkv::kField) inside.push_back(data);
+            });
+            if (is_about_stream && is_stream_statistic(name)) return;
+            name = above + (name.empty() ? "a field without a name" : name);
+            if (has_bytes) {
+                out.leave_out(name);
+            } else if (!text.empty()) {
+                out.add_named(mkv_field_name(name, level), {text});
+            }
+            for (Bytes const data : inside) {
+                if (depth < 8) {
+                    read_mkv_field(out, data, name + "/", level, is_about_stream, depth + 1);
+                } else {
+                    out.leave_out(name);
+                }
+            }
+        }
+
+        struct MkvTag {
+            int order = 0;
+            uint64_t level = 0u;
+            bool is_about_stream = false;
+            std::vector<Bytes> fields;
+        };
+
+        // The fields of one tag. Those of a track win over those of its album.
+        void read_mkv_tag(TagCollector &out, Bytes data, uint64_t audio_track, std::vector<MkvTag> &tags) {
+            MkvTag tag;
+            std::string level_name;
+            bool is_about_this_track = false; // or about every track; a tag can name several
+            const char *part = nullptr;
+            for_each_element(data, [&](uint32_t id, Bytes body) {
+                if (id == mkv::kField) tag.fields.push_back(body);
+                if (id != mkv::kTargets) return;
+                for_each_element(body, [&](uint32_t target, Bytes value) {
+                    if (target == mkv::kTargetLevel) tag.level = mkv_number(value);
+                    if (target == mkv::kTargetLevelName) level_name = to_lower_ascii(mkv_text(value));
+                    uint64_t const uid = mkv_number(value);
+                    if (target == mkv::kTargetTrack) {
+                        tag.is_about_stream |= uid != 0u;
+                        is_about_this_track |= uid == 0u || audio_track == 0u || uid == audio_track;
+                    }
+                    if ((target == mkv::kTargetEdition || target == mkv::kTargetChapter) && uid != 0u) {
+                        part = " of a chapter";
+                    }
+                    if (target == mkv::kTargetAttachment && uid != 0u) part = " of an attachment";
+                });
+            });
+            if (tag.is_about_stream && !is_about_this_track) return;
+            if (part != nullptr) {
+                for (Bytes const field : tag.fields) {
+                    for_each_element(field, [&](uint32_t id, Bytes name) {
+                        if (id == mkv::kFieldName) out.leave_out(mkv_text(name) + part);
+                    });
+                }
+                return;
+            }
+            if (tag.level == 0u && level_name == "album") tag.level = 50u;
+            if (tag.level == 0u && (level_name == "track" || level_name == "song")) tag.level = 30u;
+            tag.order = tag.level > 50u       ? 5
+                        : tag.level > 40u     ? 4
+                        : tag.level > 30u     ? 3
+                        : tag.level > 0u      ? 0
+                        : tag.is_about_stream ? 2
+                                              : 1;
+            tags.push_back(std::move(tag));
+        }
+
+        void read_mkv_attachment(TagCollector &out, Source &file, uint64_t pos, uint64_t size) {
+            std::string name;
+            std::string mime;
+            std::string description;
+            uint64_t data_pos = 0u;
+            uint64_t data_size = 0u;
+            for_each_element(file, pos, pos + size, [&](uint32_t id, uint64_t at, uint64_t n) {
+                if (id == mkv::kFileName) name = mkv_text(file.read(at, n));
+                if (id == mkv::kFileType) mime = mkv_text(file.read(at, n));
+                if (id == mkv::kFileDescription) description = mkv_text(file.read(at, n));
+                if (id == mkv::kFileData) {
+                    data_pos = at;
+                    data_size = n;
+                }
+            });
+            std::string const lower = to_lower_ascii(name);
+            size_t const dot = std::min(lower.rfind('.'), lower.size());
+            std::string const stem = lower.substr(0u, dot);
+            static constexpr std::string_view kEndings[] = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"};
+            bool const has_ending = std::find(std::begin(kEndings), std::end(kEndings),
+                                              std::string_view(lower).substr(dot)) != std::end(kEndings);
+            if (!to_lower_ascii(mime).starts_with("image/") && !has_ending) return; // a font, a text
+            auto const data = file.read(data_pos, data_size);
+            if (data.empty()) {
+                out.leave_out(name.empty() ? "a picture" : name);
+                return;
+            }
+            bool const is_cover = stem.starts_with("cover") || stem.starts_with("small_cover"); // names of the format
+            uint32_t const type =
+                picture_type_of(stem) != kOtherPicture ? picture_type_of(stem) : picture_type_of(description);
+            out.add_picture(is_cover ? kFrontCover : type, mime, description, data);
+        }
+
+        void read_matroska_tags(TagCollector &out, Source &file) {
+            struct Part {
+                uint32_t id;
+                uint64_t pos;
+                uint64_t size;
+            };
+            std::vector<Part> parts;
+            for_each_element(file, 0u, file.size(), [&parts](uint32_t id, uint64_t pos, uint64_t size) {
+                if (id == mkv::kInfo || id == mkv::kTracks || id == mkv::kTags || id == mkv::kAttachment) {
+                    parts.push_back({id, pos, size});
+                }
+            });
+            auto const read_all = [&](uint32_t wanted, const std::string &what,
+                                      const std::function<void(Bytes)> &reader) {
+                for (const auto &part : parts) {
+                    if (part.id == wanted) read_part(out, file, part.pos, part.size, what, reader);
+                }
+            };
+
+            uint64_t audio_track = 0u;
+            std::string track_name;
+            read_all(mkv::kTracks, "Tracks", [&](Bytes tracks) {
+                for_each_element(tracks, [&](uint32_t id, Bytes track) {
+                    if (id != mkv::kTrack || audio_track != 0u) return;
+                    uint64_t uid = 0u;
+                    uint64_t kind = 0u;
+                    std::string name;
+                    for_each_element(track, [&](uint32_t field, Bytes value) {
+                        if (field == mkv::kTrackUid) uid = mkv_number(value);
+                        if (field == mkv::kTrackType) kind = mkv_number(value);
+                        if (field == mkv::kTrackName) name = mkv_text(value);
+                    });
+                    if (kind != 2u) return;
+                    audio_track = uid;
+                    track_name = std::move(name);
+                });
+            });
+
+            // A file may have several lists of tags, and the last one may have the fields of the track.
+            std::vector<std::vector<uint8_t>> lists;
+            uint64_t room = kMaxTagBytes;
+            read_all(mkv::kTags, "Tags", [&](Bytes list) {
+                if (list.size() > room) {
+                    out.leave_out("Tags");
+                } else {
+                    room -= list.size();
+                    lists.emplace_back(list.begin(), list.end());
+                }
+            });
+            std::vector<MkvTag> tags;
+            for (const auto &list : lists) {
+                for_each_element(Bytes(list), [&](uint32_t id, Bytes tag) {
+                    if (id == mkv::kTag) read_mkv_tag(out, tag, audio_track, tags);
+                });
+            }
+            for (int order = 0; order <= 5; ++order) {
+                for (const auto &tag : tags) {
+                    if (tag.order != order) continue;
+                    for (Bytes const field : tag.fields) {
+                        read_mkv_field(out, field, "", tag.level, tag.is_about_stream, 0);
+                    }
+                }
+                out.next_source();
+            }
+            std::string title; // a file may repeat this part
+            read_all(mkv::kInfo, "Info", [&title](Bytes info) {
+                for_each_element(info, [&title](uint32_t id, Bytes value) {
+                    if (id == mkv::kInfoTitle && title.empty()) title = mkv_text(value);
+                });
+            });
+            out.add("TITLE", {title}, "Title");
+            out.next_source();
+            out.add("TITLE", {track_name}, "Name");
+            for (const auto &part : parts) {
+                if (part.id != mkv::kAttachment) continue;
+                if (file.has(part.pos, part.size)) {
+                    read_mkv_attachment(out, file, part.pos, part.size);
+                } else {
+                    out.leave_out("an attachment that is cut off");
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
         // JSON
 
         class JsonParser {
@@ -1449,6 +2017,10 @@ namespace takio::detail {
             read_ogg_tags(out, file);
         } else if (has(4u, "ftyp")) {
             read_mp4_tags(out, file);
+        } else if (has(0u, kAsfHeader)) {
+            read_asf_tags(out, file);
+        } else if (has(0u, "\x1A\x45\xDF\xA3")) {
+            read_matroska_tags(out, file);
         } else {
             uint64_t id3_at = has(0u, "DSD ") ? rd_le64(head + 20u) : 0u;
             // One tag, or several after another
@@ -1459,7 +2031,7 @@ namespace takio::detail {
                 out.next_source();
                 id3_at += size;
             }
-            read_ape_tag(out, file);
+            read_tags_at_end(out, file, std::min(id3_at, file.size()));
         }
         return out.take();
     }
@@ -1467,8 +2039,9 @@ namespace takio::detail {
     ForeignTags tags_from_ffprobe(const Json &probe,
                                   const std::function<std::vector<uint8_t>(const std::string &)> &read_picture) {
         TagCollector out;
-        auto const add_all = [&out](const Json &tags) {
+        auto const add_all = [&out](const Json &tags, bool is_about_stream) {
             for (const auto &tag : tags.items) {
+                if (is_about_stream && is_stream_statistic(tag.name)) continue;
                 std::string const lower = to_lower_ascii(tag.name);
                 if (lower == "encoder" || lower == "major_brand" || lower == "minor_version" ||
                     lower == "compatible_brands") {
@@ -1477,11 +2050,11 @@ namespace takio::detail {
                 out.add_named(tag.name, {tag.text});
             }
         };
-        add_all(probe.at("format").at("tags"));
+        add_all(probe.at("format").at("tags"), false);
         out.next_source();
         for (const auto &stream : probe.at("streams").items) {
             if (stream.at("codec_type").text != "audio") continue;
-            add_all(stream.at("tags"));
+            add_all(stream.at("tags"), true);
             break;
         }
         for (const auto &stream : probe.at("streams").items) {

@@ -145,6 +145,9 @@ namespace takx::codec_detail {
     void pack_pcm_float64(const std::vector<std::vector<uint64_t>> &bits, int channels, int start, int count,
                           std::vector<uint8_t> &out);
 
+    // Encodes one frame of interleaved PCM in any format. `short_search` is for integer samples: see FrameQueue.
+    std::vector<uint8_t> encode_pcm_frame(const uint8_t *raw, SampleFormat fmt, int channels, int n_samples,
+                                          const TakxConfig &cfg, bool short_search, FrameStats *stats_out);
     std::vector<uint8_t> encode_correction_payload(const uint8_t *orig_raw, const uint8_t *lossy_raw, SampleFormat fmt,
                                                    int channels, int n_samples, int preset);
     void apply_correction_int(std::span<const uint8_t> corr_payload, int channels, int n_samples,

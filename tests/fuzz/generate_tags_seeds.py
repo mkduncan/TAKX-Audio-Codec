@@ -20,13 +20,24 @@ from test_foreign_tags import (  # noqa: E402
     PNG,
     ape_item,
     ape_tag,
+    asf_extension,
+    asf_fields,
+    asf_header,
+    asf_text,
     chunk,
+    ebml,
     id3_frame,
     id3_tag,
     info_list,
+    mkv_attachment,
+    mkv_field,
+    mkv_tag,
     synchsafe,
     wanted_ape,
+    wanted_asf,
     wanted_id3,
+    wanted_mkv,
+    with_id3_footer,
 )
 
 
@@ -78,6 +89,14 @@ def mp4() -> bytes:
     return box(b"ftyp", b"M4A " + bytes(4)) + box(b"moov", box(b"mvhd", bytes(20)) + box(b"udta", box(b"meta", meta)))
 
 
+def mkv(*elements: bytes, has_size: bool = True) -> bytes:
+    head = ebml(0x1A45DFA3, ebml(0x4282, "matroska"))
+    tracks = ebml(0x1654AE6B, ebml(0xAE, ebml(0x73C5, 9) + ebml(0x83, 2) + ebml(0x536E, "Stereo")))
+    cluster = ebml(0xE7, 0) + ebml(0xA3, b"\x81\0\0\x80audio")
+    body = tracks + (ebml(0x1F43B675, cluster) if has_size else bytes.fromhex("1F43B675FF") + cluster) + b"".join(elements)
+    return head + (ebml(0x18538067, body) if has_size else bytes.fromhex("1853806701FFFFFFFFFFFFFF") + body)
+
+
 def main() -> None:
     corpus = Path(__file__).resolve().parent / "corpus" / "tags"
     corpus.mkdir(parents=True, exist_ok=True)
@@ -101,6 +120,7 @@ def main() -> None:
     }
     seeds = {
         "seed_id3v22.bin": wanted_id3(2, 1),
+        "seed_id3v22_cut_picture.bin": id3_tag(2, id3_frame(2, "PIC", b"\0\0\xba"), padding=0),
         "seed_id3v23.bin": wanted_id3(3, 1),
         "seed_id3v23_unsynchronised.bin": wanted_id3(3, 1, 0x80),
         "seed_id3v24.bin": wanted_id3(4, 3),
@@ -116,6 +136,16 @@ def main() -> None:
         "seed_caf.bin": b"caff\0\1\0\0" + b"info" + struct.pack(">QI", 4 + len(words), 2) + words + b"data" + struct.pack(">q", -1) + bytes(8),
         "seed_dsf.bin": b"DSD " + struct.pack("<QQQ", 28, 28 + len(dsf_tag), 28) + dsf_tag,
         "seed_mp4.bin": mp4(),
+        "seed_id3v24_at_end.bin": b"audio" + with_id3_footer(wanted_id3(4, 3, padding=0)) + ape_tag([ape_item("Title", b"T")]) + id3v1,
+        "seed_asf.bin": asf_header([*wanted_asf()[0], asf_extension(wanted_asf()[1])]),
+        "seed_asf_numbers.bin": asf_header([asf_fields([("WM/Track", 3, bytes(4)), ("WM/IsCompilation", 2, b"\1\0\0\0"), ("B", 1, b"x"), ("WM/Genre", 0, asf_text("(17)"))])]),
+        "seed_mkv.bin": mkv(*wanted_mkv()),
+        "seed_mkv_live.bin": mkv(
+            ebml(0x1549A966, ebml(0x7BA9, "T")),
+            ebml(0x1254C367, mkv_tag({0x63C5: 9}, mkv_field("ARTIST", "A", mkv_field("SORT_WITH", "B"))) + mkv_tag({0x63C4: 1}, mkv_field("TITLE", b"x")) + mkv_tag({0x63CA: "ALBUM"}, mkv_field("TITLE", "L"))),
+            ebml(0x1941A469, mkv_attachment("x.jpg", "", "front", JPEG)),
+            has_size=False,
+        ),
         "seed_ffprobe.json": json.dumps(probe).encode(),
     }
     for name, data in seeds.items():

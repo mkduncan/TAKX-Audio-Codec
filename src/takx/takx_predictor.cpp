@@ -6,6 +6,11 @@ namespace takx::detail {
 
     std::vector<uint8_t> encode_int_frame(const std::vector<std::vector<int64_t>> &planar, int n_samples,
                                           const TakxConfig &cfg, FrameStats *stats_out) {
+        return search_int_frame(planar, n_samples, cfg, false, stats_out);
+    }
+
+    std::vector<uint8_t> search_int_frame(const std::vector<std::vector<int64_t>> &planar, int n_samples,
+                                          const TakxConfig &cfg, bool short_search, FrameStats *stats_out) {
         int const channels = static_cast<int>(planar.size());
         if (channels <= 0 || channels > 32 || n_samples <= 0) {
             throw std::runtime_error("TAK-X invalid frame dimensions");
@@ -60,13 +65,15 @@ namespace takx::detail {
             };
 
             std::vector<uint8_t> fd_list = {0u};
-            if (preset >= 1 && n_samples >= 64) fd_list.push_back(1u);
-            if (preset >= 2 && n_samples >= 128) fd_list.push_back(2u);
+            if (preset >= 1 && !short_search && n_samples >= 64) fd_list.push_back(1u);
+            if (preset >= 2 && !short_search && n_samples >= 128) fd_list.push_back(2u);
 
-            int const per_fd_keep_base = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3);
+            int const per_fd_keep_base = (preset == 0) ? 1 : ((preset == 1) ? 2 : 3) - (short_search ? 1 : 0);
             int const max_per_mode = 1;
 
             ChannelPlanCache ch_cache;
+            ch_cache.fast_costs = preset == 0;
+            ch_cache.short_search = short_search;
             std::vector<StereoCand> top_cands;
             double best_fd0_base = std::numeric_limits<double>::infinity();
             double best_fd1_base = std::numeric_limits<double>::infinity();
@@ -121,7 +128,9 @@ namespace takx::detail {
                 if (preset >= 1 && (cfg.max_decode_taps == 0 || cfg.max_decode_taps >= 6)) {
                     int const max_d = (preset >= 3) ? kMaxDecorrDelay : ((preset == 2) ? 8 : 4);
                     std::vector<int> tap_list;
-                    if (preset == 1)
+                    if (preset == 1 && short_search)
+                        tap_list = {5};
+                    else if (preset == 1 || short_search)
                         tap_list = {1, 5};
                     else if (preset == 2)
                         tap_list = {1, 5, 9, 15};
@@ -454,7 +463,7 @@ namespace takx::detail {
                 std::vector<double> base_cost(static_cast<size_t>(channels));
                 for (int ch = 0; ch < channels; ++ch) {
                     base_cost[static_cast<size_t>(ch)] =
-                        quick_channel_cost(out_c.work[static_cast<size_t>(ch)].data(), n_samples);
+                        channel_cost(out_c.work[static_cast<size_t>(ch)].data(), n_samples, preset == 0);
                 }
 
                 int const max_d = (preset >= 2) ? 6 : 2;
@@ -473,7 +482,7 @@ namespace takx::detail {
                             diff[static_cast<size_t>(i)] = out_c.work[static_cast<size_t>(v)][static_cast<size_t>(i)] -
                                                            out_c.work[static_cast<size_t>(u)][static_cast<size_t>(i)];
                         }
-                        double const c_diff = quick_channel_cost(diff.data(), n_samples);
+                        double const c_diff = channel_cost(diff.data(), n_samples, preset == 0);
                         double best_g = base_cost[static_cast<size_t>(v)] - c_diff - 32.0;
                         DecorrEdge best_e;
                         best_e.parent = static_cast<uint8_t>(u);
@@ -552,6 +561,7 @@ namespace takx::detail {
         std::vector<uint8_t> nd_fds = {0u};
         if (preset >= 2 && n_samples >= 64) nd_fds.push_back(1u);
         ChannelPlanCache nd_ch_cache;
+        nd_ch_cache.short_search = short_search;
         bool added_mono_fd2 = false;
         if (channels == 1 && preset >= 3 && n_samples >= 128) {
             std::vector<std::vector<int64_t>> fd1_w, fd2_w;

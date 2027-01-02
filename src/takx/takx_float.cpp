@@ -145,7 +145,7 @@ namespace takx::detail {
             quantize_with_shift(s, q_tmp, lay_tmp, err_est, exact_zero);
             double est = err_est;
             for (int ch = 0; ch < channels; ++ch) {
-                est += quick_channel_cost(q_tmp[static_cast<size_t>(ch)].data(), n_samples);
+                est += channel_cost(q_tmp[static_cast<size_t>(ch)].data(), n_samples, cfg.preset <= 0);
             }
             if (est < best_est) {
                 best_est = est;

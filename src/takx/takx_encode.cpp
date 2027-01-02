@@ -3,8 +3,8 @@
 #include "takx/det_math.hpp"
 #include "takx/md5.hpp"
 #include "takx/psycho.hpp"
-#include "takx/worker_pool.hpp"
 #include "takx_codec_internal.hpp"
+#include "takx_frame_queue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,16 +13,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace takx {
@@ -271,10 +270,7 @@ namespace takx {
             num_threads = std::min(num_threads, 64);
         }
 
-        std::unique_ptr<takx::WorkerPool> pool;
-        if (num_threads > 1) {
-            pool = std::make_unique<takx::WorkerPool>(static_cast<size_t>(num_threads));
-        }
+        FrameQueue queue(cfg, wav.format, wav.channels, num_threads);
 
         std::unique_ptr<takx::PsychoacousticProcessor> psycho;
         if (is_lossy) {
@@ -288,8 +284,6 @@ namespace takx {
         takx::Md5 main_md5_ctx;
         takx::Md5 orig_md5_ctx;
         std::vector<SeekEntry> seek_entries;
-        std::deque<std::future<EncodedFrameJobResult>> in_flight;
-        size_t const max_in_flight = (pool != nullptr) ? static_cast<size_t>(num_threads * 2) : 1u;
 
         uint64_t total_frames = 0;
         double sum_macs = 0.0;
@@ -301,8 +295,7 @@ namespace takx {
 
         uint64_t samples_written = 0;
         auto drain_one = [&]() {
-            EncodedFrameJobResult res = in_flight.front().get();
-            in_flight.pop_front();
+            EncodedFrameJobResult res = queue.pop();
             SeekEntry se;
             se.start_sample = res.start_sample;
             se.file_offset = bytes_written;
@@ -404,56 +397,12 @@ namespace takx {
             uint64_t const start_s = samples_dispatched;
             samples_dispatched += static_cast<uint64_t>(frame_n);
 
-            // `cfg` is not copied: MSVC ends the program when a capture that follows a moved vector throws.
-            auto encode_job = [raw = std::move(main_chunk), orig = std::move(corr_orig_chunk), write_corr,
-                               fmt = wav.format, ch = wav.channels, n = frame_n, start_s,
-                               &cfg]() -> EncodedFrameJobResult {
-                EncodedFrameJobResult job;
-                job.start_sample = start_s;
-                job.n_samples = static_cast<uint32_t>(n);
-
-                std::vector<uint8_t> encoded;
-                if (fmt == SampleFormat::Float32) {
-                    std::vector<std::vector<uint32_t>> bits;
-                    unpack_pcm_float32(raw.data(), ch, n, bits);
-                    encoded = detail::encode_float32_frame(bits, n, cfg, &job.stats);
-                } else if (fmt == SampleFormat::Float64) {
-                    std::vector<std::vector<uint64_t>> bits;
-                    unpack_pcm_float64(raw.data(), ch, n, bits);
-                    encoded = detail::encode_float64_frame(bits, n, cfg, &job.stats);
-                } else {
-                    std::vector<std::vector<int64_t>> planar;
-                    unpack_pcm_int(raw.data(), fmt, ch, n, planar);
-                    encoded = detail::encode_int_frame(planar, n, cfg, &job.stats);
-                }
-
-                job.chunk_payload.reserve(12u + encoded.size());
-                rans::push_u64_le(job.chunk_payload, start_s);
-                rans::push_u32_le(job.chunk_payload, static_cast<uint32_t>(n));
-                job.chunk_payload.insert(job.chunk_payload.end(), encoded.begin(), encoded.end());
-
-                if (write_corr) {
-                    auto cbytes = encode_correction_payload(orig.data(), raw.data(), fmt, ch, n, cfg.preset);
-                    job.corr_chunk_payload.reserve(12u + cbytes.size());
-                    rans::push_u64_le(job.corr_chunk_payload, start_s);
-                    rans::push_u32_le(job.corr_chunk_payload, static_cast<uint32_t>(n));
-                    job.corr_chunk_payload.insert(job.corr_chunk_payload.end(), cbytes.begin(), cbytes.end());
-                }
-                return job;
-            };
-
-            if (pool != nullptr) {
-                in_flight.push_back(pool->submit(std::move(encode_job)));
-                while (in_flight.size() >= max_in_flight) drain_one();
-            } else {
-                std::promise<EncodedFrameJobResult> prom;
-                prom.set_value(encode_job());
-                in_flight.push_back(prom.get_future());
-                drain_one();
-            }
+            queue.push(FrameInput{std::move(main_chunk), std::move(corr_orig_chunk), start_s, frame_n});
+            while (queue.full()) drain_one();
         }
 
-        while (!in_flight.empty()) drain_one();
+        queue.finish();
+        while (!queue.empty()) drain_one();
 
         if (!wav.unknown_length && samples_dispatched != wav.total_samples) {
             throw std::runtime_error("TAK-X: truncated WAV PCM data (fewer samples than header declared)");

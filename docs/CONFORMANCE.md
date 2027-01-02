@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.19.0 Release Prep)
+## Summary Totals (2.20.0 Release Prep)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -44,6 +44,19 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.19.0 Tags and Covers Are Kept (`V2190-01`–`V2190-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
+| 2.20.0 Much Less Waiting (`V2200-01`–`V2200-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
+
+---
+
+## 2.20.0 Much Less Waiting
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2200-01 | `takc` reads the tags of `.wma` and `.mka` files and an ID3v2 tag at the end of an `.mp3` itself, with every value and picture (`src/io/tag_readers.cpp`) | `verified` | `a855a8d` | `foreign_tags_suite`: 3 artists and 2 pictures from each, compared with `mutagen` as far as it reads the format; `fuzz_tags` for one hour each ([53227113259](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53227113259), [53233691834](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53233691834): no finding; [53269739158](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53269739158): a cut picture in an ID3v2.2 tag, which 2.19.0 reads wrongly too, repaired in `5a13b3f`) | `mutagen` does not read Matroska. Of a file with several audio tracks, the tags of the first are read |
+| V2200-02 | `-p0` writes 16- and 24-bit stereo with one pass over the samples (`src/takx/takx_encode_fast.cpp`) | `verified` | `24a27ea` | `test_fast_preset.cpp`: the same bytes with and without vector instructions, and a signal for each rule for rare files; `stream_hash_manifest` on seven targets; sizes and speed in `E-Fast-2200` | Other formats keep the old path with the new fit |
+| V2200-03 | `-p1` to `-p4m` search less, and every 16th frame is encoded both ways to notice where that costs something (`src/takx/takx_frame_queue.cpp`) | `verified` | `ea41bd0` | `test_frame_queue.cpp`: what the guard chooses, the same bytes for 1, 2, 3, 8, and 40 threads, errors; sizes and speed in `E-Search-2200` | `float` keeps the full search |
+| V2200-04 | The README and `takc --help` say which preset to choose, with size and speed against FLAC `-8` on Windows and Linux (`tools/bench_presets.py`) | `verified` | `141f570` | Run [53251771296](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53251771296); every decoded file is compared with its source | One thread, integer tracks of Public Corpus v2 |
+| V2200-05 | When the memory ends in the last step of `TakxCodec::decode_file`, no file stays behind the error (`src/takx/takx_decode.cpp`) | `verified` | `0c99255` | `library_memory_errors` tries the eight block counts below the smallest one that is enough; run [53264222926](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53264222926) shows it with and without the repair | Only with MSVC, where moving the result takes memory |
 
 ---
 
@@ -53,7 +66,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 |---|---|---|---|---|---|
 | V2190-01 | An edit of one tag leaves every other one byte for byte as it was, also with several values: `takx_rewrite_tags_sized()`, `takx_encoder_add_tag_sized()`, and `takx_decoder_get_tag_sized()` (C interface 1.3.0), used by `takx_tag` and the Python package (`src/takx/takx_c.cpp`, `tools/takx_tag.c`, `bindings/python/`) | `verified` | `4973935` | `takx_tag_suite` (3 artists, 2 pictures, a text of 100 lines), `python_bindings_suite`, `c_api_self_test` | The older functions keep their behaviour: their strings end at the first NUL |
 | V2190-02 | A folder run writes only the tags of a copy anew when the audio of its changed source is proven to be the same, also for `-d -f=flac` (`src/cli/takc_folder.cpp`, `src/io/native_flac.cpp`) | `verified` | `1d91a10` | `folder_retag_suite`: audio frames and tags compared with a fresh conversion, a kill at each step, a full disk, damaged sources | Sources whose header names no MD5, and `.flac` with 12 or 20 bits, are converted again |
-| V2190-03 | Tags and pictures come over from every format that is read, with every value and line, and what cannot be kept is named (`src/io/tag_readers.cpp`, `src/io/ffmpeg_bridge.cpp`) | `verified` | `1d91a10` | `foreign_tags_suite` (against `mutagen` in CI), `fuzz_corpus_replay_tags`, `fuzz_tags` | FFmpeg reads `.wma`, `.mka`, and ID3v1, and joins several values of one field |
+| V2190-03 | Tags and pictures come over from every format that is read, with every value and line, and what cannot be kept is named (`src/io/tag_readers.cpp`, `src/io/ffmpeg_bridge.cpp`) | `verified` | `1d91a10` | `foreign_tags_suite` (against `mutagen` in CI), `fuzz_corpus_replay_tags`, `fuzz_tags` | Corrected on 2027-01-02: in 2.19.0 FFmpeg read `.wma`, `.mka`, and ID3v1. Of several values of one field in a `.wma` or `.mka` only the last one arrived, and an ID3v2 tag at the end of a file was not read; nothing named either. 2.20.0 reads them (`V2200-01`) |
 | V2190-04 | A folder run shows the time that is left, weighted by the size of the files, and the progress inside a long file; skipped files do not count (`src/cli/takc_folder.cpp`) | `verified` | `eff3d72` | `file_progress_suite`; `tests/test_file_progress.py --estimate` in CI on Linux x64: within 20% after a quarter of the time, for files whose lengths differ by a factor of up to 60 | An estimate: it does not know that some audio takes longer than other audio |
 | V2190-05 | `--copy-others` copies lossy music and what belongs to it unchanged into the library, and `--prune` and `--verify` know the copies (`src/cli/takc_folder.cpp`) | `verified` | `5e78e16` | `folder_copy_suite`: 200 mixed files, a second run, edited copies, damaged originals, a kill at each step, a full disk | Playlists and cue sheets are not rewritten |
 
@@ -64,7 +77,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | ID | Item | Status | Commit | Guard / Verification Record | Notes |
 |---|---|---|---|---|---|
 | V2180-01 | `takc --verify --source <music> --restore <library>` makes a damaged original again from its copy and replaces it only when the new file is proven to be the same; the damaged file stays as `<name>.damaged` (`src/cli/takc_folder.cpp`) | `verified` | `a9e4c39` | `folder_restore_suite` (44 cases): 200 originals compared with the files before the damage, and a kill at each step | Lossy originals, those with a correction file, read-only files, and links are not restored |
-| V2180-02 | Missing memory is an error everywhere in the library and never ends the program; tables are made when a stream needs them; a `.tak` is decoded with the threads that start (`src/takx/`, `include/takx/`, `src/cli/takc_compat_decode.cpp`) | `verified` | `694a28d` | `library_memory_errors` refuses each allocation once (Linux and Windows x64: with the code of `a9e4c39` the program was ended there), `library_memory_size`, `tak_compat_extended` | On Windows the program was ended where the compiler built a lambda with a copy of the configuration in it |
+| V2180-02 | Missing memory is an error everywhere in the library and never ends the program; tables are made when a stream needs them; a `.tak` is decoded with the threads that start (`src/takx/`, `include/takx/`, `src/cli/takc_compat_decode.cpp`) | `verified` | `694a28d` | `library_memory_errors` ends the memory at ever later places (Linux and Windows x64: with the code of `a9e4c39` the program was ended there), `library_memory_size`, `tak_compat_extended` | On Windows the program was ended where the compiler built a lambda with a copy of the configuration in it |
 | V2180-03 | An original without checksums that has a new date and differs from its copy in one spot is treated as damaged, and its copy stays; other changes are described (`src/cli/takc_folder.cpp`, `src/io/audio_transcoder.cpp`) | `verified` | `ce6b908` | `folder_source_suite`, section 9: `.wav`, `.aiff`, `.caf`, and `.au`, each with nine changes; copies made with `--pcm-bits`, `-ihs`, or `-lossy`; 300 chunks before the format | An edit of less than 64 KiB in one spot looks the same as damage; the message says so |
 
 ---

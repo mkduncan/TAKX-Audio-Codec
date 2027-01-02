@@ -991,7 +991,7 @@ namespace takx::detail {
         for (const auto &qc : cache->quick_costs) {
             if (qc.sig_id == id) return qc.cost;
         }
-        double const cost = quick_channel_cost(sig.data(), static_cast<int>(sig.size()));
+        double const cost = channel_cost(sig.data(), static_cast<int>(sig.size()), cache->fast_costs);
         cache->quick_costs.push_back(ChannelPlanCache::QuickCostCacheEntry{id, cost});
         return cost;
     }
@@ -1004,6 +1004,7 @@ namespace takx::detail {
                                                    FrameStats &stats_out, size_t *screen_bytes_out,
                                                    ChannelPlanCache *cache, WinnerFrameState *winner_out) {
         bool const fast_screen = (screen_bytes_out != nullptr);
+        bool const short_search = cache != nullptr && cache->short_search;
         int const channels = static_cast<int>(work.size());
         int const preset = std::clamp(cfg.preset, 0, 4);
         int const max_dp_sf = (preset == 0) ? 1 : ((preset == 1) ? 4 : ((preset == 2) ? 6 : 16));
@@ -1088,7 +1089,7 @@ namespace takx::detail {
 
             std::vector<int64_t> diff_vec;
             int diff_sig_id = -1;
-            bool try_diff = (!fast_screen && preset >= 1 && n_samples >= 64 && frame_diff <= 1u);
+            bool try_diff = (!fast_screen && !short_search && preset >= 1 && n_samples >= 64 && frame_diff <= 1u);
             bool p4_allow_diff = true;
             if (try_diff) {
                 diff_vec.resize(static_cast<size_t>(n_samples));
@@ -1171,7 +1172,8 @@ namespace takx::detail {
                         }
                     }
                     if (!hit) {
-                        m = fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode);
+                        m = fit_subframe_model(sig.data(), pos, sf_len, cfg, rc, res_buf.data() + pos, screen_mode, 0,
+                                               short_search);
                         std::vector<int64_t> sf_r(res_buf.data() + pos, res_buf.data() + pos + sf_len);
                         if (cache != nullptr) {
                             cache->subframe_fits.push_back(ChannelPlanCache::SubframeFitCacheEntry{
@@ -1330,7 +1332,7 @@ namespace takx::detail {
                 }
                 if (!hit) {
                     sm = fit_subframe_model(vec.data(), 0, n_samples, cfg, sp.range_clamp, sp.lpc_residuals.data(),
-                                            false, 24);
+                                            false, 24, short_search);
                     if (cache != nullptr) {
                         cache->subframe_fits.push_back(
                             ChannelPlanCache::SubframeFitCacheEntry{vec_sig_id, sp.range_clamp.active, sp_lo, sp_hi, 0,

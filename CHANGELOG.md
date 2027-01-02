@@ -7,6 +7,53 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+## [2.20.0] - 2027-01-02
+
+> **Much less waiting.** `-p0` encodes 16- and 24-bit stereo 3.7 times as fast as 2.19.0, and its files are 11% to 15% smaller. Together they are now smaller than those of FLAC `-8`, and with all integer tracks of Public Corpus v2 it encodes 4.7 times as fast as FLAC `-8` on Windows and 1.8 times on Linux, both built from source there. `-p1` to `-p4m` need 22% to 40% less time, for files of nearly the same size. The file format is unchanged: this version reads all older files, and 2.19.0 reads the new ones.
+
+### Added
+- **The README says which preset to choose,** and so does `takc --help`: what each one is for, with its size and speed against FLAC `-8` on Windows and Linux.
+
+### Changed
+- **`-p0` has a new encoder for 16- and 24-bit stereo, the format of nearly all music.** Public Corpus v1 takes `23,230,077` bytes instead of `27,196,172` (`-14.6%`), and v2 `45,543,974` instead of `51,132,461` (`-10.9%`). Encoding is 3.7 times as fast on x64 and 4.1 times on ARM64. Mono, more channels, 8-bit, and `float` get a part of it: they encode 1.3 times as fast on x64 and 1.8 times on ARM64, and their files are up to 5.6% smaller.
+- **`-p1` to `-p4m` search less.** They encode every 16th frame with the full search and with a shorter one; the 15 frames after it get the full search only when it saved something there. Against 2.19.0, encoding takes `0.60` (`-p1`), `0.69` (`-p2`), `0.71` (`-p2e`), `0.74` (`-p3`), `0.78` (`-p4`), and `0.77` (`-p4m`) of the time. Public Corpus v2 becomes `0.02%` larger at `-p1`, and `0.02%` to `0.07%` smaller at the others. `float` keeps the full search.
+- **Files of `-p0` decode faster:** 1.1 times as fast on x64, and 1.2 times on ARM64.
+
+### Fixed
+- **Tags of `.wma` and `.mka` files with several values arrive whole.** `takc` now reads both formats itself: every artist, every genre, and every picture with its type. Until now FFmpeg read them and passed on the last of several values, without a word, while the README said that the values are joined.
+- **An ID3v2 tag at the end of an `.mp3` is read.** Until now it was overlooked, and the file arrived without its tags.
+- **A picture that is cut off in an ID3v2.2 tag is named as left out.** When only two bytes of it were there, 2.19.0 read past the end of the tag. The test with random inputs found it.
+- **No finished file stays behind an error on Windows.** When the memory ran out in the very last step of decoding a `.takx`, the program got an error although the output was complete and had its name.
+
+### Changed behaviour
+- **Counters that other programs put into the tags of a `.mkv` or `.mka` stay out** (`BPS`, `DURATION`, `NUMBER_OF_BYTES`, `NUMBER_OF_FRAMES`, and the `_STATISTICS_` fields). They describe the old file, not the music.
+- **Every preset writes other bytes than 2.19.0.** A file that is encoded again has the same audio, but the `.takx` is not the same, byte for byte. A folder run does not convert anything again for that.
+
+### Known limits
+- **Some files become larger.** These tracks of Public Corpus v2 do, by the bytes or percentages named here:
+  - `-p0`: `17` `+0.01%`, `14` `+32` bytes
+  - `-p1`: `07` `+0.14%`, `15` `+0.13%`, `08` `+0.11%`, `11` `+0.08%`, `05` `+0.08%`, `20` `+0.07%`, `09` `+0.05%`, `17` `+0.05%`, `18` `+0.03%`, `13` `+0.02%`, `12` `+0.01%`, `02` `+35` bytes, `16` `+15` bytes, `14` `+12` bytes
+  - `-p2`: `08` `+0.24%`, `07` `+0.18%`, `14` `+0.01%`, `10` `+28` bytes
+  - `-p2e`: `08` `+0.27%`, `11` `+0.21%`, `07` `+0.19%`, `10` `+0.04%`, `09` `+0.02%`, `14` `+0.01%`, `05` `+0.01%`
+  - `-p3`: `11` `+0.29%`, `17` `+0.02%`, `13` `+0.01%`, `06` `+0.01%`, `10` `+0.01%`, `05` `+60` bytes, `14` `+10` bytes
+  - `-p4`: `11` `+0.37%`, `07` `+0.16%`, `10` `+0.01%`, `06` `+0.01%`, `20` `+38` bytes
+  - `-p4m`: `03` `+0.13%`, `18` `+0.03%`, `13` `+0.02%`, `16` `+0.01%`, `17` `+0.01%`, `20` `+60` bytes
+- **Outside the corpus a file can grow more.** Of 144 other public files, the largest growth was `3.1%` at `-p0` (a recording full of loud clicks), `0.8%` at `-p1`, `1.1%` at `-p2`, and `2.0%` at `-p4m`. Together these files became 7.3% smaller at `-p0`, and changed by less than `0.03%` at the other three.
+- **Music in the manner of old game consoles, square waves, and some pulses become larger at `-p0`.** Nine such tunes, made for a test, grew by 9% to 18%. At `-p2` they take less than half the bytes of `-p0`, though three of the nine grew there too, by up to 15%; at `-p1` none did. Pure test tones can grow at every preset.
+- **Where the music changes, up to 15 frames may miss what the full search would find.** That is a quarter of a minute of music at `-p4m`, and a few seconds at `-p1`. In a test in which every 16th frame was noise, no track of the corpus grew by more than `0.5%`.
+- **A file that always needs the full search takes longer than before,** because every 16th frame is encoded twice: up to 1.19 times as long in Public Corpus v2.
+- **Mono, more channels, 8-bit, and `float` gain less from the new `-p0`** than 16- and 24-bit stereo.
+- **The packages are 4% to 7% larger,** because the new encoder and the readers of the two tag formats are in them.
+
+### Bytes
+- Byte change: `takx/-p0` (`all`)
+- Byte change: `takx/-p1` (`all`)
+- Byte change: `takx/-p2` (`all`)
+- Byte change: `takx/-p2e` (`all`)
+- Byte change: `takx/-p3` (`all`)
+- Byte change: `takx/-p4` (`all`)
+- Byte change: `takx/-p4m` (`all`)
+
 ## [2.19.0] - 2026-12-31
 
 > **Your tags and covers, kept.** Tags with several values survive an edit, new tags reach a library without converting the files again, and tags and covers come over from every format that `takc` reads. A folder run shows how long it will still take, and with `--copy-others` it takes covers, playlists, and lossy music along unchanged.
@@ -591,7 +638,8 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - Multi-format CLI transcoder (`takc`) with built-in C++20 FLAC, QOA, G.711, ADPCM, WAV/RF64/Wave64/AIFF/AIFC/CAF/AU/Raw codecs plus optional FFmpeg subprocess bridge.
 - GitHub Actions CI matrix, ASan + UBSan hostile fuzzing suite, and Reference `Takc.exe` cross-check workflow.
 
-[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.19.0...HEAD
+[Unreleased]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.20.0...HEAD
+[2.20.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.19.0...v2.20.0
 [2.19.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.18.0...v2.19.0
 [2.18.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.17.0...v2.18.0
 [2.17.0]: https://github.com/mkduncan/TAKX-Audio-Codec/compare/v2.16.0...v2.17.0
