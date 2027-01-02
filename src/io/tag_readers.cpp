@@ -1822,8 +1822,7 @@ namespace takio::detail {
                 });
             });
 
-            // A file may have several lists of tags. They count as one: the tag of the track may be in the last of
-            // them.
+            // A file may have several lists of tags, and the last one may have the fields of the track.
             std::vector<std::vector<uint8_t>> lists;
             uint64_t room = kMaxTagBytes;
             read_all(mkv::kTags, "Tags", [&](Bytes list) {

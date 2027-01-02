@@ -109,7 +109,7 @@ static void print_help(const char *prog_name) {
         << "                    -p3    smaller files    -5.3%   0.06x / 0.02x  0.27x / 0.26x\n"
         << "                    -p4    archives         -5.4%   0.03x / 0.01x  0.23x / 0.24x\n"
         << "                    -p4m   smallest files   -5.7%   0.02x / 0.01x  0.24x / 0.23x\n"
-        << "                    (measured in run 53251771296 of GitHub Actions; see \"Choosing a Preset\" in README.md)\n"
+        << "                    (run 53251771296 of GitHub Actions; see \"Choosing a Preset\" in README.md)\n"
         // PRESET_GUIDE_END
         << "  -lossy[#]         Optional psychoacoustic lossy mode (0=Compact .. 5=Audiophile, default 3)\n"
         << "                    Supported in both TAK 2.3.3 (.tak) and TAK-X (.takx); off (lossless) unless specified\n"

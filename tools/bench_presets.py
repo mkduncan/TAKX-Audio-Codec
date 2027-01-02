@@ -154,7 +154,7 @@ def help_text(windows: dict, linux: dict) -> str:
         speeds = [f"{w[k]:.2f}x / {x[k]:.2f}x" for k in ("encode_speed_vs_flac_8", "decode_speed_vs_flac_8")]
         size = f"{100 * (w['size_vs_flac_8'] - 1):+.1f}%"
         lines.append(f"-{p:<5s} {purpose:<16s} {size:<7s} {speeds[0]:<14s} {speeds[1]}")
-    lines.append(f"(measured in run {runs} of GitHub Actions; see \"Choosing a Preset\" in README.md)")
+    lines.append(f"(run {runs} of GitHub Actions; see \"Choosing a Preset\" in README.md)")
     return "\n".join(f'        << "{" " * 20}{line.replace(chr(34), chr(92) + chr(34))}\\n"' for line in lines)
 
 
