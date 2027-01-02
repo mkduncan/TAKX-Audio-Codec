@@ -88,7 +88,7 @@ def unsynchronise(data: bytes) -> bytes:
     return re.sub(rb"\xff(?=[\xe0-\xff\x00])", b"\xff\x00", data)
 
 
-def wanted_id3(version: int, encoding: int, flags: int = 0) -> bytes:
+def wanted_id3(version: int, encoding: int, flags: int = 0, padding: int = 100) -> bytes:
     """The fields of WANTED and both pictures."""
     v22 = version == 2
     names = {"TIT2": "TT2", "TPE1": "TP1", "TALB": "TAL", "TPE2": "TP2", "TRCK": "TRK", "TPOS": "TPA", "TCON": "TCO", "TCOM": "TCM"}
@@ -107,7 +107,13 @@ def wanted_id3(version: int, encoding: int, flags: int = 0) -> bytes:
     out += frame("TXXX", "My Field", "mine", "and mine")
     for kind, mime, text, data in (FRONT, BACK):
         out += frame("APIC", (b"PNG" if kind == 3 else b"JPG") if v22 else mime.encode() + b"\0", bytes((kind,)), text, data)
-    return id3_tag(version, out, flags)
+    return id3_tag(version, out, flags, padding)
+
+
+def with_id3_footer(tag: bytes) -> bytes:
+    """A tag of ID3v2.4 as it stands behind the audio: without padding, and with a copy of its header at its end."""
+    flagged = tag[:5] + bytes((tag[5] | 0x10,)) + tag[6:]
+    return flagged + b"3DI" + flagged[3:10]
 
 
 def ape_item(key: str, value: bytes, kind: int = 0) -> bytes:
@@ -150,6 +156,137 @@ def with_chunks(riff: bytes, before: bytes = b"", after: bytes = b"", order: str
 
 def chunk(name: bytes, body: bytes, order: str = "<") -> bytes:
     return name + struct.pack(order + "I", len(body)) + body + bytes(len(body) % 2)
+
+
+ASF_HEADER = bytes.fromhex("3026B2758E66CF11A6D900AA0062CE6C")
+ASF_CONTENT = bytes.fromhex("3326B2758E66CF11A6D900AA0062CE6C")
+ASF_FIELDS = bytes.fromhex("40A4D0D207E3D21197F000A0C95EA850")
+ASF_EXTENSION = bytes.fromhex("B503BF5F2EA9CF118EE300C00C205365")
+ASF_METADATA = bytes.fromhex("EACBF8C5AF5B77488467AA8C44FA4CCA")
+ASF_LIBRARY = bytes.fromhex("941C23449894D149A1411D134E457054")
+AsfField = "tuple[str, int, bytes]"
+
+
+def asf_text(text: str) -> bytes:
+    return text.encode("utf-16-le") + b"\0\0"
+
+
+def asf_object(name: bytes, body: bytes) -> bytes:
+    return name + struct.pack("<Q", 24 + len(body)) + body
+
+
+def asf_content(*texts: str) -> bytes:
+    values = [asf_text(t) if t else b"" for t in texts]
+    return asf_object(ASF_CONTENT, struct.pack("<5H", *map(len, values)) + b"".join(values))
+
+
+def asf_fields(fields: list[AsfField]) -> bytes:
+    body = struct.pack("<H", len(fields))
+    for name, kind, value in fields:
+        body += struct.pack("<H", len(asf_text(name))) + asf_text(name) + struct.pack("<HH", kind, len(value)) + value
+    return asf_object(ASF_FIELDS, body)
+
+
+def asf_library(fields: list[AsfField], name: bytes = ASF_LIBRARY) -> bytes:
+    body = struct.pack("<H", len(fields))
+    for key, kind, value in fields:
+        body += struct.pack("<HHHHI", 0, 0, len(asf_text(key)), kind, len(value)) + asf_text(key) + value
+    return asf_object(name, body)
+
+
+def asf_picture(kind: int, mime: str, text: str, data: bytes) -> bytes:
+    return struct.pack("<BI", kind, len(data)) + asf_text(mime) + asf_text(text) + data
+
+
+def asf_header(objects: list[bytes]) -> bytes:
+    body = b"".join(objects)
+    return ASF_HEADER + struct.pack("<QIH", 30 + len(body), len(objects), 0x0201) + body
+
+
+def asf_extension(inner: bytes) -> bytes:
+    reserved = bytes.fromhex("11D2D3ABBAA9CF118EE600C00C205365") + struct.pack("<H", 6)
+    return asf_object(ASF_EXTENSION, reserved + struct.pack("<I", len(inner)) + inner)
+
+
+def with_asf(wma: bytes, objects: list[bytes], inner: bytes = b"") -> bytes:
+    """A .wma file with these objects in place of its own tags, and `inner` in the extension of its header."""
+    end, pos, kept = struct.unpack_from("<Q", wma, 16)[0], 30, []
+    while pos < end:
+        name, size = wma[pos : pos + 16], struct.unpack_from("<Q", wma, pos + 16)[0]
+        if name == ASF_EXTENSION:
+            inner = wma[pos + 46 : pos + size] + inner
+        elif name not in (ASF_CONTENT, ASF_FIELDS):
+            kept.append(wma[pos : pos + size])
+        pos += size
+    return asf_header([*kept, asf_extension(inner), *objects]) + wma[end:]
+
+
+def wanted_asf() -> tuple[list[bytes], bytes]:
+    """The fields of WANTED and both pictures: the first value of each field in the header, the others in its extension."""
+    fields = [
+        ("WM/AlbumTitle", 0, asf_text("Das Album")),
+        ("WM/AlbumArtist", 0, asf_text("Alle")),
+        ("WM/TrackNumber", 0, asf_text("3/12")),
+        ("WM/PartOfSet", 0, asf_text("1/2")),
+        ("WM/Year", 0, asf_text("2024-05-17")),
+        ("WM/Genre", 0, asf_text("Jazz")),
+        ("WM/Composer", 0, asf_text("Comp. Oser")),
+        ("WM/Lyrics", 0, asf_text(LYRICS)),
+        ("WM/ISRC", 0, asf_text("DEAAA2400001")),
+        ("My Field", 0, asf_text("mine")),
+        ("WM/EncodingSettings", 0, asf_text("Lavf")),
+        ("IsVBR", 2, struct.pack("<I", 1)),
+    ]
+    library = [("Author", 0, asf_text(a)) for a in ARTISTS[1:]] + [("WM/Genre", 0, asf_text("Own Genre")), ("My Field", 0, asf_text("and mine"))]
+    library += [("WM/Picture", 1, asf_picture(*FRONT)), ("WM/Picture", 1, asf_picture(*BACK))]
+    return [asf_content(WANTED["TITLE"][0], ARTISTS[0], "", WANTED["COMMENT"][0], ""), asf_fields(fields)], asf_library(library)
+
+
+def ebml(name: int, body: bytes | str | int) -> bytes:
+    if isinstance(body, int):
+        body = body.to_bytes(max(1, (body.bit_length() + 7) // 8), "big")
+    if isinstance(body, str):
+        body = body.encode()
+    length = next(n for n in range(1, 9) if len(body) < (1 << (7 * n)) - 1)
+    return name.to_bytes((name.bit_length() + 7) // 8, "big") + (len(body) | 1 << (7 * length)).to_bytes(length, "big") + body
+
+
+def mkv_field(name: str, value: str | bytes, *inside: bytes) -> bytes:
+    return ebml(0x67C8, ebml(0x45A3, name) + ebml(0x447A, "und") + ebml(0x4485 if isinstance(value, bytes) else 0x4487, value) + b"".join(inside))
+
+
+def mkv_tag(targets: dict[int, int | str], *fields: bytes) -> bytes:
+    """`targets` by their identifiers: 0x68CA is the level (50 album, 30 track), 0x63C5 the track, 0x63C4 the chapter."""
+    return ebml(0x7373, ebml(0x63C0, b"".join(ebml(k, v) for k, v in targets.items())) + b"".join(fields))
+
+
+def mkv_attachment(name: str, mime: str, text: str, data: bytes) -> bytes:
+    about = ebml(0x467E, text) if text else b""
+    return ebml(0x61A7, about + ebml(0x466E, name) + ebml(0x4660, mime) + ebml(0x465C, data) + ebml(0x46AE, 77))
+
+
+def with_mkv(mka: bytes, *elements: bytes) -> bytes:
+    """A .mka file with more elements at the end of its segment, which is the end of the file."""
+    at = mka.index(bytes.fromhex("18538067")) + 4
+    assert mka[at] == 1, mka[at : at + 8]
+    size = int.from_bytes(mka[at + 1 : at + 8], "big")
+    extra = b"".join(elements)
+    if size != (1 << 56) - 1:  # not a live recording, which does not know its size
+        assert at + 8 + size == len(mka)
+        size += len(extra)
+    return mka[: at + 1] + size.to_bytes(7, "big") + mka[at + 8 :] + extra
+
+
+def wanted_mkv() -> list[bytes]:
+    """The fields of WANTED at the levels that the format describes, and both pictures."""
+    sets = mkv_tag({0x68CA: 60}, mkv_field("TOTAL_PARTS", "2"))
+    album = mkv_tag({0x68CA: 50, 0x63CA: "ALBUM"}, mkv_field("TITLE", "Das Album"), mkv_field("ARTIST", "Alle"), mkv_field("PART_NUMBER", "1"), mkv_field("TOTAL_PARTS", "12"), mkv_field("GENRE", "of the album"))
+    fields = [("TITLE", v) for v in WANTED["TITLE"]] + [("ARTIST", v) for v in ARTISTS] + [("GENRE", v) for v in WANTED["GENRE"]]
+    fields += [("PART_NUMBER", "3"), ("DATE_RELEASED", "2024-05-17"), ("COMPOSER", "Comp. Oser"), ("COMMENT", WANTED["COMMENT"][0]), ("LYRICS", LYRICS), ("ISRC", "DEAAA2400001")]
+    fields += [("My Field", v) for v in WANTED["My Field"]]
+    track = mkv_tag({0x68CA: 30}, *(mkv_field(*f) for f in fields))
+    pictures = mkv_attachment("cover.png", "image/png", FRONT[2], PNG) + mkv_attachment("Back.jpg", "image/jpeg", "", JPEG) + mkv_attachment("a.ttf", "font/ttf", "", b"font")
+    return [ebml(0x1941A469, pictures), ebml(0x1254C367, sets + album + track)]
 
 
 def silent_ape(frames: int) -> bytes:
@@ -401,6 +538,14 @@ def main() -> int:
                 id3v1 = b"TAG" + b"Old".ljust(30, b"\0") + b"Band".ljust(30, b"\0") + bytes(30) + b"1987" + bytes(30) + b"\x11"
                 path.write_bytes(id3_tag(4, id3_frame(4, "TIT2", b"\x03From ID3")) + mp3 + ape_tag([ape_item("Title", b"From APE"), ape_item("MP3GAIN_MINMAX", b"1,2")]) + id3v1)
                 expect(".mp3 with ID3v2, APE and ID3v1 tags: the first one wins", path, {"TITLE": ["From ID3"], "MP3GAIN_MINMAX": ["1,2"]}, [])
+                at_end = with_id3_footer(wanted_id3(4, 3, padding=0))
+                for before, after, about in ((b"", b"", "alone"), (b"", id3v1, "and ID3v1"), (ape_tag([ape_item("Title", b"APE")]), b"", "after an APE tag"), (b"", ape_tag([ape_item("ITEM", b"x")]) + id3v1, "before an APE tag")):
+                    path.write_bytes(mp3 + before + at_end + after)
+                    expect(f".mp3 with ID3v2.4 at its end, {about}", path, WANTED | ({"ITEM": ["x"]} if b"ITEM" in after else {}), both)
+                path.write_bytes(id3_tag(4, id3_frame(4, "TIT2", b"\x03In front")) + mp3 + with_id3_footer(id3_tag(4, id3_frame(4, "TIT2", b"\x03Behind") + id3_frame(4, "TPE1", b"\x03A"), padding=0)))
+                expect(".mp3 with ID3v2 at both ends: the first one wins", path, {"TITLE": ["In front"], "ARTIST": ["A"]}, [])
+                path.write_bytes(mp3 + at_end[20:])
+                expect(".mp3 with ID3v2.4 at its end, whose start is lost", path, {}, [], says="1 tag field(s) (ID3)")
                 path.write_bytes(mp3 + id3v1)
                 expect(".mp3 with ID3v1 alone", path, {"TITLE": ["Old"], "ARTIST": ["Band"], "DATE": ["1987"], "GENRE": ["Rock"]}, [])
 
@@ -413,6 +558,40 @@ def main() -> int:
             path = work / "tagged.ape"
             path.write_bytes(silent_ape(2048) + wanted_ape())
             expect(".ape with an APE tag", path, WANTED, ape_pictures)
+
+            path = work / "tagged.wma"
+            if wma := encode("a.wma", "wmav2"):
+                path.write_bytes(with_asf(wma, *wanted_asf()))
+                expect(".wma with fields in all three places", path, WANTED, both)
+                if mutagen is not None:
+                    from mutagen import asf as m_asf
+
+                    audio = m_asf.ASF(path)
+                    seen = ([str(v) for v in audio["Author"]], [str(v) for v in audio["WM/Genre"]], [bytes(v.value) for v in audio["WM/Picture"]])
+                    check(seen == (ARTISTS, WANTED["GENRE"], [asf_picture(*FRONT), asf_picture(*BACK)]), "mutagen reads the same from that .wma file", str(seen)[:400])
+                odd = [("WM/Track", 3, struct.pack("<I", 4)), ("WM/IsCompilation", 2, struct.pack("<I", 1)), ("WM/Binary", 1, b"ab"), ("WM/BeatsPerMinute", 0, asf_text("120")), ("MusicBrainz/Album Id", 0, asf_text("abc"))]
+                path.write_bytes(with_asf(wma, [asf_fields(odd)], asf_library([("WM/UniqueFileIdentifier", 0, asf_text("x")), ("WM/Rating", 5, b"\2\0")], ASF_METADATA)))
+                want = {"TRACKNUMBER": ["5"], "COMPILATION": ["1"], "BPM": ["120"], "MUSICBRAINZ_ALBUMID": ["abc"], "WM/UniqueFileIdentifier": ["x"], "WM/Rating": ["2"]}
+                expect(".wma: numbers, the old track number that counts from 0, and a value that is named", path, want, [], says="1 tag field(s) (WM/Binary)")
+                path.write_bytes(with_asf(wma, [asf_fields([("WM/TrackNumber", 3, struct.pack("<I", 7)), ("WM/Track", 3, struct.pack("<I", 6))])]))
+                expect(".wma with both track numbers", path, {"TRACKNUMBER": ["7"]}, [])
+
+            path = work / "tagged.mka"
+            for about, more in (("", ()), (", recorded live", ("-live", "1"))):
+                if not (mka := encode("a.mka", "flac", *more)):
+                    continue
+                path.write_bytes(with_mkv(mka, *wanted_mkv()))
+                expect(f".mka{about} with fields of track, album and set", path, WANTED, both)
+                plain_fields = [("TITLE", "T"), *(("ARTIST", a) for a in ARTISTS), ("ALBUM", "L"), ("album_artist", "Alle"), ("track", "3/12"), ("ENCODER", "x")]
+                tags = mkv_tag({}, *(mkv_field(*f) for f in plain_fields)) + mkv_tag({0x63C4: 5}, mkv_field("TITLE", "Chapter 1")) + mkv_tag({}, mkv_field("RAW", b"ab"))
+                path.write_bytes(with_mkv(mka, ebml(0x1254C367, tags)))
+                want = {"TITLE": ["T"], "ARTIST": ARTISTS, "ALBUM": ["L"], "ALBUMARTIST": ["Alle"], "TRACKNUMBER": ["3"], "TRACKTOTAL": ["12"]}
+                expect(f".mka{about} without levels, as FFmpeg writes it, and values that are named", path, want, [], says="2 tag field(s) (RAW, TITLE of a chapter)")
+                nested = mkv_tag({0x68CA: 50}, mkv_field("TITLE", "Album, The", mkv_field("SORT_WITH", "Album"))) + mkv_tag({0x68CA: 30}, mkv_field("ARTIST", "A", mkv_field("INSTRUMENTS", "Sax")))
+                path.write_bytes(with_mkv(mka, ebml(0x1254C367, nested)))
+                expect(f".mka{about}: fields inside others", path, {"ALBUM": ["Album, The"], "ALBUMSORT": ["Album"], "ARTIST": ["A"], "ARTIST/INSTRUMENTS": ["Sax"]}, [])
+                path.write_bytes(mka)
+                expect(f".mka{about} without tags", path, {}, [])
 
             # What takc writes itself, by way of a .flac file with all of WANTED
             (work / "in.aiff").write_bytes(with_chunks(plain[".aiff"], after=chunk(b"ID3 ", wanted_id3(4, 3), ">"), order=">"))
@@ -515,9 +694,10 @@ def main() -> int:
                 audio.save()
 
             def write_asf(audio: object) -> None:
-                audio["Title"] = WANTED["TITLE"]
-                audio["WM/AlbumArtist"] = ["Alle"]
-                audio["WM/Lyrics"] = [LYRICS]
+                for name, key in (("Title", "TITLE"), ("Author", "ARTIST"), ("WM/AlbumArtist", "ALBUMARTIST"), ("WM/Genre", "GENRE"), ("WM/Year", "DATE"), ("WM/Lyrics", "LYRICS"), ("My Field", "My Field")):
+                    audio[name] = WANTED[key]
+                audio["WM/TrackNumber"] = ["3/12"]
+                audio["WM/Picture"] = [asf.ASFByteArrayAttribute(asf_picture(*p)) for p in both]
                 audio.save()
 
             subset = {k: WANTED[k] for k in ("TITLE", "ARTIST", "ALBUMARTIST", "GENRE", "DATE", "LYRICS", "TRACKNUMBER", "TRACKTOTAL", "My Field")}
@@ -536,7 +716,7 @@ def main() -> int:
                 ("m.opus", "libopus", oggopus.OggOpus, write_vorbis, both),
                 ("m.m4a", "alac", mp4.MP4, write_mp4, untyped),
                 ("m2.m4a", "aac", mp4.MP4, write_mp4, untyped),
-                ("m.wma", "wmav2", asf.ASF, write_asf, []),
+                ("m.wma", "wmav2", asf.ASF, write_asf, both),
             ):
                 if codec and encode(name, codec) is None:
                     continue
@@ -545,11 +725,7 @@ def main() -> int:
                 out = flac.FLAC(work / "x.flac")
                 got = {k: v for k, v in out.tags.as_dict().items()} if out.tags else {}
                 seen = [(p.type, p.mime, p.desc, p.data) for p in out.pictures]
-                want = subset if writer is not write_asf else {k: WANTED[k] for k in ("TITLE", "ALBUMARTIST")}
-                want = {k.lower(): v for k, v in want.items()}
-                if writer is write_asf:
-                    got = {k: v for k, v in got.items() if k in want or LYRICS in v}
-                    want = {**want, **{k: [LYRICS] for k in got if LYRICS in got[k]}} if any(LYRICS in v for v in got.values()) else {"no lyrics": []}
+                want = {k.lower(): v for k, v in subset.items()}
                 wrong = {k: (got.get(k), want.get(k)) for k in {*got, *want} if got.get(k) != want.get(k)}
                 check(not wrong and seen == pictures, f"{name} ({codec or opener.__name__})", f"{str(wrong)[:400]}; {[(p[0], p[1], p[2], len(p[3])) for p in seen]}")
 

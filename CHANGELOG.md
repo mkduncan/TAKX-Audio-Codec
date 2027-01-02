@@ -7,6 +7,13 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 
 ## [Unreleased]
 
+### Fixed
+- **Tags of `.wma` and `.mka` files with several values arrive whole.** `takc` now reads both formats itself: every artist, every genre, and every picture with its type. Until now FFmpeg read them and passed on the last of several values, without a word, while the README said that the values are joined.
+- **An ID3v2 tag at the end of an `.mp3` is read.** Until now it was overlooked, and the file arrived without its tags.
+
+### Changed behaviour
+- **Counters that other programs put into the tags of a `.mkv` or `.mka` stay out** (`BPS`, `DURATION`, `NUMBER_OF_BYTES`, `NUMBER_OF_FRAMES`, and the `_STATISTICS_` fields). They describe the old file, not the music.
+
 ## [2.19.0] - 2026-12-31
 
 > **Your tags and covers, kept.** Tags with several values survive an edit, new tags reach a library without converting the files again, and tags and covers come over from every format that `takc` reads. A folder run shows how long it will still take, and with `--copy-others` it takes covers, playlists, and lossy music along unchanged.
