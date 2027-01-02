@@ -136,7 +136,7 @@ def table(windows: dict, linux: dict) -> str:
     rows += [
         "",
         "Speeds are for one thread, as a multiple of that of FLAC `-8`: `2.00x` needs half its time. Size and speed are "
-        f"from run {runs}, with the {windows['tracks']} integer tracks of Public Corpus v2, `{windows['flac']}`, Windows "
+        f"from run {runs} on `{windows['commit'][:7]}`, with the {windows['tracks']} integer tracks of Public Corpus v2, `{windows['flac']}`, Windows "
         f"on {windows['cpu_model']}, and Linux on {linux['cpu_model']}. Both programs were built from their sources, with "
         "MSVC on Windows and with GCC on Linux. Other processors and compilers give other ratios.",
     ]
