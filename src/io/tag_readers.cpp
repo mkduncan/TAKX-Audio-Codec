@@ -1418,8 +1418,14 @@ namespace takio::detail {
                 } else if (is_known_name(plain)) {
                     shown = plain;
                 }
+                // FFmpeg writes the title into two lists.
+                std::erase_if(values, [&](const std::string &value) {
+                    return list_of_.try_emplace(to_lower_ascii(shown) + '=' + value, list_).first->second < list_;
+                });
                 out_.add_named(shown, values);
             }
+
+            void next_list() { ++list_; }
 
             void finish() {
                 if (!has_track_ && track_from_0_)
@@ -1442,6 +1448,8 @@ namespace takio::detail {
             }
 
             TagCollector &out_;
+            std::map<std::string, int> list_of_; // the first list that has a field with this value
+            int list_ = 0;
             std::optional<uint64_t> track_from_0_;
             bool has_track_ = false;
         };
@@ -1493,32 +1501,51 @@ namespace takio::detail {
             if (left > 0u) out.leave_out("a field that is cut off");
         }
 
-        void read_asf_objects(TagCollector &out, AsfTags &to, Source &file, uint64_t pos, uint64_t end, bool is_inner) {
+        // The lists of fields in the order in which they belong together: the first artist is in the oldest list, and
+        // the lists that were added to the format later have the others. In the file they may stand in any order.
+        constexpr std::string_view kAsfLists[] = {kAsfContent, kAsfFields, kAsfMetadata, kAsfLibrary};
+
+        struct AsfList {
+            size_t kind; // index in kAsfLists
+            uint64_t pos;
+            uint64_t size;
+        };
+
+        void find_asf_lists(std::vector<AsfList> &lists, Source &file, uint64_t pos, uint64_t end, bool is_inner) {
             uint8_t head[24]{};
             for (size_t n = 0u; n < kMaxBoxes && pos < end && end - pos >= 24u && file.read(pos, head, 24u); ++n) {
                 std::string_view const id(reinterpret_cast<const char *>(head), 16u);
                 uint64_t const size = rd_le64(head + 16u);
                 if (size < 24u || size > end - pos) return;
-                uint64_t const at = pos + 24u;
-                pos += size;
                 if (id == kAsfExtension && !is_inner && size > 46u) {
-                    read_asf_objects(out, to, file, at + 22u, pos, true);
-                } else if (id == kAsfContent) {
-                    read_part(out, file, at, size - 24u, "Content Description",
-                              [&to](Bytes object) { read_asf_content(to, object); });
-                } else if (id == kAsfFields || id == kAsfMetadata || id == kAsfLibrary) {
-                    bool const is_long = id != kAsfFields;
-                    read_part(out, file, at, size - 24u, is_long ? "Metadata" : "Extended Content Description",
-                              [&to, is_long](Bytes object) { read_asf_fields(to, object, is_long); });
+                    find_asf_lists(lists, file, pos + 46u, pos + size, true);
                 }
+                size_t const kind =
+                    static_cast<size_t>(std::find(std::begin(kAsfLists), std::end(kAsfLists), id) - kAsfLists);
+                if (kind < std::size(kAsfLists)) lists.push_back({kind, pos + 24u, size - 24u});
+                pos += size;
             }
         }
 
         void read_asf_tags(TagCollector &out, Source &file) {
             uint8_t head[30]{};
             if (!file.read(0u, head, 30u)) return;
+            std::vector<AsfList> lists;
+            find_asf_lists(lists, file, 30u, std::min(rd_le64(head + 16u), file.size()), false);
+            std::stable_sort(lists.begin(), lists.end(),
+                             [](const AsfList &a, const AsfList &b) { return a.kind < b.kind; });
             AsfTags to(out);
-            read_asf_objects(out, to, file, 30u, std::min(rd_le64(head + 16u), file.size()), false);
+            for (const AsfList &list : lists) {
+                read_part(out, file, list.pos, list.size, list.kind == 0u ? "Content Description" : "Metadata",
+                          [&to, &list](Bytes object) {
+                              if (list.kind == 0u) {
+                                  read_asf_content(to, object);
+                              } else {
+                                  read_asf_fields(to, object, list.kind > 1u);
+                              }
+                          });
+                to.next_list();
+            }
             to.finish();
         }
 
