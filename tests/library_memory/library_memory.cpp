@@ -54,6 +54,7 @@ int main() {
 #include "takx/takx.h"
 #include "takx/takx_codec.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <filesystem>
@@ -126,7 +127,8 @@ namespace {
         return st;
     }
 
-    // Runs `convert`, which writes `out`, with memory for ever more blocks until it is enough.
+    // Runs `convert`, which writes `out`, with memory for ever more blocks until it is enough, and then with a few blocks
+    // less than that, so that the last steps fail too.
     template <typename Convert>
     bool end_memory_everywhere(const char *what, const std::filesystem::path &out, Convert convert) {
         auto const count_files = [&out] {
@@ -135,27 +137,42 @@ namespace {
         };
         auto const files_before = count_files();
         int errors = 0;
-        for (int64_t blocks = 0;; blocks += 1 + blocks / 8) {
-            bool done = false;
+        bool leaves_file = false;
+        auto const is_enough = [&](int64_t blocks) {
+            bool done = true;
             g_blocks_left = blocks;
             try {
                 convert();
-                done = true;
             } catch (const std::exception &) {
+                done = false;
                 ++errors;
             }
             g_blocks_left = INT64_MAX;
             if (done) {
                 std::filesystem::remove(out);
-                std::printf("%s: %d errors, then done with %lld blocks\n", what, errors, static_cast<long long>(blocks));
-                return errors > 0;
-            }
-            if (count_files() != files_before) {
+            } else if (count_files() != files_before) {
                 std::printf("FAIL: %s with memory for %lld blocks leaves a file\n", what,
                             static_cast<long long>(blocks));
-                return false;
+                leaves_file = true;
             }
+            return done;
+        };
+        int64_t too_few = -1;
+        int64_t enough = 0;
+        while (!is_enough(enough) && !leaves_file) {
+            too_few = enough;
+            enough += 1 + enough / 8;
         }
+        while (!leaves_file && enough - too_few > 1) {
+            int64_t const middle = too_few + (enough - too_few) / 2;
+            (is_enough(middle) ? enough : too_few) = middle;
+        }
+        for (int64_t blocks = std::max<int64_t>(0, enough - 8); !leaves_file && blocks < enough; ++blocks) {
+            (void)is_enough(blocks);
+        }
+        if (leaves_file) return false;
+        std::printf("%s: %d errors, done with %lld blocks\n", what, errors, static_cast<long long>(enough));
+        return errors > 0;
     }
 
     bool convert_files_without_memory(const std::vector<int16_t> &pcm) {

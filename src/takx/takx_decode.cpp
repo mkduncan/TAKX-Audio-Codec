@@ -59,8 +59,12 @@ namespace takx {
             }
         }
 
+        // Every return names this object, so that it is made where the caller wants it. With MSVC a move takes memory,
+        // and after the output has got its name nothing may fail any more.
+        TakxDecodeResult res;
         if (opts.verify_only) {
-            return decode_stream(ifs, nullptr, opts, corr_ptr);
+            res = decode_stream(ifs, nullptr, opts, corr_ptr);
+            return res;
         }
 
         static std::atomic<uint64_t> tmp_seq{0};
@@ -78,7 +82,6 @@ namespace takx {
                 }
             }
         };
-        TakxDecodeResult res;
         DecodeCleanupGuard guard{write_path, false};
         {
             std::vector<char> out_io_buf(size_t{512} * 1024u);
