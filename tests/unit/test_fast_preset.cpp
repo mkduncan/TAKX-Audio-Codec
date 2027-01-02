@@ -179,15 +179,21 @@ TEST_CASE("FastPreset_RulesForRareSignals") {
                                                    2, "deep tones");
     CHECK(!steep.empty() && (steep[0] >> 5) == 1u);
 
-    // Almost always zero, with rare values: an unusual distribution of the residual.
-    std::vector<uint8_t> const sparse = check_frame(make(kN, 16,
-                                                         [&](int, double &l, double &r) {
-                                                             double const a = noise(), b = noise();
-                                                             l = a > 0.98 ? 0.5 * b : 0.0;
-                                                             r = a < -0.98 ? 0.5 * b : 1.0 / 32768.0;
-                                                         }),
-                                                    2, "rare values");
-    CHECK(!sparse.empty() && sparse.size() < static_cast<size_t>(kN));
+    // Almost always zero, with rare values: the residual has an unusual distribution, and the planner of the other
+    // presets codes it.
+    Stereo const rare = make(kN, 16, [&](int, double &l, double &r) {
+        double const a = noise(), b = noise();
+        l = a > 0.98 ? 0.5 * b : 0.0;
+        r = a < -0.98 ? 0.5 * b : 1.0 / 32768.0;
+    });
+    std::vector<uint8_t> const sparse = check_frame(rare, 2, "rare values");
+    takx::TakxConfig cfg;
+    cfg.preset = 0;
+    size_t const planned = takx::detail::encode_int_frame(rare, kN, cfg).size();
+    if (sparse.empty() || sparse.size() > planned + planned / 100u) {
+        throw std::runtime_error("rare values: " + std::to_string(sparse.size()) + " bytes, and " +
+                                 std::to_string(planned) + " with the planner of the other presets");
+    }
 
     // Every stereo mode decodes, and the one with the silent side is taken for two equal channels.
     std::vector<uint8_t> const equal = check_frame(make(kN, 16,
