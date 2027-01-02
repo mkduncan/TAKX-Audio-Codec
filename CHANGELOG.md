@@ -20,7 +20,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **Files of `-p0` decode faster:** 1.1 times as fast on x64, and 1.2 times on ARM64.
 
 ### Fixed
-- **Tags of `.wma` and `.mka` files with several values arrive whole.** `takc` now reads both formats itself: every artist, every genre, and every picture with its type. Until now FFmpeg read them and passed on the last of several values, without a word, while the README said that the values are joined.
+- **Tags of `.wma` and `.mka` files with several values arrive whole.** `takc` now reads both formats itself: every artist, every genre, and every picture with its type. What belongs to another track of the file is not mixed in. Until now FFmpeg read them and passed on the last of several values, without a word, while the README said that the values are joined.
 - **An ID3v2 tag at the end of an `.mp3` is read.** Until now it was overlooked, and the file arrived without its tags.
 - **A picture that is cut off in an ID3v2.2 tag is named as left out.** When only two bytes of it were there, 2.19.0 read past the end of the tag. The test with random inputs found it.
 - **No finished file stays behind an error on Windows.** When the memory ran out in the very last step of decoding a `.takx`, the program got an error although the output was complete and had its name.

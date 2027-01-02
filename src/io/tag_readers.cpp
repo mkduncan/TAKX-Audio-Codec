@@ -1351,6 +1351,8 @@ namespace takio::detail {
         constexpr std::string_view kAsfMetadata("\xEA\xCB\xF8\xC5\xAF\x5B\x77\x48\x84\x67\xAA\x8C\x44\xFA\x4C\xCA",
                                                 16u);
         constexpr std::string_view kAsfLibrary("\x94\x1C\x23\x44\x98\x94\xD1\x49\xA1\x41\x1D\x13\x4E\x45\x70\x54", 16u);
+        constexpr std::string_view kAsfStream("\x91\x07\xDC\xB7\xB7\xA9\xCF\x11\x8E\xE6\x00\xC0\x0C\x20\x53\x65", 16u);
+        constexpr std::string_view kAsfAudio("\x40\x9E\x69\xF8\x4D\x5B\xCF\x11\xA8\xFD\x00\x80\x5F\x5C\x44\x2B", 16u);
 
         // In lower case and without "WM/". An empty name: about the file, not the music.
         constexpr NamePair kAsfNames[] = {
@@ -1471,13 +1473,18 @@ namespace takio::detail {
             }
         }
 
-        // The list of the header itself (`is_long` false), or one of the two lists in its extension
-        void read_asf_fields(AsfTags &out, Bytes object, bool is_long) {
+        // The list of the header itself (`is_long` false), or one of the two lists in its extension, whose fields can
+        // belong to one stream alone
+        void read_asf_fields(AsfTags &out, Bytes object, bool is_long, const std::set<uint32_t> &other_streams) {
             takx::ByteReader r(object);
             uint32_t left = r.has(2u) ? r.read_u16_le("") : 0u;
             for (; left > 0u; --left) {
                 if (!r.has(is_long ? 12u : 2u)) break;
-                if (is_long) r.skip(4u, ""); // the language and the stream
+                uint32_t stream = 0u; // all of them
+                if (is_long) {
+                    r.skip(2u, ""); // the language
+                    stream = r.read_u16_le("");
+                }
                 size_t const name_size = r.read_u16_le("");
                 uint32_t kind = 0u;
                 size_t size = 0u;
@@ -1497,7 +1504,8 @@ namespace takio::detail {
                     out.leave_out(name);
                     return;
                 }
-                out.add(name, kind, r.read_span(size, ""));
+                Bytes const value = r.read_span(size, "");
+                if (!other_streams.contains(stream)) out.add(name, kind, value);
             }
             if (left > 0u) out.leave_out("a field that is cut off");
         }
@@ -1512,18 +1520,33 @@ namespace takio::detail {
             uint64_t size;
         };
 
-        void find_asf_lists(std::vector<AsfList> &lists, Source &file, uint64_t pos, uint64_t end, bool is_inner) {
+        struct AsfParts {
+            std::vector<AsfList> lists;
+            std::optional<uint32_t> audio_stream; // the first one
+            std::set<uint32_t> other_streams;
+        };
+
+        void find_asf_parts(AsfParts &out, Source &file, uint64_t pos, uint64_t end, bool is_inner) {
             uint8_t head[24]{};
+            uint8_t stream[50]{};
             for (size_t n = 0u; n < kMaxBoxes && pos < end && end - pos >= 24u && file.read(pos, head, 24u); ++n) {
                 std::string_view const id(reinterpret_cast<const char *>(head), 16u);
                 uint64_t const size = rd_le64(head + 16u);
                 if (size < 24u || size > end - pos) return;
                 if (id == kAsfExtension && !is_inner && size > 46u) {
-                    find_asf_lists(lists, file, pos + 46u, pos + size, true);
+                    find_asf_parts(out, file, pos + 46u, pos + size, true);
+                }
+                if (id == kAsfStream && size >= 74u && file.read(pos + 24u, stream, 50u)) {
+                    uint32_t const number = stream[48] & 0x7Fu;
+                    if (!out.audio_stream && std::memcmp(stream, kAsfAudio.data(), 16u) == 0) {
+                        out.audio_stream = number;
+                    } else {
+                        out.other_streams.insert(number);
+                    }
                 }
                 size_t const kind =
                     static_cast<size_t>(std::find(std::begin(kAsfLists), std::end(kAsfLists), id) - kAsfLists);
-                if (kind < std::size(kAsfLists)) lists.push_back({kind, pos + 24u, size - 24u});
+                if (kind < std::size(kAsfLists)) out.lists.push_back({kind, pos + 24u, size - 24u});
                 pos += size;
             }
         }
@@ -1531,18 +1554,21 @@ namespace takio::detail {
         void read_asf_tags(TagCollector &out, Source &file) {
             uint8_t head[30]{};
             if (!file.read(0u, head, 30u)) return;
-            std::vector<AsfList> lists;
-            find_asf_lists(lists, file, 30u, std::min(rd_le64(head + 16u), file.size()), false);
-            std::stable_sort(lists.begin(), lists.end(),
+            AsfParts parts;
+            find_asf_parts(parts, file, 30u, std::min(rd_le64(head + 16u), file.size()), false);
+            if (!parts.audio_stream) parts.other_streams.clear();
+            parts.other_streams.erase(0u);
+            parts.other_streams.erase(parts.audio_stream.value_or(0u));
+            std::stable_sort(parts.lists.begin(), parts.lists.end(),
                              [](const AsfList &a, const AsfList &b) { return a.kind < b.kind; });
             AsfTags to(out);
-            for (const AsfList &list : lists) {
+            for (const AsfList &list : parts.lists) {
                 read_part(out, file, list.pos, list.size, list.kind == 0u ? "Content Description" : "Metadata",
-                          [&to, &list](Bytes object) {
+                          [&to, &list, &parts](Bytes object) {
                               if (list.kind == 0u) {
                                   read_asf_content(to, object);
                               } else {
-                                  read_asf_fields(to, object, list.kind > 1u);
+                                  read_asf_fields(to, object, list.kind > 1u, parts.other_streams);
                               }
                           });
                 to.next_list();

@@ -563,6 +563,7 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2027-01-02 | `8fd54bc` (PR #147) | `Release` ([53271891351](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53271891351)) | PASS | `bytes_only`: 10,000 made inputs on x64 and ARM64 against 2.19.0; 1,597 differ, each at a preset that the changelog declares |
 | 2027-01-02 | `c30a3e1` (own branch: `8fd54bc` without the date in the changelog) | `Release` ([53272919478](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53272919478)) | PASS | `cited_only`: every cited run, and all seven packages and five wheels, each unpacked and tried |
 | 2027-01-02 | `18d1d65` (PR #147) | `Build & Test` ([53276671368](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53276671368)) | PASS | Quick checks with the two repairs of the tag readers |
+| 2027-01-02 | `2f3d0bf` (PR #147) | `Build & Test` ([53283832171](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53283832171)), `Ref Compat` ([53283832042](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53283832042)), `CodeQL` ([53283832058](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53283832058)), `Public Corpus Benchmark` ([53283832177](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53283832177)) | PASS, one job on re-run | Full set; every difference in bytes from 2.19.0 is declared. The mirror for Ubuntu packages did not answer in time for one job |
 
 ---
 
