@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mkduncan
-#include "takx/det_math.hpp"
 #include "takx/takx_rans.hpp"
 #include "takx_frame_queue.hpp"
 #include "test_harness.hpp"
@@ -22,8 +21,8 @@ namespace {
     constexpr int kSamples = 2048; // of a frame
     constexpr int kFrames = 38;    // two whole groups, and the start of a third
 
-    // 16-bit stereo. From frame 16 to 31 it is a slow wave with very little noise, which the full search codes better:
-    // it also tries the differences of the samples, and fits that do not need a window.
+    // 16-bit stereo: noise, which no search codes better than another. From frame 16 to 31 it is a slow wave with very
+    // little noise: there the full search also tries the differences of the samples, and fits without a window.
     std::vector<FrameInput> make_frames() {
         std::vector<FrameInput> frames;
         uint32_t seed = 12345u;
@@ -35,16 +34,14 @@ namespace {
             for (int i = 0; i < kSamples; ++i) {
                 seed = seed * 1664525u + 1013904223u;
                 double const noise = static_cast<double>(seed >> 16) / 65536.0 - 0.5;
-                double const t = static_cast<double>(f * kSamples + i);
-                double left = 0.0, right = 0.0;
+                seed = seed * 1664525u + 1013904223u;
+                double left = 9000.0 * noise;
+                double right = 7000.0 * (static_cast<double>(seed >> 16) / 65536.0 - 0.5);
                 if (f / 16 == 1) {
                     speed = 0.995 * speed + 6.0 * noise;
                     walk = 0.999 * walk + speed;
                     left = walk;
                     right = 0.5 * walk + 20.0 * noise;
-                } else {
-                    left = 6000.0 * takx::det::det_sin(std::fmod(t * 0.0713, 2.0 * takx::det::kPi)) + 900.0 * noise;
-                    right = 3000.0 * takx::det::det_sin(std::fmod(t * 0.0411, 2.0 * takx::det::kPi)) - 700.0 * noise;
                 }
                 for (double const v : {left, right}) {
                     auto const s = static_cast<uint16_t>(
