@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from test_foreign_tags import (  # noqa: E402
     ARTISTS,
+    ASF_AUDIO,
+    ASF_VIDEO,
     JPEG,
     LYRICS,
     PNG,
@@ -23,6 +25,8 @@ from test_foreign_tags import (  # noqa: E402
     asf_extension,
     asf_fields,
     asf_header,
+    asf_library,
+    asf_stream,
     asf_text,
     chunk,
     ebml,
@@ -139,6 +143,7 @@ def main() -> None:
         "seed_id3v24_at_end.bin": b"audio" + with_id3_footer(wanted_id3(4, 3, padding=0)) + ape_tag([ape_item("Title", b"T")]) + id3v1,
         "seed_asf.bin": asf_header([*wanted_asf()[0], asf_extension(wanted_asf()[1])]),
         "seed_asf_numbers.bin": asf_header([asf_fields([("WM/Track", 3, bytes(4)), ("WM/IsCompilation", 2, b"\1\0\0\0"), ("B", 1, b"x"), ("WM/Genre", 0, asf_text("(17)"))])]),
+        "seed_asf_streams.bin": asf_header([asf_extension(asf_library([("Author", 0, asf_text("A"))], stream=1) + asf_library([("Author", 0, asf_text("B"))], stream=2)), asf_stream(ASF_VIDEO, 1), asf_stream(ASF_AUDIO, 2)]),
         "seed_mkv.bin": mkv(*wanted_mkv()),
         "seed_mkv_live.bin": mkv(
             ebml(0x1549A966, ebml(0x7BA9, "T")),

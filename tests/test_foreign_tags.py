@@ -164,6 +164,9 @@ ASF_FIELDS = bytes.fromhex("40A4D0D207E3D21197F000A0C95EA850")
 ASF_EXTENSION = bytes.fromhex("B503BF5F2EA9CF118EE300C00C205365")
 ASF_METADATA = bytes.fromhex("EACBF8C5AF5B77488467AA8C44FA4CCA")
 ASF_LIBRARY = bytes.fromhex("941C23449894D149A1411D134E457054")
+ASF_STREAM = bytes.fromhex("9107DCB7B7A9CF118EE600C00C205365")
+ASF_AUDIO = bytes.fromhex("409E69F84D5BCF11A8FD00805F5C442B")
+ASF_VIDEO = bytes.fromhex("C0EF19BC4D5BCF11A8FD00805F5C442B")
 AsfField = "tuple[str, int, bytes]"
 
 
@@ -187,11 +190,15 @@ def asf_fields(fields: list[AsfField]) -> bytes:
     return asf_object(ASF_FIELDS, body)
 
 
-def asf_library(fields: list[AsfField], name: bytes = ASF_LIBRARY) -> bytes:
+def asf_library(fields: list[AsfField], name: bytes = ASF_LIBRARY, stream: int = 0) -> bytes:
     body = struct.pack("<H", len(fields))
     for key, kind, value in fields:
-        body += struct.pack("<HHHHI", 0, 0, len(asf_text(key)), kind, len(value)) + asf_text(key) + value
+        body += struct.pack("<HHHHI", 0, stream, len(asf_text(key)), kind, len(value)) + asf_text(key) + value
     return asf_object(name, body)
+
+
+def asf_stream(kind: bytes, number: int) -> bytes:
+    return asf_object(ASF_STREAM, kind + bytes(32) + struct.pack("<HI", number, 0))
 
 
 def asf_picture(kind: int, mime: str, text: str, data: bytes) -> bytes:
@@ -586,6 +593,12 @@ def main() -> int:
                 expect(".wma: numbers, the old track number that counts from 0, and a value that is named", path, want, [], says="1 tag field(s) (WM/Binary)")
                 path.write_bytes(with_asf(wma, [asf_fields([("WM/TrackNumber", 3, struct.pack("<I", 7)), ("WM/Track", 3, struct.pack("<I", 6))])]))
                 expect(".wma with both track numbers", path, {"TRACKNUMBER": ["7"]}, [])
+                # FFmpeg gives the streams the numbers 1 and 2; the first audio is the one that is converted.
+                two = encode("two.wma", "wmav2", "-i", work / "base.wav", "-map", "0:a", "-map", "1:a")
+                lists = b"".join(asf_library([("Author", 0, asf_text(text))], name, n) for name in (ASF_METADATA, ASF_LIBRARY) for n, text in ((2, "Other"), (1, "This one"), (0, "All")))
+                for about, data in (("two audio streams", two), ("one audio stream", wma)):
+                    path.write_bytes(with_asf(data, [], lists))
+                    expect(f".wma with {about}: fields of each stream, and of the file", path, {"ARTIST": ["This one", "All"] if data is two else ["Other", "This one", "All"]}, [])
 
             path = work / "tagged.mka"
             for about, more in (("", ()), (", recorded live", ("-live", "1"))):
