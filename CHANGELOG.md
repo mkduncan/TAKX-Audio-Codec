@@ -43,6 +43,7 @@ version numbers correspond to `include/takx/version.hpp` and `CMakeLists.txt`.
 - **Where the music changes, up to 15 frames may miss what the full search would find.** That is a quarter of a minute of music at `-p4m`, and a few seconds at `-p1`. In a test in which every 16th frame was noise, no track of the corpus grew by more than `0.5%`.
 - **A file that always needs the full search takes longer than before,** because every 16th frame is encoded twice: up to 1.19 times as long in Public Corpus v2.
 - **Mono, more channels, 8-bit, and `float` gain less from the new `-p0`** than 16- and 24-bit stereo.
+- **The packages are 4% to 7% larger,** because the new encoder and the readers of the two tag formats are in them.
 
 ### Bytes
 - Byte change: `takx/-p0` (`all`)

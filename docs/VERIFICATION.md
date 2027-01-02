@@ -561,6 +561,8 @@ On 2026-12-07 the repository owner delegated all open owner decisions in this ch
 | 2027-01-02 | `8fd54bc` (PR #147) | `Scheduled libFuzzer Fuzzing` ([53269739158](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53269739158)) | FAIL | `fuzz_tags` for one hour: after eleven minutes it found that two bytes of a picture in an ID3v2.2 tag made the reader look past the end, in 2.19.0 too. Repaired, with the input as a seed |
 | 2027-01-02 | `8fd54bc` (PR #147) | `Build & Test` ([53269713323](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53269713323)) | PASS | Quick checks: Linux with GCC, Windows with MSVC, code quality |
 | 2027-01-02 | `8fd54bc` (PR #147) | `Release` ([53271891351](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53271891351)) | PASS | `bytes_only`: 10,000 made inputs on x64 and ARM64 against 2.19.0; 1,597 differ, each at a preset that the changelog declares |
+| 2027-01-02 | `c30a3e1` (own branch: `8fd54bc` without the date in the changelog) | `Release` ([53272919478](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53272919478)) | PASS | `cited_only`: every cited run, and all seven packages and five wheels, each unpacked and tried |
+| 2027-01-02 | `18d1d65` (PR #147) | `Build & Test` ([53276671368](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53276671368)) | PASS | Quick checks with the two repairs of the tag readers |
 
 ---
 
