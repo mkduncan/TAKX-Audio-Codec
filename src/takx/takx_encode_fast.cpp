@@ -169,6 +169,7 @@ namespace takx::detail {
             int32_t (*mid_side)(const int32_t *l, const int32_t *r, int n, int32_t *m, int32_t *s); // largest |value|
             void (*window)(const int32_t *x, const double *w, int n, double *out);
             void (*autocorr)(const double *x, int n, int max_lag, double *r);
+            void (*residual16)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out);
             void (*residual32)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out);
             void (*residual64)(const int32_t *x, int n, const int32_t *c, int order, int32_t *out);
             uint64_t (*magnitudes)(const int32_t *r, uint32_t *a,
@@ -290,10 +291,10 @@ namespace takx::detail {
             return write_symbols_loop(symbols, n, table, words, state);
         }
 
-        constexpr Kernels kPortable{read16_portable,       read24_portable,       mid_side_portable,
-                                    window_portable,       autocorr_portable,     residual32_portable,
-                                    residual64_portable,   magnitudes_portable,   sum_magnitudes_portable,
-                                    write_tokens_portable, write_symbols_portable};
+        constexpr Kernels kPortable{read16_portable,         read24_portable,       mid_side_portable,
+                                    window_portable,         autocorr_portable,     residual32_portable,
+                                    residual32_portable,     residual64_portable,   magnitudes_portable,
+                                    sum_magnitudes_portable, write_tokens_portable, write_symbols_portable};
 
 #if TAK_X86_SIMD
         TAKX_FAST_AVX2 inline __m256i load(const void *p) noexcept {
@@ -427,6 +428,39 @@ namespace takx::detail {
             residual_from(x, i, n, c, order, out);
         }
 
+        // For values and coefficients of 16 bits: one multiplication takes two coefficients.
+        TAKX_FAST_AVX2 void residual16_avx2(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
+            thread_local std::vector<uint32_t> tl;
+            if (tl.size() < static_cast<size_t>(n)) tl.resize(static_cast<size_t>(n));
+            uint32_t *const pairs = tl.data(); // each value, and the one after it in the upper half
+            int i = 0;
+            for (; i + 9 <= n; i += 8)
+                store(pairs + i, _mm256_blend_epi16(load(x + i), _mm256_slli_epi32(load(x + i + 1), 16), 0xAA));
+            for (; i < n; ++i)
+                pairs[i] =
+                    (static_cast<uint32_t>(x[i]) & 0xFFFFu) | (i + 1 < n ? static_cast<uint32_t>(x[i + 1]) << 16 : 0u);
+            __m256i factors[(kOrder + 1) / 2];
+            int const count = (order + 1) / 2;
+            for (int j = 0; j < count; ++j) {
+                uint32_t const second = 2 * j + 1 < order ? static_cast<uint32_t>(c[2 * j + 1]) : 0u;
+                factors[j] = _mm256_set1_epi32(
+                    static_cast<int32_t>((static_cast<uint32_t>(c[2 * j]) & 0xFFFFu) | (second << 16)));
+            }
+            __m256i const half = _mm256_set1_epi32(1 << (kQbits - 1));
+            for (i = order; i + 16 <= n; i += 16) {
+                __m256i s0 = half, s1 = half;
+                const uint32_t *h = pairs + (i - order);
+                for (int j = 0; j < count; ++j) {
+                    __m256i const f = factors[j];
+                    s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(f, load(h + 2 * j)));
+                    s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(f, load(h + 2 * j + 8)));
+                }
+                store(out + i, _mm256_sub_epi32(load(x + i), _mm256_srai_epi32(s0, kQbits)));
+                store(out + i + 8, _mm256_sub_epi32(load(x + i + 8), _mm256_srai_epi32(s1, kQbits)));
+            }
+            residual_from(x, i, n, c, order, out);
+        }
+
         TAKX_FAST_AVX2 void residual64_avx2(const int32_t *x, int n, const int32_t *c, int order, int32_t *out) {
             int i = order;
             __m256i const half = _mm256_set1_epi64x(int64_t{1} << (kQbits - 1));
@@ -479,9 +513,9 @@ namespace takx::detail {
             return write_symbols_loop(symbols, n, table, words, state);
         }
 
-        constexpr Kernels kAvx2{read16_avx2,         read24_avx2,       mid_side_avx2,     window_avx2,
-                                autocorr_avx2,       residual32_avx2,   residual64_avx2,   magnitudes_avx2,
-                                sum_magnitudes_avx2, write_tokens_bmi2, write_symbols_bmi2};
+        constexpr Kernels kAvx2{read16_avx2,     read24_avx2,         mid_side_avx2,     window_avx2,
+                                autocorr_avx2,   residual16_avx2,     residual32_avx2,   residual64_avx2,
+                                magnitudes_avx2, sum_magnitudes_avx2, write_tokens_bmi2, write_symbols_bmi2};
 #endif // TAK_X86_SIMD
 
 #if TAK_ARM_NEON
@@ -646,9 +680,9 @@ namespace takx::detail {
             return vaddvq_u64(sum);
         }
 
-        constexpr Kernels kNeon{read16_neon,         read24_neon,           mid_side_neon,         window_neon,
-                                autocorr_neon,       residual32_neon,       residual64_neon,       magnitudes_neon,
-                                sum_magnitudes_neon, write_tokens_portable, write_symbols_portable};
+        constexpr Kernels kNeon{read16_neon,     read24_neon,         mid_side_neon,         window_neon,
+                                autocorr_neon,   residual32_neon,     residual32_neon,       residual64_neon,
+                                magnitudes_neon, sum_magnitudes_neon, write_tokens_portable, write_symbols_portable};
 #endif // TAK_ARM_NEON
 
         const Kernels &kernels() noexcept {
@@ -951,7 +985,10 @@ namespace takx::detail {
                 out[i] = static_cast<int32_t>(x[i] - (sum >> kQbits));
             }
             bool const narrow = lpc.sum_abs * peak + (int64_t{1} << (kQbits - 1)) <= int64_t{0x7FFFFFFF};
-            (narrow ? kern.residual32 : kern.residual64)(x, n, lpc.c_rev32.data(), order, out);
+            const int32_t *c = lpc.c_rev32.data();
+            bool const small =
+                peak <= 32767 && std::all_of(c, c + order, [](int32_t v) { return std::abs(v) <= 32767; });
+            (!narrow ? kern.residual64 : small ? kern.residual16 : kern.residual32)(x, n, c, order, out);
             count_lpc_cand(static_cast<uint64_t>(order) * static_cast<uint64_t>(n));
             return true;
         }
