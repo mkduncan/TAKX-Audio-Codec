@@ -48,6 +48,7 @@ namespace takx::detail {
         constexpr int kSymbolSlots = 32;
         constexpr int kUsualShape = 5;
         constexpr int kShapeTolerance = 1;
+        constexpr std::array<int, 1> kShortOrders{1}; // tried when the shape is unusual
         constexpr int kMinFrame = 1024;
         // The signals (0 left, 1 right, 2 mid, 3 side) of the two channels in each stereo mode.
         constexpr std::array<std::array<uint8_t, 2>, 4> kModeSignals{{{0, 1}, {0, 3}, {1, 3}, {2, 3}}};
@@ -893,7 +894,7 @@ namespace takx::detail {
 
         struct FastWork {
             std::array<std::vector<int32_t>, 4> signals, residuals;
-            std::vector<int32_t> negated, negated_residual;
+            std::vector<int32_t> negated, negated_residual, spare;
             std::vector<uint16_t> symbols, words;
             std::vector<uint8_t> extra;
             std::vector<int64_t> wide;
@@ -1224,13 +1225,31 @@ namespace takx::detail {
         std::vector<uint8_t> frame = code_frame(mode, false);
         if (unusual && in_range) { // the estimates say little here: compare what the coder makes of each signal
             std::vector<uint8_t> other;
-            for (size_t s = 0; s < 4u; ++s) {
-                if (coded[s] != 0u || silent[s]) continue;
+            auto coded_size = [&](const std::vector<int32_t> &residual) {
                 other.clear();
-                (void)append_residual_block(kern, work.residuals[s].data(), n, work, other);
+                (void)append_residual_block(kern, residual.data(), n, work, other);
                 frame_work.rans_candidates += 1u;
                 frame_work.rans_eval_samples += count;
-                coded[s] = other.size();
+                return other.size();
+            };
+            if (work.spare.size() < count) work.spare.resize(count);
+            for (size_t s = 0; s < 4u; ++s) {
+                if (silent[s]) continue;
+                if (coded[s] == 0u) coded[s] = coded_size(work.residuals[s]);
+                // Clicks and clipped samples disturb a long predictor: try short ones.
+                FastFit const whole = fits[s];
+                for (int const order : kShortOrders) {
+                    FastFit part = whole;
+                    part.order = order;
+                    if (order >= whole.order ||
+                        !predict(kern, work.signals[s].data(), n, part, peak, work.lpc, work.spare.data()))
+                        continue;
+                    size_t const size = coded_size(work.spare);
+                    if (size >= coded[s]) continue;
+                    coded[s] = size;
+                    fits[s] = part;
+                    work.residuals[s].swap(work.spare);
+                }
             }
             std::array<double, 4> bytes{};
             for (size_t s = 0; s < 4u; ++s) bytes[s] = static_cast<double>(coded[s]);

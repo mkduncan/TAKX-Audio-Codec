@@ -204,6 +204,16 @@ TEST_CASE("FastPreset_RulesForRareSignals") {
                                  std::to_string(planned) + " with the planner of the other presets");
     }
 
+    // Loud clicks that ring, over quiet noise: the predictor that fits the clicks spoils the noise.
+    std::vector<uint8_t> const clicks = check_frame(make(kN, 16,
+                                                         [&](int i, double &l, double &r) {
+                                                             double const ring = 0.9 * std::pow(0.97, i % 2048);
+                                                             l = ring * tone(i % 2048, 5000.0) + 0.02 * noise();
+                                                             r = ring * tone(i % 2048, 4000.0) + 0.02 * noise();
+                                                         }),
+                                                    2, "clicks");
+    CHECK(clicks.size() > 6u && clicks[6] <= 1u); // the order of the first predictor
+
     // Every stereo mode decodes, and the one with the silent side is taken for two equal channels.
     std::vector<uint8_t> const equal = check_frame(make(kN, 16,
                                                         [&](int, double &l, double &r) {
