@@ -446,20 +446,20 @@ namespace takx::detail {
                 pairs[i] =
                     (static_cast<uint32_t>(x[i]) & 0xFFFFu) | (i + 1 < n ? static_cast<uint32_t>(x[i + 1]) << 16 : 0u);
             __m256i factors[(kOrder + 1) / 2];
-            int const count = (order + 1) / 2;
-            for (int j = 0; j < count; ++j) {
-                uint32_t const second = 2 * j + 1 < order ? static_cast<uint32_t>(c[2 * j + 1]) : 0u;
+            size_t const taps = static_cast<size_t>(order), count = (taps + 1u) / 2u;
+            for (size_t j = 0; j < count; ++j) {
+                uint32_t const second = 2u * j + 1u < taps ? static_cast<uint32_t>(c[2u * j + 1u]) : 0u;
                 factors[j] = _mm256_set1_epi32(
-                    static_cast<int32_t>((static_cast<uint32_t>(c[2 * j]) & 0xFFFFu) | (second << 16)));
+                    static_cast<int32_t>((static_cast<uint32_t>(c[2u * j]) & 0xFFFFu) | (second << 16)));
             }
             __m256i const half = _mm256_set1_epi32(1 << (kQbits - 1));
             for (i = order; i + 16 <= n; i += 16) {
                 __m256i s0 = half, s1 = half;
                 const uint32_t *h = pairs + (i - order);
-                for (int j = 0; j < count; ++j) {
+                for (size_t j = 0; j < count; ++j) {
                     __m256i const f = factors[j];
-                    s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(f, load(h + 2 * j)));
-                    s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(f, load(h + 2 * j + 8)));
+                    s0 = _mm256_add_epi32(s0, _mm256_madd_epi16(f, load(h + 2u * j)));
+                    s1 = _mm256_add_epi32(s1, _mm256_madd_epi16(f, load(h + 2u * j + 8u)));
                 }
                 store(out + i, _mm256_sub_epi32(load(x + i), _mm256_srai_epi32(s0, kQbits)));
                 store(out + i + 8, _mm256_sub_epi32(load(x + i + 8), _mm256_srai_epi32(s1, kQbits)));
