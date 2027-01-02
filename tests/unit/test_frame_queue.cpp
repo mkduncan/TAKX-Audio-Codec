@@ -23,11 +23,11 @@ namespace {
     constexpr int kFrames = 38;    // two whole groups, and the start of a third
 
     // 16-bit stereo. From frame 16 to 31 it is a slow wave with very little noise, which the full search codes better:
-    // it also tries the differences of the samples.
+    // it also tries the differences of the samples, and fits that do not need a window.
     std::vector<FrameInput> make_frames() {
         std::vector<FrameInput> frames;
         uint32_t seed = 12345u;
-        double walk = 0.0;
+        double walk = 0.0, speed = 0.0;
         for (int f = 0; f < kFrames; ++f) {
             FrameInput in;
             in.start_sample = static_cast<uint64_t>(f) * static_cast<uint64_t>(kSamples);
@@ -38,9 +38,10 @@ namespace {
                 double const t = static_cast<double>(f * kSamples + i);
                 double left = 0.0, right = 0.0;
                 if (f / 16 == 1) {
-                    walk = 0.9995 * walk + 40.0 * noise;
+                    speed = 0.995 * speed + 6.0 * noise;
+                    walk = 0.999 * walk + speed;
                     left = walk;
-                    right = 0.5 * walk + 2.0 * noise;
+                    right = 0.5 * walk + 20.0 * noise;
                 } else {
                     left = 6000.0 * takx::det::det_sin(std::fmod(t * 0.0713, 2.0 * takx::det::kPi)) + 900.0 * noise;
                     right = 3000.0 * takx::det::det_sin(std::fmod(t * 0.0411, 2.0 * takx::det::kPi)) - 700.0 * noise;
@@ -93,12 +94,14 @@ TEST_CASE("FrameQueue_ShortSearchWithFullSearchAsItsGuard") {
         CHECK_EQ(got.size(), frames.size());
         int full_groups = 0;
         bool needs_full = false;
+        std::string gains;
         for (size_t f = 0; f < frames.size(); ++f) {
             std::vector<uint8_t> const brief = encode_one(frames[f], cfg, true);
             std::vector<uint8_t> const thorough = encode_one(frames[f], cfg, false);
             if (f % 16u == 0u) {
                 needs_full = thorough.size() * 1000u < brief.size() * 997u;
                 full_groups += needs_full ? 1 : 0;
+                gains += " " + std::to_string(brief.size()) + "/" + std::to_string(thorough.size());
                 CHECK(got[f].chunk_payload == (thorough.size() < brief.size() ? thorough : brief));
             } else {
                 CHECK(got[f].chunk_payload == (needs_full ? thorough : brief));
@@ -107,7 +110,7 @@ TEST_CASE("FrameQueue_ShortSearchWithFullSearchAsItsGuard") {
         }
         if (full_groups < 1 || full_groups > 2) {
             throw std::runtime_error("-p" + std::to_string(preset) + ": " + std::to_string(full_groups) +
-                                     " of 3 groups took the full search; the test needs both choices");
+                                     " of 3 groups took the full search; the test needs both choices. Bytes:" + gains);
         }
     }
 }
