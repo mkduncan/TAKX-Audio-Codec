@@ -5,6 +5,11 @@ name: Competitor Timing Ratio (Windows)
 on:
   workflow_dispatch:
     inputs:
+      presets:
+        description: "Measure the table of the README's preset guide instead (Windows and Linux, Corpus v2)"
+        required: false
+        default: false
+        type: boolean
       runs:
         description: "Rotated interleaved iterations per codec"
         required: false
@@ -40,7 +45,7 @@ concurrency:
 jobs:
   competitor-timing-win64:
     name: Competitor Timing Ratio (v1, windows-2025)
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && inputs.presets != true
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -283,3 +288,53 @@ jobs:
           retention-days: 14
           path: competitor_timing_win64.json
           if-no-files-found: ignore
+
+  preset-guide:
+    name: Presets against FLAC -8 (${{ matrix.os }})
+    if: inputs.presets == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, ubuntu-24.04 ]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build tools and FFmpeg
+        if: runner.os == 'Linux'
+        run: bash tools/ci_apt_install.sh cmake g++ ffmpeg
+
+      - name: Build takc and FLAC 1.5.0
+        run: |
+          set -euo pipefail
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAKX_BUILD_TESTS=OFF -DTAKX_BUILD_EXAMPLES=OFF
+          cmake --build build --config Release --target takc --parallel
+          curl -fsSL --retry 5 -o flac.tar.xz https://github.com/xiph/flac/releases/download/1.5.0/flac-1.5.0.tar.xz
+          echo "f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920  flac.tar.xz" | sha256sum -c
+          python3 -c "import tarfile; tarfile.open('flac.tar.xz').extractall('flac_src', filter='data')"
+          cmake -S flac_src/flac-1.5.0 -B flac_build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWITH_OGG=OFF -DBUILD_CXXLIBS=OFF             -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF
+          cmake --build flac_build --config Release --target flacapp --parallel
+
+      - name: Restore public corpus v2 source files
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bench_corpus_cache
+          key: public-corpus-v2-${{ hashFiles('tools/public_corpus_v2.json') }}
+          enableCrossOsArchive: true
+
+      - name: Measure
+        run: |
+          set -euo pipefail
+          [ "$RUNNER_OS" = Windows ] && EXE=.exe || EXE=
+          CPU=$([ "$RUNNER_OS" = Linux ] && lscpu | sed -n 's/^Model name: *//p' || true)
+          python3 -u tools/bench_presets.py --takc "$(find build/bin -name "takc$EXE" -type f | head -1)"             --flac "$(find flac_build -name "flac$EXE" -type f | head -1)" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"             --cpu-model "$CPU" --json "presets_$RUNNER_OS.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: presets-${{ runner.os }}
+          retention-days: 14
+          path: presets_*.json
