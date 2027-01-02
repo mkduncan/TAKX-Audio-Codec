@@ -23,8 +23,16 @@
 
 #if TAK_X86_SIMD && (defined(__clang__) || defined(__GNUC__))
 #define TAKX_FAST_AVX2 __attribute__((target("avx2")))
+#define TAKX_FAST_BMI2 __attribute__((target("avx2,bmi,bmi2")))
 #else
 #define TAKX_FAST_AVX2
+#define TAKX_FAST_BMI2
+#endif
+// The coder's loops are inlined into functions for different processors, so that the compiler uses their shifts.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define TAKX_FAST_INLINE __forceinline
+#else
+#define TAKX_FAST_INLINE inline __attribute__((always_inline))
 #endif
 
 namespace takx::detail {
@@ -46,6 +54,113 @@ namespace takx::detail {
         constexpr size_t kPad = 64u; // zeros before and after a windowed signal
 
         // =========================================================================
+        // The coder's loops
+        // =========================================================================
+        struct EncoderSymbol {
+            uint64_t reciprocal = 0u; // 2^43 / frequency, rounded up: exact for every state below frequency * 2^21
+            uint32_t limit = 0u;      // states from here on give 16 bits first
+            uint32_t start = 0u;
+            uint32_t rest = 0u; // 2^11 - frequency
+        };
+
+        // Writes up to 57 bits at a time; the buffer needs eight bytes more than the bits take.
+        class BitSink {
+          public:
+            explicit BitSink(uint8_t *out) noexcept : begin_(out), out_(out) {}
+
+            TAKX_FAST_INLINE void put(uint64_t value, uint32_t bits) noexcept {
+                acc_ |= value << count_;
+                count_ += bits;
+                store();
+                out_ += count_ >> 3;
+                acc_ >>= count_ & ~7u;
+                count_ &= 7u;
+            }
+
+            [[nodiscard]] size_t finish() noexcept {
+                store();
+                return static_cast<size_t>(out_ - begin_) + ((count_ + 7u) >> 3);
+            }
+
+          private:
+            TAKX_FAST_INLINE void store() noexcept {
+                if constexpr (std::endian::native == std::endian::little) {
+                    std::memcpy(out_, &acc_, sizeof(acc_));
+                } else {
+                    for (size_t i = 0; i < sizeof(acc_); ++i) out_[i] = static_cast<uint8_t>(acc_ >> (8u * i));
+                }
+            }
+
+            uint8_t *begin_;
+            uint8_t *out_;
+            uint64_t acc_ = 0u;
+            uint32_t count_ = 0u;
+        };
+
+        TAKX_FAST_INLINE uint32_t encode_step(uint32_t state, const EncoderSymbol &e, uint16_t *&words) noexcept {
+            uint32_t const give = state >= e.limit ? 1u : 0u;
+            words[-1] = static_cast<uint16_t>(state);
+            words -= give;
+            state >>= give << 4;
+            uint32_t const quotient = static_cast<uint32_t>((state * e.reciprocal) >> 43);
+            return state + e.start + quotient * e.rest;
+        }
+
+        // The magnitudes of one segment, and what the coder needs to know of it
+        struct Segment {
+            const int32_t *values;
+            const uint32_t *magnitudes;
+            int length;
+            uint32_t low;  // low bits that are stored as they are
+            uint32_t base; // first symbol of the scale
+            uint32_t largest;
+            const uint16_t *tokens; // symbol, and the number of extra bits << 8, of each value below 256
+        };
+
+        TAKX_FAST_INLINE void write_tokens_loop(const Segment &seg, uint16_t *symbols, BitSink &extra) noexcept {
+            BitSink out = extra; // in registers
+            uint32_t const low = seg.low, low_mask = (1u << low) - 1u, base = seg.base;
+            bool const short_tokens = (seg.largest >> low) < 256u;
+            for (int i = 0; i < seg.length; ++i) {
+                uint32_t const v = seg.magnitudes[i], q = v >> low;
+                uint32_t const sign = static_cast<uint32_t>(seg.values[i]) >> 31;
+                uint32_t const has_sign = v != 0u ? 1u : 0u;
+                if (short_tokens || q < 256u) {
+                    uint32_t const token = seg.tokens[q], more = token >> 8;
+                    symbols[i] = static_cast<uint16_t>(base | (token & 0xFFu));
+                    uint64_t const bits = (q & ((1u << more) - 1u)) | (static_cast<uint64_t>(v & low_mask) << more) |
+                                          (static_cast<uint64_t>(sign) << (more + low));
+                    out.put(bits, more + low + has_sign);
+                } else {
+                    uint32_t const width = 32u - static_cast<uint32_t>(std::countl_zero(q));
+                    symbols[i] = static_cast<uint16_t>(base | 24u);
+                    out.put((width - 1u) | (static_cast<uint64_t>(q) << 6), 6u + width);
+                    out.put((v & low_mask) | (static_cast<uint64_t>(sign) << low), low + has_sign);
+                }
+            }
+            extra = out;
+        }
+
+        // Codes the symbols from the last to the first and returns the start of the words, which grow downwards.
+        TAKX_FAST_INLINE uint16_t *write_symbols_loop(const uint16_t *symbols, int n, const EncoderSymbol *table,
+                                                      uint16_t *words, uint32_t *state) noexcept {
+            int i = n - 1;
+            for (; i >= 0 && (i & 3) != 3; --i) state[i & 3] = encode_step(state[i & 3], table[symbols[i]], words);
+            uint32_t s0 = state[0], s1 = state[1], s2 = state[2], s3 = state[3];
+            for (; i >= 3; i -= 4) {
+                s3 = encode_step(s3, table[symbols[i]], words);
+                s2 = encode_step(s2, table[symbols[i - 1]], words);
+                s1 = encode_step(s1, table[symbols[i - 2]], words);
+                s0 = encode_step(s0, table[symbols[i - 3]], words);
+            }
+            state[0] = s0;
+            state[1] = s1;
+            state[2] = s2;
+            state[3] = s3;
+            return words;
+        }
+
+        // =========================================================================
         // Kernels: the same results in portable C++, AVX2, and NEON
         // =========================================================================
         struct Kernels {
@@ -59,6 +174,9 @@ namespace takx::detail {
             uint64_t (*magnitudes)(const int32_t *r, uint32_t *a,
                                    uint32_t &largest);    // of one segment; returns their sum
             uint64_t (*sum_magnitudes)(const int32_t *r); // of one segment
+            void (*write_tokens)(const Segment &seg, uint16_t *symbols, BitSink &extra);
+            uint16_t *(*write_symbols)(const uint16_t *symbols, int n, const EncoderSymbol *table, uint16_t *words,
+                                       uint32_t *state);
         };
 
         int32_t sample16(const uint8_t *p) noexcept {
@@ -163,9 +281,19 @@ namespace takx::detail {
             return sum;
         }
 
-        constexpr Kernels kPortable{read16_portable,     read24_portable,     mid_side_portable,
-                                    window_portable,     autocorr_portable,   residual32_portable,
-                                    residual64_portable, magnitudes_portable, sum_magnitudes_portable};
+        void write_tokens_portable(const Segment &seg, uint16_t *symbols, BitSink &extra) {
+            write_tokens_loop(seg, symbols, extra);
+        }
+
+        uint16_t *write_symbols_portable(const uint16_t *symbols, int n, const EncoderSymbol *table, uint16_t *words,
+                                         uint32_t *state) {
+            return write_symbols_loop(symbols, n, table, words, state);
+        }
+
+        constexpr Kernels kPortable{read16_portable,       read24_portable,       mid_side_portable,
+                                    window_portable,       autocorr_portable,     residual32_portable,
+                                    residual64_portable,   magnitudes_portable,   sum_magnitudes_portable,
+                                    write_tokens_portable, write_symbols_portable};
 
 #if TAK_X86_SIMD
         TAKX_FAST_AVX2 inline __m256i load(const void *p) noexcept {
@@ -342,8 +470,18 @@ namespace takx::detail {
             return sum_all64(sum);
         }
 
-        constexpr Kernels kAvx2{read16_avx2,     read24_avx2,     mid_side_avx2,   window_avx2,        autocorr_avx2,
-                                residual32_avx2, residual64_avx2, magnitudes_avx2, sum_magnitudes_avx2};
+        TAKX_FAST_BMI2 void write_tokens_bmi2(const Segment &seg, uint16_t *symbols, BitSink &extra) {
+            write_tokens_loop(seg, symbols, extra);
+        }
+
+        TAKX_FAST_BMI2 uint16_t *write_symbols_bmi2(const uint16_t *symbols, int n, const EncoderSymbol *table,
+                                                    uint16_t *words, uint32_t *state) {
+            return write_symbols_loop(symbols, n, table, words, state);
+        }
+
+        constexpr Kernels kAvx2{read16_avx2,         read24_avx2,       mid_side_avx2,     window_avx2,
+                                autocorr_avx2,       residual32_avx2,   residual64_avx2,   magnitudes_avx2,
+                                sum_magnitudes_avx2, write_tokens_bmi2, write_symbols_bmi2};
 #endif // TAK_X86_SIMD
 
 #if TAK_ARM_NEON
@@ -508,13 +646,14 @@ namespace takx::detail {
             return vaddvq_u64(sum);
         }
 
-        constexpr Kernels kNeon{read16_neon,     read24_neon,     mid_side_neon,   window_neon,        autocorr_neon,
-                                residual32_neon, residual64_neon, magnitudes_neon, sum_magnitudes_neon};
+        constexpr Kernels kNeon{read16_neon,         read24_neon,           mid_side_neon,         window_neon,
+                                autocorr_neon,       residual32_neon,       residual64_neon,       magnitudes_neon,
+                                sum_magnitudes_neon, write_tokens_portable, write_symbols_portable};
 #endif // TAK_ARM_NEON
 
         const Kernels &kernels() noexcept {
 #if TAK_X86_SIMD
-            if (takx::simd::cpu_supports_avx2()) return kAvx2;
+            if (takx::simd::cpu_supports_avx2_bmi2()) return kAvx2;
 #elif TAK_ARM_NEON
             if (!takx::simd::simd_disabled()) return kNeon;
 #endif
@@ -621,13 +760,6 @@ namespace takx::detail {
         // =========================================================================
         // The residual block (mode 5 without modulation)
         // =========================================================================
-        struct EncoderSymbol {
-            uint64_t reciprocal = 0u; // 2^43 / frequency, rounded up: exact for every state below frequency * 2^21
-            uint32_t limit = 0u;      // states from here on give 16 bits first
-            uint32_t start = 0u;
-            uint32_t rest = 0u; // 2^11 - frequency
-        };
-
         struct CoderTables {
             std::array<std::array<EncoderSymbol, size_t{kScales} * size_t{kSymbolSlots}>, 8> symbols{};
             std::array<uint16_t, 256> tokens{}; // symbol, and the number of extra bits << 8
@@ -660,49 +792,6 @@ namespace takx::detail {
             return *tables;
         }
 
-        // Writes up to 57 bits at a time; the buffer needs eight bytes more than the bits take.
-        class BitSink {
-          public:
-            explicit BitSink(uint8_t *out) noexcept : begin_(out), out_(out) {}
-
-            void put(uint64_t value, uint32_t bits) noexcept {
-                acc_ |= value << count_;
-                count_ += bits;
-                store();
-                out_ += count_ >> 3;
-                acc_ >>= count_ & ~7u;
-                count_ &= 7u;
-            }
-
-            [[nodiscard]] size_t finish() noexcept {
-                store();
-                return static_cast<size_t>(out_ - begin_) + ((count_ + 7u) >> 3);
-            }
-
-          private:
-            void store() noexcept {
-                if constexpr (std::endian::native == std::endian::little) {
-                    std::memcpy(out_, &acc_, sizeof(acc_));
-                } else {
-                    for (size_t i = 0; i < sizeof(acc_); ++i) out_[i] = static_cast<uint8_t>(acc_ >> (8u * i));
-                }
-            }
-
-            uint8_t *begin_;
-            uint8_t *out_;
-            uint64_t acc_ = 0u;
-            uint32_t count_ = 0u;
-        };
-
-        inline uint32_t encode_step(uint32_t state, const EncoderSymbol &e, uint16_t *&words) noexcept {
-            uint32_t const give = state >= e.limit ? 1u : 0u;
-            words[-1] = static_cast<uint16_t>(state);
-            words -= give;
-            state >>= give << 4;
-            uint32_t const quotient = static_cast<uint32_t>((state * e.reciprocal) >> 43);
-            return state + e.start + quotient * e.rest;
-        }
-
         struct FastWork {
             std::array<std::vector<int32_t>, 4> signals, residuals;
             std::vector<int32_t> negated, negated_residual;
@@ -712,25 +801,20 @@ namespace takx::detail {
             ExpandedLpc lpc;
         };
 
-        // The shape of the distribution with the lowest cost for the symbols of each scale.
-        int cheapest_shape(const uint32_t *counts) noexcept {
+        // The shape of the distribution with the lowest cost. `scales` has a bit for each scale that occurs.
+        int cheapest_shape(const uint32_t *counts, uint32_t scales) noexcept {
             const auto &bank = rans::get_fast_ggd_bank();
-            uint64_t best = ~uint64_t{0};
-            int shape = 0;
-            for (size_t k = 0; k < 8u; ++k) {
-                uint64_t cost = 0u;
-                for (size_t scale = 0; scale < size_t{kScales}; ++scale) {
+            std::array<uint64_t, 8> cost{};
+            for (; scales != 0u; scales &= scales - 1u) {
+                size_t const scale = static_cast<size_t>(std::countr_zero(scales));
+                const uint32_t *row = counts + scale * size_t{kSymbolSlots};
+                for (size_t k = 0; k < 8u; ++k) {
                     const auto &cost_q6 = bank[k][scale].cost_q6;
-                    const uint32_t *row = counts + scale * size_t{kSymbolSlots};
                     for (size_t s = 0; s < static_cast<size_t>(rans::kFastSyms); ++s)
-                        cost += static_cast<uint64_t>(row[s]) * cost_q6[s];
-                }
-                if (cost < best) {
-                    best = cost;
-                    shape = static_cast<int>(k);
+                        cost[k] += static_cast<uint64_t>(row[s]) * cost_q6[s];
                 }
             }
-            return shape;
+            return static_cast<int>(std::min_element(cost.begin(), cost.end()) - cost.begin());
         }
 
         // Appends the residual block of `n` values and returns the shape of their distribution.
@@ -748,6 +832,7 @@ namespace takx::detail {
             std::array<uint8_t, kMaxSegments> scales;
             BitSink extra(work.extra.data());
             int previous = -1;
+            uint32_t used_scales = 0u;
             for (int b = 0; b < segments; ++b) {
                 int const begin = b * kSegment, len = std::min(kSegment, n - begin);
                 alignas(32) std::array<uint32_t, kSegment> a;
@@ -770,27 +855,10 @@ namespace takx::detail {
                 scales[static_cast<size_t>(b)] = static_cast<uint8_t>(scale);
                 int low_bits = 0, row = 0;
                 rans::fast_mode_to_kb_lut(scale, low_bits, row);
-                uint32_t const base = static_cast<uint32_t>(row) * uint32_t{kSymbolSlots};
-                uint32_t const low = static_cast<uint32_t>(low_bits), low_mask = (1u << low) - 1u;
-                bool const short_tokens = (largest >> low) < 256u;
-                for (int i = 0; i < len; ++i) {
-                    uint32_t const v = a[static_cast<size_t>(i)], q = v >> low;
-                    uint32_t const sign = static_cast<uint32_t>(r[begin + i]) >> 31;
-                    uint32_t const has_sign = v != 0u ? 1u : 0u;
-                    if (short_tokens || q < 256u) {
-                        uint32_t const token = tables.tokens[q], more = token >> 8;
-                        symbols[begin + i] = static_cast<uint16_t>(base | (token & 0xFFu));
-                        uint64_t const bits = (q & ((1u << more) - 1u)) |
-                                              (static_cast<uint64_t>(v & low_mask) << more) |
-                                              (static_cast<uint64_t>(sign) << (more + low));
-                        extra.put(bits, more + low + has_sign);
-                    } else {
-                        uint32_t const width = 32u - static_cast<uint32_t>(std::countl_zero(q));
-                        symbols[begin + i] = static_cast<uint16_t>(base | 24u);
-                        extra.put((width - 1u) | (static_cast<uint64_t>(q) << 6), 6u + width);
-                        extra.put((v & low_mask) | (static_cast<uint64_t>(sign) << low), low + has_sign);
-                    }
-                }
+                used_scales |= 1u << row;
+                kern.write_tokens({r + begin, a.data(), len, static_cast<uint32_t>(low_bits),
+                                   static_cast<uint32_t>(row) * uint32_t{kSymbolSlots}, largest, tables.tokens.data()},
+                                  symbols + begin, extra);
             }
             size_t const extra_bytes = extra.finish();
 
@@ -803,24 +871,12 @@ namespace takx::detail {
             }
             if (k < count) ++counts[symbols[k]];
             for (size_t i = 0; i < kTable; ++i) counts[i] += counts[kTable + i];
-            int const shape = cheapest_shape(counts.data());
+            int const shape = cheapest_shape(counts.data(), used_scales);
 
             const EncoderSymbol *const table = tables.symbols[static_cast<size_t>(shape)].data();
             uint16_t *const words_end = work.words.data() + count + 1u;
-            uint16_t *words = words_end;
             std::array<uint32_t, 4> state{rans::kRans16L, rans::kRans16L, rans::kRans16L, rans::kRans16L};
-            int i = n - 1;
-            for (; i >= 0 && (i & 3) != 3; --i) {
-                uint32_t &s = state[static_cast<size_t>(i & 3)];
-                s = encode_step(s, table[symbols[i]], words);
-            }
-            uint32_t s0 = state[0], s1 = state[1], s2 = state[2], s3 = state[3];
-            for (; i >= 3; i -= 4) {
-                s3 = encode_step(s3, table[symbols[i]], words);
-                s2 = encode_step(s2, table[symbols[i - 1]], words);
-                s1 = encode_step(s1, table[symbols[i - 2]], words);
-                s0 = encode_step(s0, table[symbols[i - 3]], words);
-            }
+            const uint16_t *const words = kern.write_symbols(symbols, n, table, words_end, state.data());
 
             std::array<uint8_t, size_t{kMaxSegments} * 3u / 2u + 16u> scale_bytes;
             BitSink steps(scale_bytes.data());
@@ -848,7 +904,7 @@ namespace takx::detail {
             rans::push_u16_le(out, static_cast<uint16_t>(step_bytes));
             out.insert(out.end(), scale_bytes.data(), scale_bytes.data() + step_bytes);
             rans::push_u24_le(out, static_cast<uint32_t>(word_count));
-            for (uint32_t const s : {s0, s1, s2, s3}) rans::push_u32_le(out, s);
+            for (uint32_t const s : state) rans::push_u32_le(out, s);
             if constexpr (std::endian::native == std::endian::little) {
                 size_t const at = out.size();
                 out.resize(at + 2u * word_count);
