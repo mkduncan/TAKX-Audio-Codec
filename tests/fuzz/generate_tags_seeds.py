@@ -120,6 +120,7 @@ def main() -> None:
     }
     seeds = {
         "seed_id3v22.bin": wanted_id3(2, 1),
+        "seed_id3v22_cut_picture.bin": id3_tag(2, id3_frame(2, "PIC", b"\0\0\xba"), padding=0),
         "seed_id3v23.bin": wanted_id3(3, 1),
         "seed_id3v23_unsynchronised.bin": wanted_id3(3, 1, 0x80),
         "seed_id3v24.bin": wanted_id3(4, 3),
