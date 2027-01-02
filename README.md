@@ -325,6 +325,13 @@ takc -fi output.takx
 cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 ```
 
+### Choosing a Preset
+
+Every preset is lossless. They differ in the size of the files and in the time it takes to write and to read them. The higher the preset, the smaller the file, on every track of both public corpora.
+
+<!-- PRESET_GUIDE_TABLE_START -->
+<!-- PRESET_GUIDE_TABLE_END -->
+
 ### Converting a Folder
 
 ```bash

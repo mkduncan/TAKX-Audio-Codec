@@ -100,6 +100,8 @@ static void print_help(const char *prog_name) {
         << "  -overwrite        Silently overwrite destination file(s)\n"
         << "  -q, -silent       Suppress progress output\n"
         << "  -p#               Compression preset (0-4 with optional e/m, -pMax, or -p5; default -p2)\n"
+        // PRESET_GUIDE_START: written by tools/bench_presets.py
+        // PRESET_GUIDE_END
         << "  -lossy[#]         Optional psychoacoustic lossy mode (0=Compact .. 5=Audiophile, default 3)\n"
         << "                    Supported in both TAK 2.3.3 (.tak) and TAK-X (.takx); off (lossless) unless specified\n"
         << "  -c[=path]         Hybrid mode: with -lossy, write .takc/.takxc correction file for bit-exact\n"

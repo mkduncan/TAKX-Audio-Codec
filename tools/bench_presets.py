@@ -4,7 +4,8 @@
 """Size and speed of the TAK-X presets against FLAC -8, for the preset guide of the README.
 
 The integer tracks of Public Corpus v2, one thread, every codec in turns, median of the runs. Each decoded file is
-compared with its source. `--update-readme` writes the table from one result for Windows and one for Linux.
+compared with its source. `--update-guide` writes the table of the README and the one of `takc --help` from one result
+for Windows and one for Linux.
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from bench_public import load_manifest, prepare_excerpts, validate_manifest
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tools" / "public_corpus_v2.json"
-START, END = "<!-- PRESET_GUIDE_TABLE_START -->", "<!-- PRESET_GUIDE_TABLE_END -->"
 PURPOSE = {
     "p0": "Recording, drafts, and slow machines: the fastest to write and to read",
     "p1": "Large libraries in little time",
@@ -31,6 +31,14 @@ PURPOSE = {
     "p3": "Smaller than the default, and still quick to read",
     "p4": "Archives; `-p4m` saves a little more",
     "p4m": "Archives, where each byte counts and time does not",
+}
+HELP = {
+    "p0": "fastest",
+    "p1": "large libraries",
+    "p2": "everyday use",
+    "p3": "smaller files",
+    "p4": "archives",
+    "p4m": "smallest files",
 }
 
 
@@ -121,16 +129,54 @@ def table(windows: dict, linux: dict) -> str:
             f"{_times(w[k])} / {_times(x[k])}" for k in ("encode_speed_vs_flac_8", "decode_speed_vs_flac_8")
         ]
         rows.append(f"| `-{p}` | {purpose} | `{100 * (w['size_vs_flac_8'] - 1):+.1f}%` | {speeds[0]} | {speeds[1]} |")
+    runs = " and ".join(
+        f"[`{i}`](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/{i})"
+        for i in dict.fromkeys(str(r["run_id"]) for r in (windows, linux))
+    )
+    rows += [
+        "",
+        "Speeds are for one thread, as a multiple of that of FLAC `-8`: `2.00x` needs half its time. Size and speed are "
+        f"from run {runs}, with the {windows['tracks']} integer tracks of Public Corpus v2, `{windows['flac']}`, Windows "
+        f"on {windows['cpu_model']}, and Linux on {linux['cpu_model']}. Other processors give other ratios.",
+    ]
     return "\n".join(rows)
 
 
-def update_readme(windows: Path, linux: Path) -> None:
-    readme = ROOT / "README.md"
-    text = readme.read_text(encoding="utf-8")
-    new = table(json.loads(windows.read_text(encoding="utf-8")), json.loads(linux.read_text(encoding="utf-8")))
-    head, rest = text.split(START)
-    _, tail = rest.split(END)
-    readme.write_text(f"{head}{START}\n{new}\n{END}{tail}", encoding="utf-8", newline="\n")
+def help_text(windows: dict, linux: dict) -> str:
+    runs = " and ".join(dict.fromkeys(str(r["run_id"]) for r in (windows, linux)))
+    lines = [
+        "Against FLAC -8, one thread, on Windows / Linux:",
+        "       for              size    encodes        decodes",
+    ]
+    for p, purpose in HELP.items():
+        w, x = windows["presets"][p], linux["presets"][p]
+        speeds = [f"{w[k]:.2f}x / {x[k]:.2f}x" for k in ("encode_speed_vs_flac_8", "decode_speed_vs_flac_8")]
+        size = f"{100 * (w['size_vs_flac_8'] - 1):+.1f}%"
+        lines.append(f"-{p:<5s} {purpose:<16s} {size:<7s} {speeds[0]:<14s} {speeds[1]}")
+    lines.append(f"(measured in run {runs} of GitHub Actions; see \"Choosing a Preset\" in README.md)")
+    return "\n".join(f'        << "{" " * 20}{line.replace(chr(34), chr(92) + chr(34))}\\n"' for line in lines)
+
+
+def _replace(path: Path, start: str, end: str, new: str) -> None:
+    head, rest = path.read_text(encoding="utf-8").split(start)
+    _, tail = rest.split(end)
+    path.write_text(f"{head}{start}\n{new}\n{end}{tail}", encoding="utf-8", newline="\n")
+
+
+def update_guide(windows_json: Path, linux_json: Path) -> None:
+    windows, linux = (json.loads(p.read_text(encoding="utf-8")) for p in (windows_json, linux_json))
+    _replace(
+        ROOT / "README.md",
+        "<!-- PRESET_GUIDE_TABLE_START -->",
+        "<!-- PRESET_GUIDE_TABLE_END -->",
+        table(windows, linux),
+    )
+    _replace(
+        ROOT / "src" / "cli" / "takc.cpp",
+        "        // PRESET_GUIDE_START: written by tools/bench_presets.py",
+        "        // PRESET_GUIDE_END",
+        help_text(windows, linux),
+    )
 
 
 def main() -> int:
@@ -143,10 +189,10 @@ def main() -> int:
     ap.add_argument("--commit", default="")
     ap.add_argument("--run-id", default="")
     ap.add_argument("--cpu-model", default="")
-    ap.add_argument("--update-readme", nargs=2, metavar=("WINDOWS.json", "LINUX.json"), type=Path)
+    ap.add_argument("--update-guide", nargs=2, metavar=("WINDOWS.json", "LINUX.json"), type=Path)
     args = ap.parse_args()
-    if args.update_readme:
-        update_readme(*args.update_readme)
+    if args.update_guide:
+        update_guide(*args.update_guide)
     else:
         measure(args)
     return 0

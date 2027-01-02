@@ -316,7 +316,8 @@ jobs:
           curl -fsSL --retry 5 -o flac.tar.xz https://github.com/xiph/flac/releases/download/1.5.0/flac-1.5.0.tar.xz
           echo "f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920  flac.tar.xz" | sha256sum -c
           python3 -c "import tarfile; tarfile.open('flac.tar.xz').extractall('flac_src', filter='data')"
-          cmake -S flac_src/flac-1.5.0 -B flac_build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWITH_OGG=OFF -DBUILD_CXXLIBS=OFF             -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF
+          cmake -S flac_src/flac-1.5.0 -B flac_build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWITH_OGG=OFF -DBUILD_CXXLIBS=OFF \
+            -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF
           cmake --build flac_build --config Release --target flacapp --parallel
 
       - name: Restore public corpus v2 source files
@@ -331,7 +332,9 @@ jobs:
           set -euo pipefail
           [ "$RUNNER_OS" = Windows ] && EXE=.exe || EXE=
           CPU=$([ "$RUNNER_OS" = Linux ] && lscpu | sed -n 's/^Model name: *//p' || true)
-          python3 -u tools/bench_presets.py --takc "$(find build/bin -name "takc$EXE" -type f | head -1)"             --flac "$(find flac_build -name "flac$EXE" -type f | head -1)" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"             --cpu-model "$CPU" --json "presets_$RUNNER_OS.json"
+          python3 -u tools/bench_presets.py --takc "$(find build/bin -name "takc$EXE" -type f | head -1)" \
+            --flac "$(find flac_build -name "flac$EXE" -type f | head -1)" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --cpu-model "$CPU" --json "presets_$RUNNER_OS.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
