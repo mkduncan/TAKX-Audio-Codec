@@ -12,7 +12,7 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 
 > Note: All 12 rows previously marked `"Closed (verified)"` on `4d1a96f` without a recorded run in `docs/VERIFICATION.md` were downgraded on `fix/2.2.1` to `implemented` or `open` until backed by recorded clean-tree runs and Rule 15 revert checks.
 
-## Summary Totals (2.19.0 Release Prep)
+## Summary Totals (2.20.0 Release Prep)
 
 | Section / Appendix | Total Items | `verified` | `implemented` | `closed-spec` | `owner-decision` | `open` |
 |---|---:|---:|---:|---:|---:|---:|
@@ -44,6 +44,19 @@ This ledger tracks every work item across the 2.2.0 / 2.2.1 security, conformanc
 | 2.17.0 Older Libraries Are Protected Too (`V2170-01`–`V2170-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.18.0 Damaged Originals Are Put Back (`V2180-01`–`V2180-03`) | 3 | 3 | 0 | 0 | 0 | 0 |
 | 2.19.0 Tags and Covers Are Kept (`V2190-01`–`V2190-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
+| 2.20.0 Much Less Waiting (`V2200-01`–`V2200-05`) | 5 | 5 | 0 | 0 | 0 | 0 |
+
+---
+
+## 2.20.0 Much Less Waiting
+
+| ID | Item | Status | Commit | Guard / Verification Record | Notes |
+|---|---|---|---|---|---|
+| V2200-01 | `takc` reads the tags of `.wma` and `.mka` files and an ID3v2 tag at the end of an `.mp3` itself, with every value and picture (`src/io/tag_readers.cpp`) | `verified` | `a855a8d` | `foreign_tags_suite`: 3 artists and 2 pictures from each, compared with `mutagen` as far as it reads the format; `fuzz_tags` for one hour ([53227113259](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53227113259), [53233691834](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53233691834)) | `mutagen` does not read Matroska |
+| V2200-02 | `-p0` writes 16- and 24-bit stereo with one pass over the samples (`src/takx/takx_encode_fast.cpp`) | `verified` | `24a27ea` | `test_fast_preset.cpp`: the same bytes with and without vector instructions, and a signal for each rule for rare files; `stream_hash_manifest` on seven targets; sizes and speed in `E-Fast-2200` | Other formats keep the old path with the new fit |
+| V2200-03 | `-p1` to `-p4m` search less, and every 16th frame is encoded both ways to notice where that costs something (`src/takx/takx_frame_queue.cpp`) | `verified` | `ea41bd0` | `test_frame_queue.cpp`: what the guard chooses, the same bytes for 1, 2, 3, 8, and 40 threads, errors; sizes and speed in `E-Search-2200` | `float` keeps the full search |
+| V2200-04 | The README and `takc --help` say which preset to choose, with size and speed against FLAC `-8` on Windows and Linux (`tools/bench_presets.py`) | `verified` | `141f570` | Run [53251771296](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53251771296); every decoded file is compared with its source | One thread, integer tracks of Public Corpus v2 |
+| V2200-05 | When the memory ends in the last step of `TakxCodec::decode_file`, no file stays behind the error (`src/takx/takx_decode.cpp`) | `verified` | `0c99255` | `library_memory_errors` tries the eight block counts below the smallest one that is enough; run [53264222926](https://github.com/mkduncan/TAKX-Audio-Codec/actions/runs/53264222926) shows it with and without the repair | Only with MSVC, where moving the result takes memory |
 
 ---
 
