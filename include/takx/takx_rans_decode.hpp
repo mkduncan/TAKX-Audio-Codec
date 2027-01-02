@@ -515,15 +515,13 @@ namespace takx {
                             uint32_t const y3 = sl3 & 31u;
 
                             if (((y0 < 24u) & (y1 < 24u) & (y2 < 24u) & (y3 < 24u)) != 0) [[likely]] {
+                                // Leaves 56 to 63 bits; what lies above them in the buffer is what follows them.
+                                auto refill_extra = [&]() noexcept {
+                                    eb_buf |= read_u64_le(eptr) << eb_avail;
+                                    eptr += (63 - eb_avail) >> 3;
+                                    eb_avail |= 56;
+                                };
                                 auto fast_finish_noesc = [&](uint32_t sym) noexcept -> OutT {
-                                    if (eb_avail < 37) {
-                                        int const bytes = (63 - eb_avail) >> 3;
-                                        uint64_t const next = read_u64_le(eptr);
-                                        int const bbits = bytes << 3;
-                                        eb_buf |= (next & ((1ULL << bbits) - 1ULL)) << eb_avail;
-                                        eptr += bytes;
-                                        eb_avail += bbits;
-                                    }
                                     uint64_t q = sym;
                                     if (sym >= 16u) [[unlikely]] {
                                         uint32_t const tidx = sym - 16u;
@@ -543,9 +541,14 @@ namespace takx {
                                     eb_avail -= static_cast<int>(nz);
                                     return static_cast<OutT>((mag ^ (0ULL - neg)) + neg);
                                 };
+                                // A value takes at most 7 + kb bits.
+                                refill_extra();
                                 out[i + 0] = fast_finish_noesc(y0);
+                                if (kb > 21) refill_extra();
                                 out[i + 1] = fast_finish_noesc(y1);
+                                if (kb > 7) refill_extra();
                                 out[i + 2] = fast_finish_noesc(y2);
+                                if (kb > 21) refill_extra();
                                 out[i + 3] = fast_finish_noesc(y3);
                             } else {
                                 out[i + 0] = safe_finish(y0, kb);
