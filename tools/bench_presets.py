@@ -145,7 +145,7 @@ def table(windows: dict, linux: dict) -> str:
 def help_text(windows: dict, linux: dict) -> str:
     runs = " and ".join(dict.fromkeys(str(r["run_id"]) for r in (windows, linux)))
     lines = [
-        "Against FLAC -8, one thread, on Windows / Linux:",
+        "As .takx, against FLAC -8, one thread, on Windows / Linux:",
         "       for              size    encodes        decodes",
     ]
     for p, purpose in HELP.items():

@@ -327,7 +327,7 @@ cat track.flac | takc -e -x -p2 - - | takc -d -f=flac - - > roundtrip.flac
 
 ### Choosing a Preset
 
-Every preset is lossless. They differ in the size of the files and in the time it takes to write and to read them. The higher the preset, the smaller the file, on every track of both public corpora.
+Every preset is lossless. They differ in the size of the files and in the time it takes to write and to read them. The higher the preset, the smaller the file, on every track of both public corpora. The table is for `.takx` files (`-e -x`).
 
 <!-- PRESET_GUIDE_TABLE_START -->
 <!-- PRESET_GUIDE_TABLE_END -->
@@ -714,7 +714,7 @@ Measured in GitHub Actions CI on `87e96d1` ([Build & Test run `52701001247`](htt
 
 ## Limitations
 
-- **ARM64 SIMD coverage:** NEON accelerates TAK-X LPC synthesis (`i16`/`i32`), forward residual (`i16`/`i32`), non-contracted double IRLS residual/Gram accumulation, non-contracted radix-2 FFT autocorrelation butterflies, decorrelation FIR, legacy 64-tap NLMS decode, Cascaded Huber-NLMS (`B in {1, 4, 8}`, temporal `16..512` and cross-channel `32/64` taps) and resumable Huber-NLMS encode ranges, little-endian PCM packing (`Int16` mono/stereo, `Int24` stereo, `Int32` stereo), double autocorr/Burg, and TAK 2.3.3 `dot_i16` & `Int16` mono/stereo packing. The following paths remain scalar C++20 on ARM64:
+- **ARM64 SIMD coverage:** NEON accelerates the encoder of `-p0` for 16- and 24-bit stereo, TAK-X LPC synthesis (`i16`/`i32`), forward residual (`i16`/`i32`), non-contracted double IRLS residual/Gram accumulation, non-contracted radix-2 FFT autocorrelation butterflies, decorrelation FIR, legacy 64-tap NLMS decode, Cascaded Huber-NLMS (`B in {1, 4, 8}`, temporal `16..512` and cross-channel `32/64` taps) and resumable Huber-NLMS encode ranges, little-endian PCM packing (`Int16` mono/stereo, `Int24` stereo, `Int32` stereo), double autocorr/Burg, and TAK 2.3.3 `dot_i16` & `Int16` mono/stereo packing. The following paths remain scalar C++20 on ARM64:
   - *TAK-X:* rANS entropy encode/decode (scalar on all architectures), fractional-delay LTP and sparse LPC stages (scalar on all architectures), PCM packing for `Int8`, `Float32`, `Float64`, `Int24`/`Int32` mono, and `>2`-channel layouts, forward LPC when shifted samples exceed `int32` or the 61-bit accumulator guard, and Huber-NLMS configurations outside the NEON fast paths (`B = 1` with `T > 16` or cross-channel `B = 1`).
   - *TAK 2.3.3 compatibility core:* subframe LPC reconstruction (`reconstruct_subframe_i32`/`i64`), encoder residual calculation (`calc_residual`), stereo decorrelation modes 4–7 FIR, and entropy block cost estimation.
 - **High-preset encode speed:** High presets favor compression ratio over encode speed (historical `2.1.0` laptop run: `-p0` `115.9x`, `-p1` `9.5x`, `-p3` `0.8x`, `-p4m` `0.2x` RT; vs `2.4.0`, v1 MACs fell `3.03x` at `-p3` and `3.22x` at `-p4m`, excluding `FastRans16` planning). CI interleaved `takc`-vs-`takc` ratios (`timing.yml`, Corpus v1, `>1.00x` = faster):
