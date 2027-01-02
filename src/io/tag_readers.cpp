@@ -751,8 +751,9 @@ namespace takio::detail {
             } else if (id == "APIC") {
                 std::string mime;
                 if (is_v22) {
-                    mime = from_latin1(rest.first(std::min<size_t>(rest.size(), 3u)));
-                    rest = rest.subspan(mime.size() == 3u ? 3u : rest.size());
+                    size_t const taken = std::min<size_t>(rest.size(), 3u); // "PNG" or "JPG"
+                    mime = from_latin1(rest.first(taken));
+                    rest = rest.subspan(taken);
                 } else {
                     mime = take_id3_text(0u, rest);
                 }
@@ -1712,7 +1713,7 @@ namespace takio::detail {
         void read_mkv_tag(TagCollector &out, Bytes data, uint64_t audio_track, std::vector<MkvTag> &tags) {
             MkvTag tag;
             std::string level_name;
-            bool is_other_track = false;
+            bool is_about_this_track = false; // or about every track; a tag can name several
             const char *part = nullptr;
             for_each_element(data, [&](uint32_t id, Bytes body) {
                 if (id == mkv::kField) tag.fields.push_back(body);
@@ -1721,9 +1722,9 @@ namespace takio::detail {
                     if (target == mkv::kTargetLevel) tag.level = mkv_number(value);
                     if (target == mkv::kTargetLevelName) level_name = to_lower_ascii(mkv_text(value));
                     uint64_t const uid = mkv_number(value);
-                    if (target == mkv::kTargetTrack && uid != 0u) {
-                        tag.is_about_stream = true;
-                        is_other_track |= audio_track != 0u && uid != audio_track;
+                    if (target == mkv::kTargetTrack) {
+                        tag.is_about_stream |= uid != 0u;
+                        is_about_this_track |= uid == 0u || audio_track == 0u || uid == audio_track;
                     }
                     if ((target == mkv::kTargetEdition || target == mkv::kTargetChapter) && uid != 0u) {
                         part = " of a chapter";
@@ -1731,7 +1732,7 @@ namespace takio::detail {
                     if (target == mkv::kTargetAttachment && uid != 0u) part = " of an attachment";
                 });
             });
-            if (is_other_track) return;
+            if (tag.is_about_stream && !is_about_this_track) return;
             if (part != nullptr) {
                 for (Bytes const field : tag.fields) {
                     for_each_element(field, [&](uint32_t id, Bytes name) {

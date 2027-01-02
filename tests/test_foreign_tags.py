@@ -255,9 +255,16 @@ def mkv_field(name: str, value: str | bytes, *inside: bytes) -> bytes:
     return ebml(0x67C8, ebml(0x45A3, name) + ebml(0x447A, "und") + ebml(0x4485 if isinstance(value, bytes) else 0x4487, value) + b"".join(inside))
 
 
-def mkv_tag(targets: dict[int, int | str], *fields: bytes) -> bytes:
+def mkv_tag(targets: dict[int, int | str] | list[tuple[int, int | str]], *fields: bytes) -> bytes:
     """`targets` by their identifiers: 0x68CA is the level (50 album, 30 track), 0x63C5 the track, 0x63C4 the chapter."""
-    return ebml(0x7373, ebml(0x63C0, b"".join(ebml(k, v) for k, v in targets.items())) + b"".join(fields))
+    pairs = targets.items() if isinstance(targets, dict) else targets
+    return ebml(0x7373, ebml(0x63C0, b"".join(ebml(k, v) for k, v in pairs)) + b"".join(fields))
+
+
+def mkv_track(mka: bytes) -> int:
+    """The number by which tags name the first track of a file that FFmpeg wrote."""
+    at = mka.index(bytes.fromhex("d7810173c5")) + 5  # after the number of the track
+    return int.from_bytes(mka[at + 1 : at + 1 + (mka[at] & 0x7F)], "big")
 
 
 def mkv_attachment(name: str, mime: str, text: str, data: bytes) -> bytes:
@@ -425,6 +432,9 @@ def main() -> int:
             },
             [],
         )
+        frames = id3_frame(2, "TT2", b"\0T") + id3_frame(2, "PIC", b"\0\0\xba")
+        path.write_bytes(with_chunks(plain[".wav"], after=chunk(b"ID3 ", id3_tag(2, frames, padding=0))))
+        expect("2.2 with a picture that is cut off in the name of its format", path, {"TITLE": ["T"]}, [], says="1 tag field(s) (APIC)")
         huge = bytes((3,)) + b"image/png\0\x03\0" + PNG + bytes(12 << 20)
         frames = id3_frame(4, "TIT2", b"\x03T") + id3_frame(4, "PRIV", b"a\0b") + id3_frame(4, "PRIV", b"c\0d") + id3_frame(4, "GEOB", b"\0\0\0\0x")
         frames += id3_frame(4, "TPE1", b"\x03A", 0x0008) + id3_frame(4, "APIC", huge)
@@ -593,6 +603,10 @@ def main() -> int:
                 nested = mkv_tag({0x68CA: 50}, mkv_field("TITLE", "Album, The", mkv_field("SORT_WITH", "Album"))) + mkv_tag({0x68CA: 30}, mkv_field("ARTIST", "A", mkv_field("INSTRUMENTS", "Sax")))
                 path.write_bytes(with_mkv(mka, ebml(0x1254C367, nested)))
                 expect(f".mka{about}: fields inside others", path, {"ALBUM": ["Album, The"], "ALBUMSORT": ["Album"], "ARTIST": ["A"], "ARTIST/INSTRUMENTS": ["Sax"]}, [])
+                track = mkv_track(mka)
+                shared = mkv_tag([(0x63C5, track ^ 1), (0x63C5, track)], mkv_field("GENRE", "Jazz")) + mkv_tag({0x63C5: track ^ 1}, mkv_field("GENRE", "Other"), mkv_field("ARTIST", "Other"))
+                path.write_bytes(with_mkv(mka, ebml(0x1254C367, shared)))
+                expect(f".mka{about}: a tag of two tracks, and one of another track", path, {"GENRE": ["Jazz"]}, [])
                 path.write_bytes(mka)
                 expect(f".mka{about} without tags", path, {}, [])
 
