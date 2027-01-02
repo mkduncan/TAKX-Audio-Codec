@@ -607,6 +607,8 @@ def main() -> int:
                 shared = mkv_tag([(0x63C5, track ^ 1), (0x63C5, track)], mkv_field("GENRE", "Jazz")) + mkv_tag({0x63C5: track ^ 1}, mkv_field("GENRE", "Other"), mkv_field("ARTIST", "Other"))
                 path.write_bytes(with_mkv(mka, ebml(0x1254C367, shared)))
                 expect(f".mka{about}: a tag of two tracks, and one of another track", path, {"GENRE": ["Jazz"]}, [])
+                path.write_bytes(with_mkv(mka, *[ebml(0x1549A966, ebml(0x7BA9, "T"))] * 2))
+                expect(f".mka{about}: the title of the file, in a part that is there twice", path, {"TITLE": ["T"]}, [])
                 path.write_bytes(mka)
                 expect(f".mka{about} without tags", path, {}, [])
 

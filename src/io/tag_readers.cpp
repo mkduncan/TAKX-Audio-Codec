@@ -1849,11 +1849,13 @@ namespace takio::detail {
                 }
                 out.next_source();
             }
-            read_all(mkv::kInfo, "Info", [&out](Bytes info) {
-                for_each_element(info, [&out](uint32_t id, Bytes value) {
-                    if (id == mkv::kInfoTitle) out.add("TITLE", {mkv_text(value)}, "Title");
+            std::string title; // a file may repeat this part
+            read_all(mkv::kInfo, "Info", [&title](Bytes info) {
+                for_each_element(info, [&title](uint32_t id, Bytes value) {
+                    if (id == mkv::kInfoTitle && title.empty()) title = mkv_text(value);
                 });
             });
+            out.add("TITLE", {title}, "Title");
             out.next_source();
             out.add("TITLE", {track_name}, "Name");
             for (const auto &part : parts) {
