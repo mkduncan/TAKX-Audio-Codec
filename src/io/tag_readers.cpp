@@ -1822,21 +1822,33 @@ namespace takio::detail {
                 });
             });
 
+            // A file may have several lists of tags. They count as one: the tag of the track may be in the last of
+            // them.
+            std::vector<std::vector<uint8_t>> lists;
+            uint64_t room = kMaxTagBytes;
             read_all(mkv::kTags, "Tags", [&](Bytes list) {
-                std::vector<MkvTag> tags;
-                for_each_element(list, [&](uint32_t id, Bytes tag) {
-                    if (id == mkv::kTag) read_mkv_tag(out, tag, audio_track, tags);
-                });
-                for (int order = 0; order <= 5; ++order) {
-                    for (const auto &tag : tags) {
-                        if (tag.order != order) continue;
-                        for (Bytes const field : tag.fields) {
-                            read_mkv_field(out, field, "", tag.level, tag.is_about_stream, 0);
-                        }
-                    }
-                    out.next_source();
+                if (list.size() > room) {
+                    out.leave_out("Tags");
+                } else {
+                    room -= list.size();
+                    lists.emplace_back(list.begin(), list.end());
                 }
             });
+            std::vector<MkvTag> tags;
+            for (const auto &list : lists) {
+                for_each_element(Bytes(list), [&](uint32_t id, Bytes tag) {
+                    if (id == mkv::kTag) read_mkv_tag(out, tag, audio_track, tags);
+                });
+            }
+            for (int order = 0; order <= 5; ++order) {
+                for (const auto &tag : tags) {
+                    if (tag.order != order) continue;
+                    for (Bytes const field : tag.fields) {
+                        read_mkv_field(out, field, "", tag.level, tag.is_about_stream, 0);
+                    }
+                }
+                out.next_source();
+            }
             read_all(mkv::kInfo, "Info", [&out](Bytes info) {
                 for_each_element(info, [&out](uint32_t id, Bytes value) {
                     if (id == mkv::kInfoTitle) out.add("TITLE", {mkv_text(value)}, "Title");

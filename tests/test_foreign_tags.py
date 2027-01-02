@@ -277,8 +277,8 @@ def with_mkv(mka: bytes, *elements: bytes) -> bytes:
     return mka[: at + 1] + size.to_bytes(7, "big") + mka[at + 8 :] + extra
 
 
-def wanted_mkv() -> list[bytes]:
-    """The fields of WANTED at the levels that the format describes, and both pictures."""
+def wanted_mkv(lists: int = 1) -> list[bytes]:
+    """The fields of WANTED at the levels that the format describes, in one list of tags or in two, and both pictures."""
     sets = mkv_tag({0x68CA: 60}, mkv_field("TOTAL_PARTS", "2"))
     album = mkv_tag({0x68CA: 50, 0x63CA: "ALBUM"}, mkv_field("TITLE", "Das Album"), mkv_field("ARTIST", "Alle"), mkv_field("PART_NUMBER", "1"), mkv_field("TOTAL_PARTS", "12"), mkv_field("GENRE", "of the album"))
     fields = [("TITLE", v) for v in WANTED["TITLE"]] + [("ARTIST", v) for v in ARTISTS] + [("GENRE", v) for v in WANTED["GENRE"]]
@@ -286,7 +286,8 @@ def wanted_mkv() -> list[bytes]:
     fields += [("My Field", v) for v in WANTED["My Field"]]
     track = mkv_tag({0x68CA: 30}, *(mkv_field(*f) for f in fields))
     pictures = mkv_attachment("cover.png", "image/png", FRONT[2], PNG) + mkv_attachment("Back.jpg", "image/jpeg", "", JPEG) + mkv_attachment("a.ttf", "font/ttf", "", b"font")
-    return [ebml(0x1941A469, pictures), ebml(0x1254C367, sets + album + track)]
+    tags = [sets + album + track] if lists == 1 else [sets + album, track]
+    return [ebml(0x1941A469, pictures), *(ebml(0x1254C367, t) for t in tags)]
 
 
 def silent_ape(frames: int) -> bytes:
@@ -582,6 +583,8 @@ def main() -> int:
                     continue
                 path.write_bytes(with_mkv(mka, *wanted_mkv()))
                 expect(f".mka{about} with fields of track, album and set", path, WANTED, both)
+                path.write_bytes(with_mkv(mka, *wanted_mkv(lists=2)))
+                expect(f".mka{about} with the fields of the track in a second list", path, WANTED, both)
                 plain_fields = [("TITLE", "T"), *(("ARTIST", a) for a in ARTISTS), ("ALBUM", "L"), ("album_artist", "Alle"), ("track", "3/12"), ("ENCODER", "x")]
                 tags = mkv_tag({}, *(mkv_field(*f) for f in plain_fields)) + mkv_tag({0x63C4: 5}, mkv_field("TITLE", "Chapter 1")) + mkv_tag({}, mkv_field("RAW", b"ab"))
                 path.write_bytes(with_mkv(mka, ebml(0x1254C367, tags)))
