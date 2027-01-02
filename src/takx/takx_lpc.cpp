@@ -715,6 +715,12 @@ namespace takx::detail {
         }
     }
 
+#if defined(__clang__) || defined(__GNUC__)
+#define TAKX_LPC_LAMBDA_INLINE __attribute__((always_inline))
+#else
+#define TAKX_LPC_LAMBDA_INLINE
+#endif
+
 #if TAK_X86_SIMD
 #if defined(__clang__) || defined(__GNUC__)
 #define TAKX_LPC_AVX2_INLINE __attribute__((always_inline, target("avx2"))) inline
@@ -3066,7 +3072,8 @@ namespace takx::detail {
                     p[7] += orem * static_cast<int64_t>(rp[7]);
                 }
 
-                auto step_k = [&](int k, int64_t &nr_out) -> bool {
+                // Inlined, so that `p` and the position stay in registers
+                auto step_k = [&](int k, int64_t &nr_out) TAKX_LPC_LAMBDA_INLINE -> bool {
                     int64_t pred = p[k] >> rshift;
                     if constexpr (HasClamp) pred = std::clamp(pred, clamp.lo, clamp.hi);
                     int64_t const sample = full_dst[gi + k] + pred;
